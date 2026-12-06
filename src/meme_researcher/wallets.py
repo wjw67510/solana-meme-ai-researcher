@@ -135,6 +135,47 @@ def monitor_smart_wallets(results: list[dict[str, Any]], limit: int = 25) -> dic
     }
 
 
+def compare_wallet_history(path: Path, report: dict[str, Any]) -> dict[str, Any]:
+    """Compare this public leaderboard snapshot with the previous saved observation."""
+    previous: dict[str, dict[str, Any]] = {}
+    if path.exists():
+        for line in reversed(path.read_text(encoding="utf-8").splitlines()):
+            try:
+                row = json.loads(line)
+                if isinstance(row, dict) and isinstance(row.get("wallets"), list):
+                    previous = {
+                        str(item.get("wallet")): item
+                        for item in row["wallets"]
+                        if isinstance(item, dict) and item.get("wallet")
+                    }
+                    break
+            except json.JSONDecodeError:
+                continue
+    repeated = 0
+    for item in report.get("wallets", []):
+        old = previous.get(str(item.get("wallet")))
+        if not old:
+            item["previously_seen"] = False
+            item["rank_change"] = None
+            item["pnl_change"] = None
+            continue
+        repeated += 1
+        item["previously_seen"] = True
+        try:
+            item["rank_change"] = int(old.get("rank")) - int(item.get("rank"))
+        except (TypeError, ValueError):
+            item["rank_change"] = None
+        try:
+            item["pnl_change"] = round(float(item.get("pnl")) - float(old.get("pnl")), 4)
+        except (TypeError, ValueError):
+            item["pnl_change"] = None
+    return {
+        "previous_snapshot_wallets": len(previous),
+        "repeated_wallets": repeated,
+        "note": "排名变化按上一轮观察比较；榜单周期和字段口径不变时才可比较，不能当作未来收益预测。",
+    }
+
+
 def append_wallet_snapshot(path: Path, report: dict[str, Any]) -> None:
     """Persist only public leaderboard observations; no credentials or signing material."""
     path.parent.mkdir(parents=True, exist_ok=True)
