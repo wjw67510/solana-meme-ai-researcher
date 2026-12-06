@@ -80,6 +80,28 @@ class EarlyWalletFlowTests(unittest.TestCase):
         self.assertEqual(result["unique_buyers_5m"], 0)
         self.assertEqual(result["status"], "no_verified_buy_transactions")
 
+    def test_early_buyer_concentration_reports_transaction_and_token_amount_shares(self):
+        rows = [
+            {"timestamp": 1001, "slot": 1, "buyer_wallet": "A", "token_delta": 90},
+            {"timestamp": 1002, "slot": 2, "buyer_wallet": "A", "token_delta": 10},
+            {"timestamp": 1003, "slot": 3, "buyer_wallet": "B", "token_delta": 50},
+            {"timestamp": 1004, "slot": 4, "buyer_wallet": "C", "token_delta": 50},
+        ]
+        result = analyze_early_wallet_flow(rows, 1000)
+        concentration = result["windows"]["5m"]["buy_transaction_concentration"]
+        amount_concentration = result["windows"]["5m"]["token_amount_concentration"]
+        self.assertEqual(concentration["top1_share_pct"], 50.0)
+        self.assertEqual(concentration["top3_share_pct"], 100.0)
+        self.assertEqual(amount_concentration["top1_share_pct"], 60.0)
+        self.assertAlmostEqual(concentration["hhi"], 0.375)
+        self.assertIn("不代表钱包属于同一人", result["windows"]["5m"]["concentration_note"])
+
+    def test_empty_window_concentration_is_unknown_not_zero(self):
+        result = analyze_early_wallet_flow([], 1000)
+        concentration = result["windows"]["1m"]["buy_transaction_concentration"]
+        self.assertIsNone(concentration["top1_share_pct"])
+        self.assertIsNone(concentration["hhi"])
+
 
 if __name__ == "__main__":
     unittest.main()
