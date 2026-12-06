@@ -129,6 +129,9 @@ def analyze_pair(pair: dict[str, Any], chain: str | None = None, profile: dict[s
         "volume_24h_usd": round(volume, 2),
         "buys_24h": int(buys_24h),
         "sells_24h": int(sells_24h),
+        "buys_1h": int(buys_1h),
+        "sells_1h": int(sells_1h),
+        "sources": ["DexScreener"],
         "price_change_1h_pct": round(change_1h, 2),
         "price_change_24h_pct": round(change_24h, 2),
         "fdv_usd": round(fdv, 2),
@@ -181,7 +184,8 @@ def run_research(limit: int = 30) -> dict[str, Any]:
                     existing["gecko_new_pool"] = True
                     for field in ("buyers_5m", "sellers_5m", "buys_5m", "sells_5m", "buyers_15m", "sellers_15m",
                                   "buys_15m", "sells_15m", "price_change_5m_pct", "price_change_15m_pct",
-                                  "price_change_30m_pct", "price_change_6h_pct"):
+                                  "price_change_30m_pct", "price_change_6h_pct", "buyers_1h", "sellers_1h",
+                                  "buys_1h", "sells_1h"):
                         existing[field] = candidate.get(field)
                     if not existing.get("pool_age_hours"):
                         existing["pool_age_hours"] = candidate.get("pool_age_hours")
@@ -312,12 +316,13 @@ def render_markdown(report: dict[str, Any]) -> str:
     stage_counts = radar.get("by_stage") or {}
     lines.extend(["", "## 新币雷达分层（收录不等于推荐）", "",
                   f"- 本轮发现并分析：{radar.get('discovered_total', report.get('analyzed_tokens', 0))} 个",
-                  f"- 刚发现（0–1小时）：{stage_counts.get('NEW_TOKEN_RADAR', 0)} 个",
-                  f"- 早期活跃（1–6小时）：{stage_counts.get('EARLY_ACTIVE', 0)} 个",
+                  f"- 刚发现（0–30分钟）：{stage_counts.get('NEW_TOKEN_RADAR', 0)} 个",
+                  f"- 早期活跃（30分钟–2小时）：{stage_counts.get('EARLY_ACTIVE', 0)} 个",
                   f"- 早期观察、数据不足：{stage_counts.get('WATCH_NEEDS_DATA', 0)} 个",
-                  f"- 等待补齐数据：{stage_counts.get('DATA_PENDING', 0)} 个",
-                  f"- 常规筛选（6–24小时）：{stage_counts.get('STANDARD_REVIEW', 0)} 个",
-                  f"- 超出早期窗口：{stage_counts.get('OUT_OF_WINDOW', 0)} 个",
+                  f"- 观察区（2–6小时）：{stage_counts.get('WATCH_ONLY', 0)} 个",
+                  f"- 已过早期推荐时段（6–24小时）：{stage_counts.get('OUT_OF_RECOMMENDATION', 0)} 个",
+                  f"- 超过24小时：{stage_counts.get('OUT_OF_WINDOW', 0)} 个",
+                  f"- 池龄未核实：{stage_counts.get('DATA_PENDING', 0)} 个",
                   f"- 说明：{radar.get('note', '新币先观察，风险筛选通过后才进入重点研究。')}", ""])
     audit = report.get("scan_audit") or {}
     lines.extend(["", "## 本轮扫描诊断", "",
