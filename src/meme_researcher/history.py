@@ -20,6 +20,12 @@ def append_snapshot(path: Path, report: dict[str, Any]) -> None:
                 "price_usd": item.get("price_usd"),
                 "research_score": item.get("research_score"),
                 "liquidity_usd": item.get("liquidity_usd"),
+                "price_change_1h_pct": item.get("price_change_1h_pct"),
+                "buys_1h": item.get("buys_1h"),
+                "sells_1h": item.get("sells_1h"),
+                "gem_grade": item.get("gem_grade"),
+                "decision": item.get("decision"),
+                "wallet_risk_level": (item.get("wallet_risk") or {}).get("level"),
             }
             for item in report.get("results", [])
             if item.get("token_address") and (_positive(item.get("price_usd")) or _positive(item.get("liquidity_usd")))
@@ -86,6 +92,110 @@ def _positive(value: Any) -> bool:
         return float(value) > 0
     except (TypeError, ValueError):
         return False
+
+
+
+def compare_candidate_rechecks(
+    path: Path,
+    current_results: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Compare current candidates with their latest prior persisted observation."""
+    previous_by_identity: dict[tuple[str, str], dict[str, Any]] = {}
+    if path.exists():
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            lines = []
+        for line in lines:
+            try:
+                snapshot = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(snapshot, dict):
+                continue
+            for item in snapshot.get("results", []):
+                if not isinstance(item, dict) or not item.get("token_address"):
+                    continue
+                key = (
+                    str(item.get("chain") or "solana").lower(),
+                    str(item.get("token_address") or "").lower(),
+                )
+                previous_by_identity[key] = item
+
+    checked: list[dict[str, Any]] = []
+    for item in current_results:
+        chain = str(item.get("chain") or "solana").lower()
+        address = str(item.get("token_address") or "").strip()
+        if not address:
+            continue
+        previous = previous_by_identity.get((chain, address.lower()))
+        if not previous:
+            checked.append({
+                "chain": chain, "token_address": address,
+                "status": "FIRST_OBSERVATION", "signals": [],
+                "note": "首次记录，没有历史基线",
+            })
+            continue
+
+        signals: list[str] = []
+        old_liq = _finite_number(previous.get("liquidity_usd"))
+        new_liq = _finite_number(item.get("liquidity_usd"))
+        liquidity_delta_pct = None
+        if old_liq is not None and old_liq > 0 and new_liq is not None:
+            liquidity_delta_pct = round((new_liq / old_liq - 1) * 100, 2)
+            if liquidity_delta_pct <= -30:
+                signals.append("流动性较上次观察下降至少30%")
+
+        old_buys = _finite_number(previous.get("buys_1h"))
+        old_sells = _finite_number(previous.get("sells_1h"))
+        new_buys = _finite_number(item.get("buys_1h"))
+        new_sells = _finite_number(item.get("sells_1h"))
+        buy_pressure_delta_pct = None
+        if all(value is not None for value in (old_buys, old_sells, new_buys, new_sells)):
+            old_ratio = old_buys / max(old_sells, 1)
+            new_ratio = new_buys / max(new_sells, 1)
+            if old_ratio > 0:
+                buy_pressure_delta_pct = round((new_ratio / old_ratio - 1) * 100, 2)
+                if old_ratio >= 1 and new_ratio < 1:
+                    signals.append("买卖笔数关系由买方占优转为卖方占优")
+                elif old_ratio >= 1 and buy_pressure_delta_pct <= -50:
+                    signals.append("买卖笔数比较上次观察下降至少50%")
+
+        old_risk = str(previous.get("wallet_risk_level") or "").upper()
+        new_risk = str((item.get("wallet_risk") or {}).get("level") or "").upper()
+        if new_risk == "HIGH" and old_risk != "HIGH":
+            signals.append("钱包卖压风险升至HIGH")
+
+        status = "RISK_ESCALATION" if signals else "STABLE_OR_INSUFFICIENT_CHANGE"
+        checked.append({
+            "chain": chain, "token_address": address,
+            "status": status, "signals": signals,
+            "liquidity_delta_pct": liquidity_delta_pct,
+            "buy_pressure_delta_pct": buy_pressure_delta_pct,
+            "previous_wallet_risk": old_risk or None,
+            "current_wallet_risk": new_risk or None,
+            "note": "仅比较相邻采集快照；缺失字段不推断为零，变化不等于未来走势",
+        })
+
+    escalated = [row for row in checked if row["status"] == "RISK_ESCALATION"]
+    return {
+        "checked_count": len(checked),
+        "first_observation_count": sum(row["status"] == "FIRST_OBSERVATION" for row in checked),
+        "risk_escalation_count": len(escalated),
+        "risk_escalations": escalated,
+        "observations": checked,
+        "note": "只比较同链同合约的上次已保存快照；没有基线或字段缺失时不制造风险结论",
+    }
+
+
+def _finite_number(value: Any) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if number != number or number in (float("inf"), float("-inf")):
+        return None
+    return number
 
 
 def review_history(path: Path) -> dict[str, Any]:
