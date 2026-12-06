@@ -7,7 +7,7 @@ name = "solana-meme-ai-researcher"
 version = "0.9.0"
 description = "Free-first multi-role Solana and BNB meme token research pipeline"
 requires-python = ">=3.10"
-dependencies = []
+dependencies = ["websockets>=12,<16"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
