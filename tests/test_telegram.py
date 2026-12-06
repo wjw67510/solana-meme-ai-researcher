@@ -250,6 +250,58 @@ class NoRecommendationDigestTests(unittest.TestCase):
         self.assertIn("MintAAA", calls[0])
         self.assertIn("仅雷达，不是推荐", calls[0])
 
+    def test_digest_aggregates_per_chain_diagnostics_and_near_misses(self):
+        from meme_researcher.telegram import send_no_recommendation_digest
+        report = {
+            "analyzed_tokens": 10,
+            "decision_summary": {
+                "top_candidates": [],
+                "by_chain": {
+                    "solana": {
+                        "diagnostics": {
+                            "analyzed_count": 7, "security_checked_count": 2,
+                            "security_incomplete_count": 1, "security_not_checked_count": 5,
+                            "short_window_data_count": 4, "short_window_positive_count": 1,
+                            "top_blockers": [{"reason": "缺少安全审查", "count": 5}],
+                        },
+                        "near_misses": [{
+                            "chain": "solana", "token_symbol": "AAA", "gem_score": 66,
+                            "liquidity_usd": 12000, "blockers": ["安全字段不完整"],
+                            "token_address": "MintAAA",
+                        }],
+                    },
+                    "bsc": {
+                        "diagnostics": {
+                            "analyzed_count": 3, "security_checked_count": 1,
+                            "security_incomplete_count": 0, "security_not_checked_count": 2,
+                            "short_window_data_count": 2, "short_window_positive_count": 1,
+                            "top_blockers": [{"reason": "缺少安全审查", "count": 2}],
+                        },
+                        "near_misses": [{
+                            "chain": "bsc", "token_symbol": "BBB", "gem_score": 70,
+                            "liquidity_usd": 15000, "blockers": ["池龄待核实"],
+                            "token_address": "0xBBB",
+                        }],
+                    },
+                },
+            },
+        }
+        messages = []
+        def fake_send(token, chat_id, message):
+            messages.append(message)
+            return {"status": "sent", "sent": 1}
+        env = {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
+            with patch("meme_researcher.telegram._send_text", side_effect=fake_send):
+                result = send_no_recommendation_digest(report, Path(folder) / "digest.json")
+        self.assertEqual(result["status"], "sent")
+        self.assertIn("本轮分析：10 个代币", messages[0])
+        self.assertIn("已检查 3｜完整 2｜未检查 7", messages[0])
+        self.assertIn("缺少安全审查 ×7", messages[0])
+        self.assertIn("BBB", messages[0])
+        self.assertIn("0xBBB", messages[0])
+
+
     def test_digest_is_skipped_when_strong_candidates_exist(self):
         from meme_researcher.telegram import send_no_recommendation_digest
         env = {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"}
