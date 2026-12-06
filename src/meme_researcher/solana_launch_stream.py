@@ -38,7 +38,7 @@ def _launch_kind(program: str, logs: list[str]) -> str | None:
     return None
 
 
-def _token_mints(tx: dict[str, Any]) -> list[str]:
+def _token_mints(tx: dict[str, Any], program: str | None = None) -> list[str]:
     meta = tx.get("meta") or {}
     before = {
         str(row.get("mint"))
@@ -50,9 +50,34 @@ def _token_mints(tx: dict[str, Any]) -> list[str]:
         for row in (meta.get("postTokenBalances") or [])
         if isinstance(row, dict) and row.get("mint")
     }
-    # A launch transaction may include the creator's initial buy. Prefer mints
-    # newly appearing in token balances; do not guess from arbitrary account keys.
-    return sorted(mint for mint in after - before if mint)
+    found = set(after - before)
+
+    # Pump's published create instruction defines account 0 as the new mint.
+    # Use only that documented account position as a fallback when no initial
+    # token balance exists yet; never infer from unrelated transaction accounts.
+    if program == PUMP_PROGRAM:
+        message = ((tx.get("transaction") or {}).get("message") or {})
+        keys = []
+        for key in message.get("accountKeys") or []:
+            keys.append(str(key.get("pubkey")) if isinstance(key, dict) else str(key))
+        for instruction in message.get("instructions") or []:
+            if not isinstance(instruction, dict):
+                continue
+            program_id = instruction.get("programId")
+            if not program_id and instruction.get("programIdIndex") is not None:
+                index = int(instruction["programIdIndex"])
+                program_id = keys[index] if 0 <= index < len(keys) else None
+            if program_id != PUMP_PROGRAM:
+                continue
+            accounts = instruction.get("accounts") or []
+            if not accounts:
+                continue
+            first = accounts[0]
+            if isinstance(first, int):
+                first = keys[first] if 0 <= first < len(keys) else None
+            if isinstance(first, str) and first:
+                found.add(first)
+    return sorted(mint for mint in found if mint)
 
 
 def extract_launches(signature: str, program: str, rpc_call=_rpc) -> list[dict[str, Any]]:
@@ -76,7 +101,7 @@ def extract_launches(signature: str, program: str, rpc_call=_rpc) -> list[dict[s
         "timestamp": block_time,
         "discovered_at": int(time.time()),
         "verification_status": "awaiting_market_and_security_checks",
-    } for mint in _token_mints(tx)]
+    } for mint in _token_mints(tx, program)]
 
 
 def _load(path: Path) -> dict[str, Any]:
