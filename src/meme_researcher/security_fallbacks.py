@@ -295,7 +295,7 @@ def fetch_goplus_solana_security(address: str, get_json) -> dict[str, Any]:
 
 
 def fetch_honeypot_is_security(chain: str, address: str, get_json) -> dict[str, Any]:
-    """Read-only Honeypot.is simulation for EVM tokens; supplemental, never a complete audit."""
+    """Read-only Honeypot.is simulation for supported EVM tokens; supplemental, never a complete audit."""
     chain_id = EVM_CHAIN_IDS.get(str(chain).lower())
     if not chain_id:
         return {"provider": "Honeypot.is", "status": "unsupported_chain", "checked": False, "complete": False}
@@ -304,23 +304,34 @@ def fetch_honeypot_is_security(chain: str, address: str, get_json) -> dict[str, 
         f"?address={quote(address, safe='')}&chainID={chain_id}"
     )
     payload = get_json(url, timeout=18)
-    if not isinstance(payload, dict) or not isinstance(payload.get("honeypotResult"), dict):
-        raise RuntimeError("Honeypot.is returned no honeypotResult")
-    hp = payload["honeypotResult"]
+    if not isinstance(payload, dict):
+        raise RuntimeError("Honeypot.is returned an unrecognized response")
+    hp = payload.get("honeypotResult") if isinstance(payload.get("honeypotResult"), dict) else {}
     simulation = payload.get("simulationResult") if isinstance(payload.get("simulationResult"), dict) else {}
     contract = payload.get("contractCode") if isinstance(payload.get("contractCode"), dict) else {}
-    flags = payload.get("flags") if isinstance(payload.get("flags"), list) else []
+    summary = payload.get("summary") if isinstance(payload.get("summary"), dict) else {}
+    # Current docs describe summary.flags; legacy top-level flags may also appear.
+    flags = summary.get("flags") if isinstance(summary.get("flags"), list) else payload.get("flags")
+    flags = flags if isinstance(flags, list) else []
     is_honeypot = hp.get("isHoneypot")
     missing = []
     if not isinstance(is_honeypot, bool):
         missing.append("honeypotResult.isHoneypot")
     if simulation.get("buyTax") is None:
-        missing.append("simulationResult.buyTax")
+        missing.append("simulationResult.buyTax（模拟失败或未提供）")
     if simulation.get("sellTax") is None:
-        missing.append("simulationResult.sellTax")
+        missing.append("simulationResult.sellTax（模拟失败或未提供）")
+    simulation_success = payload.get("simulationSuccess")
     risk_flags = []
+    reason = hp.get("honeypotReason")
     if is_honeypot is True:
-        risk_flags.append("Honeypot.is 模拟检测为 Honeypot")
+        risk_flags.append("Honeypot.is 模拟/分析检测为 Honeypot" + (f"：{reason}" if reason else ""))
+    risk_level = summary.get("riskLevel")
+    try:
+        if risk_level is not None and float(risk_level) >= 60:
+            risk_flags.append(f"Honeypot.is 综合风险等级偏高：{summary.get('risk')} / {risk_level}")
+    except (TypeError, ValueError):
+        pass
     for flag in flags:
         if isinstance(flag, dict):
             label = flag.get("description") or flag.get("flag") or flag.get("type")
@@ -339,20 +350,29 @@ def fetch_honeypot_is_security(chain: str, address: str, get_json) -> dict[str, 
             risk_flags.append(f"Honeypot.is 卖出税偏高：{float(sell_tax):g}%")
     except (TypeError, ValueError):
         missing.append("simulationResult.sellTax（格式无效）")
+    if simulation_success is False:
+        missing.append("实际买卖模拟未成功")
+        if payload.get("simulationError"):
+            risk_flags.append(f"Honeypot.is 模拟失败：{str(payload.get('simulationError'))[:160]}")
     return {
         "provider": "Honeypot.is",
         "status": "partial" if missing else "supplemental",
         "checked": True,
         "complete": False,
-        "missing_fields": missing + ["持有人集中度/前10持有人分布（此服务不提供）"],
+        "missing_fields": missing + ["持有人集中度/前10持有人分布与完整管理员权限（此接口不提供）"],
         "is_honeypot": is_honeypot,
+        "honeypot_reason": reason,
+        "risk": summary.get("risk"),
+        "risk_level": risk_level,
         "buy_tax": buy_tax,
         "sell_tax": sell_tax,
         "buy_gas": simulation.get("buyGas"),
         "sell_gas": simulation.get("sellGas"),
-        "simulation_success": simulation.get("simulationSuccess"),
+        "simulation_success": simulation_success,
         "contract_open_source": contract.get("openSource"),
         "contract_is_proxy": contract.get("isProxy"),
-        "risk_flags": risk_flags,
-        "note": "Honeypot.is 模拟结果是补充证据，不是完整合约审计；仍需独立核对权限和持有人分布。",
+        "contract_has_proxy_calls": contract.get("hasProxyCalls"),
+        "holder_analysis": payload.get("holderAnalysis") if isinstance(payload.get("holderAnalysis"), dict) else {},
+        "risk_flags": sorted(set(risk_flags)),
+        "note": "Honeypot.is 模拟/风险结果是补充证据；模拟失败或未提供字段必须标为未知，不能视为通过。",
     }
