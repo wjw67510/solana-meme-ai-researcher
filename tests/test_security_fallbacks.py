@@ -14,6 +14,7 @@ class SecurityFallbackTests(unittest.TestCase):
             "is_mintable": "0",
             "hidden_owner": "0",
             "can_take_back_ownership": "0",
+            "is_open_source": "1",
             "creator_percent": "0.02",
             "holders": [{"percent": "0.01", "is_locked": 0} for _ in range(10)],
             "buy_tax": "0.12",
