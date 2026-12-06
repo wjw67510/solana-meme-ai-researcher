@@ -243,7 +243,7 @@ def discover_flaunch_new(get_json, limit: int = 30) -> list[dict[str, Any]]:
         item = _normalize(row, "base", "Flaunch")
         if not item:
             continue
-        key = item["token_address"].lower()
+        key = normalize_chain_address("base", item["token_address"])
         if key in seen:
             continue
         seen.add(key)
