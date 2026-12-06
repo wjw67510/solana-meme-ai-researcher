@@ -204,5 +204,5 @@ class SolanaSignatureGapBackfillTests(unittest.TestCase):
         state = {"program_cursors": {"Program": "old-cursor"}}
         result = replay_program_gaps(state, ("Program",), rpc_call=fake_rpc, limit=10)
         self.assertEqual(result["programs"]["Program"]["status"], "truncated")
-        self.assertEqual(state["program_cursors"]["Program"], "latest")
+        self.assertEqual(state["program_cursors"]["Program"], "old-cursor")
         self.assertEqual(state["gap_replay"]["Program"]["replayed"], 1)
