@@ -2,6 +2,7 @@ import unittest
 
 from meme_researcher.launchpad_sources import (
     discover_clanker,
+    discover_moonshot_new,
     discover_raydium_launchlab,
     discover_launchpad_tokens,
 )
@@ -41,6 +42,22 @@ class LaunchpadSourceTests(unittest.TestCase):
         self.assertTrue(all(x["chain"] == "solana" for x in rows))
         self.assertTrue(all(x["launchpad"] == "Raydium LaunchLab" for x in rows))
 
+    def test_moonshot_new_view_is_direct_sol_source(self):
+        calls = []
+
+        def fake_get_json(url):
+            calls.append(url)
+            return {"data": [
+                {"tokenAddress": "MoonMint1", "name": "Moon One", "symbol": "MOON"},
+                {"tokenAddress": "MoonMint2", "name": "Moon Two", "symbol": "M2"},
+            ]}
+
+        rows = discover_moonshot_new(fake_get_json, limit=10)
+        self.assertEqual([x["token_address"] for x in rows], ["MoonMint1", "MoonMint2"])
+        self.assertTrue(all(x["chain"] == "solana" for x in rows))
+        self.assertTrue(all(x["launchpad"] == "Moonshot" for x in rows))
+        self.assertEqual(calls, ["https://api.moonshot.cc/tokens/v1/new/solana"])
+
     def test_source_failures_are_reported_without_fabricating_rows(self):
         rows, counts, errors = discover_launchpad_tokens(
             lambda url: (_ for _ in ()).throw(RuntimeError("offline")),
@@ -50,7 +67,7 @@ class LaunchpadSourceTests(unittest.TestCase):
         self.assertEqual(counts["raydium_launchlab"], 0)
         self.assertEqual(counts["clanker_base"], 0)
         self.assertEqual(counts["clanker_ethereum"], 0)
-        self.assertEqual(len(errors), 3)
+        self.assertEqual(len(errors), 4)
 
 
 if __name__ == "__main__":
