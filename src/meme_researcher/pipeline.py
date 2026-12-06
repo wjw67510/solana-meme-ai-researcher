@@ -207,7 +207,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             gecko_errors.append(f"{chain} GeckoTerminal new-pool discovery failed: {type(exc).__name__}: {exc}")
     errors.extend(gecko_errors)
 
-    # First-party launchpad discovery: Raydium LaunchLab on Solana and Clanker on Base/Ethereum.
+    # First-party launchpad discovery: distinct Raydium LaunchLab and LetsBonk indexes, Bags, Moonshot, Clanker and Flaunch feeds.
     # A launch event is only an early radar lead; market and security gates still decide eligibility.
     launchpad_rows, launchpad_counts, launchpad_errors = discover_launchpad_tokens(get_json, limit=limit)
     errors.extend(launchpad_errors)
@@ -539,7 +539,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "schema_version": 2,
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "started_at": started.isoformat(),
-        "source": "First-party launchpad discovery (Bags, Raydium LaunchLab, Jupiter Studio and Heaven on-chain, Clanker, Flap/four.meme stream) + DexScreener + GeckoTerminal + optional AVE/GMGN",
+        "source": "First-party launchpad discovery (Bags, LetsBonk, Raydium LaunchLab, Moonshot, Jupiter Studio and Heaven on-chain, Clanker, Flaunch, Flap/four.meme stream) + DexScreener + GeckoTerminal + optional AVE/GMGN",
         "gmgn": gmgn_summary,
         "ave_connected": bool(os.getenv("AVE_API_KEY", "").strip()),
         "ave_discovered_tokens": len(ave_tokens),
