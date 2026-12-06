@@ -98,6 +98,29 @@ def _save(path: Path, state: dict[str, Any]) -> None:
     tmp.replace(path)
 
 
+def _get_logs_adaptive(rpc_call, factory: str, start: int, end: int) -> list[dict[str, Any]]:
+    """Split oversized public-RPC log queries instead of losing the factory scan."""
+    query = {
+        "address": factory,
+        "fromBlock": hex(start),
+        "toBlock": hex(end),
+        "topics": [TOKEN_LAUNCHED_TOPIC],
+    }
+    try:
+        rows = rpc_call("eth_getLogs", [query]) or []
+        return [row for row in rows if isinstance(row, dict)]
+    except RuntimeError as exc:
+        message = str(exc).lower()
+        retryable_limit = any(term in message for term in ("limit exceeded", "too many results", "query returned more than"))
+        if not retryable_limit or start >= end:
+            raise
+        middle = (start + end) // 2
+        return (
+            _get_logs_adaptive(rpc_call, factory, start, middle)
+            + _get_logs_adaptive(rpc_call, factory, middle + 1, end)
+        )
+
+
 def scan_genius_launches(
     state_path: Path,
     rpc_call=_rpc,
@@ -120,12 +143,7 @@ def scan_genius_launches(
         if start > latest:
             scanned[factory] = {"from_block": start, "to_block": latest, "new_tokens": 0}
             continue
-        logs = rpc_call("eth_getLogs", [{
-            "address": factory,
-            "fromBlock": hex(start),
-            "toBlock": hex(end),
-            "topics": [TOKEN_LAUNCHED_TOPIC],
-        }]) or []
+        logs = _get_logs_adaptive(rpc_call, factory, start, end)
         logs_seen += len(logs)
         factory_added = 0
         for log in logs:
