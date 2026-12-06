@@ -86,7 +86,7 @@ def _entry_text(entry: ET.Element) -> tuple[str, str, str]:
     for node in entry.iter():
         tag = node.tag.rsplit("}", 1)[-1].lower()
         if tag in {"title", "description", "summary", "content", "encoded", "published", "updated", "pubdate", "link"}:
-            value = node.attrib.get("href", "") if tag == "link" else "".join(node.itertext())
+            value = (node.attrib.get("href") or "".join(node.itertext())) if tag == "link" else "".join(node.itertext())
             if value and tag not in values:
                 values[tag] = value
     text = " ".join(values.get(k, "") for k in ("title", "description", "summary", "content", "encoded"))
