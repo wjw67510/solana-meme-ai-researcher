@@ -4,7 +4,7 @@ import tempfile
 from pathlib import Path
 from datetime import datetime, timezone
 
-from meme_researcher.x_social import collect_x_mentions, load_x_watch_feeds, parse_x_rss_feed, update_x_post_performance, summarize_x_account_performance
+from meme_researcher.x_social import collect_x_mentions, load_x_watch_feeds, parse_x_rss_feed, update_x_post_performance, summarize_x_account_performance, load_x_followup_targets
 
 
 MINT = "So11111111111111111111111111111111111111112"
@@ -107,6 +107,31 @@ class XSocialTests(unittest.TestCase):
         self.assertEqual(rows["goodsource"]["horizons"]["60m"]["median_return_pct"], 5.0)
         self.assertIn("至少5个", rows["goodsource"]["status"])
         self.assertIn("样本不足", rows["newsource"]["status"])
+
+
+    def test_tracked_token_is_rechecked_after_it_leaves_current_candidates(self):
+        post = {
+            "handle": "example",
+            "url": "https://x.com/example/status/5",
+            "published_at": "2026-12-06T15:55:00+00:00",
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "x_post_performance.json"
+            first_now = datetime(2026, 12, 6, 16, 0, tzinfo=timezone.utc)
+            first = [{"chain": "solana", "token_address": MINT, "price_usd": "1.0", "x_mention_posts": [post]}]
+            update_x_post_performance(first, path, now=first_now)
+            targets = load_x_followup_targets(path, now=first_now)
+            self.assertEqual(targets, [{"chain": "solana", "token_address": MINT}])
+
+            later = datetime(2026, 12, 6, 16, 5, tzinfo=timezone.utc)
+            summary = update_x_post_performance(
+                [], path, now=later,
+                price_updates=[{"chain": "solana", "token_address": MINT, "price_usd": "1.2"}],
+            )
+            self.assertEqual(summary["followup_price_updates_applied"], 1)
+            state = json.loads(path.read_text(encoding="utf-8"))
+            record = next(iter(state["posts"].values()))
+            self.assertAlmostEqual(record["forward_returns"]["5m"]["return_pct"], 20.0, places=3)
 
 
 if __name__ == "__main__":
