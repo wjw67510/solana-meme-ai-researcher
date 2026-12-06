@@ -29,8 +29,8 @@ def analyze_creator_history(results: list[dict[str, Any]], snapshot_path: Path) 
             for token in tokens:
                 if not isinstance(token, dict):
                     continue
-                creator = normalize_chain_address(chain, token.get("creator_address"))
                 chain = str(token.get("chain") or "").strip().lower()
+                creator = normalize_chain_address(chain, token.get("creator_address"))
                 address = normalize_chain_address(chain, token.get("token_address"))
                 price = _positive(token.get("price_usd"))
                 if not creator or not chain or not address or price is None:
