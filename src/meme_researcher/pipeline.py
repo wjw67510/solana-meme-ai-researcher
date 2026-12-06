@@ -555,6 +555,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
     return {
         "wallet_watch": wallet_report,
         "early_flow_tracking": early_flow_summary,
+        "wallet_flow_tracking": wallet_flow_summary,
         "schema_version": 2,
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "started_at": started.isoformat(),
