@@ -34,6 +34,36 @@ class SecurityFallbackTests(unittest.TestCase):
         self.assertEqual(result["normalized"]["buy_tax"], 12.0)
         self.assertEqual(result["normalized"]["sell_tax"], 3.0)
 
+    def test_goplus_integer_zero_open_source_is_flagged(self):
+        address = "0xclosedsource"
+        row = {
+            "is_honeypot": "0", "cannot_buy": "0", "cannot_sell_all": "0",
+            "is_blacklisted": "0", "is_mintable": "0", "hidden_owner": "0",
+            "can_take_back_ownership": "0", "is_open_source": 0,
+            "creator_percent": "0.01",
+            "holders": [{"percent": "0.01"} for _ in range(10)],
+        }
+        result = fetch_goplus_security(
+            "base", address,
+            lambda url, timeout=20: {"code": 1, "result": {address: row}},
+        )
+        self.assertTrue(any("未验证合约源码" in flag for flag in result["raw_risk_flags"]))
+
+    def test_goplus_missing_lp_holder_rows_remain_unknown(self):
+        address = "0xno-lp-data"
+        row = {
+            "is_honeypot": "0", "cannot_buy": "0", "cannot_sell_all": "0",
+            "is_blacklisted": "0", "is_mintable": "0", "hidden_owner": "0",
+            "can_take_back_ownership": "0", "is_open_source": "1",
+            "creator_percent": "0.01",
+            "holders": [{"percent": "0.01"} for _ in range(10)],
+        }
+        result = fetch_goplus_security(
+            "base", address,
+            lambda url, timeout=20: {"code": 1, "result": {address: row}},
+        )
+        self.assertIsNone(result["normalized"]["lp_holder_analysis"])
+
     def test_goplus_lp_holder_lock_coverage_is_reported_without_assuming_missing_is_unlocked(self):
         address = "0xlp123"
         row = {
