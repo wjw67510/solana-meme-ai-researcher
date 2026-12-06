@@ -42,6 +42,27 @@ class ZoraLaunchStreamTests(unittest.TestCase):
         base["address"] = "0x" + "1" * 40
         self.assertIsNone(decode_zora_coin_created(base))
 
+    def test_scanner_splits_ranges_when_public_rpc_limits_logs(self):
+        calls = []
+        def fake_rpc(method, params):
+            if method == "eth_blockNumber":
+                return hex(5000)
+            query = params[0]
+            start = int(query["fromBlock"], 16)
+            end = int(query["toBlock"], 16)
+            calls.append((start, end))
+            if end - start + 1 > 50:
+                raise RuntimeError("{'code': -32005, 'message': 'limit exceeded'}")
+            return []
+        with tempfile.TemporaryDirectory() as tmp:
+            result = scan_zora_events(
+                Path(tmp) / "zora.json", rpc_call=fake_rpc,
+                max_block_span=200,
+            )
+        self.assertEqual(result["status"], "completed")
+        self.assertGreater(len(calls), 2)
+
+
     def test_recent_events_are_exposed_to_pipeline_with_exact_creator(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "zora.json"
