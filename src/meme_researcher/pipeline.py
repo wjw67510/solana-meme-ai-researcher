@@ -818,9 +818,10 @@ def render_markdown(report: dict[str, Any]) -> str:
     lines.append("")
     flow = report.get("wallet_flow_tracking") or {}
     lines.extend(["", "## 早期钱包成交追踪（只读观察）", "",
-                  f"- 本轮读取交易池：{flow.get('pool_trade_feeds_checked', 0)} 个（每链最多1个，最多4次公开请求）",
+                  f"- 本轮读取交易池：{flow.get('pool_trade_feeds_checked', 0)} 个（每链最多3个，最多12次公开请求）",
                   f"- 找到可验证买家钱包的交易池：{flow.get('pools_with_verified_buy_wallets', 0)} 个",
                   f"- 数据源错误：{flow.get('provider_errors', 0)}",
+                  f"- Solana直接资金追查：{flow.get('funding_wallets_checked', 0)} / {flow.get('funding_wallet_lookup_cap', 10)} 个钱包",
                   f"- 说明：{flow.get('note', '尚未执行')}",
                   "- 前三观察区块的买家只表示较早出现，不等于恶意狙击；创建者关联钱包必须有明确原生币转账证据。", ""])
     cross_wallet = report.get("cross_token_wallet_watch") or {}
