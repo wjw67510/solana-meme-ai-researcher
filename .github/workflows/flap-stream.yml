@@ -39,7 +39,9 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/flap_launch_seen.json
+          if [ -f data/flap_launch_seen.json ]; then
+            git add data/flap_launch_seen.json
+          fi
           if ! git diff --cached --quiet; then
             git commit -m "data: persist Flap stream activity state"
             git push origin HEAD:main
