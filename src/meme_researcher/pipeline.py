@@ -594,6 +594,13 @@ def render_markdown(report: dict[str, Any]) -> str:
             "- 最常见拦截原因：" + ("；".join(f"{item.get('reason')}（{item.get('count')}）" for item in diag.get("top_blockers", [])[:6]) or "暂无"),
             "",
         ])
+    flow = report.get("wallet_flow_tracking") or {}
+    lines.extend(["", "## 早期钱包成交追踪（只读观察）", "",
+                  f"- 本轮读取交易池：{flow.get('pool_trade_feeds_checked', 0)} 个（每链最多1个，最多4次公开请求）",
+                  f"- 找到可验证买家钱包的交易池：{flow.get('pools_with_verified_buy_wallets', 0)} 个",
+                  f"- 数据源错误：{flow.get('provider_errors', 0)}",
+                  f"- 说明：{flow.get('note', '尚未执行')}",
+                  "- 前三观察区块的买家只表示较早出现，不等于恶意狙击；创建者关联钱包必须有明确原生币转账证据。", ""])
     gmgn = report.get("gmgn") or {}
     lines.extend(["", "## GMGN 独立热度交叉观察（只读）", "",
                   f"- 状态：{gmgn.get('status', 'unknown')}",
