@@ -391,3 +391,57 @@ class RadarActivityAlertTests(unittest.TestCase):
             again = send_radar_activity_alerts([row], Path(folder) / "radar.json")
             self.assertEqual(again["status"], "no_new_signal")
             self.assertEqual(len(calls), 2)
+
+
+
+class RadarWalletFlowFallbackTests(unittest.TestCase):
+    def test_non_gecko_candidate_can_alert_from_verified_wallet_flow_windows(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from meme_researcher.telegram import send_radar_activity_alerts
+
+        row = {
+            "chain": "solana", "token_address": "MintFromLaunchpad",
+            "token_symbol": "FLOW", "token_name": "Launchpad pool",
+            "pool_age_hours": 0.8, "liquidity_usd": 12000,
+            "wallet_flow": {"windows": {
+                "5m": {"independent_buyers": 3, "buy_transactions": 4, "sell_transactions": 1},
+                "15m": {"independent_buyers": 5, "buy_transactions": 8, "sell_transactions": 3},
+            }},
+        }
+        calls = []
+        def fake_send(token, chat_id, message, parse_mode=None):
+            calls.append(message)
+            return {"status": "sent", "sent": 1}
+
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "test", "TELEGRAM_CHAT_ID": "chat"
+        }), patch("meme_researcher.telegram._send_text", side_effect=fake_send):
+            result = send_radar_activity_alerts([row], Path(folder) / "radar.json")
+
+        self.assertEqual(result["status"], "sent")
+        self.assertIn("新币活跃雷达", calls[0])
+        self.assertIn("$FLOW", calls[0])
+        self.assertEqual(calls[1], "MintFromLaunchpad")
+
+    def test_wallet_flow_missing_sell_counts_do_not_create_positive_alert(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from meme_researcher.telegram import send_radar_activity_alerts
+
+        row = {
+            "chain": "base", "token_address": "0xunknown-sells",
+            "pool_age_hours": 1.0, "liquidity_usd": 12000,
+            "wallet_flow": {"windows": {
+                "5m": {"independent_buyers": 5, "buy_transactions": 9},
+            }},
+        }
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "test", "TELEGRAM_CHAT_ID": "chat"
+        }), patch("meme_researcher.telegram._send_text") as mocked:
+            result = send_radar_activity_alerts([row], Path(folder) / "radar.json")
+
+        self.assertEqual(result["status"], "no_new_signal")
+        mocked.assert_not_called()
