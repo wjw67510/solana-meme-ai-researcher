@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from typing import Any
+import os
 from urllib.parse import quote
 
 
@@ -245,12 +246,22 @@ def fetch_rugcheck_security(address: str, get_json) -> dict[str, Any]:
 
 
 def fetch_goplus_solana_security(address: str, get_json) -> dict[str, Any]:
-    """Read-only GoPlus Solana Beta report; supplemental evidence, never a sellability verdict."""
+    """Read-only GoPlus Solana Beta report; requires the documented bearer token."""
+    api_key = os.getenv("GOPLUS_API_KEY", "").strip()
+    if not api_key:
+        return {
+            "provider": "GoPlusSolanaBeta",
+            "status": "not_configured",
+            "checked": False,
+            "complete": False,
+            "missing_fields": ["GOPLUS_API_KEY 未配置；GoPlus Solana Beta 文档要求 Bearer Authorization"],
+            "risk_flags": [],
+        }
     url = (
         f"{GOPLUS_BASE}/api/v1/solana/token_security"
         f"?contract_addresses={quote(address, safe='')}"
     )
-    payload = get_json(url, timeout=20)
+    payload = get_json(url, timeout=20, headers={"Authorization": f"Bearer {api_key}"})
     if not isinstance(payload, dict) or str(payload.get("code")) not in {"1", "200"}:
         raise RuntimeError("GoPlus Solana returned an unsuccessful or unrecognized response")
     result = payload.get("result")
