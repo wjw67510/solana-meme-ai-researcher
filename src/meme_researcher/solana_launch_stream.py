@@ -15,6 +15,7 @@ SOLANA_RPC_HTTP = os.getenv("SOLANA_RPC_HTTP", "https://api.mainnet-beta.solana.
 SOLANA_RPC_WS = os.getenv("SOLANA_RPC_WS", "wss://api.mainnet-beta.solana.com")
 PUMP_PROGRAM = "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P"
 RAYDIUM_LAUNCHLAB_PROGRAM = "LanMV9sAd7wArD4vJFi2qDdfnVhFxYSUg6eADduJ3uj"
+METEORA_DBC_PROGRAM = "dbcij3LWUppWqq96dh6gJWwBifmcGfLSB5D4DuSMaqN"
 
 
 def _rpc(method: str, params: list[Any], timeout: int = 12) -> Any:
@@ -31,6 +32,8 @@ def _launch_kind(program: str, logs: list[str]) -> str | None:
     joined = " ".join(str(line) for line in logs).lower()
     if program == PUMP_PROGRAM and ("instruction: create" in joined or "instruction: create_v2" in joined):
         return "Pump.fun"
+    if program == METEORA_DBC_PROGRAM and ("initialize_virtual_pool_with_spl_token" in joined or "initialize_virtual_pool_with_token2022" in joined):
+        return "Meteora DBC"
     if program == RAYDIUM_LAUNCHLAB_PROGRAM and (
         "initialize" in joined or "create" in joined or "poolcreateevent" in joined
     ):
@@ -142,7 +145,7 @@ async def run_listener(state_path: Path, seconds: int = 210) -> dict[str, Any]:
     added = 0
     errors: list[str] = []
     deadline = time.monotonic() + max(20, seconds)
-    programs = (PUMP_PROGRAM, RAYDIUM_LAUNCHLAB_PROGRAM)
+    programs = (PUMP_PROGRAM, RAYDIUM_LAUNCHLAB_PROGRAM, METEORA_DBC_PROGRAM)
 
     while time.monotonic() < deadline:
         try:
@@ -153,7 +156,7 @@ async def run_listener(state_path: Path, seconds: int = 210) -> dict[str, Any]:
                 for program in programs:
                     await socket.send(json.dumps({
                         "jsonrpc": "2.0",
-                        "id": 1 if program == PUMP_PROGRAM else 2,
+                        "id": programs.index(program) + 1,
                         "method": "logsSubscribe",
                         "params": [{"mentions": [program]}, {"commitment": "confirmed"}],
                     }))
@@ -168,8 +171,8 @@ async def run_listener(state_path: Path, seconds: int = 210) -> dict[str, Any]:
                     except (TypeError, ValueError):
                         continue
                     if "id" in message and "result" in message:
-                        program_id = PUMP_PROGRAM if message["id"] == 1 else RAYDIUM_LAUNCHLAB_PROGRAM
-                        subscriptions[program_id] = message["result"]
+                        program_id = programs[int(message["id"]) - 1] if 1 <= int(message["id"]) <= len(programs) else None
+                        if program_id:\n                            subscriptions[program_id] = message["result"]
                         continue
                     params = message.get("params") or {}
                     result = params.get("result") or {}
