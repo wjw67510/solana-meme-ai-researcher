@@ -5,7 +5,7 @@ from pathlib import Path
 from urllib.parse import parse_qs
 from unittest.mock import patch
 
-from meme_researcher.telegram import send_candidate_alerts, send_test_message, _money, _token_links, send_golden_leaderboard
+from meme_researcher.telegram import send_candidate_alerts, send_test_message, _money, _token_links, send_golden_leaderboard, send_growth_alerts, send_growth_alerts
 
 
 class TelegramTests(unittest.TestCase):
