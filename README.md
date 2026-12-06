@@ -125,3 +125,6 @@ Pump.fun 官方开发 API 不提供官方新币发行行情流，因此开发分
 
 
 Additional Solana sources now include Moonshot's public new-token view and Meteora DBC on-chain pool-initialization events (both SPL and Token-2022). DBC is a shared launch protocol used by multiple launch partners; discovery does not imply verified front-end attribution or token quality.
+
+
+BNB Chain now has a direct Four.Meme TokenManager2 V2 TokenCreate event scanner using public BSC JSON-RPC. It persists a block cursor and feeds newly created token contracts into the radar for market/security verification. Public RPC limits can cause gaps; no paid key or wallet is required.
