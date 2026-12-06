@@ -84,7 +84,7 @@ def _critical_security_blockers(x: dict[str, Any]) -> list[str]:
     danger_terms = (
         "honeypot", "cannot sell", "cannot buy", "cannot_sell", "cannot_buy",
         "无法卖", "不能卖", "无法买", "不能买", "黑名单", "blacklist",
-        "不可转让", "non-transferable", "selfdestruct", "self-destruct",
+        "不可转让", "non-transferable", "non_transferable", "transfer_hook_upgradable", "privilege_withdraw", "selfdestruct", "self-destruct",
         "隐藏所有者", "hidden owner", "夺回所有权", "take back ownership",
         "mint authority 仍存在", "freeze authority 仍存在",
         "未验证合约源码", "未验证源码开放状态",
