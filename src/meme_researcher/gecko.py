@@ -82,6 +82,8 @@ def discover_gecko_new_pools(
             "price_usd": attrs.get("base_token_price_usd"),
             "liquidity_usd": round(_num(attrs.get("reserve_in_usd")), 2),
             "volume_24h_usd": round(_num(volume.get("h24")), 2),
+            "volume_5m_usd": round(_num(volume.get("m5")), 2),
+            "volume_15m_usd": round(_num(volume.get("m15")), 2),
             "buys_24h": int(_num(h24.get("buys"))),
             "sells_24h": int(_num(h24.get("sells"))),
             "buyers_24h": int(_num(h24.get("buyers"))),
