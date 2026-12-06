@@ -44,7 +44,20 @@ def load_watchlist(path: Path) -> list[dict[str, str]]:
 
 def monitor_public_wallets(path: Path) -> dict[str, Any]:
     """Read-only public RPC watch for user-supplied addresses across Solana and EVM chains."""
-    wallets = load_watchlist(path)
+    try:
+        wallets = load_watchlist(path)
+    except (OSError, ValueError, TypeError) as exc:
+        return {
+            "status": "invalid_configuration",
+            "source": "public chain RPC (read-only)",
+            "wallet_count": 0,
+            "monitored_count": 0,
+            "observed_count": 0,
+            "observations": [],
+            "errors": [f"公开钱包名单读取失败：{type(exc).__name__}: {str(exc)[:180]}"],
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "note": "请检查 data/public_wallets.json 是否为有效 JSON，且 wallets 为数组。",
+        }
     observations = []
     errors = []
     for item in wallets[:20]:
@@ -81,7 +94,7 @@ def monitor_public_wallets(path: Path) -> dict[str, Any]:
         "observations": observations,
         "errors": errors,
         "generated_at": datetime.now(timezone.utc).isoformat(),
-        "note": "仅监控用户明确加入名单的公开地址；余额和最近活动不等于完整交易追踪。公共 RPC 可能限流或不可用。",
+        "note": "仅监控用户明确加入名单的公开地址（每轮最多查询前20个）；余额和最近活动不等于完整交易追踪。公共 RPC 可能限流或不可用。",
     }
 
 
