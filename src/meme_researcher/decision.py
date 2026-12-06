@@ -206,7 +206,10 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
 def build_decisions(results: list[dict[str, Any]]) -> dict[str, Any]:
     for item in results:
         item.update(assess_token(item))
-    picks = [item for item in results if item["decision"] == "SHORTLIST"]
+    eligible = [item for item in results if item["decision"] == "SHORTLIST"]
+    # Strict mode: only STRONG_WATCH may enter the Telegram candidate shortlist.
+    # WATCH remains visible in scan data but is never presented as a recommendation.
+    picks = [item for item in eligible if item.get("gem_grade") == "STRONG_WATCH"]
     picks.sort(key=lambda item: (item.get("gem_score", 0), item.get("research_score", 0), item.get("volume_24h_usd", 0)), reverse=True)
     fields = (
         "chain", "token_name", "token_symbol", "token_address", "price_usd", "pool_age_hours",
@@ -229,10 +232,12 @@ def build_decisions(results: list[dict[str, Any]]) -> dict[str, Any]:
         candidate["smart_wallets"] = item.get("smart_wallets", [])
         candidates.append(candidate)
     return {
-        "status": "SHORTLIST_AVAILABLE" if picks else "NO_RECOMMENDATION",
-        "summary": "候选已按真实池龄、流动性、短线买家广度和多源交叉证据排序；不是收益保证或买入指令。" if picks else "本轮没有通过15分钟至2小时早期筛选的代币，暂不推荐。",
+        "status": "STRONG_CANDIDATES_AVAILABLE" if picks else "NO_STRONG_CANDIDATES",
+        "summary": "仅展示通过严格多源与短线买盘共振门槛的重点候选；普通观察币不会进入推荐榜。研究筛选不是收益保证或买入指令。" if picks else "本轮没有通过严格金狗候选门槛的代币；普通观察币仅留在雷达，不推送推荐。",
         "shortlist_count": len(picks),
-        "strong_watch_count": sum(1 for item in picks if item.get("gem_grade") == "STRONG_WATCH"),
+        "strong_watch_count": len(picks),
+        "watch_only_count": sum(1 for item in eligible if item.get("gem_grade") == "WATCH"),
+        "eligible_before_strict_gate_count": len(eligible),
         "top_candidates": candidates,
     }
 
