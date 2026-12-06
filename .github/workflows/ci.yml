@@ -68,7 +68,7 @@ jobs:
           git add data/snapshots.jsonl
           if [ -f data/golden_tracker.json ]; then git add data/golden_tracker.json; fi
           if [ -f data/telegram_sent.json ]; then git add data/telegram_sent.json; fi
-          if [ -f data/growth_alert_state.json ]; then git add data/growth_alert_state.json; fi
+          if [ -f data/growth_alert_state.json ]; then git add data/growth_alert_state.json; fi\n          if [ -f data/golden_telegram_state.json ]; then git add data/golden_telegram_state.json; fi
           if [ -f data/radar_activity_alert_state.json ]; then git add data/radar_activity_alert_state.json; fi
           if [ -f data/flap_launch_seen.json ]; then git add data/flap_launch_seen.json; fi
           if [ -f data/wallets.jsonl ]; then git add data/wallets.jsonl; fi
