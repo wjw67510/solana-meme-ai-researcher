@@ -178,7 +178,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             candidate['risk_flags'] = ['仅由 AVE 新币榜发现；尚无 DexScreener 交易池交叉数据']
             results.append(candidate)
             by_identity[key] = candidate
-    risk_targets = sorted(results, key=lambda x: (x.get('volume_24h_usd', 0), x.get('liquidity_usd', 0)), reverse=True)[:20]
+    risk_targets = sorted(results, key=lambda x: (x.get('volume_24h_usd', 0), x.get('liquidity_usd', 0)), reverse=True)[:20] if os.getenv('AVE_API_KEY', '').strip() else []
     ave_risk_checks = 0
     for candidate in risk_targets:
         try:
@@ -198,6 +198,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "ave_connected": bool(os.getenv("AVE_API_KEY", "").strip()),
         "ave_discovered_tokens": len(ave_tokens),
         "ave_contract_risk_checks": ave_risk_checks,
+        "ave_status": "已配置 API Key" if os.getenv("AVE_API_KEY", "").strip() else "等待配置免费 API Key",
         "chains": ["solana", "bsc"],
         "discovered_profiles_by_chain": discovered_by_chain,
         "analyzed_tokens": len(results),
