@@ -438,12 +438,14 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             candidate['community_takeover'] = key in takeover_map
             results.append(candidate)
             by_identity[key] = candidate
-    # Read at most one recent-trades feed per chain (four GeckoTerminal calls
-    # maximum per scan) to obtain wallet-level early-buy observations. The
-    # public endpoint is cached/rate-limited; missing trade history stays unknown.
+    # Inspect up to three genuinely new pools per chain. This expands early-wallet
+    # coverage beyond the single highest-liquidity pool while keeping the public
+    # GeckoTerminal request budget explicit and bounded (12 calls per scan).
     wallet_flow_errors = []
     wallet_flow_checked = 0
     wallet_flow_observed = 0
+    wallet_flow_request_cap = 12
+    wallet_flow_requests = 0
     for chain in ("solana", "bsc", "base", "ethereum"):
         flow_targets = [
             item for item in results
@@ -451,79 +453,79 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             and item.get("pair_address")
             and item.get("pool_created_at_unix") is not None
             and item.get("pool_age_hours") is not None
-            and 0 <= float(item.get("pool_age_hours") or 0) <= 2
+            and 0 <= _number(item.get("pool_age_hours")) <= 2
         ]
-        if not flow_targets:
-            continue
-        target = max(flow_targets, key=lambda item: float(item.get("liquidity_usd") or 0))
-        try:
-            trades = fetch_gecko_pool_trades(get_json, chain, str(target.get("pair_address")))
-            funding_lookup_wallets = {}
-            if chain == "solana":
-                first_buys = {}
-                for trade in trades:
-                    if trade.get("side") != "buy" or not trade.get("wallet_address"):
-                        continue
-                    wallet = str(trade["wallet_address"])
-                    try:
-                        trade_ts = float(trade.get("timestamp"))
-                    except (TypeError, ValueError):
-                        continue
-                    if trade_ts < float(target["pool_created_at_unix"]):
-                        continue
-                    first_buys[wallet] = min(first_buys.get(wallet, trade_ts), trade_ts)
-                for wallet, first_buy_ts in sorted(first_buys.items(), key=lambda item: item[1])[:5]:
-                    funding_lookup_wallets.update(fetch_direct_funding_edges(
-                        [wallet], first_buy_ts, max_wallets=1,
-                        max_signatures_per_wallet=12, lookback_seconds=86400,
-                    ))
-                # Attach each wallet funding edge only once, to its first observed buy.
-                # This keeps repeated trade rows from carrying duplicated evidence payloads.
-                for wallet, edges in funding_lookup_wallets.items():
-                    first_buy_ts = first_buys.get(wallet)
-                    if first_buy_ts is None:
-                        continue
-                    first_buy_row = next((
-                        trade for trade in trades
-                        if str(trade.get("wallet_address") or "") == wallet
-                        and trade.get("side") == "buy"
-                        and _number(trade.get("timestamp")) == first_buy_ts
-                    ), None)
-                    if first_buy_row is not None:
-                        first_buy_row["native_transfers"] = edges
-            liquidity_observations = load_liquidity_observations(
-                Path("data/snapshots.jsonl"),
-                chain,
-                str(target.get("token_address") or ""),
-            )
-            liquidity_observations.append({
-                "timestamp": datetime.now(timezone.utc).timestamp(),
-                "liquidity_usd": float(target.get("liquidity_usd") or 0),
-            })
-            target["wallet_flow"] = analyze_early_wallet_flow(
-                trades,
-                launch_timestamp=float(target["pool_created_at_unix"]),
-                launch_slot=int(target["launch_slot"]) if str(target.get("launch_slot") or "").isdigit() else None,
-                creator_wallet=target.get("creator_address"),
-                liquidity_observations=liquidity_observations,
-            )
-            target["wallet_flow_source"] = "GeckoTerminal public recent-pool-trades"
-            target["wallet_flow_trade_rows"] = len(trades)
-            target["_wallet_flow_trades"] = trades
-            wallet_flow_checked += 1
-            wallet_flow_observed += int(target["wallet_flow"].get("status") == "observed")
-        except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError, KeyError, TypeError) as exc:
-            wallet_flow_errors.append(
-                f"{chain}:{str(target.get('token_address') or '')[:8]}… GeckoTerminal trades: "
-                f"{type(exc).__name__}: {str(exc)[:160]}"
-            )
-            target["wallet_flow"] = {
-                "status": "unavailable",
-                "missing": ["public_recent_trades_unavailable"],
-                "creator_funded_wallets": [],
-                "sniper_wallets_first_3_slots": None,
-                "early_buyers_first_3_observed_slots": [],
-            }
+        flow_targets.sort(key=lambda item: _number(item.get("liquidity_usd")), reverse=True)
+        for target in flow_targets[:3]:
+            if wallet_flow_requests >= wallet_flow_request_cap:
+                break
+            wallet_flow_requests += 1
+            address = str(target.get("token_address") or "")
+            try:
+                trades = fetch_gecko_pool_trades(get_json, chain, str(target.get("pair_address")))
+                funding_lookup_wallets = {}
+                if chain == "solana":
+                    first_buys = {}
+                    for trade in trades:
+                        if trade.get("side") != "buy" or not trade.get("wallet_address"):
+                            continue
+                        wallet = str(trade["wallet_address"])
+                        try:
+                            trade_ts = float(trade.get("timestamp"))
+                        except (TypeError, ValueError):
+                            continue
+                        if trade_ts < float(target["pool_created_at_unix"]):
+                            continue
+                        first_buys[wallet] = min(first_buys.get(wallet, trade_ts), trade_ts)
+                    for wallet, first_buy_ts in sorted(first_buys.items(), key=lambda item: item[1])[:5]:
+                        funding_lookup_wallets.update(fetch_direct_funding_edges(
+                            [wallet], first_buy_ts, max_wallets=1,
+                            max_signatures_per_wallet=12, lookback_seconds=86400,
+                        ))
+                    for wallet, edges in funding_lookup_wallets.items():
+                        first_buy_ts = first_buys.get(wallet)
+                        if first_buy_ts is None:
+                            continue
+                        first_buy_row = next((
+                            trade for trade in trades
+                            if str(trade.get("wallet_address") or "") == wallet
+                            and trade.get("side") == "buy"
+                            and _number(trade.get("timestamp")) == first_buy_ts
+                        ), None)
+                        if first_buy_row is not None:
+                            first_buy_row["native_transfers"] = edges
+
+                liquidity_observations = load_liquidity_observations(
+                    Path("data/snapshots.jsonl"), chain, address,
+                )
+                liquidity_observations.append({
+                    "timestamp": datetime.now(timezone.utc).timestamp(),
+                    "liquidity_usd": _number(target.get("liquidity_usd")),
+                })
+                target["wallet_flow"] = analyze_early_wallet_flow(
+                    trades,
+                    launch_timestamp=float(target["pool_created_at_unix"]),
+                    launch_slot=int(target["launch_slot"]) if str(target.get("launch_slot") or "").isdigit() else None,
+                    creator_wallet=target.get("creator_address"),
+                    liquidity_observations=liquidity_observations,
+                )
+                target["wallet_flow_source"] = "GeckoTerminal public recent-pool-trades"
+                target["wallet_flow_trade_rows"] = len(trades)
+                target["_wallet_flow_trades"] = trades
+                wallet_flow_checked += 1
+                wallet_flow_observed += int(target["wallet_flow"].get("status") == "observed")
+            except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError, KeyError, TypeError) as exc:
+                wallet_flow_errors.append(
+                    f"{chain}:{address[:8]}… GeckoTerminal trades: "
+                    f"{type(exc).__name__}: {str(exc)[:160]}"
+                )
+                target["wallet_flow"] = {
+                    "status": "unavailable",
+                    "missing": ["public_recent_trades_unavailable"],
+                    "creator_funded_wallets": [],
+                    "sniper_wallets_first_3_slots": None,
+                    "early_buyers_first_3_observed_slots": [],
+                }
     errors.extend(wallet_flow_errors)
     # Build a cross-token early-buyer cohort from the actual provider-classified
     # buy swaps already fetched above. No guessed launch times or wallet labels.
@@ -600,8 +602,8 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "pool_trade_feeds_checked": wallet_flow_checked,
         "pools_with_verified_buy_wallets": wallet_flow_observed,
         "provider_errors": len(wallet_flow_errors),
-        "max_requests_per_scan": 4,
-        "note": "只对每条链流动性最高且池龄不超过2小时的一个池读取公开成交；首批观察买家不是恶意狙击证明；创建者资金关联仍需原生币转账解码。",
+        "max_requests_per_scan": wallet_flow_request_cap,\n        "pool_trade_feeds_requested": wallet_flow_requests,\n        "max_pools_per_chain": 3,
+        "note": "每条链最多对流动性排名前三且池龄不超过2小时的池读取公开成交；首批观察买家不是恶意狙击证明；创建者资金关联仍需原生币转账解码。",
     }
 
     # Run a bounded, free-first security pass. AVE remains optional; when it is
