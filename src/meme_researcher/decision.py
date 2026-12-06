@@ -52,6 +52,56 @@ def _short_window_signal(x: dict[str, Any]) -> dict[str, Any]:
         "buyer_seller_ratio": None, "positive": False, "price_change_pct": None,
     }
 
+
+def _critical_security_blockers(x: dict[str, Any]) -> list[str]:
+    """Return hard-stop blockers only for explicit, high-confidence security evidence."""
+    blockers: list[str] = []
+    hp = x.get("honeypot_is_result") if isinstance(x.get("honeypot_is_result"), dict) else {}
+    if hp.get("is_honeypot") is True or _truthy(x.get("ave_honeypot")) or _truthy(x.get("gmgn_is_honeypot")):
+        blockers.append("安全硬拦截：至少一个来源明确检测到 Honeypot")
+    permissions = x.get("ave_permissions") if isinstance(x.get("ave_permissions"), dict) else {}
+    permission_labels = {
+        "cannot_buy": "合约标记无法买入",
+        "cannot_sell_all": "合约标记无法全部卖出",
+        "has_black_method": "合约具有黑名单/限制交易方法",
+        "hidden_owner": "检测到隐藏所有者权限",
+        "can_take_back_ownership": "所有权可能被重新夺回",
+        "selfdestruct": "合约具有自毁能力",
+        "has_mint_method": "合约仍具有额外增发能力",
+    }
+    for key, label in permission_labels.items():
+        if _truthy(permissions.get(key)):
+            blockers.append(f"安全硬拦截：{label}")
+    if x.get("rugcheck_mint_authority") not in (None, ""):
+        blockers.append("安全硬拦截：Solana Mint Authority 仍存在")
+    if x.get("rugcheck_freeze_authority") not in (None, ""):
+        blockers.append("安全硬拦截：Solana Freeze Authority 仍存在")
+    if _truthy(x.get("rugcheck_metadata_mutable")):
+        blockers.append("安全硬拦截：Solana Metadata 仍可修改")
+
+    # Provider summaries are human-readable; match only explicit danger labels,
+    # not generic warnings such as low liquidity or incomplete LP-lock coverage.
+    danger_terms = (
+        "honeypot", "cannot sell", "cannot buy", "cannot_sell", "cannot_buy",
+        "无法卖", "不能卖", "无法买", "不能买", "黑名单", "blacklist",
+        "不可转让", "non-transferable", "selfdestruct", "self-destruct",
+        "隐藏所有者", "hidden owner", "夺回所有权", "take back ownership",
+        "mint authority 仍存在", "freeze authority 仍存在",
+        "未验证合约源码", "未验证源码开放状态",
+        "高风险", "critical", "danger",
+    )
+    seen = set(blockers)
+    for flag in list(x.get("risk_flags") or []) + list(x.get("ave_risk_flags") or []):
+        message = str(flag or "").strip()
+        lowered = message.lower()
+        if message and any(term in lowered for term in danger_terms):
+            blocker = f"安全硬拦截：{message[:180]}"
+            if blocker not in seen:
+                blockers.append(blocker)
+                seen.add(blocker)
+    return blockers
+
+
 def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     """Research shortlist: verified 15m–2h pool age plus liquidity/activity and transparent momentum evidence."""
     age = x.get("pool_age_hours")
@@ -61,7 +111,7 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     change_1h = abs(_num(x.get("price_change_1h_pct")))
     flags = list(x.get("risk_flags") or [])
     reasons: list[str] = []
-    objections: list[str] = []
+    objections: list[str] = _critical_security_blockers(x)
     points = 0
 
     if age is None:
