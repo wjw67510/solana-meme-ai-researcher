@@ -68,7 +68,7 @@ class EarlyWalletFlowTests(unittest.TestCase):
             ],
         )
         self.assertEqual(result["liquidity_change_pct"], 25.0)
-        self.assertEqual(result["status"], "no_verified_buy_transactions")
+        self.assertEqual(result["status"], "no_verified_pool_swaps")
 
     def test_invalid_or_failed_transactions_are_ignored(self):
         rows = [
@@ -78,7 +78,7 @@ class EarlyWalletFlowTests(unittest.TestCase):
         ]
         result = analyze_early_wallet_flow(rows, 1000)
         self.assertEqual(result["unique_buyers_5m"], 0)
-        self.assertEqual(result["status"], "no_verified_buy_transactions")
+        self.assertEqual(result["status"], "no_verified_pool_swaps")
 
     def test_early_buyer_concentration_reports_transaction_and_token_amount_shares(self):
         rows = [
