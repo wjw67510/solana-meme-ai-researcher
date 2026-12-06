@@ -55,6 +55,28 @@ class StrictGoldenGateTests(unittest.TestCase):
         self.assertFalse(result["security_complete"])
         self.assertTrue(any("关键权限/持仓字段未知" in x for x in result["objections"]))
 
+    def test_gmgn_honeypot_warning_blocks_even_with_complete_ave(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["chain"] = "base"
+        candidate["gmgn_is_honeypot"] = "true"
+        result = assess_token(candidate)
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+        self.assertTrue(any("GMGN 检测到 Honeypot" in x for x in result["objections"]))
+
+    def test_gmgn_false_string_is_not_treated_as_honeypot(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["chain"] = "base"
+        candidate["gmgn_is_honeypot"] = "false"
+        result = assess_token(candidate)
+        self.assertEqual(result["gem_grade"], "STRONG_WATCH")
+
+    def test_high_gmgn_rug_ratio_blocks_candidate(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["gmgn_rug_ratio"] = 0.45
+        result = assess_token(candidate)
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+        self.assertTrue(any("Rug 风险比例偏高" in x for x in result["objections"]))
+
     def test_unverified_candidate_never_enters_recommendation_shortlist(self):
         summary = build_decisions([strong_candidate(security_checked=False)])
         self.assertEqual(summary["status"], "NO_RECOMMENDATION")
