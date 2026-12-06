@@ -89,7 +89,8 @@ def fetch_goplus_security(chain: str, address: str, get_json) -> dict[str, Any]:
         lp_analysis = {
             "rows": len(lp_rows),
             "lp_share_pct": round(lp_total, 4) if lp_total else None,
-            "locked_lp_share_pct": round(locked_total, 4) if known_lock_rows and lp_total else None,
+            "observed_locked_lp_share_pct": round(locked_total, 4) if known_lock_rows and lp_total else None,
+            "locked_lp_share_pct": round(locked_total, 4) if known_lock_rows == len(lp_rows) and lp_total else None,
             "lock_coverage_rows": known_lock_rows,
             "lock_coverage_complete": known_lock_rows == len(lp_rows),
             "burn_ratio_sum_pct": round(burned_total, 4) if burned_total else None,
