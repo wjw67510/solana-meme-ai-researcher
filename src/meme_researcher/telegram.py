@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import os
+from datetime import datetime, timezone, timedelta
+from html import escape
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -36,8 +38,11 @@ def _message(report: dict[str, Any], candidates: list[dict[str, Any]]) -> str:
     return "\n".join(lines)[:3900]
 
 
-def _send_text(token: str, chat_id: str, text: str) -> dict[str, Any]:
-    payload = urlencode({"chat_id": chat_id, "text": text, "disable_web_page_preview": "true"}).encode()
+def _send_text(token: str, chat_id: str, text: str, parse_mode: str | None = None) -> dict[str, Any]:
+    fields = {"chat_id": chat_id, "text": text, "disable_web_page_preview": "true"}
+    if parse_mode:
+        fields["parse_mode"] = parse_mode
+    payload = urlencode(fields).encode()
     request = Request(
         f"https://api.telegram.org/bot{token}/sendMessage",
         data=payload,
@@ -139,6 +144,20 @@ def _token_links(chain: str, address: str) -> tuple[str, str]:
     return chart, explorer
 
 
+
+def _display_time(value: Any) -> str:
+    """Render ISO timestamps in China Standard Time (UTC+8), preserving missing values."""
+    if not value:
+        return "暂无记录"
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        local = parsed.astimezone(timezone(timedelta(hours=8)))
+        return local.strftime("%Y-%m-%d %H:%M:%S")
+    except (TypeError, ValueError, OverflowError):
+        return "时间格式异常"
+
 def send_golden_leaderboard(tracker: dict[str, Any]) -> dict[str, Any]:
     """Send a plain-language 24-hour observation list with contract links."""
     token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
@@ -149,6 +168,7 @@ def send_golden_leaderboard(tracker: dict[str, Any]) -> dict[str, Any]:
     rows = tracker.get("top_10_24h") or []
     lines = [
         "🟡 新币观察榜｜过去24小时",
+        f"统计截止：{_display_time(tracker.get('updated_at'))}（北京时间 UTC+8）",
         f"已收集 {tracker.get('cohort_count_24h', 0)} 个新币；{tracker.get('observed_count_24h', 0)} 个已复查，{tracker.get('awaiting_followup_count_24h', 0)} 个等待下一轮数据。",
         "怎么看：1倍=和刚发现时差不多；高于1倍=高于起点；低于1倍=低于起点。",
         "按发现后曾达到的最高倍数排序，不是买入推荐。",
@@ -171,17 +191,21 @@ def send_golden_leaderboard(tracker: dict[str, Any]) -> dict[str, Any]:
             peak_x = float(row.get("peak_multiple") or 0)
             current_x = float(row.get("current_multiple") or 0)
             drop = float(row.get("drawdown_from_peak_pct") or 0)
-            lines.append(f"{i}. ${symbol}（{chain.upper()}）")
+            lines.append(f"{i}. ${escape(symbol)}（{escape(chain.upper())}）")
+            lines.append(f"   首次发现：{_display_time(row.get('first_seen_at'))}")
             lines.append(f"   刚发现时{metric}：{_money(initial)}")
             lines.append(f"   后来最高：{peak_x:.2f}倍（{_money(peak)}）")
+            lines.append(f"   最高点时间：{_display_time(row.get('peak_at'))}")
             lines.append(f"   最近一次：{current_x:.2f}倍（{_money(current)}）")
+            lines.append(f"   最近更新：{_display_time(row.get('last_seen_at'))}")
             if drop <= -1:
                 lines.append(f"   从最高点回落：{abs(drop):.1f}%")
             else:
                 lines.append("   最近数据接近观察到的最高点")
             if address:
                 chart, explorer = _token_links(chain, address)
-                lines.append(f"   合约地址：{address}")
+                lines.append("   合约地址（可复制）：")
+                lines.append(f"<pre>{escape(address)}</pre>")
                 lines.append(f"   行情图：{chart}")
                 lines.append(f"   链上合约查询：{explorer}")
             else:
