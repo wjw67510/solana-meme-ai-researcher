@@ -6,11 +6,18 @@ import os
 import re
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
+import math
+import statistics
 from typing import Any, Callable
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
 USER_AGENT = "solana-meme-ai-researcher/0.3 (+https://github.com/wjw67510/solana-meme-ai-researcher)"
+DEFAULT_X_WATCH_HANDLES = (
+    "elonmusk", "cz_binance", "VitalikButerin", "lookonchain",
+    "zachxbt", "JupiterExchange", "pumpdotfun", "solana",
+)
 _SOLANA_ADDRESS = re.compile(r"(?<![1-9A-HJ-NP-Za-km-z])[1-9A-HJ-NP-Za-km-z]{32,44}(?![1-9A-HJ-NP-Za-km-z])")
 _EVM_ADDRESS = re.compile(r"(?i)(?<![0-9a-f])0x[0-9a-f]{40}(?![0-9a-f])")
 
@@ -38,11 +45,23 @@ def _safe_feed_url(value: Any) -> str | None:
 
 def load_x_watch_feeds(raw: str | None = None) -> list[dict[str, str]]:
     """Load a small, explicit allowlist of public RSS mirror feeds; no X credentials."""
-    raw = os.getenv("X_WATCH_FEEDS_JSON", "") if raw is None else raw
-    try:
-        rows = json.loads(raw or "[]")
-    except (TypeError, ValueError):
-        return []
+    if raw is None or not str(raw).strip():
+        raw = os.getenv("X_WATCH_FEEDS_JSON")
+        if not raw:
+            rows = [
+                {"handle": handle, "feed_url": f"https://rsshub.app/twitter/user/{handle}/exclude_rts_replies"}
+                for handle in DEFAULT_X_WATCH_HANDLES
+            ]
+        else:
+            try:
+                rows = json.loads(raw)
+            except (TypeError, ValueError):
+                return []
+    else:
+        try:
+            rows = json.loads(raw or "[]")
+        except (TypeError, ValueError):
+            return []
     if not isinstance(rows, list):
         return []
     feeds: list[dict[str, str]] = []
@@ -185,5 +204,165 @@ def collect_x_mentions(
         "posts_with_contract_addresses": posts_seen,
         "matched_mentions": matched,
         "errors": errors[:20],
-        "note": "仅读取显式配置的公开 RSS 镜像；只按完整合约地址匹配，不按币名/代号猜测；不增加推荐分、不构成买入信号。" if feeds else "未配置 X_WATCH_FEEDS_JSON；没有连接 X 官方 API，也不会伪称已监控推特。",
+        "note": "读取默认或显式配置的公开 RSS 镜像；只按完整合约地址匹配，不按币名/代号猜测；不增加推荐分、不构成买入信号。RSSHub 是第三方镜像，可能延迟或漏报。" if feeds else "没有可用 X RSS 监控源；未连接 X 官方 API。",
+    }
+
+
+
+def _valid_price(value: Any) -> float | None:
+    try:
+        price = float(value)
+    except (TypeError, ValueError):
+        return None
+    return price if math.isfinite(price) and price > 0 else None
+
+
+def summarize_x_account_performance(posts: dict[str, Any]) -> list[dict[str, Any]]:
+    """Aggregate observed forward returns by source account; small samples stay unranked."""
+    grouped: dict[str, dict[str, list[float]]] = {}
+    post_counts: dict[str, int] = {}
+    for record in posts.values():
+        if not isinstance(record, dict):
+            continue
+        handle = str(record.get("handle") or "").lower()
+        if not handle:
+            continue
+        post_counts[handle] = post_counts.get(handle, 0) + 1
+        grouped.setdefault(handle, {})
+        for horizon, observation in (record.get("forward_returns") or {}).items():
+            if not isinstance(observation, dict):
+                continue
+            # Return percentages can be negative, so parse separately from prices.
+            try:
+                value = float(observation.get("return_pct"))
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(value):
+                grouped[handle].setdefault(horizon, []).append(value)
+    output: list[dict[str, Any]] = []
+    for handle, horizons in grouped.items():
+        metrics: dict[str, Any] = {}
+        for horizon in ("5m", "15m", "60m", "360m", "1440m"):
+            values = horizons.get(horizon, [])
+            metrics[horizon] = {
+                "sample_count": len(values),
+                "average_return_pct": round(sum(values) / len(values), 4) if values else None,
+                "positive_rate_pct": round(sum(value > 0 for value in values) / len(values) * 100, 2) if values else None,
+                "median_return_pct": round(statistics.median(values), 4) if values else None,
+            }
+        sample_1h = metrics["60m"]["sample_count"]
+        output.append({
+            "handle": handle,
+            "tracked_post_count": post_counts.get(handle, 0),
+            "status": "可观察（至少5个+1h样本）" if sample_1h >= 5 else "样本不足（少于5个+1h样本）",
+            "horizons": metrics,
+        })
+    return sorted(output, key=lambda row: (
+        row["horizons"]["60m"]["sample_count"] >= 5,
+        row["horizons"]["60m"]["average_return_pct"] if row["horizons"]["60m"]["average_return_pct"] is not None else -1e9,
+        row["horizons"]["60m"]["sample_count"],
+    ), reverse=True)
+
+
+def update_x_post_performance(
+    candidates: list[dict[str, Any]],
+    path: Path,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Track returns from the first scanner observation after an X post.
+
+    This deliberately does not fabricate a price at the post timestamp. It stores
+    the first observed market price as the baseline and measures later snapshots
+    against that baseline.
+    """
+    now = now or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    now = now.astimezone(timezone.utc)
+    try:
+        state = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except (OSError, ValueError, TypeError):
+        state = {}
+    posts = state.get("posts") if isinstance(state, dict) else {}
+    if not isinstance(posts, dict):
+        posts = {}
+    matched_records = 0
+    observations_added = 0
+    for candidate in candidates:
+        address = str(candidate.get("token_address") or "").strip()
+        chain = str(candidate.get("chain") or "").lower()
+        price = _valid_price(candidate.get("price_usd"))
+        candidate_records: list[dict[str, Any]] = []
+        for post in candidate.get("x_mention_posts") or []:
+            handle = str(post.get("handle") or "").lower()
+            post_url = str(post.get("url") or "").strip()
+            published = _parse_published(str(post.get("published_at") or ""))
+            if not address or not chain or not handle or not post_url or published is None:
+                continue
+            key = "|".join((chain, address.lower(), handle, post_url))
+            record = posts.get(key)
+            if not isinstance(record, dict):
+                record = {
+                    "chain": chain,
+                    "token_address": address,
+                    "handle": handle,
+                    "post_url": post_url,
+                    "post_published_at": published.isoformat(),
+                    "first_observed_at": now.isoformat(),
+                    "first_observed_price_usd": price,
+                    "observation_delay_minutes": round(max(0.0, (now - published).total_seconds() / 60), 2),
+                    "baseline_semantics": "first scanner observation after post; not the price at post time",
+                    "observations": [],
+                    "forward_returns": {},
+                }
+                posts[key] = record
+            if price is not None:
+                if _valid_price(record.get("first_observed_price_usd")) is None:
+                    record["first_observed_at"] = now.isoformat()
+                    record["first_observed_price_usd"] = price
+                    record["observation_delay_minutes"] = round(max(0.0, (now - published).total_seconds() / 60), 2)
+                observations = record.setdefault("observations", [])
+                if not observations or observations[-1].get("observed_at") != now.isoformat():
+                    observations.append({"observed_at": now.isoformat(), "price_usd": price})
+                    observations[:] = observations[-120:]
+                    observations_added += 1
+                baseline = _valid_price(record.get("first_observed_price_usd"))
+                if baseline is not None:
+                    elapsed = (now - datetime.fromisoformat(record["first_observed_at"])).total_seconds() / 60
+                    forward = record.setdefault("forward_returns", {})
+                    for target in (5, 15, 60, 360, 1440):
+                        label = f"{target}m"
+                        if elapsed >= target and label not in forward:
+                            forward[label] = {
+                                "observed_at": now.isoformat(),
+                                "observed_after_baseline_minutes": round(elapsed, 2),
+                                "price_usd": price,
+                                "return_pct": round((price / baseline - 1) * 100, 4),
+                            }
+            candidate_records.append({
+                "handle": handle,
+                "post_url": post_url,
+                "post_published_at": record.get("post_published_at"),
+                "first_observed_at": record.get("first_observed_at"),
+                "observation_delay_minutes": record.get("observation_delay_minutes"),
+                "first_observed_price_usd": record.get("first_observed_price_usd"),
+                "forward_returns": record.get("forward_returns", {}),
+                "baseline_semantics": record.get("baseline_semantics"),
+            })
+            matched_records += 1
+        candidate["x_post_performance"] = candidate_records
+    if len(posts) > 1000:
+        ordered = sorted(posts.items(), key=lambda item: str((item[1] or {}).get("first_observed_at") or ""))
+        posts = dict(ordered[-1000:])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(json.dumps({"schema_version": 1, "posts": posts}, ensure_ascii=False, indent=2), encoding="utf-8")
+    temporary.replace(path)
+    return {
+        "status": "tracking" if matched_records else "no_matched_posts",
+        "matched_post_records": matched_records,
+        "new_price_observations": observations_added,
+        "tracked_posts_total": len(posts),
+        "account_performance": summarize_x_account_performance(posts),
+        "baseline_note": "收益以首次扫描观察价为基准，不是推文发布时间的历史成交价；缺少价格时不计算。",
     }

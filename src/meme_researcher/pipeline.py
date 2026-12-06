@@ -23,7 +23,7 @@ from meme_researcher.launchpad_sources import discover_launchpad_tokens
 from meme_researcher.decision import build_decisions, classify_radar, build_radar_summary
 from meme_researcher.telegram import send_candidate_alerts, send_test_message, send_growth_alerts, send_radar_activity_alerts, send_golden_leaderboard, send_no_recommendation_digest
 from meme_researcher.socials import summarize_social_presence
-from meme_researcher.x_social import collect_x_mentions
+from meme_researcher.x_social import collect_x_mentions, update_x_post_performance
 from meme_researcher.wallets import monitor_smart_wallets, append_wallet_snapshot, compare_wallet_history
 from meme_researcher.team import run_team_review
 from meme_researcher.public_wallets import monitor_public_wallets, append_public_wallet_snapshot
@@ -795,6 +795,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
     gmgn_summary = enrich_with_gmgn(results)
     errors.extend(gmgn_summary.get('errors', []))
     x_social_summary = collect_x_mentions(results)
+    x_post_performance_summary = update_x_post_performance(results, Path("data/x_post_performance.json"))
     errors.extend([f"X RSS: {item}" for item in x_social_summary.get('errors', [])])
     results.sort(key=lambda x: (x['research_score'], x['liquidity_usd'], x['volume_24h_usd']), reverse=True)
     for candidate in results:
@@ -812,6 +813,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "source": "First-party launchpad discovery + DexScreener + GeckoTerminal + independent security checks (GoPlus, Honeypot.is, RugCheck, GoPlus Solana Beta) + optional AVE/GMGN",
         "gmgn": gmgn_summary,
         "x_social_watch": x_social_summary,
+        "x_post_performance": x_post_performance_summary,
         "ave_connected": bool(os.getenv("AVE_API_KEY", "").strip()),
         "ave_discovered_tokens": len(ave_tokens),
         "ave_contract_risk_checks": security_checks_by_provider.get("AVE", 0),
@@ -859,6 +861,22 @@ def render_markdown(report: dict[str, Any]) -> str:
         "| Chain | Token | Score | Liquidity USD | 24h volume USD | 24h change | Risk flags |",
         "|---|---|---:|---:|---:|---:|---|",
     ]
+    x_watch = report.get("x_social_watch") or {}
+    x_perf = report.get("x_post_performance") or {}
+    lines.extend(["", "## X / KOL 公开推文观察", "",
+                  f"- 监控状态：{x_watch.get('status', 'unknown')}；已检查账号源：{x_watch.get('feeds_checked', 0)}；精确合约匹配：{x_watch.get('matched_mentions', 0)}",
+                  f"- 后续表现记录：{x_perf.get('tracked_posts_total', 0)} 条；本轮新增价格观察：{x_perf.get('new_price_observations', 0)}",
+                  f"- 口径：{x_perf.get('baseline_note', '以首次观察价格为基准，不冒充发帖时价格。')}"])
+    for account in (x_perf.get("account_performance") or [])[:10]:
+        one_hour = (account.get("horizons") or {}).get("60m") or {}
+        lines.append(f"- @{account.get('handle')}：历史匹配推文 {account.get('tracked_post_count')} 条；+1h 样本 {one_hour.get('sample_count')}；平均变化 {one_hour.get('average_return_pct')}%；正收益比例 {one_hour.get('positive_rate_pct')}%；{account.get('status')}")
+    for item in report.get("results", []):
+        for post in (item.get("x_post_performance") or [])[:3]:
+            forward = post.get("forward_returns") or {}
+            returns = "，".join(f"{k}:{v.get('return_pct')}%（观察于+{v.get('observed_after_baseline_minutes')}分钟）" for k, v in sorted(forward.items()))
+            lines.append(f"- [{item.get('chain')}] {item.get('token_symbol')}: @{post.get('handle')} 发帖后首次观察延迟 {post.get('observation_delay_minutes')} 分钟；基准价={post.get('first_observed_price_usd')}；后续={returns or '尚无达到观察窗口的数据'}；{post.get('post_url')}")
+    if not any(item.get("x_post_performance") for item in report.get("results", [])):
+        lines.append("- 本轮没有可与候选合约精确匹配的推文，或尚无可用价格。")
     lines.extend(["", "## 发行后前5分钟买盘质量与撤退预警", "",
                   "只对可验证的池内 swap 方向进行判断；缺少卖出记录时标记卖压未知，不当作安全信号。"])
     for item in report.get("results", []):
