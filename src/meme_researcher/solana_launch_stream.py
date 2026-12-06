@@ -294,7 +294,7 @@ def replay_program_gaps(state: dict[str, Any], programs: tuple[str, ...], rpc_ca
             except Exception:
                 continue
         latest = gap.get("latest_signature")
-        if latest and isinstance(cursors, dict):
+        if latest and isinstance(cursors, dict) and gap.get("status") == "complete":
             cursors[program] = latest
         summaries[program] = {
             "status": gap.get("status", "unknown"),
