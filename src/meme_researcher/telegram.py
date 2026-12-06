@@ -158,6 +158,82 @@ def _display_time(value: Any) -> str:
     except (TypeError, ValueError, OverflowError):
         return "时间格式异常"
 
+
+def send_growth_alerts(tracker: dict[str, Any], state_path: Path) -> dict[str, Any]:
+    """Notify only on new growth milestones, sharp acceleration, or material drawdown."""
+    token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+    chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
+    if not token or not chat_id:
+        return {"status": "not_configured", "sent": 0}
+
+    try:
+        state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
+        if not isinstance(state, dict):
+            state = {}
+    except (OSError, ValueError):
+        state = {}
+
+    messages = []
+    for key, row in (tracker.get("tokens") or {}).items():
+        current = float(row.get("current_multiple") or 0)
+        peak = float(row.get("peak_multiple") or 0)
+        drawdown = float(row.get("drawdown_from_peak_pct") or 0)
+        symbol = escape(str(row.get("symbol") or "未知"))
+        chain = str(row.get("chain") or "unknown").lower()
+        address = str(row.get("address") or "").strip()
+        if not address or current <= 0:
+            continue
+        item_state = state.setdefault(key, {})
+        last_milestone = float(item_state.get("last_milestone") or 1.0)
+        crossed = [level for level in (1.2, 1.5, 2, 3, 5, 10) if current >= level and last_milestone < level]
+        alert_lines = []
+        if crossed:
+            level = max(crossed)
+            alert_lines.extend([f"🚨 涨幅阶段突破：达到 {level:g} 倍", f"当前：{current:.2f} 倍｜发现后最高：{peak:.2f} 倍"])
+            item_state["last_milestone"] = level
+        h1 = row.get("price_change_1h_pct")
+        try:
+            h1 = float(h1)
+        except (TypeError, ValueError):
+            h1 = None
+        if h1 is not None and h1 >= 30 and current >= 1.2:
+            last_accel = _dt(item_state.get("last_acceleration_at")) if item_state.get("last_acceleration_at") else None
+            now = _dt(tracker.get("updated_at"))
+            if last_accel is None or now - last_accel >= timedelta(hours=1):
+                alert_lines.append(f"⚡ 短时加速：近1小时涨幅 {h1:.1f}%")
+                item_state["last_acceleration_at"] = now.isoformat()
+        if drawdown <= -25 and item_state.get("risk_peak_at") != row.get("peak_at"):
+            alert_lines.append(f"⚠️ 高点回撤风险：已从观察最高点回落 {abs(drawdown):.1f}%")
+            item_state["risk_peak_at"] = row.get("peak_at")
+        if not alert_lines:
+            continue
+        chart, explorer = _token_links(chain, address)
+        alert_lines.extend([
+            f"🪙 ${symbol}（{chain.upper()}）",
+            f"时间：{_display_time(tracker.get('updated_at'))}（北京时间）",
+            f"首次发现：{_display_time(row.get('first_seen_at'))}",
+            f"流动性：{_money(row.get('liquidity_usd'))}｜24h成交量：{_money(row.get('volume_24h_usd'))}",
+            "合约地址（点按复制）：",
+            f"<pre>{escape(address)}</pre>",
+            f"行情图：{chart}",
+            f"链上查询：{explorer}",
+            "提示：这是行情监控警报，不代表可成交收益或买入建议。",
+        ])
+        messages.append("\n".join(alert_lines))
+
+    if not messages:
+        return {"status": "no_new_signal", "sent": 0}
+    sent = 0
+    for message in messages:
+        result = _send_text(token, chat_id, message, parse_mode="HTML")
+        if result.get("status") != "sent":
+            return {"status": "partial_or_failed", "sent": sent, "message": result.get("message", "Telegram send failed")}
+        sent += 1
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    return {"status": "sent", "sent": sent}
+
+
 def send_golden_leaderboard(tracker: dict[str, Any]) -> dict[str, Any]:
     """Send a plain-language 24-hour observation list with contract links."""
     token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
@@ -180,7 +256,7 @@ def send_golden_leaderboard(tracker: dict[str, Any]) -> dict[str, Any]:
             "系统会继续观察，不会把刚发现的币直接算成上涨。",
         ])
     else:
-        for i, row in enumerate(rows[:10], 1):
+        for i, row in enumerate(rows[:5], 1):
             chain = str(row.get("chain") or "unknown").lower()
             symbol = str(row.get("symbol") or "未知")
             address = str(row.get("address") or "").strip()
@@ -217,4 +293,4 @@ def send_golden_leaderboard(tracker: dict[str, Any]) -> dict[str, Any]:
         "新币可能快速暴跌或归零。不要只看倍数，还要核对合约、流动性和持有人风险。",
         "AVE 是可选数据源；未连接不影响免费公开数据源继续工作。",
     ])
-    return _send_text(token, chat_id, "\n".join(lines)[:3900], parse_mode="HTML")
+    return _send_text(token, chat_id, "\n".join(lines), parse_mode="HTML")
