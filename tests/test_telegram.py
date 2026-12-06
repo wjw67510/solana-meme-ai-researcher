@@ -2,9 +2,10 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from urllib.parse import parse_qs
 from unittest.mock import patch
 
-from meme_researcher.telegram import send_candidate_alerts, send_test_message
+from meme_researcher.telegram import send_candidate_alerts, send_test_message, _money, _token_links, send_golden_leaderboard
 
 
 class TelegramTests(unittest.TestCase):
@@ -60,6 +61,34 @@ class TelegramTests(unittest.TestCase):
                 second = send_candidate_alerts(report, state)
                 self.assertEqual(second["status"], "already_sent")
         self.assertEqual(mocked.call_count, 1)
+
+    def test_golden_message_has_plain_language_and_contract_links(self):
+        self.assertEqual(_money(42629), "$42.6K")
+        chart, explorer = _token_links("solana", "So111111")
+        self.assertIn("dexscreener.com/solana/So111111", chart)
+        self.assertIn("solscan.io/token/So111111", explorer)
+        class Response:
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def read(self): return b'{"ok": true, "result": {"message_id": 9}}'
+        tracker = {
+            "cohort_count_24h": 1, "observed_count_24h": 1, "awaiting_followup_count_24h": 0,
+            "top_10_24h": [{
+                "chain": "solana", "symbol": "ZEPE", "address": "So111111",
+                "metric": "market_cap", "initial_market_cap_usd": 42629,
+                "peak_market_cap_usd": 67115, "current_market_cap_usd": 65200,
+                "peak_multiple": 1.57, "current_multiple": 1.53, "drawdown_from_peak_pct": -2.7,
+            }],
+        }
+        env = {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"}
+        with patch.dict(os.environ, env):
+            with patch("meme_researcher.telegram.urlopen", return_value=Response()) as mocked:
+                result = send_golden_leaderboard(tracker)
+        self.assertEqual(result["status"], "sent")
+        body = parse_qs(mocked.call_args.args[0].data.decode())["text"][0]
+        self.assertIn("So111111", body)
+        self.assertIn("dexscreener.com/solana/So111111", body)
+        self.assertIn("刚发现时市值", body)
 
 
 if __name__ == "__main__":

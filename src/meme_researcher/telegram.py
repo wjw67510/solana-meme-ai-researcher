@@ -114,29 +114,83 @@ def send_candidate_alerts(report: dict[str, Any], state_path: Path) -> dict[str,
     return {"status": "sent", "sent": len(pending), "message": "Telegram candidate alert delivered"}
 
 
+def _money(value: Any) -> str:
+    try:
+        number = float(value)
+        if number >= 1_000_000_000:
+            return f"${number / 1_000_000_000:.2f}B"
+        if number >= 1_000_000:
+            return f"${number / 1_000_000:.2f}M"
+        if number >= 1_000:
+            return f"${number / 1_000:.1f}K"
+        return f"${number:,.0f}"
+    except (TypeError, ValueError):
+        return "暂无数据"
+
+
+def _token_links(chain: str, address: str) -> tuple[str, str]:
+    chart = f"https://dexscreener.com/{chain}/{address}"
+    explorer = {
+        "solana": f"https://solscan.io/token/{address}",
+        "bsc": f"https://bscscan.com/token/{address}",
+        "base": f"https://basescan.org/token/{address}",
+        "ethereum": f"https://etherscan.io/token/{address}",
+    }.get(chain, chart)
+    return chart, explorer
+
+
 def send_golden_leaderboard(tracker: dict[str, Any]) -> dict[str, Any]:
-    """Send only repeat-observed 24-hour cohort results; otherwise report accumulation."""
+    """Send a plain-language 24-hour observation list with contract links."""
     token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
     if not token or not chat_id:
         return {"status": "not_configured", "sent": 0}
+
     rows = tracker.get("top_10_24h") or []
     lines = [
-        "🏆 金狗趋势榜｜24H首次发现追踪",
-        f"已追踪：{tracker.get('tracked_tokens', 0)} 个｜已复查：{tracker.get('observed_count_24h', 0)} 个｜等待下轮复查：{tracker.get('awaiting_followup_count_24h', 0)} 个",
-        f"AVE 多榜：{'已连接' if tracker.get('ave_connected') else '未连接（待配置 AVE_API_KEY）'}",
+        "🟡 新币观察榜｜过去24小时",
+        f"已收集 {tracker.get('cohort_count_24h', 0)} 个新币；{tracker.get('observed_count_24h', 0)} 个已复查，{tracker.get('awaiting_followup_count_24h', 0)} 个等待下一轮数据。",
+        "怎么看：1倍=和刚发现时差不多；高于1倍=高于起点；低于1倍=低于起点。",
+        "按发现后曾达到的最高倍数排序，不是买入推荐。",
         "",
     ]
     if not rows:
         lines.extend([
-            "目前尚无完成至少两次观测的有效榜单样本。",
-            "系统正在累计首次发现后的价格/市值变化；不会把刚发现的币虚报成 1 倍金狗。",
-            "样本包括后续上涨和下跌项目，不只保留赢家。",
+            "目前还没有足够的复查数据，暂时不排名。",
+            "系统会继续观察，不会把刚发现的币直接算成上涨。",
         ])
     else:
         for i, row in enumerate(rows[:10], 1):
-            metric = "FDV代理" if row.get("metric") == "fdv_proxy" else "市值"
-            lines.append(f"{i}. [{row.get('chain')}] ${row.get('symbol')}｜{metric}最高 {row.get('peak_multiple', 0):.2f}x｜当前 {row.get('current_multiple', 0):.2f}x｜距峰值 {row.get('drawdown_from_peak_pct', 0):.1f}%")
-            lines.append(f"   首次 ${row.get('initial_market_cap_usd', 0):,.0f} → 观测峰值 ${row.get('peak_market_cap_usd', 0):,.0f}")
-    lines.extend(["", "统计从系统首次发现后开始；历史盘中高点不补造，不代表可成交收益或买入建议。"])
-    return _send_text(token, chat_id, "\\n".join(lines)[:3900])
+            chain = str(row.get("chain") or "unknown").lower()
+            symbol = str(row.get("symbol") or "未知")
+            address = str(row.get("address") or "").strip()
+            metric = "完全稀释估值（FDV参考值）" if row.get("metric") == "fdv_proxy" else "市值"
+            initial = row.get("initial_market_cap_usd")
+            peak = row.get("peak_market_cap_usd")
+            current = row.get("current_market_cap_usd")
+            peak_x = float(row.get("peak_multiple") or 0)
+            current_x = float(row.get("current_multiple") or 0)
+            drop = float(row.get("drawdown_from_peak_pct") or 0)
+            lines.append(f"{i}. ${symbol}（{chain.upper()}）")
+            lines.append(f"   刚发现时{metric}：{_money(initial)}")
+            lines.append(f"   后来最高：{peak_x:.2f}倍（{_money(peak)}）")
+            lines.append(f"   最近一次：{current_x:.2f}倍（{_money(current)}）")
+            if drop <= -1:
+                lines.append(f"   从最高点回落：{abs(drop):.1f}%")
+            else:
+                lines.append("   最近数据接近观察到的最高点")
+            if address:
+                chart, explorer = _token_links(chain, address)
+                lines.append(f"   合约地址：{address}")
+                lines.append(f"   行情图：{chart}")
+                lines.append(f"   链上合约查询：{explorer}")
+            else:
+                lines.append("   合约地址：数据源未提供，暂时无法核对")
+            lines.append("")
+
+    lines.extend([
+        "⚠️ 这是系统首次发现之后的跟踪记录，不包含发现前的涨幅；最高倍数不代表实际可卖出的收益。",
+        "新币可能快速暴跌或归零。不要只看倍数，还要核对合约、流动性和持有人风险。",
+        "AVE 是可选数据源；未连接不影响免费公开数据源继续工作。",
+    ])
+    return _send_text(token, chat_id, "\n".join(lines)[:3900])
