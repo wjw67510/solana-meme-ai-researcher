@@ -47,7 +47,7 @@ def monitor_public_wallets(path: Path) -> dict[str, Any]:
     wallets = load_watchlist(path)
     observations = []
     errors = []
-    for item in wallets[:100]:
+    for item in wallets[:20]:
         chain, address = item["chain"], item["address"]
         try:
             if chain == "solana":
@@ -76,6 +76,7 @@ def monitor_public_wallets(path: Path) -> dict[str, Any]:
         "status": "not_configured" if not wallets else ("partial" if errors else "ok"),
         "source": "public chain RPC (read-only)",
         "wallet_count": len(wallets),
+        "monitored_count": min(len(wallets), 20),
         "observed_count": sum(x.get("status") == "ok" for x in observations),
         "observations": observations,
         "errors": errors,
