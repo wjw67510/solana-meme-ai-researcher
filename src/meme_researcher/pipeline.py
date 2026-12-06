@@ -169,6 +169,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "results": results,
         "decision_summary": {
             "summary": "Solana 与 BNB Chain 分开筛选；以下候选仅供研究观察，不是买入指令。",
+            "status": "SHORTLIST_AVAILABLE" if any(build_decisions([x for x in results if x.get("chain") == chain])["status"] == "SHORTLIST_AVAILABLE" for chain in ("solana", "bsc")) else "NO_RECOMMENDATION",
             "by_chain": {chain: build_decisions([x for x in results if x.get("chain") == chain]) for chain in ("solana", "bsc")},
             "top_candidates": [dict(candidate, chain=chain) for chain in ("solana", "bsc") for candidate in build_decisions([x for x in results if x.get("chain") == chain])["top_candidates"]],
         },
@@ -189,7 +190,7 @@ def render_markdown(report: dict[str, Any]) -> str:
         "> Research observations only. Scores are heuristic, not probabilities or buy/sell signals. Data may be delayed, incomplete or manipulated.",
         "",
         "| Chain | Token | Score | Liquidity USD | 24h volume USD | 24h change | Risk flags |",
-        "|---|---:|---:|---:|---:|---|",
+        "|---|---|---:|---:|---:|---:|---|",
     ]
     decisions = report.get("decision_summary", {})
     lines.extend(["", "## 本轮早期新币筛选结论", "", decisions.get("summary", "暂无结论"), ""])
