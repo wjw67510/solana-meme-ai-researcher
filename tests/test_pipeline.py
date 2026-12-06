@@ -102,7 +102,9 @@ class EarlyTokenDecisionTests(unittest.TestCase):
         return {"pool_age_hours": age, "liquidity_usd": 50000, "volume_24h_usd": 50000,
                 "buys_24h": 300, "sells_24h": 250, "price_change_24h_pct": 12, "risk_flags": [],
                 "sources": ["DexScreener", "GeckoTerminal"], "buys_5m": 6, "sells_5m": 2,
-                "buyers_5m": 5, "sellers_5m": 2}
+                "buyers_5m": 5, "sellers_5m": 2,
+                "ave_risk_checked": True, "ave_security_complete": True,
+                "ave_security_missing_fields": [], "ave_security_status": "关键风险字段齐全"}
 
     def test_fresh_active_token_can_be_recommended_for_research(self):
         from meme_researcher.decision import assess_token
