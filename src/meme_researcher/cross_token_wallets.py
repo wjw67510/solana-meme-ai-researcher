@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from meme_researcher.identity import normalize_chain_address
+
 
 def record_cross_token_early_buyers(
     path: Path,
@@ -40,7 +42,7 @@ def record_cross_token_early_buyers(
 
     for row in sorted(observations, key=_ts):
         chain = str(row.get("chain") or "").strip().lower()
-        token = str(row.get("token_address") or "").strip().lower()
+        token = normalize_chain_address(chain, row.get("token_address"))
         wallet = str(row.get("wallet_address") or "").strip()
         scan = str(row.get("scan_id") or "").strip()
         try:
@@ -83,7 +85,7 @@ def record_cross_token_early_buyers(
     for row in prior:
         wallet = str(row.get("wallet_address") or "")
         chain = str(row.get("chain") or "").lower()
-        token = str(row.get("token_address") or "").lower()
+        token = normalize_chain_address(chain, row.get("token_address"))
         if wallet and chain and token:
             by_wallet.setdefault(wallet, set()).add((chain, token))
 
@@ -149,7 +151,7 @@ def update_wallet_forward_performance(
     prices: dict[tuple[str, str], float] = {}
     for item in current_results:
         chain = str(item.get("chain") or "").lower()
-        token = str(item.get("token_address") or "").lower()
+        token = normalize_chain_address(chain, item.get("token_address"))
         price = _finite_positive(item.get("price_usd"))
         if chain and token and price is not None:
             prices[(chain, token)] = price
