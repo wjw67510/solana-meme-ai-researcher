@@ -7,6 +7,7 @@ from urllib.parse import urlencode
 CLANKER_BASE = "https://www.clanker.world"
 RAYDIUM_LAUNCHLAB_BASE = "https://launch-mint-v1.raydium.io"
 MOONSHOT_BASE = "https://api.moonshot.cc"
+FLAUNCH_BASE = "https://dev-api.flayerlabs.xyz"
 
 # Clanker is indexed on Base and Ethereum; Raydium LaunchLab is Solana-only.
 CLANKER_CHAIN_IDS = {"base": 8453, "ethereum": 1}
@@ -139,6 +140,27 @@ def discover_moonshot_new(get_json, limit: int = 30) -> list[dict[str, Any]]:
     return result
 
 
+
+def discover_flaunch_new(get_json, limit: int = 30) -> list[dict[str, Any]]:
+    """Read Flaunch's documented public Base new-token REST endpoint."""
+    query = urlencode({"limit": min(max(int(limit), 1), 100), "offset": 0})
+    payload = get_json(f"{FLAUNCH_BASE}/v1/base/tokens/new?{query}")
+    result: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for row in _rows(payload):
+        item = _normalize(row, "base", "Flaunch")
+        if not item:
+            continue
+        key = item["token_address"].lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        result.append(item)
+        if len(result) >= limit:
+            break
+    return result
+
+
 def discover_launchpad_tokens(get_json, limit: int = 20) -> tuple[list[dict[str, Any]], dict[str, int], list[str]]:
     """Collect first-party launchpad discovery data, isolated by chain and provider."""
     rows: list[dict[str, Any]] = []
@@ -149,6 +171,7 @@ def discover_launchpad_tokens(get_json, limit: int = 20) -> tuple[list[dict[str,
         ("moonshot_solana", lambda: discover_moonshot_new(get_json, limit)),
         ("clanker_base", lambda: discover_clanker(get_json, "base", limit)),
         ("clanker_ethereum", lambda: discover_clanker(get_json, "ethereum", limit)),
+        ("flaunch_base", lambda: discover_flaunch_new(get_json, limit)),
     )
     for source_name, fetch in sources:
         try:
