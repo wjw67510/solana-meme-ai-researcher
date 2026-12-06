@@ -37,6 +37,32 @@ def get_json(url: str, timeout: int = 20) -> Any:
         return json.loads(response.read().decode("utf-8"))
 
 
+def merge_launch_metadata(candidate: dict[str, Any], launch: dict[str, Any]) -> dict[str, Any]:
+    """Merge launch metadata without losing prior source attribution."""
+    launchpad = str(launch.get("launchpad") or "").strip()
+    sources = candidate.get("sources")
+    if not isinstance(sources, list):
+        sources = []
+    candidate["sources"] = sorted(set(str(x) for x in sources if x) | ({launchpad} if launchpad else set()))
+    launchpads = candidate.get("launchpads")
+    if not isinstance(launchpads, list):
+        launchpads = [str(candidate["launchpad"])] if candidate.get("launchpad") else []
+    if launchpad and launchpad not in launchpads:
+        launchpads.append(launchpad)
+    if launchpads:
+        candidate["launchpads"] = sorted(set(launchpads))
+    if launchpad and not candidate.get("launchpad"):
+        candidate["launchpad"] = launchpad
+    candidate["launchpad_discovered"] = True
+    if launch.get("launchpad_created_at") is not None and candidate.get("launchpad_created_at") is None:
+        candidate["launchpad_created_at"] = launch["launchpad_created_at"]
+    for field in ("creator_address", "launch_wallet", "launch_signature", "launch_slot", "launch_protocol"):
+        value = launch.get(field)
+        if value not in (None, "") and candidate.get(field) in (None, ""):
+            candidate[field] = value
+    return candidate
+
+
 def discover_tokens(chain: str, limit: int = 30) -> list[dict[str, Any]]:
     """Discover recently surfaced token profiles for one supported chain; public endpoint, no key."""
     payload = get_json(f"{DEX_BASE}/token-profiles/latest/v1")
@@ -291,10 +317,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         key = (chain, address.lower())
         existing = by_identity_launchpad.get(key)
         if existing:
-            existing["sources"] = sorted(set(existing.get("sources", []) + [launch["launchpad"]]))
-            existing["launchpad"] = launch["launchpad"]
-            existing["launchpad_discovered"] = True
-            existing["launchpad_created_at"] = launch.get("launchpad_created_at")
+            merge_launch_metadata(existing, launch)
             continue
         try:
             pairs = fetch_token_pairs(address, chain)
@@ -324,12 +347,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
                     "risk_flags": ["发射平台已发现，但尚无可验证的公开交易池数据"],
                     "score_explanation": "发射平台源头发现；等待市场与合约数据验证",
                 }
-            candidate["launchpad"] = launch["launchpad"]
-            candidate["launchpad_discovered"] = True
-            candidate["launchpad_created_at"] = launch.get("launchpad_created_at")
-            candidate.setdefault("sources", [])
-            if launch["launchpad"] not in candidate["sources"]:
-                candidate["sources"].append(launch["launchpad"])
+            merge_launch_metadata(candidate, launch)
             candidate.update(summarize_social_presence())
             candidate["dexscreener_boosted"] = False
             candidate["community_takeover"] = False
