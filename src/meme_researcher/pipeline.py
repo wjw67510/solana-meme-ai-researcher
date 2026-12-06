@@ -679,6 +679,8 @@ def render_markdown(report: dict[str, Any]) -> str:
             f"- 合约地址：{candidate.get('token_address')}",
             f"- 池龄：{candidate.get('pool_age_hours')} 小时；流动性：{candidate.get('liquidity_usd')} 美元；24小时成交量：{candidate.get('volume_24h_usd')} 美元",
             f"- 结论：{candidate.get('decision')}；研究信号分：{candidate.get('gem_score', '暂无')}/100",
+            f"- 钱包级早期买卖：{(candidate.get('wallet_flow') or {}).get('status', '暂无数据')}；5分钟买家/卖家：{((candidate.get('wallet_flow') or {}).get('windows') or {}).get('5m', {}).get('independent_buyers', '未知')}/{((candidate.get('wallet_flow') or {}).get('windows') or {}).get('5m', {}).get('independent_sellers', '未知')}；净买入代币量：{((candidate.get('wallet_flow') or {}).get('windows') or {}).get('5m', {}).get('net_buy_token_amount', '未知')}",
+            f"- 5分钟买卖笔数：{((candidate.get('wallet_flow') or {}).get('windows') or {}).get('5m', {}).get('buy_transactions', '未知')}/{((candidate.get('wallet_flow') or {}).get('windows') or {}).get('5m', {}).get('sell_transactions', '未知')}；买卖量比：{((candidate.get('wallet_flow') or {}).get('windows') or {}).get('5m', {}).get('buy_sell_amount_ratio', '未知')}；来源：{candidate.get('wallet_flow_source', '未知')}",
             f"- 短线买盘：{candidate.get('short_window_signal', {}).get('window', '暂无')}；买入占比：{candidate.get('short_window_signal', {}).get('buy_pressure_pct', '暂无')}%；独立买家：{candidate.get('short_window_signal', {}).get('buyers', '暂无')}",
             f"- 入选理由：{'；'.join(candidate.get('reasons') or [])}",
             f"- 风险/反对理由：{'；'.join(candidate.get('objections') or [])}",
