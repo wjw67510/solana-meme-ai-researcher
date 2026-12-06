@@ -1,0 +1,45 @@
+name: Genius.fun BNB launch event radar
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: genius-launch-radar
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install project
+        run: python -m pip install -e .
+      - name: Scan Genius.fun production factory events
+        timeout-minutes: 2
+        env:
+          GENIUS_STATE_PATH: data/genius_launch_events.json
+          BSC_RPC_HTTP: https://bsc-dataseed.binance.org
+        run: python -m meme_researcher.genius_launch_stream
+      - name: Persist Genius.fun launch event ledger
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+wjw67510@users.noreply.github.com"
+          if [ -f data/genius_launch_events.json ]; then
+            git add data/genius_launch_events.json
+          fi
+          if ! git diff --cached --quiet; then
+            git commit -m "data: persist Genius.fun launch events"
+            git push origin HEAD:main
+          fi
