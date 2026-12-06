@@ -128,3 +128,13 @@ Additional Solana sources now include Moonshot's public new-token view and Meteo
 
 
 BNB Chain now has a direct Four.Meme TokenManager2 V2 TokenCreate event scanner using public BSC JSON-RPC. It persists a block cursor and feeds newly created token contracts into the radar for market/security verification. Public RPC limits can cause gaps; no paid key or wallet is required.
+
+
+## Free-first independent security fallback (development branch)
+
+- When AVE is not configured, EVM candidates (BNB Chain, Base, Ethereum) receive a read-only GoPlus Token Security lookup. The official GoPlus support page describes the Security API as free with a conservative limit of 30 calls/minute: https://docs.gopluslabs.io/reference/support
+- Solana candidates receive a single-token RugCheck report from https://api.rugcheck.xyz/v1/tokens/{mint}/report. This adds authority, holder, liquidity and risk-flag evidence where returned.
+- RugCheck does **not** establish all of the project's buy/sell honeypot behavior checks. Its results are therefore marked partial for the strict gate; missing behavior fields remain unknown. This fallback alone cannot promote a Solana token to STRONG_WATCH.
+- GoPlus results are also marked partial whenever any required field or the first ten holder percentages are missing. No missing field is interpreted as a clean result.
+- Each chain is capped at five security lookups per scan to limit provider load. Reports expose provider counts, per-chain checked/incomplete/unchecked counts, and the most common blockers.
+- These are independent public security signals, not a guarantee of safety or profitability. No paid API, wallet, private key, signing or trading is required by these fallbacks.
