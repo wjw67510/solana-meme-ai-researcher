@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from meme_researcher.history import append_snapshot, review_history
+from meme_researcher.creator_history import analyze_creator_history
 from meme_researcher.golden import update_golden_tracker
 from meme_researcher.ave import discover_market_tokens, fetch_contract_risk, summarize_contract_risk
 from meme_researcher.security_fallbacks import fetch_goplus_security, fetch_goplus_solana_security, fetch_rugcheck_security
@@ -684,7 +685,7 @@ def render_markdown(report: dict[str, Any]) -> str:
             f"- 创建者持仓：{candidate.get('ave_creator_percent', '未知')}%；前10持有人集中度：{candidate.get('ave_top10_holder_percent', '未知')}%；持有人记录：{candidate.get('ave_holder_rows_checked', 0)}条",
             f"- 合约权限检查：{candidate.get('ave_permissions') or '未知'}；缺失字段：{'、'.join(candidate.get('ave_security_missing_fields') or []) or '无'}",
             f"- 社交资料：{candidate.get('social_status')}；X：{candidate.get('x_url') or '未提供'}；Telegram：{candidate.get('telegram_url') or '未提供'}；官网：{candidate.get('website_url') or '未提供'}",
-            f"- X粉丝数：{candidate.get('x_followers_status')}；创建者历史：{candidate.get('creator_history_status')}",
+            f"- X粉丝数：{candidate.get('x_followers_status')}；创建者历史：{candidate.get('creator_history_status')}；历史摘要：{candidate.get('creator_history') or '未知'}",
             f"- 推广/社区：Boost={candidate.get('dexscreener_boosted', False)}；社区接管={candidate.get('community_takeover', False)}；备注：{'；'.join(candidate.get('research_notes') or []) or '暂无'}",
             f"- GMGN 5分钟热度：上榜={candidate.get('gmgn_trending', False)}；排名={candidate.get('gmgn_rank', '未知')}；Smart Degen={candidate.get('gmgn_smart_degen_count', '未知')}；KOL={candidate.get('gmgn_renowned_count', '未知')}",
             f"- GMGN 安全复核：{candidate.get('gmgn_diligence_status', '未查询')}；Honeypot={candidate.get('gmgn_is_honeypot', '未知')}；Rug比例={candidate.get('gmgn_rug_ratio', '未知')}；Top10={candidate.get('gmgn_top10_holder_rate', '未知')}；Dev团队持仓={candidate.get('gmgn_dev_team_hold_rate', '未知')}；内幕占比={candidate.get('gmgn_insider_rate', '未知')}；Bundler占比={candidate.get('gmgn_bundler_rate', '未知')}",
@@ -754,6 +755,7 @@ def main() -> int:
     output.mkdir(parents=True, exist_ok=True)
     report = run_research(limit)
     history_path = output.parent / "data" / "snapshots.jsonl"
+    report["creator_history_review"] = analyze_creator_history(report.get("results", []), history_path)
     append_snapshot(history_path, report)
     report["historical_review"] = review_history(history_path)
     report["golden_tracker"] = update_golden_tracker(history_path.parent / "golden_tracker.json", report.get("results", []), report.get("generated_at"))
