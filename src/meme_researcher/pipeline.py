@@ -770,6 +770,20 @@ def run_research(limit: int = 30) -> dict[str, Any]:
                    if candidate["ave_security_complete"] else
                    "尚无完整权限/持有人报告，未知项继续阻止严格推荐")
             )
+            # Preserve GoPlus source-verification evidence explicitly. A missing
+            # field remains unknown; AVE completeness cannot substitute for it.
+            source_open = gp_normalized.get("is_open_source") if gp_normalized else None
+            if source_open in (1, "1", True):
+                candidate["contract_source_verified"] = True
+            elif source_open in (0, "0", False):
+                candidate["contract_source_verified"] = False
+            else:
+                candidate["contract_source_verified"] = None
+            candidate["contract_source_status"] = (
+                "verified_open_source" if candidate["contract_source_verified"] is True
+                else "unverified_or_closed" if candidate["contract_source_verified"] is False
+                else "unknown"
+            )
             if gp_normalized:
                 candidate.update({
                     "ave_honeypot": gp_normalized.get("is_honeypot"),

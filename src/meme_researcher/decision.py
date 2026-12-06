@@ -116,6 +116,16 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     objections: list[str] = _critical_security_blockers(x)
     points = 0
 
+    # EVM source verification is a mandatory gate, not a soft score.
+    # Unknown provider coverage is not treated as open-source or safe.
+    chain = str(x.get("chain") or "").lower()
+    if chain in {"bsc", "base", "ethereum"}:
+        source_verified = x.get("contract_source_verified")
+        if source_verified is False:
+            objections.append("安全硬拦截：EVM 合约源码未开源/未验证，无法充分审查隐藏逻辑")
+        elif source_verified is not True:
+            objections.append("安全硬拦截：EVM 合约源码验证状态未知，不能进入推荐")
+
     if age is None:
         objections.append("缺少真实交易池创建时间，不能确认是否为早期新币")
     elif age < 0.25:
