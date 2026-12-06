@@ -140,6 +140,7 @@ def collect_x_mentions(
     candidates: list[dict[str, Any]],
     feeds: list[dict[str, str]] | None = None,
     fetcher: Callable[[str], str] | None = None,
+    now: datetime | None = None,
 ) -> dict[str, Any]:
     """Attach observed X-post references to candidates; never changes recommendation scores."""
     feeds = load_x_watch_feeds() if feeds is None else feeds
@@ -155,7 +156,7 @@ def collect_x_mentions(
             continue
         checked += 1
         try:
-            posts = parse_x_rss_feed(fetcher(url), handle)
+            posts = parse_x_rss_feed(fetcher(url), handle, now=now)
             posts_seen += len(posts)
             for post in posts:
                 for address in post["contract_addresses"]:
