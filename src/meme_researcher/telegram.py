@@ -536,7 +536,10 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
             except (TypeError, ValueError, OverflowError):
                 return None
 
-        liquidity = _number(row.get("liquidity_usd"))
+        try:
+            liquidity = float(row.get("liquidity_usd") or 0)
+        except (TypeError, ValueError, OverflowError):
+            liquidity = 0.0
         buyers5 = metric("buyers_5m", five, "independent_buyers")
         buys5 = metric("buys_5m", five, "buy_transactions")
         sells5 = metric("sells_5m", five, "sell_transactions")
