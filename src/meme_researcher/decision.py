@@ -29,6 +29,7 @@ def _short_window_signal(x: dict[str, Any]) -> dict[str, Any]:
             "buys": int(buys), "sells": int(sells),
             "buyers": int(buyers), "sellers": int(sellers),
             "buy_pressure_pct": round(ratio * 100, 1),
+            "buyer_seller_ratio": round(buyers / sellers, 2) if sellers else None,
             "positive": trades >= min_trades and buyers >= min_buyers and ratio >= min_ratio,
             "price_change_pct": _num(x.get(change_key)) if x.get(change_key) is not None else None,
         })
@@ -38,7 +39,7 @@ def _short_window_signal(x: dict[str, Any]) -> dict[str, Any]:
     return {
         "window": "暂无", "available": False, "buys": None, "sells": None,
         "buyers": None, "sellers": None, "buy_pressure_pct": None,
-        "positive": False, "price_change_pct": None,
+        "buyer_seller_ratio": None, "positive": False, "price_change_pct": None,
     }
 
 def assess_token(x: dict[str, Any]) -> dict[str, Any]:
@@ -102,6 +103,11 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     if change_1h > 40:
         objections.append(f"1小时价格波动过大（{change_1h:.1f}%）")
 
+    # Extreme turnover relative to pool depth can be wash-trading or bot churn.
+    turnover_ratio = vol / liq if liq > 0 else None
+    if turnover_ratio is not None and turnover_ratio > 20:
+        objections.append(f"24小时成交量约为流动性的{turnover_ratio:.1f}倍，异常换手需排查刷量")
+
     short = _short_window_signal(x)
     if short["available"]:
         short_change = short.get("price_change_pct")
@@ -110,6 +116,10 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
             or (short["window"] == "15分钟" and abs(float(short_change)) > 80)
         ):
             objections.append(f"{short['window']}价格波动过热（{float(short_change):.1f}%），避免追逐瞬时拉升")
+        if short["sellers"] is not None and short["buyers"] is not None and short["sellers"] > short["buyers"]:
+            objections.append(
+                f"{short['window']}独立卖家多于买家（{short['sellers']}比{short['buyers']}），卖压风险"
+            )
         if short["positive"]:
             reasons.append(
                 f"{short['window']}买盘较强：{short['buys']}笔买入、"
@@ -127,6 +137,15 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
             points += 8 if short["buyers"] >= 10 else 5 if short["buyers"] >= 4 else 2 if short["buyers"] >= 2 else 0
     else:
         objections.append("缺少5分钟/15分钟独立买家数据，短线买盘未确认")
+
+    volume_5m = _num(x.get("volume_5m_usd"))
+    volume_15m = _num(x.get("volume_15m_usd"))
+    volume_acceleration = volume_5m / volume_15m if volume_15m > 0 else None
+    if volume_acceleration is not None and volume_acceleration >= 0.50:
+        reasons.append(f"近5分钟成交额占近15分钟{volume_acceleration * 100:.1f}%，短时成交正在加速")
+        points += 5
+    elif volume_acceleration is not None and volume_acceleration < 0.15:
+        objections.append("近5分钟成交额明显减弱，短线热度可能正在退潮")
 
     sources = x.get("sources") or (["DexScreener"] if x.get("dex") else [])
     source_count = len(set(str(item) for item in sources if item))
@@ -173,6 +192,10 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         "gem_grade": grade,
         "short_window_signal": short,
         "source_count": source_count,
+        "volume_5m_usd": volume_5m if x.get("volume_5m_usd") is not None else None,
+        "volume_15m_usd": volume_15m if x.get("volume_15m_usd") is not None else None,
+        "volume_acceleration_ratio": round(volume_acceleration, 3) if volume_acceleration is not None else None,
+        "volume_liquidity_turnover_24h": round(turnover_ratio, 2) if turnover_ratio is not None else None,
         "reasons": reasons,
         "objections": objections + (["合约安全尚未验证"] if passed else []),
         "security_status": x.get("ave_security_status") or "未验证：未完成权限、持仓集中度及 honeypot 审查",
@@ -190,6 +213,7 @@ def build_decisions(results: list[dict[str, Any]]) -> dict[str, Any]:
         "liquidity_usd", "volume_24h_usd", "decision", "gem_score", "gem_grade", "short_window_signal",
         "source_count", "reasons", "objections", "security_status", "sources",
         "buys_5m", "sells_5m", "buyers_5m", "sellers_5m", "buys_15m", "sells_15m",
+        "volume_5m_usd", "volume_15m_usd", "volume_acceleration_ratio", "volume_liquidity_turnover_24h",
         "buyers_15m", "sellers_15m", "price_change_5m_pct", "price_change_15m_pct",
         "url", "social_presence", "social_status", "x_url", "telegram_url", "discord_url",
         "website_url", "x_followers", "x_followers_status", "creator_launch_history",
