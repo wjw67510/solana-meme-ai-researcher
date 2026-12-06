@@ -32,7 +32,7 @@ def _launch_kind(program: str, logs: list[str]) -> str | None:
     joined = " ".join(str(line) for line in logs).lower()
     if program == PUMP_PROGRAM and ("instruction: create" in joined or "instruction: create_v2" in joined):
         return "Pump.fun"
-    if program == METEORA_DBC_PROGRAM and ("initialize_virtual_pool_with_spl_token" in joined or "initialize_virtual_pool_with_token2022" in joined):
+    if program == METEORA_DBC_PROGRAM and any(marker in joined for marker in ("initialize_virtual_pool_with_spl_token", "initialize_virtual_pool_with_token2022", "initializevirtualpoolwithspltoken", "initializevirtualpoolwithtoken2022")):
         return "Meteora DBC"
     if program == RAYDIUM_LAUNCHLAB_PROGRAM and (
         "initialize" in joined or "create" in joined or "poolcreateevent" in joined
@@ -172,7 +172,8 @@ async def run_listener(state_path: Path, seconds: int = 210) -> dict[str, Any]:
                         continue
                     if "id" in message and "result" in message:
                         program_id = programs[int(message["id"]) - 1] if 1 <= int(message["id"]) <= len(programs) else None
-                        if program_id:\n                            subscriptions[program_id] = message["result"]
+                        if program_id:
+                            subscriptions[program_id] = message["result"]
                         continue
                     params = message.get("params") or {}
                     result = params.get("result") or {}
