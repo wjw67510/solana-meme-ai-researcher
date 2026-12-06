@@ -1,0 +1,34 @@
+name: Project checks
+
+on:
+  push:
+    branches: ["main", "bootstrap/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sanity:
+    name: Repository sanity checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Check required project files
+        shell: bash
+        run: |
+          test -f README.md
+          test -f docs/TEAM_ROLES.md
+          echo "Required project files are present."
+
+      - name: Check Python sources when present
+        shell: bash
+        run: |
+          if find . -path './.git' -prune -o -name '*.py' -print -quit | grep -q .; then
+            python -m compileall -q .
+          else
+            echo "No Python source files yet; Python compilation check skipped."
+          fi
