@@ -127,3 +127,33 @@ class TelegramTests(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
+
+
+class RadarActivityAlertTests(unittest.TestCase):
+    def test_early_activity_alert_sends_detail_and_separate_contract(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from meme_researcher.telegram import send_radar_activity_alerts
+
+        row = {
+            "gecko_new_pool": True, "chain": "bsc", "token_address": "0xabc",
+            "token_symbol": "ALM", "token_name": "Example",
+            "liquidity_usd": 12000, "buyers_5m": 3, "buys_5m": 4, "sells_5m": 2,
+            "price_change_5m_pct": 12.5, "price_change_15m_pct": 20
+        }
+        calls = []
+        def fake_send(token, chat_id, message, parse_mode=None):
+            calls.append(message)
+            return {"status": "sent", "sent": 1}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "test", "TELEGRAM_CHAT_ID": "chat"
+        }), patch("meme_researcher.telegram._send_text", side_effect=fake_send):
+            result = send_radar_activity_alerts([row], Path(folder) / "radar.json")
+            self.assertEqual(result["status"], "sent")
+            self.assertEqual(len(calls), 2)
+            self.assertIn("新币活跃雷达", calls[0])
+            self.assertEqual(calls[1], "0xabc")
+            again = send_radar_activity_alerts([row], Path(folder) / "radar.json")
+            self.assertEqual(again["status"], "no_new_signal")
+            self.assertEqual(len(calls), 2)

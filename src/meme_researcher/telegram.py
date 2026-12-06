@@ -309,3 +309,66 @@ def send_golden_leaderboard(tracker: dict[str, Any]) -> dict[str, Any]:
             sent += 1
 
     return {"status": "sent", "sent": sent, "tokens_sent": min(len(rows), 10)}
+
+
+def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) -> dict[str, Any]:
+    """Alert once when a newly discovered pool first shows measurable short-window activity."""
+    token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+    chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
+    if not token or not chat_id:
+        return {"status": "not_configured", "sent": 0}
+    try:
+        state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
+        if not isinstance(state, dict):
+            state = {}
+    except (OSError, ValueError):
+        state = {}
+
+    sent = 0
+    for row in results:
+        if not row.get("gecko_new_pool"):
+            continue
+        chain = str(row.get("chain") or "").lower()
+        address = str(row.get("token_address") or "").strip()
+        if not chain or not address:
+            continue
+        key = f"{chain}:{address.lower()}"
+        if key in state:
+            continue
+        liquidity = float(row.get("liquidity_usd") or 0)
+        buyers5 = int(row.get("buyers_5m") or 0)
+        trades5 = int(row.get("buys_5m") or 0) + int(row.get("sells_5m") or 0)
+        buyers15 = int(row.get("buyers_15m") or 0)
+        trades15 = int(row.get("buys_15m") or 0) + int(row.get("sells_15m") or 0)
+        if liquidity >= 3000 and buyers5 >= 3 and trades5 >= 5:
+            window, buyers, trades = "近5分钟", buyers5, trades5
+        elif liquidity >= 5000 and buyers15 >= 6 and trades15 >= 10:
+            window, buyers, trades = "近15分钟", buyers15, trades15
+        else:
+            continue
+        symbol = escape(str(row.get("token_symbol") or "未知"))
+        name = escape(str(row.get("token_name") or "未知"))
+        chart, explorer = _token_links(chain, address)
+        message = "\n".join([
+            f"🟠 新币活跃雷达｜{window}首次达到观察门槛",
+            f"${symbol}（{name}）｜{chain.upper()}",
+            f"流动性：{_money(liquidity)}",
+            f"{window}独立买家：{buyers}｜买卖笔数：{trades}",
+            f"近5分钟涨跌：{row.get('price_change_5m_pct', '暂无')}%",
+            f"近15分钟涨跌：{row.get('price_change_15m_pct', '暂无')}%",
+            f"行情图：{chart}",
+            f"链上查询：{explorer}",
+            "说明：这是早期活跃观察提醒，不代表安全、持续上涨或买入建议。",
+        ])
+        result = _send_text(token, chat_id, message)
+        if result.get("status") != "sent":
+            return {"status": "partial_or_failed", "sent": sent, "message": result.get("message", "Telegram send failed")}
+        result = _send_text(token, chat_id, address)
+        if result.get("status") != "sent":
+            return {"status": "partial_or_failed", "sent": sent + 1, "message": result.get("message", "Telegram address send failed")}
+        state[key] = {"first_alerted_at": datetime.now(timezone.utc).isoformat(), "window": window}
+        sent += 2
+    if sent:
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    return {"status": "sent" if sent else "no_new_signal", "sent": sent}

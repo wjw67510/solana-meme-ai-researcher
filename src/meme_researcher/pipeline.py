@@ -10,8 +10,9 @@ from typing import Any
 from meme_researcher.history import append_snapshot, review_history
 from meme_researcher.golden import update_golden_tracker
 from meme_researcher.ave import discover_market_tokens, fetch_contract_risk, summarize_contract_risk
+from meme_researcher.gecko import discover_gecko_new_pools
 from meme_researcher.decision import build_decisions, classify_radar, build_radar_summary
-from meme_researcher.telegram import send_candidate_alerts, send_test_message, send_growth_alerts
+from meme_researcher.telegram import send_candidate_alerts, send_test_message, send_growth_alerts, send_radar_activity_alerts
 from meme_researcher.socials import summarize_social_presence
 from meme_researcher.wallets import monitor_smart_wallets, append_wallet_snapshot, compare_wallet_history
 from meme_researcher.team import run_team_review
@@ -164,6 +165,36 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError) as exc:
                 errors.append(f"{chain}:{address[:8]}…: {type(exc).__name__}: {exc}")
 
+    # Independent early-pool discovery: retain new pools even when no DexScreener profile exists.
+    gecko_discovered_by_chain: dict[str, int] = {}
+    gecko_errors: list[str] = []
+    by_identity_gecko = {(str(x.get("chain") or "").lower(), str(x.get("token_address") or "").lower()): x for x in results}
+    for chain in ("solana", "bsc", "base", "ethereum"):
+        try:
+            gecko_rows = discover_gecko_new_pools(get_json, chain, limit=limit)
+            gecko_discovered_by_chain[chain] = len(gecko_rows)
+            for candidate in gecko_rows:
+                key = (chain, str(candidate.get("token_address") or "").lower())
+                existing = by_identity_gecko.get(key)
+                if existing:
+                    existing["sources"] = sorted(set(existing.get("sources", ["DexScreener"]) + ["GeckoTerminal"]))
+                    existing["gecko_new_pool"] = True
+                    for field in ("buyers_5m", "sellers_5m", "buys_5m", "sells_5m", "buyers_15m", "sellers_15m",
+                                  "buys_15m", "sells_15m", "price_change_5m_pct", "price_change_15m_pct",
+                                  "price_change_30m_pct", "price_change_6h_pct"):
+                        existing[field] = candidate.get(field)
+                    if not existing.get("pool_age_hours"):
+                        existing["pool_age_hours"] = candidate.get("pool_age_hours")
+                else:
+                    candidate.update(summarize_social_presence())
+                    candidate["price_change_24h_pct"] = candidate.get("price_change_24h_pct", 0)
+                    results.append(candidate)
+                    by_identity_gecko[key] = candidate
+        except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError, KeyError, TypeError) as exc:
+            gecko_discovered_by_chain[chain] = 0
+            gecko_errors.append(f"{chain} GeckoTerminal new-pool discovery failed: {type(exc).__name__}: {exc}")
+    errors.extend(gecko_errors)
+
     # Promotion metadata is context only, never a quality signal.
     boost_map: set[tuple[str, str]] = set()
     takeover_map: set[tuple[str, str]] = set()
@@ -237,16 +268,18 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "schema_version": 2,
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "started_at": started.isoformat(),
-        "source": "DexScreener public API + AVE API (when configured)",
+        "source": "DexScreener public API + GeckoTerminal public new-pools API + AVE API (when configured)",
         "ave_connected": bool(os.getenv("AVE_API_KEY", "").strip()),
         "ave_discovered_tokens": len(ave_tokens),
         "ave_contract_risk_checks": ave_risk_checks,
         "ave_status": "已配置 API Key" if os.getenv("AVE_API_KEY", "").strip() else "等待配置免费 API Key",
         "chains": ["solana", "bsc", "base", "ethereum"],
         "discovered_profiles_by_chain": discovered_by_chain,
+        "gecko_new_pools_by_chain": gecko_discovered_by_chain,
+        "discovery_sources": ["DexScreener latest token profiles", "GeckoTerminal new pools", "AVE (when configured)"],
         "analyzed_tokens": len(results),
         "radar_summary": radar_summary,
-        "scan_audit": {"profiles_discovered": sum(discovered_by_chain.values()), "tokens_analyzed": len(results), "provider_errors": len(errors), "provider_error_details": errors[:20], "recommendation_count": sum(int((part or {}).get("shortlist_count") or 0) for part in ({chain: build_decisions([x for x in results if x.get("chain") == chain]) for chain in ("solana", "bsc", "base", "ethereum")}).values())},
+        "scan_audit": {"profiles_discovered": sum(discovered_by_chain.values()) + sum(gecko_discovered_by_chain.values()), "dexscreener_profiles_discovered": sum(discovered_by_chain.values()), "gecko_new_pools_discovered": sum(gecko_discovered_by_chain.values()), "tokens_analyzed": len(results), "provider_errors": len(errors), "provider_error_details": errors[:20], "recommendation_count": sum(int((part or {}).get("shortlist_count") or 0) for part in ({chain: build_decisions([x for x in results if x.get("chain") == chain]) for chain in ("solana", "bsc", "base", "ethereum")}).values())},
         "errors": errors,
         "methodology": "Separate Solana, BNB Chain, Base and Ethereum screening. DexScreener public market data plus optional AVE discovery and contract risk reports. Not an investment recommendation.",
         "results": results,
@@ -381,6 +414,7 @@ def main() -> int:
         tracker = report.get('golden_tracker') or {}
         report['golden_telegram'] = send_golden_leaderboard(tracker)
         report['growth_alerts'] = send_growth_alerts(tracker, history_path.parent / 'growth_alert_state.json')
+        report['radar_activity_alerts'] = send_radar_activity_alerts(report.get('results', []), history_path.parent / 'radar_activity_alert_state.json')
     report["telegram_notification"] = notification
     (output / "latest.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     (output / "latest.md").write_text(render_markdown(report), encoding="utf-8")
