@@ -22,7 +22,7 @@ def _rows(payload: Any) -> list[dict[str, Any]]:
             if marker in seen:
                 return
             seen.add(marker)
-            if any(key in value for key in ("contract_address", "mint", "tokenAddress", "address")):
+            if any(key in value for key in ("contract_address", "mint", "tokenAddress")):
                 found.append(value)
             for child in value.values():
                 if isinstance(child, (dict, list)):
@@ -44,7 +44,7 @@ def _first(item: dict[str, Any], *keys: str) -> Any:
 
 
 def _normalize(item: dict[str, Any], chain: str, launchpad: str) -> dict[str, Any] | None:
-    address = _first(item, "contract_address", "mint", "tokenAddress", "address", "mintA")
+    address = _first(item, "contract_address", "mint", "tokenAddress")
     if not isinstance(address, str) or not address.strip():
         return None
     address = address.strip()
