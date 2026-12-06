@@ -32,7 +32,13 @@ def record_cross_token_early_buyers(
 
     valid: list[dict[str, Any]] = []
     seen_current: set[tuple[str, str, str, str]] = set()
-    for row in observations:
+    def _ts(row: dict[str, Any]) -> float:
+        try:
+            return float(row.get("first_buy_timestamp"))
+        except (TypeError, ValueError):
+            return float("inf")
+
+    for row in sorted(observations, key=_ts):
         chain = str(row.get("chain") or "").strip().lower()
         token = str(row.get("token_address") or "").strip().lower()
         wallet = str(row.get("wallet_address") or "").strip()
