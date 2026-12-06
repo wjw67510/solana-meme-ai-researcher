@@ -1,0 +1,92 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from meme_researcher.fourmeme_launch_stream import (
+    FOUR_MEME_TOKEN_MANAGER_V2,
+    decode_token_create_log,
+    record_events,
+    scan_recent_events,
+    _save,
+    _load,
+)
+
+
+def _abi_word(value: int) -> bytes:
+    return value.to_bytes(32, "big")
+
+
+def _abi_address(value: str) -> bytes:
+    return bytes.fromhex(value.removeprefix("0x").rjust(64, "0"))
+
+
+def _abi_string(value: str) -> bytes:
+    raw = value.encode()
+    return _abi_word(len(raw)) + raw + b"\\x00" * ((32 - len(raw) % 32) % 32)
+
+
+def _token_create_log():
+    name, symbol = "Test Meme", "TEST"
+    head_size = 8 * 32
+    name_tail = _abi_string(name)
+    symbol_tail = _abi_string(symbol)
+    head = b"".join([
+        _abi_address("0x1111111111111111111111111111111111111111"),
+        _abi_address("0x2222222222222222222222222222222222222222"),
+        _abi_word(77),
+        _abi_word(head_size),
+        _abi_word(head_size + len(name_tail)),
+        _abi_word(1_000_000),
+        _abi_word(1_790_000_000),
+        _abi_word(123),
+    ])
+    return {
+        "address": FOUR_MEME_TOKEN_MANAGER_V2,
+        "data": "0x" + (head + name_tail + symbol_tail).hex(),
+        "blockNumber": "0x1234",
+        "transactionHash": "0xabc",
+        "logIndex": "0x0",
+    }
+
+
+class FourMemeLaunchStreamTests(unittest.TestCase):
+    def test_decodes_official_token_create_event(self):
+        row = decode_token_create_log(_token_create_log())
+        self.assertEqual(row["chain"], "bsc")
+        self.assertEqual(row["launchpad"], "four.meme")
+        self.assertEqual(row["token_address"], "0x2222222222222222222222222222222222222222")
+        self.assertEqual(row["token_name"], "Test Meme")
+        self.assertEqual(row["token_symbol"], "TEST")
+        self.assertEqual(row["creator_address"], "0x1111111111111111111111111111111111111111")
+        self.assertEqual(row["block_number"], 0x1234)
+
+    def test_rejects_other_contract_and_non_tokencreate_logs(self):
+        log = _token_create_log()
+        log["address"] = "0x0000000000000000000000000000000000000001"
+        self.assertIsNone(decode_token_create_log(log))
+        self.assertIsNone(decode_token_create_log({"address": FOUR_MEME_TOKEN_MANAGER_V2, "data": "0x" + "00" * 256}))
+
+    def test_scanner_persists_cursor_and_deduplicates(self):
+        calls = []
+        def fake_rpc(method, params):
+            calls.append((method, params))
+            if method == "eth_blockNumber":
+                return hex(2000)
+            if method == "eth_getLogs":
+                return [_token_create_log()]
+            raise AssertionError(method)
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "fourmeme.json"
+            first = scan_recent_events(path, rpc_call=fake_rpc, max_block_span=500)
+            second = scan_recent_events(path, rpc_call=fake_rpc, max_block_span=500)
+            state = _load(path)
+            self.assertEqual(first["new_tokens"], 1)
+            self.assertEqual(second["new_tokens"], 0)
+            self.assertEqual(state["next_block"], 2001)
+            self.assertEqual(len(state["events"]), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
