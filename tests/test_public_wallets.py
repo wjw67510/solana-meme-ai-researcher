@@ -24,6 +24,28 @@ class PublicWalletTests(unittest.TestCase):
             self.assertEqual(result["status"], "not_configured")
             self.assertEqual(result["wallet_count"], 0)
 
+    def test_malformed_watchlist_returns_status_instead_of_crashing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "watchlist.json"
+            path.write_text("{not valid json", encoding="utf-8")
+            result = monitor_public_wallets(path)
+            self.assertEqual(result["status"], "invalid_configuration")
+            self.assertTrue(result["errors"])
+
+    def test_public_wallet_snapshot_is_appendable_jsonl(self):
+        import json
+        from meme_researcher.public_wallets import append_public_wallet_snapshot
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "history.jsonl"
+            report = {"generated_at": "2026-12-06T00:00:00+00:00", "observations": [
+                {"chain": "solana", "address": "WalletA", "status": "ok", "native_balance": 1.5}
+            ]}
+            append_public_wallet_snapshot(path, report)
+            append_public_wallet_snapshot(path, report)
+            lines = path.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(lines), 2)
+            self.assertEqual(json.loads(lines[0])["observations"][0]["address"], "WalletA")
+
     def test_solana_public_rpc_balance_and_recent_activity(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "watchlist.json"

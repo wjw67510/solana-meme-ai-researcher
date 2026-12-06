@@ -37,6 +37,17 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("暂无可用数据", text)
         self.assertIn("Important limitations", text)
 
+    def test_markdown_reports_custom_public_wallet_monitor_separately(self):
+        text = render_markdown({
+            "generated_at": "2026-01-01T00:00:00+00:00", "source": "test",
+            "discovered_profiles": 0, "analyzed_tokens": 0, "errors": [], "results": [],
+            "public_wallet_watch": {"status": "not_configured", "wallet_count": 0,
+                "monitored_count": 0, "observed_count": 0, "errors": [],
+                "note": "仅监控用户明确加入名单的公开地址。"}
+        })
+        self.assertIn("自定义公开钱包观察", text)
+        self.assertIn("仅监控用户明确加入名单", text)
+
     def test_markdown_shows_per_chain_forward_performance(self):
         text = render_markdown({
             "generated_at": "2026-01-01T00:00:00+00:00", "source": "test",
