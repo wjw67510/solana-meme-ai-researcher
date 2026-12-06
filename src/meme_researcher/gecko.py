@@ -66,20 +66,16 @@ def discover_gecko_new_pools(
         h24 = txns.get("h24") or {}
         created = attrs.get("pool_created_at")
         age_hours = None
+        created_unix = None
         if created:
             try:
                 dt = datetime.fromisoformat(str(created).replace("Z", "+00:00"))
                 if dt.tzinfo is None:
                     dt = dt.replace(tzinfo=timezone.utc)
+                created_unix = dt.timestamp()
                 age_hours = max(0.0, (datetime.now(timezone.utc) - dt).total_seconds() / 3600)
             except (TypeError, ValueError, OverflowError):
                 pass
-        created_unix = None
-        if created:
-            try:
-                created_unix = dt.timestamp()
-            except (NameError, UnboundLocalError):
-                created_unix = None
         row = {
             "chain": chain,
             "token_address": address,
