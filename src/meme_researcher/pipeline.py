@@ -10,6 +10,7 @@ from typing import Any
 from meme_researcher.history import append_snapshot, review_history
 from meme_researcher.golden import update_golden_tracker
 from meme_researcher.ave import discover_market_tokens, fetch_contract_risk, summarize_contract_risk
+from meme_researcher.gecko import discover_gecko_new_pools
 from meme_researcher.decision import build_decisions, classify_radar, build_radar_summary
 from meme_researcher.telegram import send_candidate_alerts, send_test_message, send_growth_alerts
 from meme_researcher.socials import summarize_social_presence
@@ -164,6 +165,36 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError) as exc:
                 errors.append(f"{chain}:{address[:8]}…: {type(exc).__name__}: {exc}")
 
+    # Independent early-pool discovery: retain new pools even when no DexScreener profile exists.
+    gecko_discovered_by_chain: dict[str, int] = {}
+    gecko_errors: list[str] = []
+    by_identity_gecko = {(str(x.get("chain") or "").lower(), str(x.get("token_address") or "").lower()): x for x in results}
+    for chain in ("solana", "bsc", "base", "ethereum"):
+        try:
+            gecko_rows = discover_gecko_new_pools(get_json, chain, limit=limit)
+            gecko_discovered_by_chain[chain] = len(gecko_rows)
+            for candidate in gecko_rows:
+                key = (chain, str(candidate.get("token_address") or "").lower())
+                existing = by_identity_gecko.get(key)
+                if existing:
+                    existing["sources"] = sorted(set(existing.get("sources", ["DexScreener"]) + ["GeckoTerminal"]))
+                    existing["gecko_new_pool"] = True
+                    for field in ("buyers_5m", "sellers_5m", "buys_5m", "sells_5m", "buyers_15m", "sellers_15m",
+                                  "buys_15m", "sells_15m", "price_change_5m_pct", "price_change_15m_pct",
+                                  "price_change_30m_pct", "price_change_6h_pct"):
+                        existing[field] = candidate.get(field)
+                    if not existing.get("pool_age_hours"):
+                        existing["pool_age_hours"] = candidate.get("pool_age_hours")
+                else:
+                    candidate.update(summarize_social_presence())
+                    candidate["price_change_24h_pct"] = candidate.get("price_change_24h_pct", 0)
+                    results.append(candidate)
+                    by_identity_gecko[key] = candidate
+        except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError, KeyError, TypeError) as exc:
+            gecko_discovered_by_chain[chain] = 0
+            gecko_errors.append(f"{chain} GeckoTerminal new-pool discovery failed: {type(exc).__name__}: {exc}")
+    errors.extend(gecko_errors)
+
     # Promotion metadata is context only, never a quality signal.
     boost_map: set[tuple[str, str]] = set()
     takeover_map: set[tuple[str, str]] = set()
@@ -244,6 +275,8 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "ave_status": "已配置 API Key" if os.getenv("AVE_API_KEY", "").strip() else "等待配置免费 API Key",
         "chains": ["solana", "bsc", "base", "ethereum"],
         "discovered_profiles_by_chain": discovered_by_chain,
+        "gecko_new_pools_by_chain": gecko_discovered_by_chain,
+        "discovery_sources": ["DexScreener latest token profiles", "GeckoTerminal new pools", "AVE (when configured)"],
         "analyzed_tokens": len(results),
         "radar_summary": radar_summary,
         "scan_audit": {"profiles_discovered": sum(discovered_by_chain.values()), "tokens_analyzed": len(results), "provider_errors": len(errors), "provider_error_details": errors[:20], "recommendation_count": sum(int((part or {}).get("shortlist_count") or 0) for part in ({chain: build_decisions([x for x in results if x.get("chain") == chain]) for chain in ("solana", "bsc", "base", "ethereum")}).values())},
