@@ -216,6 +216,54 @@ def _valid_price(value: Any) -> float | None:
     return price if math.isfinite(price) and price > 0 else None
 
 
+def summarize_x_account_performance(posts: dict[str, Any]) -> list[dict[str, Any]]:
+    """Aggregate observed forward returns by source account; small samples stay unranked."""
+    grouped: dict[str, dict[str, list[float]]] = {}
+    post_counts: dict[str, int] = {}
+    for record in posts.values():
+        if not isinstance(record, dict):
+            continue
+        handle = str(record.get("handle") or "").lower()
+        if not handle:
+            continue
+        post_counts[handle] = post_counts.get(handle, 0) + 1
+        grouped.setdefault(handle, {})
+        for horizon, observation in (record.get("forward_returns") or {}).items():
+            if not isinstance(observation, dict):
+                continue
+            value = _valid_price(observation.get("return_pct"))
+            # Return percentages can be negative, so parse separately from prices.
+            try:
+                value = float(observation.get("return_pct"))
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(value):
+                grouped[handle].setdefault(horizon, []).append(value)
+    output: list[dict[str, Any]] = []
+    for handle, horizons in grouped.items():
+        metrics: dict[str, Any] = {}
+        for horizon in ("5m", "15m", "60m", "360m", "1440m"):
+            values = horizons.get(horizon, [])
+            metrics[horizon] = {
+                "sample_count": len(values),
+                "average_return_pct": round(sum(values) / len(values), 4) if values else None,
+                "positive_rate_pct": round(sum(value > 0 for value in values) / len(values) * 100, 2) if values else None,
+                "median_return_pct": round(sorted(values)[len(values) // 2], 4) if values else None,
+            }
+        sample_1h = metrics["60m"]["sample_count"]
+        output.append({
+            "handle": handle,
+            "tracked_post_count": post_counts.get(handle, 0),
+            "status": "可观察（至少5个+1h样本）" if sample_1h >= 5 else "样本不足（少于5个+1h样本）",
+            "horizons": metrics,
+        })
+    return sorted(output, key=lambda row: (
+        row["horizons"]["60m"]["sample_count"] >= 5,
+        row["horizons"]["60m"]["average_return_pct"] if row["horizons"]["60m"]["average_return_pct"] is not None else -1e9,
+        row["horizons"]["60m"]["sample_count"],
+    ), reverse=True)
+
+
 def update_x_post_performance(
     candidates: list[dict[str, Any]],
     path: Path,
@@ -315,5 +363,6 @@ def update_x_post_performance(
         "matched_post_records": matched_records,
         "new_price_observations": observations_added,
         "tracked_posts_total": len(posts),
+        "account_performance": summarize_x_account_performance(posts),
         "baseline_note": "收益以首次扫描观察价为基准，不是推文发布时间的历史成交价；缺少价格时不计算。",
     }
