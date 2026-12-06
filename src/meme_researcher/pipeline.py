@@ -1,0 +1,222 @@
+from __future__ import annotations
+
+import json
+import os
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
+
+DEX_BASE = "https://api.dexscreener.com"
+USER_AGENT = "solana-meme-ai-researcher/0.2 (+https://github.com/wjw67510/solana-meme-ai-researcher)"
+
+
+def get_json(url: str, timeout: int = 20) -> Any:
+    request = Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
+    with urlopen(request, timeout=timeout) as response:
+        if response.status != 200:
+            raise RuntimeError(f"HTTP {response.status} from data provider")
+        return json.loads(response.read().decode("utf-8"))
+
+
+def discover_solana_tokens(limit: int = 30) -> list[dict[str, Any]]:
+    """Discover recently surfaced Solana token profiles; public endpoint, no key."""
+    payload = get_json(f"{DEX_BASE}/token-profiles/latest/v1")
+    if not isinstance(payload, list):
+        raise ValueError("Unexpected token profile response")
+    seen: set[str] = set()
+    found: list[dict[str, Any]] = []
+    for item in payload:
+        if not isinstance(item, dict) or item.get("chainId") != "solana":
+            continue
+        address = str(item.get("tokenAddress") or "").strip()
+        if not address or address in seen:
+            continue
+        seen.add(address)
+        found.append(item)
+        if len(found) >= limit:
+            break
+    return found
+
+
+def fetch_token_pairs(address: str) -> list[dict[str, Any]]:
+    payload = get_json(f"{DEX_BASE}/token-pairs/v1/solana/{address}")
+    if not isinstance(payload, list):
+        return []
+    return [p for p in payload if isinstance(p, dict) and p.get("chainId") == "solana"]
+
+
+def _number(value: Any) -> float:
+    try:
+        return float(value or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def analyze_pair(pair: dict[str, Any]) -> dict[str, Any]:
+    liquidity = _number((pair.get("liquidity") or {}).get("usd"))
+    volume = _number((pair.get("volume") or {}).get("h24"))
+    txns = pair.get("txns") or {}
+    h1 = txns.get("h1") or {}
+    h24 = txns.get("h24") or {}
+    buys_1h, sells_1h = _number(h1.get("buys")), _number(h1.get("sells"))
+    buys_24h, sells_24h = _number(h24.get("buys")), _number(h24.get("sells"))
+    price_change = pair.get("priceChange") or {}
+    change_1h, change_24h = _number(price_change.get("h1")), _number(price_change.get("h24"))
+    fdv = _number(pair.get("fdv"))
+    pair_created = _number(pair.get("pairCreatedAt"))
+    age_hours = max(0.0, (datetime.now(timezone.utc).timestamp() * 1000 - pair_created) / 3_600_000) if pair_created else None
+
+    score = 0
+    flags: list[str] = []
+    if liquidity >= 100_000:
+        score += 25
+    elif liquidity >= 25_000:
+        score += 15
+    elif liquidity < 5_000:
+        flags.append("流动性极低或缺失")
+    if volume >= 100_000:
+        score += 20
+    elif volume >= 20_000:
+        score += 12
+    elif volume == 0:
+        flags.append("24小时成交量缺失或为零")
+    if buys_24h + sells_24h >= 500:
+        score += 15
+    elif buys_24h + sells_24h >= 100:
+        score += 8
+    if buys_24h + sells_24h and buys_24h == 0:
+        flags.append("24小时买入笔数为零")
+    if abs(change_24h) > 100:
+        flags.append("24小时价格波动超过100%")
+    if age_hours is not None and age_hours < 2:
+        flags.append("交易池创建不足2小时，数据极不稳定")
+    if fdv and liquidity and fdv / liquidity > 100:
+        flags.append("FDV与流动性比值过高")
+    if not pair.get("baseToken", {}).get("address"):
+        flags.append("缺少代币地址")
+
+    score = min(100, score)
+    if len(flags) >= 3:
+        score = min(score, 35)
+    elif flags:
+        score = min(score, 70)
+
+    return {
+        "chain": "solana",
+        "token_address": (pair.get("baseToken") or {}).get("address", ""),
+        "token_name": (pair.get("baseToken") or {}).get("name", "Unknown"),
+        "token_symbol": (pair.get("baseToken") or {}).get("symbol", "N/A"),
+        "dex": pair.get("dexId", "unknown"),
+        "pair_address": pair.get("pairAddress", ""),
+        "url": pair.get("url", ""),
+        "price_usd": pair.get("priceUsd"),
+        "liquidity_usd": round(liquidity, 2),
+        "volume_24h_usd": round(volume, 2),
+        "buys_24h": int(buys_24h),
+        "sells_24h": int(sells_24h),
+        "price_change_1h_pct": round(change_1h, 2),
+        "price_change_24h_pct": round(change_24h, 2),
+        "fdv_usd": round(fdv, 2),
+        "pool_age_hours": round(age_hours, 2) if age_hours is not None else None,
+        "research_score": score,
+        "risk_flags": flags,
+        "score_explanation": "启发式观察分，不是预测概率或买卖信号",
+    }
+
+
+def run_research(limit: int = 30) -> dict[str, Any]:
+    started = datetime.now(timezone.utc)
+    errors: list[str] = []
+    results: list[dict[str, Any]] = []
+    try:
+        tokens = discover_solana_tokens(limit=limit)
+    except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError) as exc:
+        tokens = []
+        errors.append(f"token discovery failed: {type(exc).__name__}: {exc}")
+    for token in tokens:
+        address = str(token.get("tokenAddress") or "")
+        try:
+            pairs = fetch_token_pairs(address)
+            analyzed = [analyze_pair(p) for p in pairs]
+            if analyzed:
+                best = max(analyzed, key=lambda x: (x["liquidity_usd"], x["volume_24h_usd"]))
+                best["profile_url"] = token.get("url")
+                results.append(best)
+        except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError) as exc:
+            errors.append(f"{address[:8]}…: {type(exc).__name__}: {exc}")
+
+    results.sort(key=lambda x: (x["research_score"], x["liquidity_usd"], x["volume_24h_usd"]), reverse=True)
+    return {
+        "schema_version": 1,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "started_at": started.isoformat(),
+        "source": "DexScreener public API",
+        "chain": "solana",
+        "discovered_profiles": len(tokens),
+        "analyzed_tokens": len(results),
+        "errors": errors,
+        "methodology": "Rule-based screening of liquidity, 24h volume, transactions, volatility and pool age. Not an investment recommendation.",
+        "results": results,
+    }
+
+
+def render_markdown(report: dict[str, Any]) -> str:
+    lines = [
+        "# Solana Meme Token Research Snapshot",
+        "",
+        f"- Generated: {report['generated_at']}",
+        f"- Source: {report['source']}",
+        f"- Profiles discovered: {report['discovered_profiles']}",
+        f"- Tokens analyzed: {report['analyzed_tokens']}",
+        f"- Collection errors: {len(report['errors'])}",
+        "",
+        "> Research observations only. Scores are heuristic, not probabilities or buy/sell signals. Data may be delayed, incomplete or manipulated.",
+        "",
+        "| Token | Score | Liquidity USD | 24h volume USD | 24h change | Risk flags |",
+        "|---|---:|---:|---:|---:|---|",
+    ]
+    for item in report["results"][:25]:
+        flags = "；".join(item["risk_flags"]) or "未触发规则标记"
+        lines.append(
+            f"| {item['token_symbol']} ({item['token_name']}) | {item['research_score']} | "
+            f"{item['liquidity_usd']:,.0f} | {item['volume_24h_usd']:,.0f} | "
+            f"{item['price_change_24h_pct']:.1f}% | {flags} |"
+        )
+    if not report["results"]:
+        lines.append("| 暂无可用数据 | - | - | - | - | 请检查数据源或稍后重试 |")
+    if report["errors"]:
+        lines.extend(["", "## Collection errors"])
+        lines.extend([f"- {error}" for error in report["errors"][:20]])
+    lines.extend(["", "## Role review summary", "", "- Data analyst: collected public Solana token profile and pair metrics.",
+                  "- Meme researcher: ranked observable market activity using transparent rules.",
+                  "- Risk reviewer: attached warning flags for thin liquidity, extreme volatility and other data risks.",
+                  "- Backtest analyst: not run; historical snapshots are not yet stored.",
+                  "- Engineering reviewer: output is generated by a deterministic pipeline; no LLM agent has been connected.",
+                  "", "## Important limitations", "",
+                  "- This snapshot does not verify token program authorities, mint/freeze permissions, holder concentration, honeypot behavior or social-account authenticity.",
+                  "- A high score does not mean a token is safe or likely to rise.",
+                  "- No wallet connection, private key, signing or trading is implemented.",
+                  ""])
+    return "\n".join(lines)
+
+
+def main() -> int:
+    limit = int(os.getenv("TOKEN_LIMIT", "30"))
+    limit = max(1, min(limit, 50))
+    output = Path(os.getenv("REPORT_DIR", "reports"))
+    output.mkdir(parents=True, exist_ok=True)
+    report = run_research(limit)
+    (output / "latest.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    (output / "latest.md").write_text(render_markdown(report), encoding="utf-8")
+    print(f"Analyzed {report['analyzed_tokens']} tokens; errors={len(report['errors'])}")
+    if report["analyzed_tokens"] == 0:
+        print("No token data collected. See reports/latest.json for provider errors.", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
