@@ -429,7 +429,7 @@ def update_x_post_performance(
         for post in candidate.get("x_mention_posts") or []:
             handle = str(post.get("handle") or "").lower()
             post_url = str(post.get("url") or "").strip()
-            key = "|".join((chain, address.lower(), handle, post_url))
+            key = "|".join((*token_identity(chain, address), handle, post_url))
             record = posts.get(key)
             if not isinstance(record, dict):
                 continue
