@@ -895,6 +895,7 @@ def render_markdown(report: dict[str, Any]) -> str:
     lines.extend(["", "## X / KOL 公开推文观察", "",
                   f"- 监控状态：{x_watch.get('status', 'unknown')}；已检查账号源：{x_watch.get('feeds_checked', 0)}；精确合约匹配：{x_watch.get('matched_mentions', 0)}",
                   f"- 后续表现记录：{x_perf.get('tracked_posts_total', 0)} 条；本轮新增价格观察：{x_perf.get('new_price_observations', 0)}",
+                  f"- 历史推文代币补查：本轮检查 {x_watch.get('followup_tokens_checked', 0)} 个已离开新币列表的代币；补到价格 {x_perf.get('followup_price_updates_applied', 0)} 个",
                   f"- 口径：{x_perf.get('baseline_note', '以首次观察价格为基准，不冒充发帖时价格。')}"])
     for account in (x_perf.get("account_performance") or [])[:10]:
         one_hour = (account.get("horizons") or {}).get("60m") or {}
