@@ -1,0 +1,55 @@
+import unittest
+
+from meme_researcher.decision import assess_token, build_decisions
+
+
+def strong_candidate(security_checked=True):
+    return {
+        "chain": "solana",
+        "token_name": "Example",
+        "token_symbol": "EX",
+        "token_address": "ExampleMint111",
+        "pool_age_hours": 0.5,
+        "liquidity_usd": 120000,
+        "volume_24h_usd": 150000,
+        "buys_24h": 220,
+        "sells_24h": 130,
+        "price_change_24h_pct": 12,
+        "price_change_1h_pct": 8,
+        "buys_5m": 12,
+        "sells_5m": 4,
+        "buyers_5m": 10,
+        "sellers_5m": 3,
+        "price_change_5m_pct": 4,
+        "volume_5m_usd": 8000,
+        "volume_15m_usd": 12000,
+        "sources": ["DexScreener", "GeckoTerminal"],
+        "risk_flags": [],
+        "ave_risk_checked": security_checked,
+        "ave_security_status": "已取得 AVE 合约风险报告；仍需人工复核" if security_checked else None,
+        "ave_risk_flags": [],
+        "research_score": 80,
+    }
+
+
+class StrictGoldenGateTests(unittest.TestCase):
+    def test_contract_risk_unknown_blocks_strong_candidate(self):
+        result = assess_token(strong_candidate(security_checked=False))
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+        self.assertFalse(result["security_checked"])
+        self.assertTrue(any("未完成独立合约风险检查" in x for x in result["objections"]))
+
+    def test_verified_clean_contract_can_pass_market_gates(self):
+        result = assess_token(strong_candidate(security_checked=True))
+        self.assertEqual(result["gem_grade"], "STRONG_WATCH")
+        self.assertTrue(result["security_checked"])
+
+    def test_unverified_candidate_never_enters_recommendation_shortlist(self):
+        summary = build_decisions([strong_candidate(security_checked=False)])
+        self.assertEqual(summary["status"], "NO_RECOMMENDATION")
+        self.assertEqual(summary["shortlist_count"], 0)
+        self.assertEqual(summary["top_candidates"], [])
+
+
+if __name__ == "__main__":
+    unittest.main()
