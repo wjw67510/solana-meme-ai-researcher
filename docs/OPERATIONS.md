@@ -2,8 +2,11 @@
 
 ## 当前自动能力
 
+- 每轮研究扫描都会执行九个本地研究岗位，并在报告中列出角色、结论、证据缺口和反方意见。
+- 角色流程无需付费模型 API Key；它是可复现的规则型协作，不是独立常驻 LLM 智能体。
+
 - 每次向 main 或 bootstrap 分支推送时运行单元测试。
-- 每六小时自动运行一次公开数据采集（GitHub Actions schedule）。
+- 每 30 分钟自动运行一次公开数据采集（GitHub Actions schedule）。
 - 也可在 Actions 页面手动运行 Project checks and research。
 - 运行完成后，在该次任务的 Artifacts 下载 JSON 和 Markdown 报告。
 
