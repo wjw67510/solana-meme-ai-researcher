@@ -1,0 +1,57 @@
+import unittest
+
+from meme_researcher.launchpad_sources import (
+    discover_clanker,
+    discover_raydium_launchlab,
+    discover_launchpad_tokens,
+)
+
+
+class LaunchpadSourceTests(unittest.TestCase):
+    def test_clanker_uses_public_base_and_ethereum_launch_ledger(self):
+        calls = []
+
+        def fake_get_json(url):
+            calls.append(url)
+            return {"data": [
+                {"contract_address": "0xABC", "name": "Alpha", "symbol": "ALP", "deployed_at": 1790000000},
+                {"contract_address": "0xDEF", "name": "Beta", "symbol": "BET"},
+            ]}
+
+        base = discover_clanker(fake_get_json, "base", limit=10)
+        eth = discover_clanker(fake_get_json, "ethereum", limit=10)
+
+        self.assertEqual([x["token_address"] for x in base], ["0xABC", "0xDEF"])
+        self.assertTrue(all(x["chain"] == "base" for x in base))
+        self.assertTrue(all(x["launchpad"] == "Clanker" for x in base))
+        self.assertTrue(any("chainId=8453" in url for url in calls))
+        self.assertTrue(any("chainId=1" in url for url in calls))
+        self.assertEqual(len(eth), 2)
+
+    def test_raydium_launchlab_normalizes_nested_new_mints(self):
+        def fake_get_json(url):
+            self.assertEqual(url, "https://launch-mint-v1.raydium.io/get/list?sort=new")
+            return {"success": True, "data": {"rows": [
+                {"mint": "MintOne", "name": "One", "symbol": "ONE", "createTime": 1790000000},
+                {"mint": "MintTwo", "name": "Two", "symbol": "TWO"},
+            ]}}
+
+        rows = discover_raydium_launchlab(fake_get_json, limit=10)
+        self.assertEqual([x["token_address"] for x in rows], ["MintOne", "MintTwo"])
+        self.assertTrue(all(x["chain"] == "solana" for x in rows))
+        self.assertTrue(all(x["launchpad"] == "Raydium LaunchLab" for x in rows))
+
+    def test_source_failures_are_reported_without_fabricating_rows(self):
+        rows, counts, errors = discover_launchpad_tokens(
+            lambda url: (_ for _ in ()).throw(RuntimeError("offline")),
+            limit=10,
+        )
+        self.assertEqual(rows, [])
+        self.assertEqual(counts["raydium_launchlab"], 0)
+        self.assertEqual(counts["clanker_base"], 0)
+        self.assertEqual(counts["clanker_ethereum"], 0)
+        self.assertEqual(len(errors), 3)
+
+
+if __name__ == "__main__":
+    unittest.main()
