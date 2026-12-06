@@ -115,6 +115,41 @@ class EarlyWalletFlowTests(unittest.TestCase):
         self.assertEqual(flow["buy_sell_amount_ratio"], 3.0)
         self.assertEqual(result["unique_sellers_5m"], 2)
 
+    def test_later_sells_are_linked_only_to_exact_early_buyer_wallets(self):
+        rows = [
+            {"timestamp": 1001, "wallet_address": "EARLY", "side": "buy", "token_delta": 100},
+            {"timestamp": 1002, "wallet_address": "OTHER", "side": "buy", "token_delta": 50},
+            {"timestamp": 1301, "wallet_address": "EARLY", "side": "sell", "token_delta": 30},
+            {"timestamp": 1302, "wallet_address": "LATE_ONLY", "side": "sell", "token_delta": 20},
+            {"timestamp": 1400, "wallet_address": "EARLY", "side": "sell", "token_delta": 10},
+        ]
+        result = analyze_early_wallet_flow(rows, 1000)
+        behavior = result["wallet_behavior"]
+        self.assertEqual(behavior["early_buyer_wallets_in_first_5m"], 2)
+        self.assertEqual(behavior["early_buyers_with_later_observed_sells"], 1)
+        self.assertEqual(behavior["early_buyer_later_sells"][0]["wallet_address"], "EARLY")
+        self.assertEqual(behavior["early_buyer_later_sells"][0]["later_sell_transactions"], 2)
+        self.assertEqual(behavior["early_buyer_later_sells"][0]["later_sell_token_amount"], 40)
+
+    def test_creator_sells_require_exact_explicit_creator_address(self):
+        rows = [
+            {"timestamp": 1001, "wallet_address": "CREATOR", "side": "sell", "token_delta": 25},
+            {"timestamp": 1002, "wallet_address": "NOT_CREATOR", "side": "sell", "token_delta": 99},
+        ]
+        result = analyze_early_wallet_flow(rows, 1000, creator_wallet="CREATOR")
+        behavior = result["wallet_behavior"]
+        self.assertEqual(behavior["creator_sell_status"], "observed")
+        self.assertEqual(behavior["creator_sell_transactions"], 1)
+        self.assertEqual(behavior["creator_sell_token_amount"], 25)
+
+    def test_missing_creator_wallet_keeps_creator_sell_status_unknown(self):
+        result = analyze_early_wallet_flow(
+            [{"timestamp": 1001, "wallet_address": "A", "side": "sell", "token_delta": 1}],
+            1000,
+        )
+        self.assertEqual(result["wallet_behavior"]["creator_sell_status"], "unknown_no_creator_wallet")
+        self.assertIsNone(result["wallet_behavior"]["creator_sell_token_amount"])
+
     def test_unknown_swap_kinds_and_failed_rows_are_not_counted_as_sells(self):
         rows = [
             {"timestamp": 1001, "wallet_address": "A", "side": "transfer", "token_delta": 20},
