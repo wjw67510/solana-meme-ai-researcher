@@ -359,6 +359,13 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
     for row in results:
         if not row.get("gecko_new_pool"):
             continue
+        age = row.get("pool_age_hours")
+        try:
+            age = float(age)
+        except (TypeError, ValueError):
+            continue
+        if age < 0.25 or age > 2:
+            continue
         chain = str(row.get("chain") or "").lower()
         address = str(row.get("token_address") or "").strip()
         if not chain or not address:
@@ -371,9 +378,15 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
         trades5 = int(row.get("buys_5m") or 0) + int(row.get("sells_5m") or 0)
         buyers15 = int(row.get("buyers_15m") or 0)
         trades15 = int(row.get("buys_15m") or 0) + int(row.get("sells_15m") or 0)
-        if liquidity >= 3000 and buyers5 >= 2 and trades5 >= 3:
+        buys5 = int(row.get("buys_5m") or 0)
+        sells5 = int(row.get("sells_5m") or 0)
+        buys15 = int(row.get("buys_15m") or 0)
+        sells15 = int(row.get("sells_15m") or 0)
+        ratio5 = buys5 / (buys5 + sells5) if buys5 + sells5 else 0
+        ratio15 = buys15 / (buys15 + sells15) if buys15 + sells15 else 0
+        if liquidity >= 3000 and buyers5 >= 2 and trades5 >= 3 and ratio5 >= 0.60:
             window, buyers, trades = "近5分钟", buyers5, trades5
-        elif liquidity >= 5000 and buyers15 >= 4 and trades15 >= 8:
+        elif liquidity >= 5000 and buyers15 >= 4 and trades15 >= 8 and ratio15 >= 0.55:
             window, buyers, trades = "近15分钟", buyers15, trades15
         else:
             continue
