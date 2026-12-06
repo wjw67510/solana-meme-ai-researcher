@@ -91,7 +91,10 @@ def load_x_watch_feeds(raw: str | None = None) -> list[dict[str, Any]]:
             safe_fallback = _safe_feed_url(fallback)
             if safe_fallback and safe_fallback != feed_url and safe_fallback not in fallback_urls:
                 fallback_urls.append(safe_fallback)
-        feeds.append({"handle": handle, "feed_url": feed_url, "fallback_urls": fallback_urls})
+        feed_row = {"handle": handle, "feed_url": feed_url}
+        if fallback_urls:
+            feed_row["fallback_urls"] = fallback_urls
+        feeds.append(feed_row)
     return feeds
 
 
@@ -237,7 +240,7 @@ def collect_x_mentions(
             "unavailable" if checked and feeds_successful == 0 else
             "partial" if errors else
             "connected_with_fallbacks" if fallbacks_used else
-            "connected"
+            "configured"
         ),
         "feeds_configured": len(feeds),
         "feeds_checked": checked,
