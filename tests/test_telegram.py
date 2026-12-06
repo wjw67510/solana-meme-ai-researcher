@@ -79,11 +79,11 @@ class TelegramTests(unittest.TestCase):
                 result = send_golden_leaderboard(tracker)
         message = sender.call_args.args[2]
         self.assertEqual(result["status"], "sent")
-        self.assertIn("\\n", message)
+        self.assertIn("\n", message)
         self.assertIn("So11111111111111111111111111111111111111112", message)
         self.assertIn("https://solscan.io/token/", message)
         self.assertIn("风险提示：流动性偏低", message)
-        self.assertNotIn("\\\\n", message)
+        self.assertNotIn("\\n", message)
 
 
 if __name__ == "__main__":
