@@ -36,7 +36,7 @@ def build_decisions(results: list[dict[str, Any]]) -> dict[str, Any]:
     picks.sort(key=lambda x:(x.get("research_score",0),x.get("volume_24h_usd",0)),reverse=True)
     return {"status":"SHORTLIST_AVAILABLE" if picks else "NO_RECOMMENDATION",
       "summary":"以下是早期活跃候选，仅供优先研究，不是买入指令。" if picks else "没有通过早期筛选的代币，本轮暂不推荐。",
-      "shortlist_count":len(picks),"top_candidates":[{"token_name":x.get("token_name"),"token_symbol":x.get("token_symbol"),
+      "shortlist_count":len(picks),"top_candidates":[{"chain":x.get("chain", "solana"),"token_name":x.get("token_name"),"token_symbol":x.get("token_symbol"),
       "token_address":x.get("token_address"),"price_usd":x.get("price_usd"),"pool_age_hours":x.get("pool_age_hours"),
       "liquidity_usd":x.get("liquidity_usd"),"volume_24h_usd":x.get("volume_24h_usd"),
       "decision":x.get("decision_label"),"reasons":x.get("reasons"),"objections":x.get("objections"),

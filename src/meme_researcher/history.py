@@ -12,6 +12,7 @@ def append_snapshot(path: Path, report: dict[str, Any]) -> None:
         "generated_at": report.get("generated_at"),
         "results": [
             {
+                "chain": item.get("chain", "solana"),
                 "token_address": item.get("token_address"),
                 "price_usd": item.get("price_usd"),
                 "research_score": item.get("research_score"),
@@ -46,12 +47,12 @@ def review_history(path: Path) -> dict[str, Any]:
     returns: list[float] = []
     for previous, current in zip(rows, rows[1:]):
         current_prices = {
-            item.get("token_address"): float(item["price_usd"])
+            (item.get("chain", "solana"), item.get("token_address")): float(item["price_usd"])
             for item in current.get("results", [])
             if item.get("token_address") and _positive(item.get("price_usd"))
         }
         for item in previous.get("results", []):
-            address = item.get("token_address")
+            address = (item.get("chain", "solana"), item.get("token_address"))
             old_price = item.get("price_usd")
             if address in current_prices and _positive(old_price):
                 returns.append((current_prices[address] / float(old_price) - 1.0) * 100.0)
