@@ -13,7 +13,7 @@ Each scheduled research pass now stores a per-token observation and compares it 
 
 The first observation is a baseline, not a trend. Missing creator, sniper, or wallet-linkage data stays unknown. Aggregate buyer counts are not treated as proof of independent wallet identities, and no wallet is copied or traded automatically.
 
-Current launchpad coverage is not complete: Bags public launch-feed discovery is integrated; Raydium LaunchLab is present but LetsBonk attribution is not independently separated; Flaunch, Moonshot and Clanker are present. Jupiter Studio may share Meteora DBC infrastructure, but a DBC event alone cannot reliably label the launch brand. Heaven, Zora and Genius.fun still need verified public read endpoints or reliable on-chain attribution before they can be enabled.
+Launchpad coverage is broader but not uniformly live-verified: Pump.fun, Raydium LaunchLab, Meteora DBC and Heaven have Solana on-chain event listeners; LetsBonk, Moonshot, Bags, Clanker and Flaunch have public discovery adapters; Flap, Four.Meme, Genius.fun and Zora have separate event/listener workflows. A Meteora DBC event alone cannot identify whether a launch came from Bags, Jupiter Studio or another DBC partner, so brand attribution stays unknown until its launch configuration is decoded. Provider schemas and uptime still require ongoing live validation.
 
 ## 当前版本（v0.9.0 多角色研究团队开发中）
 
@@ -21,7 +21,7 @@ Current launchpad coverage is not complete: Bags public launch-feed discovery is
 - 拉取交易池公开指标：流动性、24 小时成交量、买卖笔数、价格波动、FDV、交易池年龄。
 - 透明规则评分与风险提示；多角色报告说明数据、研究、风险、回测和工程检查职责。
 - 输出 JSON 与 Markdown 报告。
-- GitHub Actions：推送/PR 自动单元测试；每 10 分钟定时采集（GitHub 调度可能延迟）；配置 AVE_API_KEY 后增加 AVE 新币榜与合约风险报告交叉检查；也支持手动运行。
+- GitHub Actions：推送/PR 自动单元测试；每 5 分钟定时采集（GitHub 调度可能延迟）；配置 AVE_API_KEY 后增加 AVE 新币榜与合约风险报告交叉检查；也支持手动运行。
 - 每次成功采集后，将代币价格与当时评分追加保存到仓库历史记录，供后续连续时点复核。\n- 自动比较相邻快照中相同代币的价格变化，显示样本数、平均变化和正向样本比例；样本不足时明确显示不足，不伪造回测成绩。\n- Actions 自动保存历史记录，避免每次运行后历史数据丢失；数据文件变更不会触发重复采集。\n- 研究报告以 GitHub Actions Artifact 保存 14 天。
 
 ## 社交与推广线索（v0.7 开发中）
@@ -97,7 +97,7 @@ python -m unittest discover -s tests -v
 python -m meme_researcher.pipeline
 ```
 
-完整操作说明见 [docs/OPERATIONS.md](docs/OPERATIONS.md)，团队角色见 [docs/TEAM_ROLES.md](docs/TEAM_ROLES.md)。
+完整操作说明见 [docs/OPERATIONS.md](docs/OPERATIONS.md)，团队角色见 [docs/TEAM_ROLES.md](docs/TEAM_ROLES.md)。 全项目覆盖与待办风险见 [docs/FULL_PROJECT_AUDIT.md](docs/FULL_PROJECT_AUDIT.md)。
 
 
 ## 四链早期雷达修复（开发分支）
