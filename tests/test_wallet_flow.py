@@ -95,7 +95,7 @@ class EarlyWalletFlowTests(unittest.TestCase):
             {"timestamp": 1002, "wallet_address": "A", "side": "buy", "token_delta": 5},
             {"timestamp": 1065, "wallet_address": "B", "side": "buy", "token_delta": 7},
             {"timestamp": 1070, "wallet_address": "B", "side": "buy", "token_delta": 3},
-            {"timestamp": 1301, "wallet_address": "C", "side": "buy", "token_delta": 2},
+            {"timestamp": 1299, "wallet_address": "C", "side": "buy", "token_delta": 2},
         ]
         result = analyze_early_wallet_flow(rows, 1000)
         one_minute = result["windows"]["1m"]
