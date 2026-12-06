@@ -1,6 +1,10 @@
 import unittest
 
-from meme_researcher.flap_stream import format_launch_event, record_trade_event, prune_state, prune_state
+from meme_researcher.flap_stream import (
+    format_launch_event,
+    record_trade_event,
+    prune_state,
+)
 
 
 class FlapStreamEventTests(unittest.TestCase):
@@ -32,22 +36,6 @@ class FlapStreamEventTests(unittest.TestCase):
         self.assertEqual(address, "0xdef")
         self.assertIn("已迁移到 PancakeSwap", detail)
         self.assertIn("来源 FOURMEME", detail)
-
-    def test_prunes_expired_windows_but_keeps_recent_activity(self):
-        state = {
-            "_trade_windows": {
-                "old": {"events": [], "seen": [], "last_activity": 1},
-                "fresh": {"events": [{"time": 990, "type": "buy", "trader": "a"}],
-                          "seen": ["tx"], "last_activity": 990}
-            },
-            "old_alert": {"recorded_at": 1},
-            "fresh_alert": {"recorded_at": 990}
-        }
-        prune_state(state, now=1000)
-        self.assertNotIn("old", state["_trade_windows"])
-        self.assertIn("fresh", state["_trade_windows"])
-        self.assertNotIn("old_alert", state)
-        self.assertIn("fresh_alert", state)
 
 
 class FlapTradeResonanceTests(unittest.TestCase):
@@ -81,17 +69,15 @@ class FlapTradeResonanceTests(unittest.TestCase):
         self.assertEqual(len(state["_trade_windows"]["0xdef"]["events"]), 1)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class FlapStatePruningTests(unittest.TestCase):
     def test_prunes_expired_windows_but_keeps_recent_activity(self):
         state = {
             "_trade_windows": {
                 "old": {"events": [], "seen": [], "last_activity": 1},
-                "fresh": {"events": [{"time": 990, "type": "buy", "trader": "a"}],
-                          "seen": ["tx"], "last_activity": 990}
+                "fresh": {
+                    "events": [{"time": 990, "type": "buy", "trader": "a"}],
+                    "seen": ["tx"], "last_activity": 990
+                }
             },
             "old_alert": {"recorded_at": 1},
             "fresh_alert": {"recorded_at": 990}
@@ -101,3 +87,7 @@ class FlapStatePruningTests(unittest.TestCase):
         self.assertIn("fresh", state["_trade_windows"])
         self.assertNotIn("old_alert", state)
         self.assertIn("fresh_alert", state)
+
+
+if __name__ == "__main__":
+    unittest.main()
