@@ -2,7 +2,7 @@ import os
 import unittest
 from unittest.mock import patch
 
-from meme_researcher.ave import discover_new_tokens, summarize_contract_risk
+from meme_researcher.ave import discover_market_tokens, discover_new_tokens, summarize_contract_risk
 
 
 class AveTests(unittest.TestCase):
@@ -31,6 +31,24 @@ class AveTests(unittest.TestCase):
         self.assertTrue(any("honeypot" in x for x in result["ave_risk_flags"]))
         self.assertTrue(any("增发" in x for x in result["ave_risk_flags"]))
         self.assertTrue(any("买入税" in x for x in result["ave_risk_flags"]))
+
+    def test_market_discovery_sweeps_and_deduplicates_topics(self):
+        calls = []
+        def fake_request(path, params=None):
+            calls.append(params["topic"])
+            if params["topic"] == "new":
+                return [{"chain":"solana","token":"MintA","name":"Alpha","symbol":"A","price_change_24h":12}]
+            if params["topic"] == "gainer":
+                return [{"chain":"solana","token":"MintA","name":"Alpha","symbol":"A","price_change_24h":12},
+                        {"chain":"bsc","token":"0xBee","name":"Bee","symbol":"B","price_change_24h":18}]
+            return []
+        with patch.dict(os.environ, {"AVE_API_KEY":"test-key"}):
+            with patch("meme_researcher.ave._request", side_effect=fake_request):
+                rows, errors = discover_market_tokens()
+        self.assertEqual(set(calls), {"new","hot","meme","gainer","loser","solana","bsc"})
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0]["ave_source_topics"], ["new","gainer"])
+        self.assertEqual(errors, [])
 
 
 if __name__ == "__main__":
