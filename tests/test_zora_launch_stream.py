@@ -1,9 +1,10 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
 
 from meme_researcher.zora_launch_stream import (
-    COIN_CREATED_V4, ZORA_FACTORY, decode_zora_coin_created, scan_zora_events,
+    COIN_CREATED_V4, ZORA_FACTORY, decode_zora_coin_created, scan_zora_events, load_recent_zora_launches,
 )
 
 
@@ -40,6 +41,22 @@ class ZoraLaunchStreamTests(unittest.TestCase):
         base["topics"][0] = COIN_CREATED_V4
         base["address"] = "0x" + "1" * 40
         self.assertIsNone(decode_zora_coin_created(base))
+
+    def test_recent_events_are_exposed_to_pipeline_with_exact_creator(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "zora.json"
+            path.write_text(json.dumps({"events": {
+                "fresh": {"token_address": "0xToken", "creator_address": "0xCreator",
+                          "discovered_at": 200, "launch_signature": "0xSig", "launch_block": 99},
+                "stale": {"token_address": "0xOld", "discovered_at": 10},
+                "bad": {"token_address": "", "discovered_at": 300},
+            }}), encoding="utf-8")
+            rows = load_recent_zora_launches(path, cutoff_timestamp=100)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["chain"], "base")
+        self.assertEqual(rows[0]["launchpad"], "Zora")
+        self.assertEqual(rows[0]["creator_address"], "0xCreator")
+        self.assertEqual(rows[0]["launch_slot"], 99)
 
     def test_scanner_persists_and_advances_block_cursor(self):
         calls = []
