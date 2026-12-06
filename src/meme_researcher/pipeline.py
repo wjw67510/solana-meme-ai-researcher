@@ -450,10 +450,20 @@ def run_research(limit: int = 30) -> dict[str, Any]:
                         [wallet], first_buy_ts, max_wallets=1,
                         max_signatures_per_wallet=12, lookback_seconds=86400,
                     ))
-                for trade in trades:
-                    wallet = str(trade.get("wallet_address") or "")
-                    if wallet in funding_lookup_wallets:
-                        trade["native_transfers"] = funding_lookup_wallets[wallet]
+                # Attach each wallet funding edge only once, to its first observed buy.
+                # This keeps repeated trade rows from carrying duplicated evidence payloads.
+                for wallet, edges in funding_lookup_wallets.items():
+                    first_buy_ts = first_buys.get(wallet)
+                    if first_buy_ts is None:
+                        continue
+                    first_buy_row = next((
+                        trade for trade in trades
+                        if str(trade.get("wallet_address") or "") == wallet
+                        and trade.get("side") == "buy"
+                        and _number(trade.get("timestamp")) == first_buy_ts
+                    ), None)
+                    if first_buy_row is not None:
+                        first_buy_row["native_transfers"] = edges
             liquidity_observations = load_liquidity_observations(
                 Path("data/snapshots.jsonl"),
                 chain,
