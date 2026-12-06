@@ -12,6 +12,7 @@ class ProviderRateLimitTests(unittest.TestCase):
         self.assertTrue(_is_http_429(rate_limited))
         self.assertFalse(_is_http_429(unavailable))
         self.assertFalse(_is_http_429(network_error))
+        self.assertFalse(_is_http_429(RuntimeError("429 in message is not an HTTP status")) )
 
 
 if __name__ == "__main__":
