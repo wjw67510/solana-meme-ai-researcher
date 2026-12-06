@@ -72,7 +72,7 @@ def send_test_message() -> dict[str, Any]:
     chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
     if not token or not chat_id:
         return {"status": "not_configured", "sent": 0, "message": "Telegram secrets not configured"}
-    result = _send_text(token, chat_id, "✅ Telegram 通知测试成功。Solana + BNB 新币研究系统已能向此聊天发送消息。")
+    result = _send_text(token, chat_id, "✅ Telegram 通知测试成功。四链 Meme 研究系统已能向此聊天发送消息。")
     if result["status"] == "sent":
         result["message"] = "Telegram test message delivered"
     return result
@@ -106,17 +106,48 @@ def send_candidate_alerts(report: dict[str, Any], state_path: Path) -> dict[str,
     if not pending:
         return {"status": "already_sent", "sent": 0, "message": "All shortlisted token contracts were already alerted"}
 
-    result = _send_text(token, chat_id, _message(report, [item for _, item in pending]))
-    if result["status"] != "sent":
-        return result
-
-    for key, _ in pending:
+    sent_tokens = 0
+    sent_messages = 0
+    for key, item in pending:
+        chain = str(item.get("chain") or "unknown").lower()
+        address = str(item.get("token_address") or "").strip()
+        signal = item.get("short_window_signal") or {}
+        chart, explorer = _token_links(chain, address)
+        detail_lines = [
+            "🚨 早期金狗研究提醒｜四链扫描",
+            f"【{chain.upper()}】{item.get('token_name', 'Unknown')}（\${item.get('token_symbol', 'N/A')}）",
+            f"研究等级：{item.get('decision', '观察')}｜信号分：{item.get('gem_score', '暂无')}/100",
+            f"真实池龄：{item.get('pool_age_hours', '未知')} 小时",
+            f"流动性：{_money(item.get('liquidity_usd'))}｜24h成交量：{_money(item.get('volume_24h_usd'))}",
+            f"短线买盘：{signal.get('window', '暂无')}｜买入/卖出：{signal.get('buys', '未知')}/{signal.get('sells', '未知')}",
+            f"独立买家：{signal.get('buyers', '未知')}｜买入占比：{signal.get('buy_pressure_pct', '未知')}%",
+            f"数据来源数：{item.get('source_count', 0)}｜来源：{', '.join(item.get('sources') or []) or '未注明'}",
+            f"入选依据：{'；'.join(item.get('reasons') or []) or '暂无'}",
+            f"风险与待核实：{'；'.join(item.get('objections') or []) or '仍需人工复核'}",
+            f"合约安全：{item.get('security_status') or '未知'}",
+            f"行情图：{chart}",
+            f"链上查询：{explorer}",
+            "说明：这是研究筛选，不是买入指令或收益保证；Meme币可能快速归零。",
+        ]
+        result = _send_text(token, chat_id, "\\n".join(detail_lines))
+        if result.get("status") != "sent":
+            return {"status": "partial_or_failed", "sent": sent_tokens, "messages_sent": sent_messages,
+                    "message": result.get("message", "Telegram detail message failed")}
+        sent_messages += 1
+        result = _send_text(token, chat_id, address)
+        if result.get("status") != "sent":
+            return {"status": "partial_or_failed", "sent": sent_tokens, "messages_sent": sent_messages,
+                    "message": result.get("message", "Telegram contract message failed")}
+        sent_messages += 1
         state[key] = report.get("generated_at", "sent")
+        sent_tokens += 1
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
     if len(state) > 2000:
         state = dict(list(state.items())[-1500:])
-    state_path.parent.mkdir(parents=True, exist_ok=True)
-    state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
-    return {"status": "sent", "sent": len(pending), "message": "Telegram candidate alert delivered"}
+        state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    return {"status": "sent", "sent": sent_tokens, "messages_sent": sent_messages,
+            "message": "Telegram candidate detail and copyable address delivered"}
 
 
 def _money(value: Any) -> str:
