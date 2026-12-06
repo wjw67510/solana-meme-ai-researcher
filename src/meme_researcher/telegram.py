@@ -115,7 +115,7 @@ def send_candidate_alerts(report: dict[str, Any], state_path: Path) -> dict[str,
         chart, explorer = _token_links(chain, address)
         detail_lines = [
             "🚨 早期金狗研究提醒｜四链扫描",
-            f"【{chain.upper()}】{item.get('token_name', 'Unknown')}（\${item.get('token_symbol', 'N/A')}）",
+            f"【{chain.upper()}】{item.get('token_name', 'Unknown')}（${item.get('token_symbol', 'N/A')}）",
             f"研究等级：{item.get('decision', '观察')}｜信号分：{item.get('gem_score', '暂无')}/100",
             f"真实池龄：{item.get('pool_age_hours', '未知')} 小时",
             f"流动性：{_money(item.get('liquidity_usd'))}｜24h成交量：{_money(item.get('volume_24h_usd'))}",
