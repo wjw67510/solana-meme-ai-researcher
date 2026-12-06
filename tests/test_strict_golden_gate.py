@@ -215,6 +215,32 @@ class StrictGoldenGateTests(unittest.TestCase):
         self.assertTrue(0 <= result["gem_score"] <= 100)
         self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
 
+    def test_15m_crash_blocks_even_when_5m_signal_is_positive(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["price_change_5m_pct"] = 8
+        candidate["price_change_15m_pct"] = -62
+        result = assess_token(candidate)
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+        self.assertTrue(any("15分钟价格下跌62.0%" in item for item in result["objections"]))
+        summary = build_decisions([candidate])
+        self.assertEqual(summary["shortlist_count"], 0)
+        self.assertEqual(summary["status"], "NO_RECOMMENDATION")
+
+    def test_5m_crash_cannot_be_hidden_by_positive_15m_signal(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["price_change_5m_pct"] = -42
+        candidate["price_change_15m_pct"] = 6
+        result = assess_token(candidate)
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+        self.assertTrue(any("5分钟价格下跌42.0%" in item for item in result["objections"]))
+
+    def test_24h_rugged_price_drop_is_hard_blocked(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["price_change_24h_pct"] = -91
+        result = assess_token(candidate)
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+        self.assertTrue(any("24小时价格下跌91.0%" in item for item in result["objections"]))
+
 
 if __name__ == "__main__":
     unittest.main()
