@@ -54,7 +54,7 @@ class XSocialTests(unittest.TestCase):
         handles = {item["handle"] for item in feeds}
         self.assertIn("elonmusk", handles)
         self.assertIn("cz_binance", handles)
-        self.assertIn("VitalikButerin", handles)
+        self.assertIn("vitalikbuterin", handles)
         self.assertTrue(all(item["feed_url"].startswith("https://") for item in feeds))
 
     def test_post_performance_uses_first_observation_not_post_time_price(self):
