@@ -100,3 +100,8 @@ GMGN 官方 CLI 支持代币行情、5分钟/1小时热度榜、合约安全、T
 - **Moonshot (Solana)**: added the documented public `/tokens/v1/new/solana` view as a direct new-token discovery source. It does not require a wallet or signing.
 - **Meteora DBC (Solana)**: the public Solana RPC event listener now also watches the DBC program and recognizes both SPL and Token-2022 pool initialization instructions. New token mints are extracted only from transaction token-balance changes; if no mint can be established, no token is fabricated. DBC is also used by launch partners such as Jupiter Studio and Believe, so this source is a launch-protocol feed rather than a reliable attribution to one front-end brand.
 - The Bitquery launchpad documentation identifies additional launch ecosystems including Heaven, Bags, Jupiter Studio, Moonit and LetsBonk migration markers. Bitquery currently documents API-key based access and a limited free trial, so it is not silently added as a dependency or paid service.
+
+
+### BNB Chain: direct Four.Meme TokenCreate events
+
+A separate public BSC JSON-RPC scanner reads logs from the official TokenManager2 V2 contract (0x5c952063c7fc8610ffdb798152d69f0b9550762b). It decodes the documented all-non-indexed TokenCreate event, records token/creator/name/symbol/block/transaction, persists a block cursor, and resumes from the next block on the next run. The first run scans only a bounded recent window. No wallet, private key, signing, or paid RPC key is used. Public RPC limits and outages are recorded as workflow failures; this is not a guaranteed gapless stream.
