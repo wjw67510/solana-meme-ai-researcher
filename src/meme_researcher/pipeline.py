@@ -720,6 +720,26 @@ def render_markdown(report: dict[str, Any]) -> str:
         "| Chain | Token | Score | Liquidity USD | 24h volume USD | 24h change | Risk flags |",
         "|---|---|---:|---:|---:|---:|---|",
     ]
+    lines.extend(["", "## 发行后前5分钟买盘质量与撤退预警", "",
+                  "只对可验证的池内 swap 方向进行判断；缺少卖出记录时标记卖压未知，不当作安全信号。"])
+    flow_rows = []
+    for item in report.get("results", []):
+        flow_quality = ((item.get("wallet_flow") or {}).get("flow_quality") or {})
+        if not flow_quality:
+            continue
+        flags = "；".join(flow_quality.get("flags") or []) or "暂无明确异常标记"
+        lines.append(
+            f"- [{item.get('chain')}] {item.get('token_symbol') or item.get('token_name')}: "
+            f"{flow_quality.get('status', 'unknown')}；"
+            f"买家1m/3m/5m={flow_quality.get('unique_buyers_1m')}/"
+            f"{flow_quality.get('unique_buyers_3m')}/{flow_quality.get('unique_buyers_5m')}；"
+            f"买卖数量比={flow_quality.get('buy_sell_amount_ratio_5m')}；"
+            f"最大买家份额={flow_quality.get('top_buyer_token_share_5m_pct')}%；"
+            f"提示：{flags}"
+        )
+    if not flow_rows and not any((item.get("wallet_flow") or {}).get("flow_quality") for item in report.get("results", [])):
+        lines.append("- 本轮没有可用的早期钱包成交质量数据。")
+    lines.append("")
     radar = report.get("radar_summary") or {}
     stage_counts = radar.get("by_stage") or {}
     lines.extend(["", "## 新币雷达分层（收录不等于推荐）", "",
