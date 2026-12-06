@@ -23,7 +23,7 @@ def _abi_address(value: str) -> bytes:
 
 def _abi_string(value: str) -> bytes:
     raw = value.encode()
-    return _abi_word(len(raw)) + raw + bytes(32 - len(raw) % 32)
+    return _abi_word(len(raw)) + raw + bytes((32 - len(raw) % 32) % 32)
 
 
 def _token_create_log():
