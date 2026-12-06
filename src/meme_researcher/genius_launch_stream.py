@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 from urllib.request import Request, urlopen
 
-BSC_RPC_HTTP = os.getenv("BSC_RPC_HTTP", "https://bsc-dataseed.binance.org")
+BSC_RPC_HTTP = os.getenv("BSC_RPC_HTTP", "https://bsc-rpc.publicnode.com")
 GENIUS_FACTORIES = {
     "0x78eae9537c0ef90dfe9b7ae964682fe8138afe31": 122266383,  # Genius.fun factory 4.1
     "0x37ee8aeee29c5efd3c1a7eda6df3f510779928a37": 122874828,  # Genius.fun factory 4.2
