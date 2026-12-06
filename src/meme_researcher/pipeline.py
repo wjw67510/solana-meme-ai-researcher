@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import sys
 from datetime import datetime, timezone
@@ -56,7 +57,7 @@ def _number(value: Any) -> float:
         number = float(value or 0)
     except (TypeError, ValueError, OverflowError):
         return 0.0
-    return number if __import__("math").isfinite(number) else 0.0
+    return number if math.isfinite(number) else 0.0
 
 
 def _mapping(value: Any) -> dict[str, Any]:
