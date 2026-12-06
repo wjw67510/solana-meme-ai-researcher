@@ -133,7 +133,7 @@ def fetch_gecko_pool_trades(
     chain: str,
     pool_address: str,
 ) -> list[dict[str, Any]]:
-    """Fetch public recent pool trades and normalize buy-side wallet observations."""
+    """Fetch public recent pool trades; retain only provider-classified buy/sell swaps."""
     network = GECKO_NETWORKS.get(chain)
     if not network or not pool_address:
         return []
