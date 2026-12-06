@@ -4,6 +4,31 @@ from meme_researcher.pipeline import analyze_pair, render_markdown
 
 
 class PipelineTests(unittest.TestCase):
+    def test_launch_metadata_preserves_creator_and_multiple_source_attribution(self):
+        from meme_researcher.pipeline import merge_launch_metadata
+        candidate = {"chain": "solana", "token_address": "MINT",
+                     "launchpad": "Raydium LaunchLab", "sources": ["DexScreener"]}
+        launch = {"launchpad": "LetsBonk", "launchpad_created_at": 1790000000,
+                  "creator_address": "CREATOR", "launch_wallet": "LAUNCH_WALLET",
+                  "launch_signature": "SIGNATURE", "launch_slot": 12345,
+                  "launch_protocol": "LetsBonk"}
+        merged = merge_launch_metadata(candidate, launch)
+        self.assertEqual(merged["creator_address"], "CREATOR")
+        self.assertEqual(merged["launch_wallet"], "LAUNCH_WALLET")
+        self.assertEqual(merged["launch_signature"], "SIGNATURE")
+        self.assertEqual(merged["launch_slot"], 12345)
+        self.assertEqual(merged["launchpad"], "Raydium LaunchLab")
+        self.assertEqual(set(merged["launchpads"]), {"Raydium LaunchLab", "LetsBonk"})
+        self.assertEqual(set(merged["sources"]), {"DexScreener", "LetsBonk"})
+
+    def test_missing_launch_provenance_is_not_fabricated(self):
+        from meme_researcher.pipeline import merge_launch_metadata
+        merged = merge_launch_metadata({"sources": ["DexScreener"]},
+                                       {"launchpad": "Bags", "creator_address": None})
+        self.assertNotIn("creator_address", merged)
+        self.assertEqual(merged["launchpad"], "Bags")
+        self.assertEqual(merged["sources"], ["Bags", "DexScreener"])
+
     def test_liquidity_and_volume_raise_observation_score(self):
         pair = {
             "baseToken": {"address": "So111", "name": "Example", "symbol": "EX"},
