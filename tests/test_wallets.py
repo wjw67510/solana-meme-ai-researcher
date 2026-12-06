@@ -36,7 +36,7 @@ class SmartWalletMonitorTests(unittest.TestCase):
             path = Path(directory) / "wallets.jsonl"
             path.write_text(json.dumps({"wallets": [
                 {"wallet": "WalletOne", "rank": 4, "pnl": 100}
-            ]}) + "\\n", encoding="utf-8")
+            ]}) + chr(10), encoding="utf-8")
             current = {"wallets": [
                 {"wallet": "WalletOne", "rank": 2, "pnl": 150},
                 {"wallet": "WalletTwo", "rank": 1, "pnl": 300},
