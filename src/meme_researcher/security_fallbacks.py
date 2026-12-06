@@ -188,3 +188,107 @@ def fetch_rugcheck_security(address: str, get_json) -> dict[str, Any]:
         "holder_rows": len(normalized_holders) if isinstance(normalized_holders, list) else 0,
         "note": "RugCheck 风险报告是独立风险信号；不把未提供的蜜罐/买卖权限字段推断为安全。",
     }
+
+
+
+def fetch_goplus_solana_security(address: str, get_json) -> dict[str, Any]:
+    """Read-only GoPlus Solana Beta report; supplemental evidence, never a sellability verdict."""
+    url = (
+        f"{GOPLUS_BASE}/api/v1/solana/token_security"
+        f"?contract_addresses={quote(address, safe='')}"
+    )
+    payload = get_json(url, timeout=20)
+    if not isinstance(payload, dict) or str(payload.get("code")) not in {"1", "200"}:
+        raise RuntimeError("GoPlus Solana returned an unsuccessful or unrecognized response")
+    result = payload.get("result")
+    if not isinstance(result, dict):
+        raise RuntimeError("GoPlus Solana response has no result object")
+    row = result.get(address) or result.get(address.lower()) or result.get(address.upper())
+    if not isinstance(row, dict) and len(result) == 1:
+        row = next(iter(result.values()))
+    if not isinstance(row, dict):
+        raise RuntimeError("GoPlus Solana response did not contain this mint")
+
+    def status_value(key: str) -> Any:
+        value = row.get(key)
+        if isinstance(value, dict):
+            return _first(value, "status", "value")
+        return value
+
+    holders = row.get("holders")
+    holder_rows = []
+    if isinstance(holders, list):
+        for holder in holders[:10]:
+            if not isinstance(holder, dict):
+                holder_rows.append({})
+                continue
+            raw_percent = _first(holder, "percent", "percentage")
+            try:
+                percent = float(raw_percent) * 100 if raw_percent is not None else None
+            except (TypeError, ValueError):
+                percent = None
+            holder_rows.append({
+                "percent": percent,
+                "address": holder.get("account") or holder.get("address"),
+                "is_locked": _truthy(holder.get("is_locked")),
+            })
+
+    fields = {
+        "metadata_mutable": status_value("metadata_mutable"),
+        "mintable": status_value("mintable"),
+        "freezable": status_value("freezable"),
+        "closable": status_value("closable"),
+        "non_transferable": row.get("non_transferable"),
+        "default_account_state": row.get("default_account_state"),
+        "transfer_fee": row.get("transfer_fee"),
+        "transfer_hook": row.get("transfer_hook"),
+        "transfer_fee_upgradable": status_value("transfer_fee_upgradable"),
+        "default_account_state_upgradable": status_value("default_account_state_upgradable"),
+        "balance_mutable_authority": status_value("balance_mutable_authority"),
+        "transfer_hook_upgradable": status_value("transfer_hook_upgradable"),
+        "blacklist": status_value("blacklist"),
+        "selfdestruct": status_value("selfdestruct"),
+        "approval_abuse": status_value("approval_abuse"),
+        "is_proxy": row.get("is_proxy"),
+        "is_open_source": row.get("is_open_source"),
+        "creator": row.get("creator"),
+        "owner": row.get("owner"),
+        "privilege_withdraw": row.get("privilege_withdraw"),
+        "withdraw_missing": row.get("withdraw_missing"),
+    }
+    missing = [key for key, value in fields.items() if value is None]
+    if not isinstance(holders, list) or len(holders) < 10:
+        missing.append("holders（不足10条持有人记录）")
+    elif any(item.get("percent") is None for item in holder_rows):
+        missing.append("holders.percent（前10持有人比例不完整）")
+
+    risks = []
+    for key in ("mintable", "freezable", "closable", "blacklist", "selfdestruct",
+                "approval_abuse", "is_proxy", "metadata_mutable",
+                "transfer_fee_upgradable", "default_account_state_upgradable",
+                "balance_mutable_authority", "transfer_hook_upgradable",
+                "privilege_withdraw"):
+        value = fields.get(key)
+        if _truthy(value):
+            risks.append(f"GoPlus Solana 风险信号：{key}={value}")
+    if _truthy(fields.get("non_transferable")):
+        risks.append("GoPlus Solana 标记代币不可转让")
+    if fields.get("is_open_source") in (0, "0", False):
+        risks.append("GoPlus Solana 未验证源码开放状态")
+
+    # GoPlus Solana Beta does not establish actual buy/sell execution or honeypot behavior.
+    missing.extend([
+        "Solana 实际买入/卖出模拟检查",
+        "Solana honeypot 行为检查",
+    ])
+    return {
+        "provider": "GoPlusSolanaBeta",
+        "status": "partial",
+        "checked": True,
+        "complete": False,
+        "missing_fields": missing,
+        "fields": fields,
+        "top_holders": holder_rows,
+        "risk_flags": risks,
+        "note": "GoPlus Solana Beta 仅作为补充风险证据；不等同于买卖模拟或蜜罐检测。",
+    }
