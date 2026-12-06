@@ -51,3 +51,54 @@ def build_decisions(results: list[dict[str, Any]]) -> dict[str, Any]:
       "dexscreener_boosted":x.get("dexscreener_boosted"),"community_takeover":x.get("community_takeover"),
       "research_notes":x.get("research_notes"),
       "smart_wallet_overlap_count":x.get("smart_wallet_overlap_count", 0),"smart_wallets":x.get("smart_wallets", [])} for x in picks[:5]]}
+
+
+def classify_radar(x: dict[str, Any]) -> dict[str, Any]:
+    """Place every discovered token into a transparent observation stage; never imply a buy signal."""
+    age = x.get("pool_age_hours")
+    liq = float(x.get("liquidity_usd") or 0)
+    vol = float(x.get("volume_24h_usd") or 0)
+    buys = int(x.get("buys_24h") or 0)
+    sells = int(x.get("sells_24h") or 0)
+    if age is None:
+        stage, label = "DATA_PENDING", "等待补齐池龄数据"
+        reasons = ["数据源没有提供交易池创建时间，先保留观察，不直接淘汰"]
+    elif age < 1:
+        stage, label = "NEW_TOKEN_RADAR", "刚发现新币雷达（0–1小时）"
+        reasons = ["处于最早期观察窗口；数据可能不完整，不代表推荐"]
+    elif age <= 6:
+        active = liq >= 5000 and vol >= 1000 and buys >= 10 and sells >= 10
+        if active:
+            stage, label = "EARLY_ACTIVE", "早期活跃（1–6小时）"
+            reasons = ["流动性、成交量及买卖活动达到初步观察门槛，仍需风险复核"]
+        else:
+            stage, label = "WATCH_NEEDS_DATA", "早期观察（数据尚不足）"
+            reasons = ["尚未同时达到流动性、成交量和买卖活跃门槛"]
+    elif age <= 24:
+        stage, label = "STANDARD_REVIEW", "进入常规筛选（6–24小时）"
+        reasons = ["进入原有早期活跃筛选窗口"]
+    else:
+        stage, label = "OUT_OF_WINDOW", "超出早期观察窗口"
+        reasons = ["交易池超过24小时，保留记录但不列入早期新币名单"]
+    return {"radar_stage": stage, "radar_label": label, "radar_reasons": reasons}
+
+
+def build_radar_summary(results: list[dict[str, Any]]) -> dict[str, Any]:
+    """Summarize discovery separately from recommendation eligibility."""
+    stages = ("NEW_TOKEN_RADAR", "EARLY_ACTIVE", "WATCH_NEEDS_DATA", "DATA_PENDING", "STANDARD_REVIEW", "OUT_OF_WINDOW")
+    by_chain: dict[str, dict[str, int]] = {}
+    totals = {stage: 0 for stage in stages}
+    for item in results:
+        chain = str(item.get("chain") or "unknown").lower()
+        bucket = by_chain.setdefault(chain, {stage: 0 for stage in stages})
+        stage = str(item.get("radar_stage") or classify_radar(item)["radar_stage"])
+        if stage not in totals:
+            continue
+        bucket[stage] += 1
+        totals[stage] += 1
+    return {
+        "discovered_total": len(results),
+        "by_stage": totals,
+        "by_chain": by_chain,
+        "note": "雷达收录不等于推荐；早期数据不足的项目会先观察，只有通过独立风险筛选的项目才进入重点研究。",
+    }
