@@ -5,6 +5,7 @@ from meme_researcher.launchpad_sources import (
     discover_bags_launches,
     discover_moonshot_new,
     discover_raydium_launchlab,
+    discover_letsbonk_launches,
     discover_launchpad_tokens,
 )
 
@@ -43,6 +44,19 @@ class LaunchpadSourceTests(unittest.TestCase):
         self.assertTrue(all(x["chain"] == "solana" for x in rows))
         self.assertTrue(all(x["launchpad"] == "Raydium LaunchLab" for x in rows))
 
+    def test_letsbonk_uses_dedicated_bonk_index_not_generic_launchlab_feed(self):
+        def fake_get_json(url):
+            self.assertTrue(url.startswith("https://launch-mint-v1.raydium.io/get/list-bonk-custom?"))
+            return {"success": True, "data": {"rows": [
+                {"mint": "BonkMint", "name": "Bonk launch", "symbol": "BONK", "creator": "CreatorWallet", "launchWallet": "LaunchWallet"},
+            ]}}
+
+        rows = discover_letsbonk_launches(fake_get_json, limit=10)
+        self.assertEqual([x["token_address"] for x in rows], ["BonkMint"])
+        self.assertEqual(rows[0]["launchpad"], "LetsBonk")
+        self.assertEqual(rows[0]["creator_address"], "CreatorWallet")
+        self.assertEqual(rows[0]["launch_wallet"], "LaunchWallet")
+
     def test_moonshot_new_view_is_direct_sol_source(self):
         calls = []
 
@@ -75,12 +89,13 @@ class LaunchpadSourceTests(unittest.TestCase):
         )
         self.assertEqual(rows, [])
         self.assertEqual(counts["raydium_launchlab"], 0)
+        self.assertEqual(counts["letsbonk_solana"], 0)
         self.assertEqual(counts["clanker_base"], 0)
         self.assertEqual(counts["clanker_ethereum"], 0)
         self.assertEqual(counts["moonshot_solana"], 0)
         self.assertEqual(counts["flaunch_base"], 0)
         self.assertEqual(counts["bags_solana"], 0)
-        self.assertEqual(len(errors), 6)
+        self.assertEqual(len(errors), 7)
 
 
 if __name__ == "__main__":
