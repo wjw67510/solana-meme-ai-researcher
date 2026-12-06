@@ -175,6 +175,19 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     if change_1h > 40:
         objections.append(f"1小时价格波动过大（{change_1h:.1f}%）")
 
+    # Check every observed horizon independently; a positive short burst cannot hide a collapse.
+    for label, key, crash_limit in (
+        ("5分钟", "price_change_5m_pct", -35.0),
+        ("15分钟", "price_change_15m_pct", -50.0),
+        ("1小时", "price_change_1h_pct", -60.0),
+        ("24小时", "price_change_24h_pct", -80.0),
+    ):
+        raw_change = x.get(key)
+        if raw_change is not None:
+            observed_change = _num(raw_change)
+            if observed_change <= crash_limit:
+                objections.append(f"跑路/崩盘风险硬拦截：{label}价格下跌{abs(observed_change):.1f}%，超过观察阈值")
+
     # Extreme turnover relative to pool depth can be wash-trading or bot churn.
     turnover_ratio = vol / liq if liq > 0 else None
     if turnover_ratio is not None and turnover_ratio > 20:
