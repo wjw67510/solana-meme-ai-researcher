@@ -96,6 +96,43 @@ class EarlyWalletFlowTests(unittest.TestCase):
         self.assertAlmostEqual(concentration["hhi"], 0.375)
         self.assertIn("不代表钱包属于同一人", result["windows"]["5m"]["concentration_note"])
 
+    def test_explicit_sell_swaps_are_counted_separately_and_net_flow_is_correct(self):
+        rows = [
+            {"timestamp": 1001, "slot": 1, "wallet_address": "A", "side": "buy", "token_delta": 100},
+            {"timestamp": 1002, "slot": 2, "wallet_address": "B", "side": "buy", "token_delta": 50},
+            {"timestamp": 1003, "slot": 3, "wallet_address": "A", "side": "sell", "token_delta": 40},
+            {"timestamp": 1004, "slot": 4, "wallet_address": "C", "side": "sell", "token_delta": 10},
+        ]
+        result = analyze_early_wallet_flow(rows, 1000)
+        flow = result["windows"]["5m"]
+        self.assertEqual(flow["buy_transactions"], 2)
+        self.assertEqual(flow["sell_transactions"], 2)
+        self.assertEqual(flow["independent_buyers"], 2)
+        self.assertEqual(flow["independent_sellers"], 2)
+        self.assertEqual(flow["buy_token_amount"], 150)
+        self.assertEqual(flow["sell_token_amount"], 50)
+        self.assertEqual(flow["net_buy_token_amount"], 100)
+        self.assertEqual(flow["buy_sell_amount_ratio"], 3.0)
+        self.assertEqual(result["unique_sellers_5m"], 2)
+
+    def test_unknown_swap_kinds_and_failed_rows_are_not_counted_as_sells(self):
+        rows = [
+            {"timestamp": 1001, "wallet_address": "A", "side": "transfer", "token_delta": 20},
+            {"timestamp": 1002, "wallet_address": "B", "side": "sell", "token_delta": 20, "error": "failed"},
+            {"timestamp": 1003, "wallet_address": "C", "side": "buy", "token_delta": 10},
+        ]
+        result = analyze_early_wallet_flow(rows, 1000)
+        self.assertEqual(result["windows"]["5m"]["sell_transactions"], 0)
+        self.assertEqual(result["windows"]["5m"]["buy_transactions"], 1)
+        self.assertIn("verified_sell_swaps", result["missing"])
+
+    def test_sell_only_window_does_not_count_sellers_as_buyers(self):
+        rows = [{"timestamp": 1001, "wallet_address": "S", "side": "sell", "token_delta": 12}]
+        result = analyze_early_wallet_flow(rows, 1000)
+        self.assertEqual(result["unique_buyers_5m"], 0)
+        self.assertEqual(result["unique_sellers_5m"], 1)
+        self.assertEqual(result["windows"]["5m"]["buy_sell_amount_ratio"], None)
+
     def test_empty_window_concentration_is_unknown_not_zero(self):
         result = analyze_early_wallet_flow([], 1000)
         concentration = result["windows"]["1m"]["buy_transaction_concentration"]
