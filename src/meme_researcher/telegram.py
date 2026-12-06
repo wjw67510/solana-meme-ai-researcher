@@ -118,12 +118,12 @@ def _money(value: Any) -> str:
     try:
         number = float(value)
         if number >= 1_000_000_000:
-            return f"\${number / 1_000_000_000:.2f}B"
+            return f"${number / 1_000_000_000:.2f}B"
         if number >= 1_000_000:
-            return f"\${number / 1_000_000:.2f}M"
+            return f"${number / 1_000_000:.2f}M"
         if number >= 1_000:
-            return f"\${number / 1_000:.1f}K"
-        return f"\${number:,.0f}"
+            return f"${number / 1_000:.1f}K"
+        return f"${number:,.0f}"
     except (TypeError, ValueError):
         return "暂无数据"
 
@@ -171,7 +171,7 @@ def send_golden_leaderboard(tracker: dict[str, Any]) -> dict[str, Any]:
             peak_x = float(row.get("peak_multiple") or 0)
             current_x = float(row.get("current_multiple") or 0)
             drop = float(row.get("drawdown_from_peak_pct") or 0)
-            lines.append(f"{i}. \${symbol}（{chain.upper()}）")
+            lines.append(f"{i}. ${symbol}（{chain.upper()}）")
             lines.append(f"   刚发现时{metric}：{_money(initial)}")
             lines.append(f"   后来最高：{peak_x:.2f}倍（{_money(peak)}）")
             lines.append(f"   最近一次：{current_x:.2f}倍（{_money(current)}）")
