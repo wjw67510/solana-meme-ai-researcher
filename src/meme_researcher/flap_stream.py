@@ -92,7 +92,7 @@ def record_trade_event(state: dict[str, Any], event: dict[str, Any], now: float 
     token_state["name"] = str(event.get("name") or token_state["name"])
     buys = [item for item in token_state["events"] if item["type"] == "buy"]
     buyers = {item["trader"] for item in buys}
-    if len(buys) < 3 or len(buyers) < 2 or current - float(token_state.get("last_alert") or 0) < 1800:
+    if len(buys) < 3 or len(buyers) < 2 or (float(token_state.get("last_alert") or 0) > 0 and current - float(token_state.get("last_alert") or 0) < 1800):
         return None
     token_state["last_alert"] = current
     chart = f"https://dexscreener.com/bsc/{address}"
