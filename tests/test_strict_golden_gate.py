@@ -181,5 +181,16 @@ class StrictGoldenGateTests(unittest.TestCase):
         self.assertTrue(summary["diagnostics"]["top_blockers"])
 
 
+    def test_non_finite_market_values_cannot_inflate_recommendation_score(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["liquidity_usd"] = float("nan")
+        candidate["volume_24h_usd"] = float("inf")
+        candidate["price_change_24h_pct"] = float("nan")
+        candidate["ave_honeypot"] = float("nan")
+        result = assess_token(candidate)
+        self.assertTrue(0 <= result["gem_score"] <= 100)
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+
+
 if __name__ == "__main__":
     unittest.main()
