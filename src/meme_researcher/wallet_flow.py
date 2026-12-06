@@ -1,0 +1,131 @@
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+from typing import Any
+
+
+def _number(value: Any) -> float | None:
+    try:
+        number = float(value)
+        return number if number == number and abs(number) != float("inf") else None
+    except (TypeError, ValueError):
+        return None
+
+
+def analyze_early_wallet_flow(
+    transactions: list[dict[str, Any]],
+    launch_timestamp: int | float,
+    launch_slot: int | None = None,
+    creator_wallet: str | None = None,
+    liquidity_observations: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Analyze normalized, read-only launch transactions; never infer missing wallet links.
+
+    Each transaction may contain: timestamp, slot, buyer_wallet, token_delta,
+    and native_transfers=[{"source": wallet, "destination": wallet, "amount": float}].
+    Native transfers must come from a transaction decoder; this function does not
+    pretend raw account co-occurrence proves common ownership.
+    """
+    launch_ts = _number(launch_timestamp)
+    if launch_ts is None:
+        raise ValueError("launch_timestamp must be a finite Unix timestamp")
+
+    valid: list[dict[str, Any]] = []
+    for tx in transactions:
+        if not isinstance(tx, dict) or tx.get("error"):
+            continue
+        timestamp = _number(tx.get("timestamp"))
+        slot = _number(tx.get("slot"))
+        wallet = str(tx.get("buyer_wallet") or "").strip()
+        delta = _number(tx.get("token_delta"))
+        if timestamp is None or timestamp < launch_ts or not wallet or delta is None or delta <= 0:
+            continue
+        valid.append({**tx, "_ts": timestamp, "_slot": int(slot) if slot is not None else None,
+                      "_wallet": wallet, "_delta": delta})
+    valid.sort(key=lambda row: (row["_ts"], row["_slot"] or 0))
+
+    def window(seconds: int) -> dict[str, Any]:
+        rows = [row for row in valid if row["_ts"] - launch_ts <= seconds]
+        buyers = {row["_wallet"] for row in rows}
+        return {
+            "transactions": len(rows),
+            "independent_buyers": len(buyers),
+            "wallets": sorted(buyers),
+            "token_amount_delta": round(sum(row["_delta"] for row in rows), 12),
+        }
+
+    all_buyers = {row["_wallet"] for row in valid}
+    earliest_slot = launch_slot
+    if earliest_slot is None:
+        slots = [row["_slot"] for row in valid if row["_slot"] is not None]
+        earliest_slot = min(slots) if slots else None
+    sniper_slots = []
+    if earliest_slot is not None:
+        sniper_slots = sorted({
+            row["_wallet"] for row in valid
+            if row["_slot"] is not None and 0 <= row["_slot"] - earliest_slot <= 2
+        })
+
+    creator_funded: set[str] = set()
+    funder_to_buyers: dict[str, set[str]] = defaultdict(set)
+    for row in valid:
+        for transfer in row.get("native_transfers") or []:
+            if not isinstance(transfer, dict):
+                continue
+            source = str(transfer.get("source") or "").strip()
+            destination = str(transfer.get("destination") or "").strip()
+            amount = _number(transfer.get("amount"))
+            if not source or destination != row["_wallet"] or amount is None or amount <= 0:
+                continue
+            funder_to_buyers[source].add(destination)
+            if creator_wallet and source == creator_wallet:
+                creator_funded.add(destination)
+
+    shared_funders = {
+        funder: sorted(wallets) for funder, wallets in funder_to_buyers.items()
+        if len(wallets) >= 2
+    }
+    linked_wallets = set(creator_funded)
+    for wallets in shared_funders.values():
+        linked_wallets.update(wallets)
+
+    liquidity = []
+    for observation in sorted(
+        (x for x in (liquidity_observations or []) if isinstance(x, dict)),
+        key=lambda x: _number(x.get("timestamp")) or 0,
+    ):
+        timestamp = _number(observation.get("timestamp"))
+        amount = _number(observation.get("liquidity_usd"))
+        if timestamp is None or amount is None or timestamp < launch_ts:
+            continue
+        liquidity.append({"timestamp": timestamp, "liquidity_usd": round(amount, 2)})
+    liquidity_change = None
+    if len(liquidity) >= 2 and liquidity[0]["liquidity_usd"] > 0:
+        first, last = liquidity[0]["liquidity_usd"], liquidity[-1]["liquidity_usd"]
+        liquidity_change = round((last - first) / first * 100, 2)
+
+    return {
+        "status": "observed" if valid else "no_verified_buy_transactions",
+        "windows": {
+            "1m": window(60),
+            "3m": window(180),
+            "5m": window(300),
+        },
+        "unique_buyers_5m": len(all_buyers),
+        "sniper_wallets_first_3_slots": sniper_slots,
+        "creator_funded_wallets": sorted(creator_funded),
+        "shared_funder_clusters": shared_funders,
+        "wallet_linkage_note": (
+            "仅依据已解码的直接原生币转账建立关联；同区块出现或相似行为不等于同一控制人"
+        ),
+        "liquidity_observations": liquidity,
+        "liquidity_change_pct": liquidity_change,
+        "missing": [
+            name for name, present in (
+                ("decoded_native_transfers", any(row.get("native_transfers") for row in valid)),
+                ("creator_wallet", bool(creator_wallet)),
+                ("two_or_more_liquidity_snapshots", len(liquidity) >= 2),
+                ("launch_slot", earliest_slot is not None),
+            ) if not present
+        ],
+    }
