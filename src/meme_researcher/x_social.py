@@ -103,7 +103,7 @@ def _entry_text(entry: ET.Element) -> tuple[str, str, str]:
     for node in entry.iter():
         tag = node.tag.rsplit("}", 1)[-1].lower()
         if tag in {"title", "description", "summary", "content", "encoded", "published", "updated", "pubdate", "link"}:
-            value = node.attrib.get("href", "") if tag == "link" else "".join(node.itertext())
+            value = (node.attrib.get("href") or "".join(node.itertext())) if tag == "link" else "".join(node.itertext())
             if value and tag not in values:
                 values[tag] = value
     text = " ".join(values.get(k, "") for k in ("title", "description", "summary", "content", "encoded"))
@@ -223,10 +223,13 @@ def collect_x_mentions(
     for candidate in candidates:
         address = normalize_chain_address(candidate.get("chain"), candidate.get("token_address"))
         mentions = by_address.get(address, [])
-        # Keep only the newest post per watched account for the same token.
+        # RSS entry order is provider-dependent: explicitly retain the newest post.
         unique: dict[str, dict[str, Any]] = {}
         for post in mentions:
-            unique.setdefault(post["handle"], post)
+            handle = post["handle"]
+            previous = unique.get(handle)
+            if previous is None or str(post.get("published_at") or "") > str(previous.get("published_at") or ""):
+                unique[handle] = post
         ordered = sorted(unique.values(), key=lambda x: x.get("published_at") or "", reverse=True)
         matched += len(ordered)
         candidate["x_mention_count"] = len(ordered)
@@ -240,8 +243,9 @@ def collect_x_mentions(
             "unavailable" if checked and feeds_successful == 0 else
             "partial" if errors else
             "connected_with_fallbacks" if fallbacks_used else
-            "configured"
+            "active"
         ),
+        "feeds_succeeded": feeds_successful,
         "feeds_configured": len(feeds),
         "feeds_checked": checked,
         "feeds_successful": feeds_successful,
