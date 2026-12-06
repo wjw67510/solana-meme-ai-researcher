@@ -6,6 +6,7 @@ from urllib.parse import urlencode
 
 CLANKER_BASE = "https://www.clanker.world"
 RAYDIUM_LAUNCHLAB_BASE = "https://launch-mint-v1.raydium.io"
+LETSBONK_LIST_PATH = "/get/list-bonk-custom"
 MOONSHOT_BASE = "https://api.moonshot.cc"
 FLAUNCH_BASE = "https://dev-api.flayerlabs.xyz"
 BAGS_DATA_BASE = "https://data-api.bags.fm"
@@ -61,7 +62,7 @@ def _normalize(item: dict[str, Any], chain: str, launchpad: str) -> dict[str, An
         created_at = created
     else:
         created_at = None
-    return {
+    normalized = {
         "chain": chain,
         "token_address": address,
         "token_name": str(name),
@@ -71,6 +72,17 @@ def _normalize(item: dict[str, Any], chain: str, launchpad: str) -> dict[str, An
         "launchpad_discovered": True,
         "sources": [launchpad],
     }
+    for target, keys in {
+        "creator_address": ("creator", "creatorAddress", "creator_address"),
+        "launch_wallet": ("launchWallet", "launch_wallet"),
+        "launch_signature": ("signature", "launchSignature", "launch_signature"),
+        "launch_slot": ("slot", "launchSlot", "launch_slot"),
+        "launch_protocol": ("launchpad", "launchpadName", "protocol"),
+    }.items():
+        value = _first(item, *keys)
+        if value not in (None, ""):
+            normalized[target] = value
+    return normalized
 
 
 def discover_clanker(get_json, chain: str, limit: int = 20) -> list[dict[str, Any]]:
@@ -120,6 +132,26 @@ def discover_raydium_launchlab(get_json, limit: int = 30) -> list[dict[str, Any]
             break
     return result
 
+
+
+def discover_letsbonk_launches(get_json, limit: int = 30) -> list[dict[str, Any]]:
+    """Read the Bonk-specific public LaunchLab mint index."""
+    query = urlencode({"sort": "new"})
+    payload = get_json(f"{RAYDIUM_LAUNCHLAB_BASE}{LETSBONK_LIST_PATH}?{query}")
+    result: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for row in _rows(payload):
+        item = _normalize(row, "solana", "LetsBonk")
+        if not item:
+            continue
+        key = item["token_address"].lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        result.append(item)
+        if len(result) >= limit:
+            break
+    return result
 
 
 def discover_moonshot_new(get_json, limit: int = 30) -> list[dict[str, Any]]:
@@ -188,6 +220,7 @@ def discover_launchpad_tokens(get_json, limit: int = 20) -> tuple[list[dict[str,
     errors: list[str] = []
     sources = (
         ("raydium_launchlab", lambda: discover_raydium_launchlab(get_json, limit)),
+        ("letsbonk_solana", lambda: discover_letsbonk_launches(get_json, limit)),
         ("moonshot_solana", lambda: discover_moonshot_new(get_json, limit)),
         ("clanker_base", lambda: discover_clanker(get_json, "base", limit)),
         ("clanker_ethereum", lambda: discover_clanker(get_json, "ethereum", limit)),
