@@ -247,6 +247,57 @@ class EarlyWalletFlowTests(unittest.TestCase):
         self.assertEqual(result["status"], "sell_only")
         self.assertEqual(result["windows"]["5m"]["buy_sell_amount_ratio"], 0.0)
 
+    def test_flow_quality_flags_sell_pressure_when_verified_sell_volume_dominates(self):
+        rows = [
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 10},
+            {"timestamp": 1002, "wallet_address": "B", "side": "buy", "token_delta": 10},
+            {"timestamp": 1003, "wallet_address": "C", "side": "buy", "token_delta": 5},
+            {"timestamp": 1004, "wallet_address": "D", "side": "sell", "token_delta": 40},
+            {"timestamp": 1005, "wallet_address": "E", "side": "sell", "token_delta": 10},
+        ]
+        quality = analyze_early_wallet_flow(rows, 1000)["flow_quality"]
+        self.assertEqual(quality["status"], "SELL_PRESSURE")
+        self.assertEqual(quality["buy_sell_amount_ratio_5m"], 0.5)
+        self.assertTrue(quality["evidence_complete"])
+        self.assertTrue(any("卖出代币数量超过买入" in flag for flag in quality["flags"]))
+
+    def test_flow_quality_does_not_treat_missing_sells_as_zero_risk(self):
+        rows = [
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 10},
+            {"timestamp": 1002, "wallet_address": "B", "side": "buy", "token_delta": 10},
+            {"timestamp": 1003, "wallet_address": "C", "side": "buy", "token_delta": 10},
+        ]
+        quality = analyze_early_wallet_flow(rows, 1000)["flow_quality"]
+        self.assertEqual(quality["status"], "INSUFFICIENT_EVIDENCE")
+        self.assertFalse(quality["evidence_complete"])
+        self.assertEqual(quality["buy_sell_amount_ratio_5m"], "no_observed_sells")
+        self.assertTrue(any("卖压未知" in flag for flag in quality["flags"]))
+
+    def test_flow_quality_marks_concentrated_buys_instead_of_calling_them_strong(self):
+        rows = [
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 90},
+            {"timestamp": 1002, "wallet_address": "B", "side": "buy", "token_delta": 10},
+            {"timestamp": 1003, "wallet_address": "C", "side": "buy", "token_delta": 10},
+            {"timestamp": 1004, "wallet_address": "D", "side": "sell", "token_delta": 5},
+        ]
+        quality = analyze_early_wallet_flow(rows, 1000)["flow_quality"]
+        self.assertEqual(quality["status"], "CONCENTRATED_BUYS")
+        self.assertEqual(quality["top_buyer_token_share_5m_pct"], 81.82)
+
+    def test_flow_quality_reports_buyer_growth_only_from_observed_unique_addresses(self):
+        rows = [
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 1},
+            {"timestamp": 1002, "wallet_address": "B", "side": "buy", "token_delta": 1},
+            {"timestamp": 1061, "wallet_address": "C", "side": "buy", "token_delta": 1},
+            {"timestamp": 1181, "wallet_address": "D", "side": "buy", "token_delta": 1},
+            {"timestamp": 1182, "wallet_address": "E", "side": "sell", "token_delta": 1},
+        ]
+        quality = analyze_early_wallet_flow(rows, 1000)["flow_quality"]
+        self.assertEqual(quality["unique_buyers_1m"], 2)
+        self.assertEqual(quality["unique_buyers_5m"], 4)
+        self.assertEqual(quality["unique_buyer_growth_1m_to_5m_pct"], 100.0)
+
+
     def test_empty_window_concentration_is_unknown_not_zero(self):
         result = analyze_early_wallet_flow([], 1000)
         concentration = result["windows"]["1m"]["buy_transaction_concentration"]
