@@ -45,12 +45,12 @@
 - 钱包榜单只用于发现观察对象，不代表未来收益；本功能不连接钱包、不读取私钥、不签名、不跟单、不交易。
 - 未配置 Key 时，钱包监控会明确显示未启用，不影响其他新币扫描。
 
-## AVE 多榜发现与合约风险（推荐配置）
+## AVE 多榜发现与合约风险（完全可选）
 
 - 在 AVE Cloud 注册并创建数据 API Key：https://cloud.ave.ai/ （官方文档说明 API Key 通过请求头 `X-API-KEY` 使用；数据 API 与交易 API 不同，本项目只调用只读数据接口）。
 - 打开 GitHub 仓库 Settings → Secrets and variables → Actions → New repository secret。
 - 名称填写 `AVE_API_KEY`，值粘贴 AVE Cloud 生成的 Key。不要把 Key 发到聊天、写进代码或提交到仓库。
-- 配置后，每轮扫描才会实际读取 AVE 排行榜与合约风险报告；未配置时只运行 DexScreener 公共数据，并在报告/Telegram 状态中明确提示。
+- 只有你自愿配置时才会读取 AVE 排行榜与合约风险报告；完全免费方案不需要 AVE Key，DexScreener 公共数据和公共 RPC 继续独立运行。
 
 ## Telegram 新币提醒（可选）
 
