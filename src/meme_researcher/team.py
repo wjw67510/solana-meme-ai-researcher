@@ -51,7 +51,7 @@ def _candidate_review(item: dict[str, Any], historical_review: dict[str, Any],
     flags = list(item.get("risk_flags") or []) + list(item.get("ave_risk_flags") or [])
     security_status = item.get("ave_security_status") or "未完成独立合约风险检查"
     add(ROLE_NAMES[5], "检查完成" if security_checked and not flags else ("发现风险" if flags else "未充分验证"),
-        f"{security_status}；风险标记：{'；'.join(flags) if flags else '当前已取得数据未触发已知规则'}。")
+        f"{security_status}；创建者持仓={item.get('ave_creator_percent', '未知')}%；前10持有人集中度={item.get('ave_top10_holder_percent', '未知')}%；持有人记录={item.get('ave_holder_rows_checked', 0)}条；权限字段={item.get('ave_permissions') or '未知'}；风险标记：{'；'.join(flags) if flags else '当前已取得数据未触发已知规则'}。")
 
     samples = int(historical_review.get("sample_count") or 0)
     add(ROLE_NAMES[6], "有观察样本" if samples else "样本不足",
