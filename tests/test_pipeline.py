@@ -81,3 +81,52 @@ class HistoryTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DataHardeningTests(unittest.TestCase):
+    def test_malformed_nested_market_fields_do_not_crash(self):
+        result = analyze_pair({
+            "baseToken": "not-an-object",
+            "liquidity": "bad-data",
+            "volume": None,
+            "txns": {"h1": "bad-data", "h24": []},
+            "priceChange": "bad-data",
+            "fdv": "not-a-number",
+        })
+        self.assertEqual(result["liquidity_usd"], 0.0)
+        self.assertEqual(result["volume_24h_usd"], 0.0)
+        self.assertEqual(result["token_address"], "")
+        self.assertIn("缺少代币地址", result["risk_flags"])
+
+    def test_empty_or_failed_collection_is_not_appended_as_history(self):
+        import tempfile
+        from pathlib import Path
+        from meme_researcher.history import append_snapshot, review_history
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "snapshots.jsonl"
+            appended = append_snapshot(path, {
+                "generated_at": "t1",
+                "results": [{"token_address": "A", "price_usd": None}],
+            })
+            self.assertFalse(appended)
+            self.assertFalse(path.exists())
+            self.assertEqual(review_history(path)["sample_count"], 0)
+
+    def test_malformed_history_lines_and_values_are_ignored(self):
+        import tempfile
+        from pathlib import Path
+        from meme_researcher.history import review_history
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "snapshots.jsonl"
+            path.write_text(
+                "not-json\\n"
+                '{"results": "bad-shape"}\\n'
+                '{"results": [{"token_address": "A", "price_usd": "2"}]}\\n'
+                '{"results": [{"token_address": "A", "price_usd": "3"}]}\\n',
+                encoding="utf-8",
+            )
+            result = review_history(path)
+            self.assertEqual(result["sample_count"], 1)
+            self.assertEqual(result["average_forward_return_pct"], 50.0)
