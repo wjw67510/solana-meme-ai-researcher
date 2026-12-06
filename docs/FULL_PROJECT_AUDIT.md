@@ -23,6 +23,8 @@ Audit baseline: main commit `b59f0cf6abd96ba1009dc7ad3ff6913da5edb841` (2026-12-
 3. Market API parsing accepted non-finite numbers and assumed nested objects were well-formed. Market normalization and recommendation scoring now reject NaN/infinity and tolerate malformed nested fields.
 4. Multiple scheduled workflows can write different state files to `main` at nearly the same time. State writers now fetch/rebase before committing and retry non-fast-forward pushes up to three times. The main CI workflow uses read-only permissions by default and grants write access only to its research job.
 5. Several modules lowercased token/creator addresses without considering chain semantics. Solana base58 addresses are case-sensitive, unlike EVM hex addresses. A shared chain-aware identity helper now preserves Solana case and normalizes EVM addresses; regression tests cover history, creator, cross-token and X matching.
+6. The latest production snapshot showed all eight default `rsshub.app` X feeds returning HTTP 404. The default feed host has been changed to a primary public mirror with two fallbacks; reports now distinguish connected, fallback-connected, partial and unavailable. This needs a fresh scheduled run to confirm the mirrors actually serve posts.
+7. The latest production snapshot also showed GoPlus Solana Beta returning unrecognized/unsuccessful responses. Current API documentation requires Bearer Authorization; the code now requires optional `GOPLUS_API_KEY` and reports the provider as unconfigured when absent, instead of counting failed anonymous requests as completed checks.
 
 ## Remaining priority work
 
