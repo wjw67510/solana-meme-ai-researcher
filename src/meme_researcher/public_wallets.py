@@ -79,27 +79,34 @@ def monitor_public_wallets(path: Path, results: list[dict[str, Any]] | None = No
                 lamports = int((result or {}).get("value", 0))
                 signatures = _rpc(DEFAULT_RPCS[chain], "getSignaturesForAddress", [address, {"limit": 5, "commitment": "confirmed"}]) or []
                 token_holdings: list[dict[str, Any]] = []
+                token_holdings_status = "not_requested"
                 if results is not None:
-                    token_payload = _rpc(
-                        DEFAULT_RPCS[chain], "getTokenAccountsByOwner",
-                        [address, {"programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"}, {"encoding": "jsonParsed", "commitment": "confirmed"}],
-                    ) or {}
-                    for account in (token_payload.get("value") or [])[:500]:
-                        info = (((account.get("account") or {}).get("data") or {}).get("parsed") or {}).get("info") or {}
-                        amount = (info.get("tokenAmount") or {})
-                        mint = str(info.get("mint") or "").strip()
-                        try:
-                            raw_amount = float(amount.get("uiAmountString") or amount.get("uiAmount") or 0)
-                        except (TypeError, ValueError):
-                            raw_amount = 0
-                        if mint and raw_amount > 0:
-                            token_holdings.append({"mint": mint, "amount": raw_amount})
+                    try:
+                        token_payload = _rpc(
+                            DEFAULT_RPCS[chain], "getTokenAccountsByOwner",
+                            [address, {"programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"}, {"encoding": "jsonParsed", "commitment": "confirmed"}],
+                        ) or {}
+                        for account in (token_payload.get("value") or [])[:500]:
+                            info = (((account.get("account") or {}).get("data") or {}).get("parsed") or {}).get("info") or {}
+                            amount = (info.get("tokenAmount") or {})
+                            mint = str(info.get("mint") or "").strip()
+                            try:
+                                raw_amount = float(amount.get("uiAmountString") or amount.get("uiAmount") or 0)
+                            except (TypeError, ValueError):
+                                raw_amount = 0
+                            if mint and raw_amount > 0:
+                                token_holdings.append({"mint": mint, "amount": raw_amount})
+                        token_holdings_status = "ok"
+                    except Exception as token_exc:
+                        token_holdings_status = "unavailable"
+                        errors.append(f"{chain}:{address[:10]} token holdings: {type(token_exc).__name__}: {str(token_exc)[:160]}")
                 observations.append({
                     **item, "status": "ok", "native_balance": lamports / 1_000_000_000,
                     "native_symbol": "SOL", "recent_activity_count": len(signatures),
                     "latest_signature": signatures[0].get("signature") if signatures else None,
                     "latest_activity_time": signatures[0].get("blockTime") if signatures else None,
-                    "token_holdings": token_holdings if results is not None else None,
+                    "token_holdings": token_holdings if results is not None and token_holdings_status == "ok" else None,
+                    "token_holdings_status": token_holdings_status,
                 })
             else:
                 balance = _rpc(DEFAULT_RPCS[chain], "eth_getBalance", [address, "latest"])
