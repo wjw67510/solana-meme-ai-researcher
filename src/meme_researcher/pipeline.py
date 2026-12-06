@@ -11,7 +11,7 @@ from meme_researcher.history import append_snapshot, load_liquidity_observations
 from meme_researcher.creator_history import analyze_creator_history
 from meme_researcher.golden import update_golden_tracker
 from meme_researcher.ave import discover_market_tokens, fetch_contract_risk, summarize_contract_risk
-from meme_researcher.security_fallbacks import fetch_goplus_security, fetch_goplus_solana_security, fetch_rugcheck_security
+from meme_researcher.security_fallbacks import fetch_goplus_security, fetch_goplus_solana_security, fetch_rugcheck_security, fetch_honeypot_is_security
 from meme_researcher.gmgn import enrich_with_gmgn
 from meme_researcher.gecko import discover_gecko_new_pools, fetch_gecko_pool_trades
 from meme_researcher.wallet_flow import analyze_early_wallet_flow
@@ -615,9 +615,11 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "note": "每条链最多对流动性排名前三且池龄不超过2小时的池读取公开成交；每轮最多追查10个Solana早期买家钱包的直接SOL转账；首批观察买家不是恶意狙击证明。",
     }
 
-    # Run a bounded, free-first security pass. AVE remains optional; when it is
-    # absent, use GoPlus for EVM chains and RugCheck for Solana. Unknown fields
-    # remain unknown and incomplete reports never pass the strict recommendation gate.
+    # Multi-provider security pass: AVE is optional enrichment, never a single point of failure.
+    # EVM tokens are checked independently by GoPlus and Honeypot.is; AVE is queried too
+    # when configured. Solana uses RugCheck + GoPlus Solana Beta. No provider's missing
+    # fields are inferred from another provider, and only a complete AVE or GoPlus EVM
+    # report can satisfy the current strict EVM hard gate.
     risk_targets = []
     for chain in ("solana", "bsc", "base", "ethereum"):
         chain_rows = [x for x in results if x.get("chain") == chain and x.get("token_address")]
@@ -626,73 +628,132 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             key=lambda x: (x.get("volume_24h_usd", 0), x.get("liquidity_usd", 0)),
             reverse=True,
         )[:5])
-    security_checks_by_provider = {"AVE": 0, "GoPlus": 0, "GoPlusSolanaBeta": 0, "RugCheck": 0}
+    security_checks_by_provider = {"AVE": 0, "GoPlus": 0, "Honeypot.is": 0, "GoPlusSolanaBeta": 0, "RugCheck": 0}
     security_check_errors = []
     for candidate in risk_targets:
         chain = str(candidate.get("chain") or "").lower()
         address = str(candidate.get("token_address") or "")
-        try:
+        provider_results = []
+        provider_errors = []
+        if chain in {"bsc", "base", "ethereum"}:
             if os.getenv("AVE_API_KEY", "").strip():
-                risk_data = fetch_contract_risk(address, chain)
-                candidate.update(summarize_contract_risk(risk_data))
-                candidate["security_provider"] = "AVE"
-                security_checks_by_provider["AVE"] += 1
-            elif chain in {"bsc", "base", "ethereum"}:
-                result = fetch_goplus_security(chain, address, get_json)
-                normalized = result.get("normalized") or {}
-                candidate.update(summarize_contract_risk(normalized))
-                candidate["security_provider"] = "GoPlus"
-                candidate["ave_security_status"] = (
-                    "GoPlus 免费公开安全检查字段完整；仍需人工复核"
-                    if result.get("complete") else
-                    "GoPlus 已返回部分安全数据；缺失字段仍未知"
-                )
-                candidate["ave_security_complete"] = bool(result.get("complete"))
-                candidate["ave_security_missing_fields"] = list(result.get("missing_fields") or [])
-                candidate["ave_risk_flags"] = list(candidate.get("ave_risk_flags") or []) + list(result.get("raw_risk_flags") or [])
-                security_checks_by_provider["GoPlus"] += 1
-            elif chain == "solana":
-                # Query both independent read-only providers. Neither source is allowed
-                # to turn unknown buy/sell execution into a safe result.
-                provider_results = []
-                for provider_name, fetcher in (
-                    ("RugCheck", lambda: fetch_rugcheck_security(address, get_json)),
-                    ("GoPlusSolanaBeta", lambda: fetch_goplus_solana_security(address, get_json)),
-                ):
-                    try:
-                        provider_results.append((provider_name, fetcher()))
-                        security_checks_by_provider[provider_name] += 1
-                    except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError, KeyError, TypeError) as provider_exc:
-                        security_check_errors.append(
-                            f"{chain}:{address[:8]}… {provider_name}: {type(provider_exc).__name__}: {str(provider_exc)[:160]}"
-                        )
-                rug = next((value for name, value in provider_results if name == "RugCheck"), {})
-                gp = next((value for name, value in provider_results if name == "GoPlusSolanaBeta"), {})
-                candidate["security_provider"] = "RugCheck + GoPlusSolanaBeta"
-                candidate["ave_risk_checked"] = bool(provider_results)
-                candidate["ave_security_complete"] = False
-                candidate["ave_security_missing_fields"] = sorted(set(
-                    list(rug.get("missing_fields") or []) + list(gp.get("missing_fields") or [])
-                ))
-                candidate["ave_security_status"] = (
-                    "RugCheck 与 GoPlus Solana Beta 补充检查已运行；买卖模拟/蜜罐证据仍不完整，禁止判定安全"
-                    if provider_results else
-                    "RugCheck 与 GoPlus Solana Beta 均未取得报告，安全状态未知"
-                )
-                candidate["ave_risk_flags"] = list(rug.get("risk_flags") or []) + list(gp.get("risk_flags") or [])
-                candidate["rugcheck_risk_score_normalised"] = rug.get("risk_score_normalised")
-                candidate["rugcheck_lp_locked_pct"] = rug.get("lp_locked_pct")
-                candidate["rugcheck_mint_authority"] = rug.get("mint_authority")
-                candidate["rugcheck_freeze_authority"] = rug.get("freeze_authority")
-                candidate["goplus_solana_beta_fields"] = gp.get("fields") or {}
-                candidate["goplus_solana_beta_top_holders"] = gp.get("top_holders") or []
-                candidate["risk_flags"].extend(candidate["ave_risk_flags"])
-        except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError, KeyError, TypeError) as exc:
-            provider = "AVE" if os.getenv("AVE_API_KEY", "").strip() else ("RugCheck + GoPlusSolanaBeta" if chain == "solana" else "GoPlus")
-            candidate["security_provider"] = provider
-            candidate["ave_security_status"] = provider + " 合约风险检查失败，安全状态未知"
-            security_check_errors.append(f"{chain}:{address[:8]}… {provider}: {type(exc).__name__}: {str(exc)[:180]}")
-    errors.extend(security_check_errors)
+                try:
+                    ave_data = fetch_contract_risk(address, chain)
+                    ave_summary = summarize_contract_risk(ave_data)
+                    provider_results.append(("AVE", ave_summary))
+                    security_checks_by_provider["AVE"] += 1
+                except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError, KeyError, TypeError) as exc:
+                    provider_errors.append(f"AVE: {type(exc).__name__}: {str(exc)[:140]}")
+            for provider_name, fetcher in (
+                ("GoPlus", lambda: fetch_goplus_security(chain, address, get_json)),
+                ("Honeypot.is", lambda: fetch_honeypot_is_security(chain, address, get_json)),
+            ):
+                try:
+                    provider_results.append((provider_name, fetcher()))
+                    security_checks_by_provider[provider_name] += 1
+                except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError, KeyError, TypeError) as exc:
+                    provider_errors.append(f"{provider_name}: {type(exc).__name__}: {str(exc)[:140]}")
+            ave = next((value for name, value in provider_results if name == "AVE"), {})
+            gp = next((value for name, value in provider_results if name == "GoPlus"), {})
+            hp = next((value for name, value in provider_results if name == "Honeypot.is"), {})
+            gp_normalized = gp.get("normalized") or {}
+            gp_summary = summarize_contract_risk(gp_normalized) if gp_normalized else {}
+            candidate["security_provider"] = " + ".join(name for name, _ in provider_results) or "无可用安全源"
+            candidate["security_provider_results"] = {
+                name: {"status": value.get("status"), "complete": bool(value.get("complete")),
+                       "missing_fields": value.get("missing_fields") or []}
+                for name, value in provider_results
+            }
+            candidate["ave_risk_checked"] = bool(provider_results)
+            candidate["ave_security_complete"] = bool(
+                ave.get("ave_security_complete") or gp.get("complete")
+            )
+            missing_sets = []
+            if ave:
+                missing_sets.append(ave.get("ave_security_missing_fields") or [])
+            if gp:
+                missing_sets.append(gp.get("missing_fields") or [])
+            if not ave and not gp:
+                missing_sets.append(["AVE/GoPlus 均未取得完整合约权限与持有人报告"])
+            candidate["ave_security_missing_fields"] = sorted(set(
+                field for group in missing_sets for field in group
+            ))
+            risk_flags = []
+            for source_summary in (ave, gp_summary):
+                risk_flags.extend(source_summary.get("ave_risk_flags") or [])
+            risk_flags.extend(gp.get("raw_risk_flags") or [])
+            risk_flags.extend(hp.get("risk_flags") or [])
+            candidate["ave_risk_flags"] = sorted(set(risk_flags))
+            candidate["ave_security_status"] = (
+                f"多源检查：{candidate['security_provider']}；"
+                + ("至少一个完整权限/持有人报告已取得，仍需人工复核"
+                   if candidate["ave_security_complete"] else
+                   "尚无完整权限/持有人报告，未知项继续阻止严格推荐")
+            )
+            if gp_normalized:
+                candidate.update({
+                    "ave_honeypot": gp_normalized.get("is_honeypot"),
+                    "ave_creator_percent": gp_normalized.get("creator_percent"),
+                    "ave_permissions": {key: gp_normalized.get(key) for key in (
+                        "cannot_buy", "cannot_sell_all", "has_black_method", "has_mint_method",
+                        "hidden_owner", "can_take_back_ownership", "external_call", "selfdestruct",
+                    ) if key in gp_normalized},
+                    "ave_top10_holder_percent": gp_summary.get("ave_top10_holder_percent"),
+                    "ave_holder_rows_checked": len(gp_normalized.get("token_holders_rank") or []),
+                })
+            elif ave:
+                candidate.update({key: value for key, value in ave.items() if key.startswith("ave_")})
+            candidate["honeypot_is_result"] = {
+                "is_honeypot": hp.get("is_honeypot"),
+                "buy_tax": hp.get("buy_tax"), "sell_tax": hp.get("sell_tax"),
+                "simulation_success": hp.get("simulation_success"),
+            }
+            candidate["risk_flags"].extend(candidate["ave_risk_flags"])
+            if hp.get("is_honeypot") is True:
+                candidate["risk_flags"].append("Honeypot.is 模拟检测为 Honeypot")
+        elif chain == "solana":
+            for provider_name, fetcher in (
+                ("RugCheck", lambda: fetch_rugcheck_security(address, get_json)),
+                ("GoPlusSolanaBeta", lambda: fetch_goplus_solana_security(address, get_json)),
+            ):
+                try:
+                    provider_results.append((provider_name, fetcher()))
+                    security_checks_by_provider[provider_name] += 1
+                except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError, KeyError, TypeError) as exc:
+                    provider_errors.append(f"{provider_name}: {type(exc).__name__}: {str(exc)[:140]}")
+            rug = next((value for name, value in provider_results if name == "RugCheck"), {})
+            gp = next((value for name, value in provider_results if name == "GoPlusSolanaBeta"), {})
+            candidate["security_provider"] = " + ".join(name for name, _ in provider_results) or "无可用安全源"
+            candidate["security_provider_results"] = {
+                name: {"status": value.get("status"), "complete": bool(value.get("complete")),
+                       "missing_fields": value.get("missing_fields") or []}
+                for name, value in provider_results
+            }
+            candidate["ave_risk_checked"] = bool(provider_results)
+            candidate["ave_security_complete"] = False
+            candidate["ave_security_missing_fields"] = sorted(set(
+                list(rug.get("missing_fields") or []) + list(gp.get("missing_fields") or [])
+            ))
+            candidate["ave_security_status"] = (
+                "RugCheck 与 GoPlus Solana Beta 已交叉检查；买卖模拟/蜜罐仍未知，不能判定安全"
+                if provider_results else "Solana 两个安全来源均未取得报告，安全状态未知"
+            )
+            candidate["ave_risk_flags"] = list(rug.get("risk_flags") or []) + list(gp.get("risk_flags") or [])
+            candidate["rugcheck_risk_score_normalised"] = rug.get("risk_score_normalised")
+            candidate["rugcheck_lp_locked_pct"] = rug.get("lp_locked_pct")
+            candidate["rugcheck_mint_authority"] = rug.get("mint_authority")
+            candidate["rugcheck_freeze_authority"] = rug.get("freeze_authority")
+            candidate["goplus_solana_beta_fields"] = gp.get("fields") or {}
+            candidate["goplus_solana_beta_top_holders"] = gp.get("top_holders") or []
+            candidate["risk_flags"].extend(candidate["ave_risk_flags"])
+        for detail in provider_errors:
+            security_check_errors.append(f"{chain}:{address[:8]}… {detail}")
+        if not provider_results:
+            candidate["security_provider"] = "无可用安全源"
+            candidate["ave_risk_checked"] = False
+            candidate["ave_security_complete"] = False
+            candidate["ave_security_status"] = "所有独立安全来源均不可用，安全状态未知"
+        errors.extend(security_check_errors)
     total_security_checks = sum(security_checks_by_provider.values())
     gmgn_summary = enrich_with_gmgn(results)
     errors.extend(gmgn_summary.get('errors', []))
