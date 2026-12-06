@@ -264,10 +264,45 @@ def summarize_x_account_performance(posts: dict[str, Any]) -> list[dict[str, Any
     ), reverse=True)
 
 
+def load_x_followup_targets(
+    path: Path,
+    limit: int = 8,
+    now: datetime | None = None,
+) -> list[dict[str, str]]:
+    """Return unique tracked token identities still inside the 24h post window."""
+    now = now or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    now = now.astimezone(timezone.utc)
+    try:
+        state = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except (OSError, ValueError, TypeError):
+        return []
+    posts = state.get("posts") if isinstance(state, dict) else {}
+    if not isinstance(posts, dict):
+        return []
+    targets: dict[tuple[str, str], dict[str, str]] = {}
+    for record in posts.values():
+        if not isinstance(record, dict):
+            continue
+        chain = str(record.get("chain") or "").lower()
+        address = str(record.get("token_address") or "").strip()
+        published = _parse_published(str(record.get("post_published_at") or ""))
+        forward = record.get("forward_returns") or {}
+        if not chain or not address or published is None:
+            continue
+        if now - published > timedelta(hours=24) or "1440m" in forward:
+            continue
+        key = (chain, address.lower())
+        targets.setdefault(key, {"chain": chain, "token_address": address})
+    return list(targets.values())[:max(0, min(int(limit), 50))]
+
+
 def update_x_post_performance(
     candidates: list[dict[str, Any]],
     path: Path,
     now: datetime | None = None,
+    price_updates: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Track returns from the first scanner observation after an X post.
 
@@ -288,11 +323,47 @@ def update_x_post_performance(
         posts = {}
     matched_records = 0
     observations_added = 0
+    followup_updates_applied = 0
+
+    def add_price_observation(record: dict[str, Any], price: float | None, published: datetime | None) -> None:
+        nonlocal observations_added
+        if price is None:
+            return
+        if _valid_price(record.get("first_observed_price_usd")) is None:
+            record["first_observed_at"] = now.isoformat()
+            record["first_observed_price_usd"] = price
+            if published is not None:
+                record["observation_delay_minutes"] = round(max(0.0, (now - published).total_seconds() / 60), 2)
+        observations = record.setdefault("observations", [])
+        if not observations or observations[-1].get("observed_at") != now.isoformat():
+            observations.append({"observed_at": now.isoformat(), "price_usd": price})
+            observations[:] = observations[-120:]
+            observations_added += 1
+        baseline = _valid_price(record.get("first_observed_price_usd"))
+        if baseline is not None:
+            try:
+                first_seen = datetime.fromisoformat(record["first_observed_at"])
+                if first_seen.tzinfo is None:
+                    first_seen = first_seen.replace(tzinfo=timezone.utc)
+                elapsed = (now - first_seen.astimezone(timezone.utc)).total_seconds() / 60
+            except (KeyError, TypeError, ValueError):
+                return
+            forward = record.setdefault("forward_returns", {})
+            for target in (5, 15, 60, 360, 1440):
+                label = f"{target}m"
+                if elapsed >= target and label not in forward:
+                    forward[label] = {
+                        "observed_at": now.isoformat(),
+                        "observed_after_baseline_minutes": round(elapsed, 2),
+                        "price_usd": price,
+                        "return_pct": round((price / baseline - 1) * 100, 4),
+                    }
+
+    # First register any newly observed exact-contract posts.
     for candidate in candidates:
         address = str(candidate.get("token_address") or "").strip()
         chain = str(candidate.get("chain") or "").lower()
         price = _valid_price(candidate.get("price_usd"))
-        candidate_records: list[dict[str, Any]] = []
         for post in candidate.get("x_mention_posts") or []:
             handle = str(post.get("handle") or "").lower()
             post_url = str(post.get("url") or "").strip()
@@ -309,36 +380,49 @@ def update_x_post_performance(
                     "post_url": post_url,
                     "post_published_at": published.isoformat(),
                     "first_observed_at": now.isoformat(),
-                    "first_observed_price_usd": price,
+                    "first_observed_price_usd": None,
                     "observation_delay_minutes": round(max(0.0, (now - published).total_seconds() / 60), 2),
                     "baseline_semantics": "first scanner observation after post; not the price at post time",
                     "observations": [],
                     "forward_returns": {},
                 }
                 posts[key] = record
-            if price is not None:
-                if _valid_price(record.get("first_observed_price_usd")) is None:
-                    record["first_observed_at"] = now.isoformat()
-                    record["first_observed_price_usd"] = price
-                    record["observation_delay_minutes"] = round(max(0.0, (now - published).total_seconds() / 60), 2)
-                observations = record.setdefault("observations", [])
-                if not observations or observations[-1].get("observed_at") != now.isoformat():
-                    observations.append({"observed_at": now.isoformat(), "price_usd": price})
-                    observations[:] = observations[-120:]
-                    observations_added += 1
-                baseline = _valid_price(record.get("first_observed_price_usd"))
-                if baseline is not None:
-                    elapsed = (now - datetime.fromisoformat(record["first_observed_at"])).total_seconds() / 60
-                    forward = record.setdefault("forward_returns", {})
-                    for target in (5, 15, 60, 360, 1440):
-                        label = f"{target}m"
-                        if elapsed >= target and label not in forward:
-                            forward[label] = {
-                                "observed_at": now.isoformat(),
-                                "observed_after_baseline_minutes": round(elapsed, 2),
-                                "price_usd": price,
-                                "return_pct": round((price / baseline - 1) * 100, 4),
-                            }
+            add_price_observation(record, price, published)
+            matched_records += 1
+
+    # Recheck tracked tokens even after they disappear from the current discovery feeds.
+    # This avoids silently dropping forward outcomes when a token leaves a "latest" list.
+    for update in price_updates or []:
+        chain = str(update.get("chain") or "").lower()
+        address = str(update.get("token_address") or "").strip()
+        price = _valid_price(update.get("price_usd"))
+        if not chain or not address or price is None:
+            continue
+        matched = False
+        for record in posts.values():
+            if not isinstance(record, dict):
+                continue
+            if str(record.get("chain") or "").lower() != chain:
+                continue
+            if str(record.get("token_address") or "").lower() != address.lower():
+                continue
+            published = _parse_published(str(record.get("post_published_at") or ""))
+            add_price_observation(record, price, published)
+            matched = True
+        if matched:
+            followup_updates_applied += 1
+
+    for candidate in candidates:
+        address = str(candidate.get("token_address") or "").strip()
+        chain = str(candidate.get("chain") or "").lower()
+        candidate_records: list[dict[str, Any]] = []
+        for post in candidate.get("x_mention_posts") or []:
+            handle = str(post.get("handle") or "").lower()
+            post_url = str(post.get("url") or "").strip()
+            key = "|".join((chain, address.lower(), handle, post_url))
+            record = posts.get(key)
+            if not isinstance(record, dict):
+                continue
             candidate_records.append({
                 "handle": handle,
                 "post_url": post_url,
@@ -349,7 +433,6 @@ def update_x_post_performance(
                 "forward_returns": record.get("forward_returns", {}),
                 "baseline_semantics": record.get("baseline_semantics"),
             })
-            matched_records += 1
         candidate["x_post_performance"] = candidate_records
     if len(posts) > 1000:
         ordered = sorted(posts.items(), key=lambda item: str((item[1] or {}).get("first_observed_at") or ""))
@@ -362,6 +445,7 @@ def update_x_post_performance(
         "status": "tracking" if matched_records else "no_matched_posts",
         "matched_post_records": matched_records,
         "new_price_observations": observations_added,
+        "followup_price_updates_applied": followup_updates_applied,
         "tracked_posts_total": len(posts),
         "account_performance": summarize_x_account_performance(posts),
         "baseline_note": "收益以首次扫描观察价为基准，不是推文发布时间的历史成交价；缺少价格时不计算。",
