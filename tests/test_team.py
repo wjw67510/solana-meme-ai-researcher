@@ -35,7 +35,7 @@ class TeamReviewTests(unittest.TestCase):
         self.assertEqual(report["candidates_reviewed"], 1)
         self.assertEqual(len(report["candidate_reviews"][0]["role_reviews"]), 9)
         self.assertEqual(len(report["role_execution"]), 9)
-        self.assertTrue(all(x["status"] == "已执行" for x in report["role_execution"]))
+        self.assertEqual(len(report["role_execution"]), 9)\n        self.assertEqual(report["role_execution"][2]["status"], "有公开社交证据")\n        self.assertEqual(report["role_execution"][3]["status"], "数据源未完整接入")\n        self.assertEqual(report["role_execution"][5]["status"], "部分或缺失")\n        self.assertEqual(report["role_execution"][6]["status"], "样本不足")
         self.assertEqual(report["historical_sample_count"], 0)
         self.assertTrue(any("未知" in x["evidence"] for x in report["candidate_reviews"][0]["role_reviews"]))
 
@@ -47,3 +47,20 @@ class TeamReviewTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_role_execution_does_not_claim_missing_sources_are_active(self):
+        report = run_team_review(
+            [{"chain": "base", "token_address": "0x1", "risk_flags": [],
+              "ave_risk_checked": False, "creator_launch_history": None,
+              "wallet_flow": {"status": "unavailable"}}],
+            {"shortlist_count": 0},
+            {"sample_count": 0},
+            {"status": "not_configured"},
+        )
+        by_role = {row["role"]: row for row in report["role_execution"]}
+        self.assertEqual(by_role[ROLE_NAMES[2]]["status"], "数据不足")
+        self.assertEqual(by_role[ROLE_NAMES[3]]["status"], "数据源未完整接入")
+        self.assertEqual(by_role[ROLE_NAMES[4]]["status"], "观察源受限")
+        self.assertEqual(by_role[ROLE_NAMES[5]]["status"], "部分或缺失")
+        self.assertEqual(by_role[ROLE_NAMES[6]]["status"], "样本不足")
