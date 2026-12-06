@@ -235,12 +235,13 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             existing['holders'] = candidate.get('holders')
             existing['ave_url'] = candidate.get('url')
             existing['ave_created_at'] = candidate.get('ave_created_at')
-            for field in ('price_usd', 'liquidity_usd', 'volume_24h_usd', 'buys_24h', 'sells_24h', 'pool_age_hours'):
+            for field in ('price_usd', 'liquidity_usd', 'volume_24h_usd', 'buys_24h', 'sells_24h'):
                 if not existing.get(field): existing[field] = candidate.get(field)
         else:
             candidate['sources'] = ['AVE']
             candidate['price_change_24h_pct'] = float(candidate.get('price_change_24h_pct') or 0)
             candidate['ave_price_change_24h_pct'] = candidate['price_change_24h_pct']
+            candidate['pool_age_hours'] = None
             liq = float(candidate.get('liquidity_usd') or 0)
             vol = float(candidate.get('volume_24h_usd') or 0)
             txs = int(candidate.get('buys_24h') or 0) + int(candidate.get('sells_24h') or 0)
