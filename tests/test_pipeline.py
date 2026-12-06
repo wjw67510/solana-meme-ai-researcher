@@ -43,6 +43,14 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("暂无可用数据", text)
         self.assertIn("Important limitations", text)
 
+    def test_extreme_price_move_never_enters_shortlist(self):
+        from meme_researcher.decision import assess_token
+        x={"pool_age_hours":1,"liquidity_usd":50000,"volume_24h_usd":50000,
+           "buys_24h":300,"sells_24h":200,"price_change_24h_pct":11131.59,"risk_flags":[]}
+        result=assess_token(x)
+        self.assertNotEqual(result["decision"],"SHORTLIST")
+        self.assertTrue(any("价格波动过大" in item for item in result["objections"]))
+
 
 if __name__ == "__main__":
     unittest.main()

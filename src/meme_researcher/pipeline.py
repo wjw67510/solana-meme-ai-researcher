@@ -8,7 +8,8 @@ from pathlib import Path
 from typing import Any
 
 from meme_researcher.history import append_snapshot, review_history
-from meme_researcher.ave import discover_new_tokens, fetch_contract_risk, summarize_contract_risk
+from meme_researcher.golden import update_golden_tracker
+from meme_researcher.ave import discover_market_tokens, fetch_contract_risk, summarize_contract_risk
 from meme_researcher.decision import build_decisions
 from meme_researcher.telegram import send_candidate_alerts, send_test_message
 from meme_researcher.socials import summarize_social_presence
@@ -130,6 +131,7 @@ def analyze_pair(pair: dict[str, Any], chain: str | None = None, profile: dict[s
         "price_change_1h_pct": round(change_1h, 2),
         "price_change_24h_pct": round(change_24h, 2),
         "fdv_usd": round(fdv, 2),
+        "market_cap_usd": round(_number(pair.get("marketCap") or pair.get("marketCapUsd") or fdv), 2),
         "pool_age_hours": round(age_hours, 2) if age_hours is not None else None,
         "research_score": score,
         "risk_flags": flags,
@@ -185,7 +187,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             candidate.setdefault("research_notes", []).append("DexScreener 检测到推广/Boost记录；可能是付费曝光，不代表真实社区热度")
         if candidate["community_takeover"]:
             candidate.setdefault("research_notes", []).append("DexScreener 标记为社区接管；需核实接管团队与历史背景")
-    ave_tokens, ave_errors = discover_new_tokens(limit_per_chain=limit)
+    ave_tokens, ave_errors = discover_market_tokens(limit_per_chain=limit)
     errors.extend(ave_errors)
     by_identity = {(x.get('chain'), str(x.get('token_address', '')).lower()): x for x in results}
     for candidate in ave_tokens:
@@ -193,6 +195,8 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         if key in by_identity:
             existing = by_identity[key]
             existing['sources'] = sorted(set(existing.get('sources', ['DexScreener']) + ['AVE']))
+            existing['ave_source_topics'] = sorted(set(existing.get('ave_source_topics', []) + candidate.get('ave_source_topics', [])))
+            existing['ave_price_change_24h_pct'] = candidate.get('price_change_24h_pct')
             existing['holders'] = candidate.get('holders')
             existing['ave_url'] = candidate.get('url')
             existing['ave_created_at'] = candidate.get('ave_created_at')
@@ -200,6 +204,8 @@ def run_research(limit: int = 30) -> dict[str, Any]:
                 if not existing.get(field): existing[field] = candidate.get(field)
         else:
             candidate['sources'] = ['AVE']
+            candidate['price_change_24h_pct'] = float(candidate.get('price_change_24h_pct') or 0)
+            candidate['ave_price_change_24h_pct'] = candidate['price_change_24h_pct']
             liq = float(candidate.get('liquidity_usd') or 0)
             vol = float(candidate.get('volume_24h_usd') or 0)
             txs = int(candidate.get('buys_24h') or 0) + int(candidate.get('sells_24h') or 0)
@@ -333,6 +339,7 @@ def main() -> int:
     history_path = output.parent / "data" / "snapshots.jsonl"
     append_snapshot(history_path, report)
     report["historical_review"] = review_history(history_path)
+    report["golden_tracker"] = update_golden_tracker(history_path.parent / "golden_tracker.json", report.get("results", []), report.get("generated_at"))
     total_shortlist = sum(int((part or {}).get("shortlist_count") or 0) for part in (report.get("decision_summary", {}).get("by_chain") or {}).values())
     report["team_review"] = run_team_review(
         report.get("results", []),
@@ -345,6 +352,9 @@ def main() -> int:
     append_wallet_snapshot(wallet_history_path, report.get("wallet_watch") or {})
     sent_path = history_path.parent / "telegram_sent.json"
     notification = send_test_message() if os.getenv('TELEGRAM_TEST_MESSAGE', '').strip().lower() == 'true' else send_candidate_alerts(report, sent_path)
+    if os.getenv('TELEGRAM_TEST_MESSAGE', '').strip().lower() != 'true':
+        from meme_researcher.telegram import send_golden_leaderboard
+        report['golden_telegram'] = send_golden_leaderboard(report.get('golden_tracker') or {})
     report["telegram_notification"] = notification
     (output / "latest.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     (output / "latest.md").write_text(render_markdown(report), encoding="utf-8")
