@@ -67,6 +67,26 @@ class FourMemeLaunchStreamTests(unittest.TestCase):
         self.assertIsNone(decode_token_create_log(log))
         self.assertIsNone(decode_token_create_log({"address": FOUR_MEME_TOKEN_MANAGER_V2, "data": "0x" + "00" * 256}))
 
+    def test_scanner_splits_ranges_when_public_rpc_limit_is_exceeded(self):
+        calls = []
+        def fake_rpc(method, params):
+            if method == "eth_blockNumber":
+                return hex(2000)
+            query = params[0]
+            start = int(query["fromBlock"], 16)
+            end = int(query["toBlock"], 16)
+            calls.append((start, end))
+            if end - start + 1 > 50:
+                raise RuntimeError("{'code': -32005, 'message': 'limit exceeded'}")
+            return []
+        with tempfile.TemporaryDirectory() as folder:
+            result = scan_recent_events(
+                Path(folder) / "fourmeme.json", rpc_call=fake_rpc, max_block_span=200
+            )
+        self.assertEqual(result["status"], "completed")
+        self.assertGreater(len(calls), 2)
+
+
     def test_scanner_persists_cursor_and_deduplicates(self):
         calls = []
         def fake_rpc(method, params):
