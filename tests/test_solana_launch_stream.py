@@ -143,3 +143,66 @@ class SolanaLaunchStreamTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SolanaSignatureGapBackfillTests(unittest.TestCase):
+    def test_backfill_stops_at_saved_cursor_and_returns_chronological_order(self):
+        from meme_researcher.solana_launch_stream import backfill_recent_signatures
+
+        def fake_rpc(method, params):
+            self.assertEqual(method, "getSignaturesForAddress")
+            return [
+                {"signature": "newest", "err": None},
+                {"signature": "middle", "err": None},
+                {"signature": "saved-cursor", "err": None},
+                {"signature": "older", "err": None},
+            ]
+
+        result = backfill_recent_signatures("Program", "saved-cursor", rpc_call=fake_rpc)
+        self.assertEqual(result["status"], "complete")
+        self.assertEqual([row["signature"] for row in result["signatures"]], ["middle", "newest"])
+        self.assertTrue(result["cursor_found"])
+
+    def test_backfill_marks_cursor_outside_cap_as_truncated(self):
+        from meme_researcher.solana_launch_stream import backfill_recent_signatures
+
+        def fake_rpc(method, params):
+            return [{"signature": f"sig-{i}", "err": None} for i in range(5)]
+
+        result = backfill_recent_signatures("Program", "not-in-window", rpc_call=fake_rpc, limit=5)
+        self.assertEqual(result["status"], "truncated")
+        self.assertFalse(result["cursor_found"])
+        self.assertEqual(len(result["signatures"]), 5)
+
+    def test_backfill_excludes_failed_transactions_and_caps_limit(self):
+        from meme_researcher.solana_launch_stream import backfill_recent_signatures
+
+        calls = []
+        def fake_rpc(method, params):
+            calls.append(params[1]["limit"])
+            return [
+                {"signature": "good", "err": None},
+                {"signature": "bad", "err": {"InstructionError": [0, "failed"]}},
+            ]
+
+        result = backfill_recent_signatures("Program", None, rpc_call=fake_rpc, limit=5000)
+        self.assertEqual(calls, [1000])
+        self.assertEqual([row["signature"] for row in result["signatures"]], ["good"])
+        self.assertEqual(result["status"], "complete")
+
+    def test_replay_updates_per_program_cursor_and_reports_truncation(self):
+        from meme_researcher.solana_launch_stream import replay_program_gaps
+
+        def fake_rpc(method, params):
+            if method == "getSignaturesForAddress":
+                return [{"signature": "latest", "err": None}]
+            if method == "getTransaction":
+                return {"meta": {"err": None, "logMessages": ["Program log: Instruction: Buy"],
+                                 "preTokenBalances": [], "postTokenBalances": []}}
+            raise AssertionError(method)
+
+        state = {"program_cursors": {"Program": "old-cursor"}}
+        result = replay_program_gaps(state, ("Program",), rpc_call=fake_rpc, limit=10)
+        self.assertEqual(result["programs"]["Program"]["status"], "truncated")
+        self.assertEqual(state["program_cursors"]["Program"], "latest")
+        self.assertEqual(state["gap_replay"]["Program"]["replayed"], 1)
