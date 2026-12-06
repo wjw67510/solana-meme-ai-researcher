@@ -24,7 +24,7 @@ class LiquidityHistoryTests(unittest.TestCase):
                     {"chain": "solana", "token_address": "MintA", "price_usd": 0.08, "liquidity_usd": 650},
                 ],
             })
-            solana = load_liquidity_observations(path, "SOLANA", "minta")
+            solana = load_liquidity_observations(path, "SOLANA", "MintA")
             bsc = load_liquidity_observations(path, "bsc", "minta")
             self.assertEqual([x["liquidity_usd"] for x in solana], [1000, 650])
             self.assertEqual(len(bsc), 1)
@@ -65,6 +65,22 @@ class LiquidityHistoryTests(unittest.TestCase):
         self.assertFalse(stale["rapid_liquidity_drop"])
         self.assertFalse(single["rapid_liquidity_drop"])
         self.assertIsNone(single["liquidity_last_interval_change_pct"])
+
+
+    def test_solana_base58_case_variants_do_not_share_history(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "snapshots.jsonl"
+            append_snapshot(path, {
+                "generated_at": "2026-12-06T10:00:00+00:00",
+                "results": [
+                    {"chain": "solana", "token_address": "A" * 32, "price_usd": 1, "liquidity_usd": 100},
+                    {"chain": "solana", "token_address": "a" * 32, "price_usd": 1, "liquidity_usd": 200},
+                ],
+            })
+            upper = load_liquidity_observations(path, "solana", "A" * 32)
+            lower = load_liquidity_observations(path, "solana", "a" * 32)
+            self.assertEqual([row["liquidity_usd"] for row in upper], [100])
+            self.assertEqual([row["liquidity_usd"] for row in lower], [200])
 
 
 if __name__ == "__main__":
