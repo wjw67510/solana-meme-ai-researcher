@@ -24,6 +24,7 @@ from meme_researcher.socials import summarize_social_presence
 from meme_researcher.wallets import monitor_smart_wallets, append_wallet_snapshot, compare_wallet_history
 from meme_researcher.team import run_team_review
 from meme_researcher.public_wallets import monitor_public_wallets, append_public_wallet_snapshot
+from meme_researcher.cross_token_wallets import record_cross_token_early_buyers
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -497,6 +498,51 @@ def run_research(limit: int = 30) -> dict[str, Any]:
                 "early_buyers_first_3_observed_slots": [],
             }
     errors.extend(wallet_flow_errors)
+    # Build a cross-token early-buyer cohort from the actual provider-classified
+    # buy swaps already fetched above. No guessed launch times or wallet labels.
+    cross_token_observations = []
+    scan_id = started.isoformat()
+    for item in results:
+        flow = item.get("wallet_flow") or {}
+        if flow.get("status") != "observed":
+            continue
+        try:
+            launch_ts = float(item.get("pool_created_at_unix"))
+        except (TypeError, ValueError):
+            continue
+        if launch_ts <= 0:
+            continue
+        for trade in (item.get("_wallet_flow_trades") or []):
+            if trade.get("side") != "buy" or not trade.get("wallet_address"):
+                continue
+            try:
+                trade_ts = float(trade.get("timestamp"))
+            except (TypeError, ValueError):
+                continue
+            if launch_ts <= trade_ts <= launch_ts + 300:
+                cross_token_observations.append({
+                    "scan_id": scan_id,
+                    "chain": item.get("chain"),
+                    "token_address": item.get("token_address"),
+                    "wallet_address": trade.get("wallet_address"),
+                    "first_buy_timestamp": trade_ts,
+                    "launchpad": item.get("launchpad"),
+                })
+    cross_token_wallet_watch = record_cross_token_early_buyers(
+        Path("data/cross_token_early_buyers.jsonl"),
+        cross_token_observations,
+    )
+    for item in results:
+        item["cross_token_early_buyer_watch"] = {
+            "matched_repeat_wallets": [
+                row for row in cross_token_wallet_watch.get("repeat_wallets", [])
+                if any(
+                    launch["chain"] == str(item.get("chain") or "").lower()
+                    and launch["token_address"] == str(item.get("token_address") or "").lower()
+                    for launch in row.get("launches", [])
+                )
+            ]
+        }
     wallet_flow_summary = {
         "status": "checked" if wallet_flow_checked else "no_eligible_recent_pools",
         "pool_trade_feeds_checked": wallet_flow_checked,
