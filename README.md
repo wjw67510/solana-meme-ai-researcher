@@ -161,3 +161,18 @@ BNB Chain now has a direct Four.Meme TokenManager2 V2 TokenCreate event scanner 
 - 直接读取 SPL Token / Token-2022 Mint 基础布局中的 Mint Authority 与 Freeze Authority；RPC 结果仍为部分检查，不能替代买卖模拟、蜜罐检测、持有人集中度、LP 锁仓或 Token-2022 全部扩展检查。
 - 缺失、超时、非 Token 程序账户或格式异常均标记为未知/不可用，不会当成安全通过。镜像数据不会单独让候选通过严格安全门槛。
 - 这套检测只能降低已知风险，无法保证发现所有新型跑路方式；任何一个安全源都不能提供 100% 保证。
+
+
+### Optional X / Twitter public-post observation (free-first)
+
+The scanner can observe public posts through administrator-configured RSS mirror feeds without an X API key. Set the GitHub Actions repository variable `X_WATCH_FEEDS_JSON` to a JSON array such as:
+
+```json
+[
+  {"handle":"elonmusk","feed_url":"https://YOUR-TRUSTED-RSS-MIRROR/your-feed"}
+]
+```
+
+Use only feeds for accounts you have independently verified. A public RSS mirror is not an official X API and may be delayed, incomplete, unavailable, or subject to its operator's terms. Do not assume that a verified badge proves a post is genuine or that a mention is an endorsement.
+
+The watcher only matches complete token contract addresses in recent posts; ticker/name-only mentions are ignored to avoid symbol collisions. It records the source handle, post link, timestamp and basic promotion-disclosure flags. X mentions do **not** add recommendation points and never override security, liquidity, wallet-flow or creator-risk blockers. No X login, private key, paid API or trading permission is required.
