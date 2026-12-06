@@ -75,14 +75,14 @@ class FlapStatePruningTests(unittest.TestCase):
             "_trade_windows": {
                 "old": {"events": [], "seen": [], "last_activity": 1},
                 "fresh": {
-                    "events": [{"time": 990, "type": "buy", "trader": "a"}],
-                    "seen": ["tx"], "last_activity": 990
+                    "events": [{"time": 99990, "type": "buy", "trader": "a"}],
+                    "seen": ["tx"], "last_activity": 99990
                 }
             },
             "old_alert": {"recorded_at": 1},
-            "fresh_alert": {"recorded_at": 990}
+            "fresh_alert": {"recorded_at": 99990}
         }
-        prune_state(state, now=1000)
+        prune_state(state, now=100000)
         self.assertNotIn("old", state["_trade_windows"])
         self.assertIn("fresh", state["_trade_windows"])
         self.assertNotIn("old_alert", state)
