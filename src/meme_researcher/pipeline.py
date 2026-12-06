@@ -743,6 +743,17 @@ def render_markdown(report: dict[str, Any]) -> str:
                   f"- 数据源错误：{flow.get('provider_errors', 0)}",
                   f"- 说明：{flow.get('note', '尚未执行')}",
                   "- 前三观察区块的买家只表示较早出现，不等于恶意狙击；创建者关联钱包必须有明确原生币转账证据。", ""])
+    cross_wallet = report.get("cross_token_wallet_watch") or {}
+    lines.extend(["", "## 跨新币重复早期买家观察", "",
+                  f"- 本轮前5分钟买家地址：{cross_wallet.get('current_early_buyer_wallets', 0)} 个",
+                  f"- 新增钱包观察记录：{cross_wallet.get('new_wallet_observations', 0)} 条",
+                  f"- 曾在至少两个不同新币早期出现的钱包：{cross_wallet.get('repeat_wallet_count', 0)} 个",
+                  f"- 历史记录保留：{cross_wallet.get('history_rows_retained', 0)} / {cross_wallet.get('history_limit', 0)} 条",
+                  f"- 说明：{cross_wallet.get('note', '尚无可用观察数据')}", ""])
+    for wallet in (cross_wallet.get("repeat_wallets") or [])[:20]:
+        launches = ", ".join(f"{x.get('chain')}:{str(x.get('token_address') or '')[:8]}…" for x in wallet.get("launches", []))
+        lines.append(f"- 重复钱包 {wallet.get('wallet_address')}：出现于 {wallet.get('distinct_launch_count')} 个新币；{launches}")
+    lines.append("")
     gmgn = report.get("gmgn") or {}
     lines.extend(["", "## GMGN 独立热度交叉观察（只读）", "",
                   f"- 状态：{gmgn.get('status', 'unknown')}",
