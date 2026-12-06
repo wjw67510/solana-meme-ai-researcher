@@ -123,21 +123,23 @@ def backfill_recent_signatures(
     last_signature: str | None,
     rpc_call=_rpc,
     limit: int = 100,
+    before_signature: str | None = None,
 ) -> dict[str, Any]:
-    """Fetch a bounded gap-fill window since the last persisted program signature.
+    """Fetch one bounded page of confirmed signatures for a resumable gap fill.
 
-    Solana returns signatures newest-first. We stop at the previous cursor and
-    return chronological rows so the caller can replay launches in order.
-    If the cursor is not found within the cap, the result explicitly marks the
-    gap as truncated rather than claiming complete recovery.
+    Solana returns signatures newest-first. before_signature lets the caller
+    page backward across runs; the saved cursor is never advanced until the
+    old cursor is actually reached.
     """
     cap = max(1, min(int(limit), 1000))
+    config = {"limit": cap, "commitment": "confirmed"}
+    if before_signature:
+        config["before"] = before_signature
     try:
-        rows = rpc_call("getSignaturesForAddress", [
-            program, {"limit": cap, "commitment": "confirmed"}
-        ]) or []
+        rows = rpc_call("getSignaturesForAddress", [program, config]) or []
     except Exception as exc:
-        return {"signatures": [], "status": "rpc_error", "error": f"{type(exc).__name__}: {str(exc)[:140]}"}
+        return {"signatures": [], "status": "rpc_error",
+                "error": f"{type(exc).__name__}: {str(exc)[:140]}"}
     if not isinstance(rows, list):
         return {"signatures": [], "status": "invalid_response"}
     found_cursor = not last_signature
@@ -154,12 +156,18 @@ def backfill_recent_signatures(
         if row.get("err") is None:
             collected.append(row)
     collected.reverse()
+    latest = rows[0].get("signature") if rows and isinstance(rows[0], dict) else None
+    oldest = rows[-1].get("signature") if rows and isinstance(rows[-1], dict) else None
+    if found_cursor:
+        status = "complete"
+    elif len(rows) >= cap:
+        status = "truncated"
+    else:
+        status = "cursor_unavailable"
     return {
-        "signatures": collected,
-        "status": "complete" if found_cursor else "truncated",
-        "checked": len(rows),
-        "cursor_found": found_cursor,
-        "latest_signature": rows[0].get("signature") if rows and isinstance(rows[0], dict) else None,
+        "signatures": collected, "status": status, "checked": len(rows),
+        "cursor_found": found_cursor, "latest_signature": latest,
+        "oldest_signature": oldest,
     }
 
 
@@ -276,30 +284,54 @@ def record_launches(state: dict[str, Any], launches: list[dict[str, Any]], max_r
 
 
 def replay_program_gaps(state: dict[str, Any], programs: tuple[str, ...], rpc_call=_rpc, limit: int = 100) -> dict[str, Any]:
-    """Replay recent confirmed program transactions since the saved signature cursor."""
+    """Page backward across runs; replay only after the saved cursor is reached."""
     cursors = state.setdefault("program_cursors", {})
+    pending = state.setdefault("gap_backfill", {})
     summaries = {}
     added_total = 0
     for program in programs:
         previous = cursors.get(program) if isinstance(cursors, dict) else None
-        gap = backfill_recent_signatures(program, previous, rpc_call=rpc_call, limit=limit)
+        progress = pending.get(program) if isinstance(pending, dict) else None
+        progress = progress if isinstance(progress, dict) else {}
+        before = progress.get("before_signature")
+        prior_rows = progress.get("signatures") or []
+        gap = backfill_recent_signatures(
+            program, previous, rpc_call=rpc_call, limit=limit,
+            before_signature=before,
+        )
+        page_rows = gap.get("signatures") or []
+        combined = page_rows + prior_rows
         added = 0
-        for row in gap.get("signatures") or []:
-            signature = row.get("signature")
-            if not signature:
-                continue
-            try:
-                launches = extract_launches(signature, program, rpc_call=rpc_call)
-                added += record_launches(state, launches)
-            except Exception:
-                continue
-        latest = gap.get("latest_signature")
-        if latest and isinstance(cursors, dict) and gap.get("status") == "complete":
-            cursors[program] = latest
+        if gap.get("status") == "complete":
+            for row in combined:
+                signature = row.get("signature") if isinstance(row, dict) else None
+                if not signature:
+                    continue
+                try:
+                    launches = extract_launches(signature, program, rpc_call=rpc_call)
+                    added += record_launches(state, launches)
+                except Exception:
+                    continue
+            latest = gap.get("latest_signature") or progress.get("latest_signature")
+            if latest and isinstance(cursors, dict):
+                cursors[program] = latest
+            pending.pop(program, None)
+        elif gap.get("status") in {"truncated", "cursor_unavailable"}:
+            oldest = gap.get("oldest_signature")
+            if oldest and isinstance(pending, dict):
+                pending[program] = {
+                    "before_signature": oldest,
+                    "latest_signature": progress.get("latest_signature") or gap.get("latest_signature"),
+                    "signatures": combined,
+                    "pages": int(progress.get("pages") or 0) + 1,
+                }
+        active = pending.get(program) if isinstance(pending, dict) else None
         summaries[program] = {
             "status": gap.get("status", "unknown"),
             "checked": gap.get("checked", 0),
-            "replayed": len(gap.get("signatures") or []),
+            "replayed": len(combined) if gap.get("status") == "complete" else 0,
+            "buffered": len(combined) if gap.get("status") != "complete" else 0,
+            "pages": int(active.get("pages") or 0) if isinstance(active, dict) else 0,
             "new_launch_tokens": added,
             "cursor_found": gap.get("cursor_found"),
         }
@@ -307,89 +339,6 @@ def replay_program_gaps(state: dict[str, Any], programs: tuple[str, ...], rpc_ca
     state["last_gap_replay_at"] = int(time.time())
     state["gap_replay"] = summaries
     return {"programs": summaries, "new_launch_tokens": added_total}
-
-
-async def run_listener(state_path: Path, seconds: int = 210) -> dict[str, Any]:
-    state = _load(state_path)
-    subscriptions = {}
-    received = 0
-    added = 0
-    errors: list[str] = []
-    deadline = time.monotonic() + max(20, seconds)
-    programs = (PUMP_PROGRAM, RAYDIUM_LAUNCHLAB_PROGRAM, METEORA_DBC_PROGRAM, HEAVEN_PROGRAM)
-    gap_replay = await asyncio.to_thread(replay_program_gaps, state, programs)
-    added += int(gap_replay.get("new_launch_tokens") or 0)
-    _save(state_path, state)
-
-    while time.monotonic() < deadline:
-        try:
-            async with websockets.connect(
-                SOLANA_RPC_WS, open_timeout=12, close_timeout=4,
-                ping_interval=20, ping_timeout=20, max_size=2**20,
-            ) as socket:
-                for program in programs:
-                    await socket.send(json.dumps({
-                        "jsonrpc": "2.0",
-                        "id": programs.index(program) + 1,
-                        "method": "logsSubscribe",
-                        "params": [{"mentions": [program]}, {"commitment": "confirmed"}],
-                    }))
-                subscriptions.clear()
-                while time.monotonic() < deadline:
-                    try:
-                        raw = await asyncio.wait_for(socket.recv(), timeout=max(1, deadline - time.monotonic()))
-                    except asyncio.TimeoutError:
-                        break
-                    try:
-                        message = json.loads(raw)
-                    except (TypeError, ValueError):
-                        continue
-                    if "id" in message and "result" in message:
-                        program_id = programs[int(message["id"]) - 1] if 1 <= int(message["id"]) <= len(programs) else None
-                        if program_id:
-                            subscriptions[program_id] = message["result"]
-                        continue
-                    params = message.get("params") or {}
-                    result = params.get("result") or {}
-                    value = result.get("value") or {}
-                    signature = value.get("signature")
-                    if not signature or value.get("err") is not None:
-                        continue
-                    sub_id = params.get("subscription")
-                    program = next((p for p, sid in subscriptions.items() if sid == sub_id), None)
-                    if program is None:
-                        continue
-                    received += 1
-                    state.setdefault("program_cursors", {})[program] = signature
-                    launchpad = _launch_kind(program, value.get("logs") or [])
-                    if not launchpad:
-                        _save(state_path, state)
-                        continue
-                    try:
-                        launches = await asyncio.to_thread(extract_launches, signature, program)
-                        for item in launches:
-                            item["launchpad"] = launchpad
-                        added += record_launches(state, launches)
-                        _save(state_path, state)
-                    except Exception as exc:
-                        errors.append(f"{launchpad} transaction lookup: {type(exc).__name__}: {str(exc)[:140]}")
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            errors.append(f"Solana websocket: {type(exc).__name__}: {str(exc)[:140]}")
-            await asyncio.sleep(min(5, max(1, deadline - time.monotonic())))
-
-    _save(state_path, state)
-    return {
-        "status": "completed_with_warnings" if errors else "completed",
-        "subscriptions": len(subscriptions),
-        "log_notifications": received,
-        "new_launch_tokens": added,
-        "stored_launch_tokens": len(state.get("events") or {}),
-        "gap_replay": gap_replay.get("programs", {}),
-        "gap_replay_new_launch_tokens": gap_replay.get("new_launch_tokens", 0),
-        "errors": errors[:20],
-    }
 
 
 def main() -> int:
