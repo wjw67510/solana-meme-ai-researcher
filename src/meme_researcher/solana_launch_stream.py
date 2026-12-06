@@ -143,7 +143,7 @@ async def run_listener(state_path: Path, seconds: int = 210) -> dict[str, Any]:
                     except (TypeError, ValueError):
                         continue
                     if "id" in message and "result" in message:
-                        subscriptions[message["id"]] = message["result"]
+                        program_id = PUMP_PROGRAM if message["id"] == 1 else RAYDIUM_LAUNCHLAB_PROGRAM\n                        subscriptions[program_id] = message["result"]
                         continue
                     params = message.get("params") or {}
                     result = params.get("result") or {}
