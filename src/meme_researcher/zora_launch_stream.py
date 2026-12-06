@@ -7,8 +7,9 @@ from pathlib import Path
 from typing import Any
 from urllib.request import Request, urlopen
 
-BASE_RPC = os.getenv("BASE_RPC_HTTP", "https://mainnet.base.org")
+BASE_RPC = os.getenv("BASE_RPC_HTTP", "https://base-rpc.publicnode.com")
 ZORA_FACTORY = "0x777777751622c0d3258f214f9df38e35bf45baf3"
+ZORA_FACTORY_CHECKSUM = "0x777777751622c0d3258f214F9DF38E35BF45baF3"
 COIN_CREATED_V4 = "0x2de436107c2096e039c98bbcc3c5a2560583738ce15c234557eecb4d3221aa81"
 # Legacy CoinCreated event retained by the canonical factory implementation.
 COIN_CREATED = "0x3d1462491f7fa8396808c230d95c3fa60fd09ef59506d0b9bd1cf072d2a03f56"
@@ -82,6 +83,26 @@ def _save(path: Path, state: dict[str, Any]) -> None:
     tmp.replace(path)
 
 
+def _get_logs_adaptive(rpc_call, start: int, end: int) -> list[dict[str, Any]]:
+    """Split oversized Base public-RPC log requests to stay within provider limits."""
+    query = {
+        "address": [ZORA_FACTORY_CHECKSUM],
+        "fromBlock": hex(start),
+        "toBlock": hex(end),
+        "topics": [[COIN_CREATED, COIN_CREATED_V4]],
+    }
+    try:
+        rows = rpc_call("eth_getLogs", [query]) or []
+        return [row for row in rows if isinstance(row, dict)]
+    except RuntimeError as exc:
+        message = str(exc).lower()
+        retryable_limit = any(term in message for term in ("limit exceeded", "too many results", "query returned more than"))
+        if not retryable_limit or start >= end:
+            raise
+        middle = (start + end) // 2
+        return _get_logs_adaptive(rpc_call, start, middle) + _get_logs_adaptive(rpc_call, middle + 1, end)
+
+
 def scan_zora_events(state_path: Path, rpc_call=rpc, max_block_span: int = 1500) -> dict[str, Any]:
     state = _load(state_path)
     latest = int(rpc_call("eth_blockNumber", []), 16)
@@ -89,12 +110,7 @@ def scan_zora_events(state_path: Path, rpc_call=rpc, max_block_span: int = 1500)
     end = min(latest, start + max(1, min(int(max_block_span), 2000)) - 1)
     if start > latest:
         return {"status": "up_to_date", "new_tokens": 0, "next_block": start, "errors": []}
-    logs = rpc_call("eth_getLogs", [{
-        "address": ZORA_FACTORY,
-        "fromBlock": hex(start),
-        "toBlock": hex(end),
-        "topics": [[COIN_CREATED, COIN_CREATED_V4]],
-    }]) or []
+    logs = _get_logs_adaptive(rpc_call, start, end)
     events = state.setdefault("events", {})
     added = 0
     for log in logs:
