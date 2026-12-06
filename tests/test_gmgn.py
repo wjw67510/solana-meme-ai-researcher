@@ -70,7 +70,7 @@ class GmgnTests(unittest.TestCase):
         checked = []
         def diligence_fetcher(*, chain, address):
             checked.append((chain, address))
-            return ({"gmgn_diligence_status": "complete_response", "gmgn_rug_ratio": 0.1}, [])
+            return ({"gmgn_diligence_status": "complete_fields", "gmgn_rug_ratio": 0.1}, [])
         with patch.dict(os.environ, {"GMGN_API_KEY": "test-key"}):
             summary = enrich_with_gmgn(candidates, fetcher=fetcher, diligence_fetcher=diligence_fetcher)
         self.assertEqual(summary["matched_tokens"], 2)
