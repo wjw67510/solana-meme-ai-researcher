@@ -17,6 +17,17 @@ class EarlyWalletFlowTests(unittest.TestCase):
         self.assertEqual(result["windows"]["5m"]["independent_buyers"], 3)
         self.assertEqual(result["sniper_wallets_first_3_slots"], ["A", "B"])
 
+    def test_first_observed_buyer_slots_are_not_claimed_as_verified_snipers(self):
+        rows = [
+            {"timestamp": 1001, "slot": 701, "buyer_wallet": "A", "token_delta": 1},
+            {"timestamp": 1002, "slot": 702, "buyer_wallet": "B", "token_delta": 1},
+            {"timestamp": 1003, "slot": 703, "buyer_wallet": "C", "token_delta": 1},
+        ]
+        result = analyze_early_wallet_flow(rows, 1000, launch_slot=None)
+        self.assertEqual(result["early_buyers_first_3_observed_slots"], ["A", "B", "C"])
+        self.assertIsNone(result["sniper_wallets_first_3_slots"])
+        self.assertEqual(result["first_three_slot_basis"], "first_observed_buy_slot")
+
     def test_creator_funding_and_shared_funder_are_explicit_edges_only(self):
         rows = [
             {"timestamp": 1001, "slot": 11, "buyer_wallet": "A", "token_delta": 1,
