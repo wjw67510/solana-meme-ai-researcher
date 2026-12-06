@@ -1,0 +1,53 @@
+name: AI development task
+description: Submit a clear, reviewable task for the research project
+title: "[Task]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Submit one task at a time. Never include wallet secrets, API keys, passwords, or access tokens.
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: What should change or be achieved?
+    validations:
+      required: true
+  - type: textarea
+    id: current
+    attributes:
+      label: Current behavior and context
+      description: Include relevant files, observed behavior, errors, or public reference links.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: List observable conditions that prove completion.
+      placeholder: |
+        - [ ] Expected behavior is implemented
+        - [ ] Relevant tests pass
+        - [ ] No unrelated features are removed
+    validations:
+      required: true
+  - type: dropdown
+    id: priority
+    attributes:
+      label: Priority
+      options:
+        - Low
+        - Normal
+        - High
+    validations:
+      required: true
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Safety
+      options:
+        - label: I have not included secrets or wallet credentials.
+          required: true
+        - label: I understand code changes require review before merging.
+          required: true
