@@ -14,6 +14,7 @@ from meme_researcher.decision import build_decisions
 from meme_researcher.telegram import send_candidate_alerts, send_test_message
 from meme_researcher.socials import summarize_social_presence
 from meme_researcher.wallets import monitor_smart_wallets, append_wallet_snapshot, compare_wallet_history
+from meme_researcher.public_wallets import monitor_public_wallets, append_public_wallet_snapshot
 from meme_researcher.team import run_team_review
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -144,7 +145,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
     errors: list[str] = []
     results: list[dict[str, Any]] = []
     discovered_by_chain: dict[str, int] = {}
-    for chain in ("solana", "bsc"):
+    for chain in ("solana", "bsc", "base", "ethereum"):
         try:
             tokens = discover_tokens(chain, limit=limit)
             discovered_by_chain[chain] = len(tokens)
@@ -231,6 +232,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
     wallet_report = monitor_smart_wallets(results)
     return {
         "wallet_watch": wallet_report,
+        "public_wallet_watch": monitor_public_wallets(Path(os.getenv("WALLET_WATCHLIST", "data/wallet_watchlist.json"))),
         "schema_version": 2,
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "started_at": started.isoformat(),
@@ -239,17 +241,17 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "ave_discovered_tokens": len(ave_tokens),
         "ave_contract_risk_checks": ave_risk_checks,
         "ave_status": "已配置 API Key" if os.getenv("AVE_API_KEY", "").strip() else "等待配置免费 API Key",
-        "chains": ["solana", "bsc"],
+        "chains": ["solana", "bsc", "base", "ethereum"],
         "discovered_profiles_by_chain": discovered_by_chain,
         "analyzed_tokens": len(results),
         "errors": errors,
-        "methodology": "Separate Solana and BNB screening. DexScreener market data plus optional AVE new-token discovery and contract risk reports. Not an investment recommendation.",
+        "methodology": "Separate Solana, BNB, Base and Ethereum screening. DexScreener public market data plus optional AVE enrichment. Public RPC wallet watch is read-only. Not an investment recommendation.",
         "results": results,
         "decision_summary": {
             "summary": "Solana 与 BNB Chain 分开筛选；以下候选仅供研究观察，不是买入指令。",
-            "status": "SHORTLIST_AVAILABLE" if any(build_decisions([x for x in results if x.get("chain") == chain])["status"] == "SHORTLIST_AVAILABLE" for chain in ("solana", "bsc")) else "NO_RECOMMENDATION",
-            "by_chain": {chain: build_decisions([x for x in results if x.get("chain") == chain]) for chain in ("solana", "bsc")},
-            "top_candidates": [dict(candidate, chain=chain) for chain in ("solana", "bsc") for candidate in build_decisions([x for x in results if x.get("chain") == chain])["top_candidates"]],
+            "status": "SHORTLIST_AVAILABLE" if any(build_decisions([x for x in results if x.get("chain") == chain])["status"] == "SHORTLIST_AVAILABLE" for chain in ("solana", "bsc", "base", "ethereum")) else "NO_RECOMMENDATION",
+            "by_chain": {chain: build_decisions([x for x in results if x.get("chain") == chain]) for chain in ("solana", "bsc", "base", "ethereum")},
+            "top_candidates": [dict(candidate, chain=chain) for chain in ("solana", "bsc", "base", "ethereum") for candidate in build_decisions([x for x in results if x.get("chain") == chain])["top_candidates"]],
         },
         "historical_review": {"sample_count": 0, "average_forward_return_pct": None, "positive_rate_pct": None, "note": "尚无足够连续快照"},
     }
@@ -278,6 +280,13 @@ def render_markdown(report: dict[str, Any]) -> str:
                   f"- 与上一轮重复出现：{(report.get('wallet_watch_history') or {}).get('repeated_wallets', 0)}",
                   f"- 说明：{wallet_watch.get('note', '暂无')}", ""])
     decisions = report.get("decision_summary", {})
+    public_wallet_watch = report.get("public_wallet_watch") or {}
+    lines.extend(["", "## 免费公开 RPC 钱包监控", "",
+                  f"- 状态：{public_wallet_watch.get('status', 'unknown')}",
+                  f"- 地址数：{public_wallet_watch.get('wallet_count', 0)}；成功读取：{public_wallet_watch.get('observed_count', 0)}",
+                  f"- 说明：{public_wallet_watch.get('note', '暂无')}", ""])
+    for wallet in public_wallet_watch.get("observations", []):
+        lines.append(f"- [{wallet.get('chain')}] {wallet.get('label')} / {wallet.get('address')}：{wallet.get('native_balance', '未知')} {wallet.get('native_symbol', '')}；状态={wallet.get('status')}")
     lines.extend(["", "## 本轮早期新币筛选结论", "", decisions.get("summary", "暂无结论"), ""])
     for candidate in decisions.get("top_candidates", []):
         lines.extend([
@@ -351,6 +360,9 @@ def main() -> int:
     wallet_history_path = history_path.parent / "wallets.jsonl"
     report["wallet_watch_history"] = compare_wallet_history(wallet_history_path, report.get("wallet_watch") or {})
     append_wallet_snapshot(wallet_history_path, report.get("wallet_watch") or {})
+    public_wallet_path = history_path.parent / "wallet_watchlist.json"
+    report["public_wallet_watch"] = monitor_public_wallets(public_wallet_path)
+    append_public_wallet_snapshot(history_path.parent / "wallet_watch_history.jsonl", report["public_wallet_watch"])
     sent_path = history_path.parent / "telegram_sent.json"
     notification = send_test_message() if os.getenv('TELEGRAM_TEST_MESSAGE', '').strip().lower() == 'true' else send_candidate_alerts(report, sent_path)
     if os.getenv('TELEGRAM_TEST_MESSAGE', '').strip().lower() != 'true':
