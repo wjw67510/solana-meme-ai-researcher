@@ -174,23 +174,61 @@ def discover_moonshot_new(get_json, limit: int = 30) -> list[dict[str, Any]]:
 
 
 
-def discover_bags_launches(get_json, limit: int = 30) -> list[dict[str, Any]]:
-    """Read Bags' public indexed launch feed; no wallet or signing access."""
-    query = urlencode({"window": "24h", "limit": min(max(int(limit), 1), 25)})
-    payload = get_json(f"{BAGS_DATA_BASE}/v2/launches?{query}")
+def _next_cursor(payload: Any) -> str | None:
+    """Read an opaque pagination cursor from known Bags response envelopes."""
+    if not isinstance(payload, dict):
+        return None
+    for key in ("nextCursor", "next_cursor"):
+        value = payload.get(key)
+        if isinstance(value, str) and value:
+            return value
+    for key in ("data", "result"):
+        nested = payload.get(key)
+        if isinstance(nested, dict):
+            cursor = _next_cursor(nested)
+            if cursor:
+                return cursor
+    return None
+
+
+def discover_bags_launches(get_json, limit: int = 200, max_pages: int = 4) -> list[dict[str, Any]]:
+    """Read Bags' cursor-paginated launch feed; preserve unknown fields as unknown.
+
+    The API documents opaque nextCursor pagination and a maximum page size of 200.
+    Bound requests to max_pages so a scheduled scan cannot walk an unbounded feed.
+    """
+    page_size = min(max(int(limit), 1), 200)
+    pages = min(max(int(max_pages), 1), 8)
     result: list[dict[str, Any]] = []
     seen: set[str] = set()
-    for row in _rows(payload):
-        item = _normalize(row, "solana", "Bags")
-        if not item:
-            continue
-        key = item["token_address"].lower()
-        if key in seen:
-            continue
-        seen.add(key)
-        result.append(item)
-        if len(result) >= limit:
+    cursor: str | None = None
+    seen_cursors: set[str] = set()
+    for _ in range(pages):
+        params = {"limit": page_size}
+        if cursor:
+            params["cursor"] = cursor
+        query = urlencode(params)
+        payload = get_json(f"{BAGS_DATA_BASE}/v2/launches?{query}")
+        for row in _rows(payload):
+            item = _normalize(row, "solana", "Bags")
+            if not item:
+                continue
+            key = item["token_address"].lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            # Bags' launch protocol is distinct from launchpad attribution.
+            protocol = _first(row, "launchProtocol", "launch_protocol")
+            if protocol:
+                item["launch_protocol"] = protocol
+            result.append(item)
+            if len(result) >= page_size * pages:
+                return result
+        next_cursor = _next_cursor(payload)
+        if not next_cursor or next_cursor in seen_cursors:
             break
+        seen_cursors.add(next_cursor)
+        cursor = next_cursor
     return result
 
 def discover_flaunch_new(get_json, limit: int = 30) -> list[dict[str, Any]]:
