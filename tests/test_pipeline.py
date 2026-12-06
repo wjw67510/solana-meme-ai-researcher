@@ -121,10 +121,10 @@ class DataHardeningTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "snapshots.jsonl"
             path.write_text(
-                "not-json\\n"
-                '{"results": "bad-shape"}\\n'
-                '{"results": [{"token_address": "A", "price_usd": "2"}]}\\n'
-                '{"results": [{"token_address": "A", "price_usd": "3"}]}\\n',
+                "not-json\n"
+                '{"results": "bad-shape"}\n'
+                '{"results": [{"token_address": "A", "price_usd": "2"}]}\n'
+                '{"results": [{"token_address": "A", "price_usd": "3"}]}\n',
                 encoding="utf-8",
             )
             result = review_history(path)
