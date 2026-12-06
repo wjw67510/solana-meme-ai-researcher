@@ -241,6 +241,39 @@ def run_research(limit: int = 30) -> dict[str, Any]:
     else:
         launchpad_counts["solana_onchain_recent"] = 0
     launchpad_discovered_by_source = launchpad_counts
+    # Merge the BNB Chain Four.Meme TokenCreate event ledger.
+    fourmeme_state_path = Path("data/fourmeme_launch_events.json")
+    if fourmeme_state_path.exists():
+        try:
+            fourmeme_state = json.loads(fourmeme_state_path.read_text(encoding="utf-8"))
+            fourmeme_events = (fourmeme_state.get("events") or {}).values() if isinstance(fourmeme_state, dict) else []
+            cutoff = datetime.now(timezone.utc).timestamp() - 48 * 3600
+            fourmeme_count = 0
+            for event in fourmeme_events:
+                if not isinstance(event, dict) or float(event.get("discovered_at") or 0) < cutoff:
+                    continue
+                address = str(event.get("token_address") or "").strip()
+                if not address:
+                    continue
+                launchpad_rows.append({
+                    "chain": "bsc",
+                    "token_address": address,
+                    "token_name": str(event.get("token_name") or "Unknown"),
+                    "token_symbol": str(event.get("token_symbol") or "N/A"),
+                    "launchpad": "four.meme",
+                    "launchpad_created_at": event.get("launch_time"),
+                    "launchpad_discovered": True,
+                    "creator_address": event.get("creator_address"),
+                    "sources": ["four.meme TokenCreate event"],
+                })
+                fourmeme_count += 1
+            launchpad_counts["fourmeme_bsc_onchain_recent"] = fourmeme_count
+        except (OSError, ValueError, TypeError, AttributeError) as exc:
+            errors.append(f"Four.Meme launch event ledger unavailable: {type(exc).__name__}: {str(exc)[:160]}")
+            launchpad_counts["fourmeme_bsc_onchain_recent"] = 0
+    else:
+        launchpad_counts["fourmeme_bsc_onchain_recent"] = 0
+
     by_identity_launchpad = {
         (str(x.get("chain") or "").lower(), str(x.get("token_address") or "").lower()): x
         for x in results
@@ -395,7 +428,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "chains": ["solana", "bsc", "base", "ethereum"],
         "discovered_profiles_by_chain": discovered_by_chain,
         "gecko_new_pools_by_chain": gecko_discovered_by_chain,
-        "discovery_sources": ["Raydium LaunchLab newest mints", "Moonshot new-token view", "Pump.fun + Raydium LaunchLab + Meteora DBC on-chain creation events", "Clanker deployed-token ledger (Base/Ethereum)", "Flap/four.meme live launch stream", "DexScreener latest token profiles", "GeckoTerminal new pools", "AVE (when configured)", "GMGN trending (when configured)"],
+        "discovery_sources": ["Raydium LaunchLab newest mints", "Moonshot new-token view", "Pump.fun + Raydium LaunchLab + Meteora DBC on-chain creation events", "Clanker deployed-token ledger (Base/Ethereum)", "Flap live launch stream", "Four.Meme TokenCreate on-chain events", "DexScreener latest token profiles", "GeckoTerminal new pools", "AVE (when configured)", "GMGN trending (when configured)"],
         "launchpad_discovered_by_source": launchpad_discovered_by_source,
         "analyzed_tokens": len(results),
         "radar_summary": radar_summary,
