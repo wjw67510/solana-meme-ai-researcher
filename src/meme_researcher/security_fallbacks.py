@@ -56,6 +56,46 @@ def fetch_goplus_security(chain: str, address: str, get_json) -> dict[str, Any]:
                 "is_lp": _truthy(holder.get("is_lp")),
             })
 
+    # GoPlus exposes LP holders separately from token holders. Measure only
+    # explicit LP-holder rows; missing lock fields remain unknown, never "unlocked".
+    lp_rows = row.get("lp_holders")
+    lp_analysis = None
+    if isinstance(lp_rows, list) and lp_rows:
+        lp_total = 0.0
+        locked_total = 0.0
+        burned_total = 0.0
+        known_lock_rows = 0
+        for lp in lp_rows:
+            if not isinstance(lp, dict):
+                continue
+            raw_pct = _first(lp, "percent", "percentage")
+            try:
+                pct = float(raw_pct) * 100 if raw_pct is not None else None
+            except (TypeError, ValueError):
+                pct = None
+            if pct is not None and pct >= 0:
+                lp_total += pct
+            lock_value = _first(lp, "is_locked", "locked")
+            if lock_value is not None:
+                known_lock_rows += 1
+                if _truthy(lock_value) and pct is not None:
+                    locked_total += pct
+            burn_value = _first(lp, "burn_ratio", "burn_percent")
+            try:
+                if burn_value is not None:
+                    burned_total += float(burn_value) * (100 if float(burn_value) <= 1 else 1)
+            except (TypeError, ValueError):
+                pass
+        lp_analysis = {
+            "rows": len(lp_rows),
+            "lp_share_pct": round(lp_total, 4) if lp_total else None,
+            "locked_lp_share_pct": round(locked_total, 4) if known_lock_rows and lp_total else None,
+            "lock_coverage_rows": known_lock_rows,
+            "lock_coverage_complete": known_lock_rows == len(lp_rows),
+            "burn_ratio_sum_pct": round(burned_total, 4) if burned_total else None,
+            "note": "按 GoPlus 返回的 LP holder 行统计；不代表锁仓合约已独立审计，也不证明流动性永久不可撤回。",
+        }
+
     creator_percent = _first(row, "creator_percent", "creator_percentage")
     if creator_percent is not None:
         try:
@@ -86,6 +126,7 @@ def fetch_goplus_security(chain: str, address: str, get_json) -> dict[str, Any]:
         "is_open_source": _first(row, "is_open_source"),
         "creator_percent": creator_percent,
         "token_holders_rank": normalized_holders,
+        "lp_holder_analysis": lp_analysis,
         "buy_tax": percentage_points(_first(row, "buy_tax")),
         "sell_tax": percentage_points(_first(row, "sell_tax")),
         "external_call": _first(row, "external_call"),
