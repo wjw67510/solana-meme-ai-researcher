@@ -3,6 +3,8 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Callable
 
+from meme_researcher.identity import normalize_chain_address
+
 GECKO_NETWORKS = {
     "solana": "solana",
     "bsc": "bsc",
