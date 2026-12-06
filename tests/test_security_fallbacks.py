@@ -110,6 +110,21 @@ class SecurityFallbackTests(unittest.TestCase):
         self.assertTrue(any("Metadata" in flag for flag in result["risk_flags"]))
         self.assertEqual(result["lp_locked_pct"], 65)
 
+    def test_rugcheck_missing_authority_keys_remain_unknown_not_revoked(self):
+        def fake_get_json(url, timeout=20):
+            return {
+                "token": {},
+                "tokenMeta": {},
+                "topHolders": [{"pct": 0.01} for _ in range(10)],
+                "creatorBalance": "0",
+                "risks": [],
+            }
+        result = fetch_rugcheck_security("MintUnknown123", fake_get_json)
+        self.assertIsNone(result["mint_authority_revoked"])
+        self.assertIsNone(result["freeze_authority_revoked"])
+        self.assertIn("token.mintAuthority", result["missing_fields"])
+        self.assertIn("token.freezeAuthority", result["missing_fields"])
+
     def test_rugcheck_revoked_authorities_are_not_flagged(self):
         def fake_get_json(url, timeout=20):
             return {
