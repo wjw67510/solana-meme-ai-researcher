@@ -123,3 +123,12 @@ A separate public BSC JSON-RPC scanner reads logs from the official TokenManager
 - RugCheck single-token report: `GET https://api.rugcheck.xyz/v1/tokens/{mint}/report`. The scanner does not request paid forced refresh or bulk endpoints.
 - RugCheck's summary/score and authority fields are supplementary risk evidence, not proof that a token can be sold. Missing buy/sell behavior checks remain unknown and block STRONG_WATCH.
 - Provider errors, rate limits and partial payloads are reported. No payment credentials, wallet keys or signing are used.
+
+
+## Genius.fun BNB Chain 发行事件雷达（新增）
+
+- 只读扫描 Genius.fun 4.1 与 4.2 两个生产 Factory 的 `TokenLaunched` 事件；记录 token、curve、deployer、计价资产、launch config、毕业阈值、区块和交易哈希。
+- 每个 Factory 独立保存区块游标；首次只回看最近约 1,000 个区块，后续每轮最多扫描 1,000 个区块，避免首次历史回扫过大。
+- 排除以 GENIUS 生态币作为计价资产的发行；其他计价资产保留原始地址，不能把它们都当作 BNB 计价。
+- 新事件进入 BNB 共用行情与风险检查流程；事件本身不是安全证明或买入推荐。
+- 使用公开 BSC RPC，不需要私钥或付费 API。首次生产运行仍需验证公共 RPC 是否稳定返回日志。
