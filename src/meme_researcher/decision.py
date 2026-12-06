@@ -172,12 +172,17 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         objections.append("检测到社区接管标记，接管方身份尚需核实")
         points -= 3
 
+    # A strong candidate must have a successful contract-risk response.
+    # Unknown security is a hard blocker; missing data is never interpreted as safe.
+    security_checked = bool(x.get("ave_risk_checked"))
+    if not security_checked:
+        objections.append("未完成独立合约风险检查（权限、蜜罐与持仓风险未知）")
     allowed_missing = (
         "缺少5分钟/15分钟独立买家数据，短线买盘未确认",
     )
     passed = not [item for item in objections if item not in allowed_missing and not item.startswith("当前仅由")]
     gem_score = max(0, min(100, points))
-    strong = passed and gem_score >= 70 and short["positive"] and source_count >= 2
+    strong = passed and security_checked and gem_score >= 70 and short["positive"] and source_count >= 2
     if strong:
         grade, label = "STRONG_WATCH", "重点关注候选（多源买盘共振，非买入指令）"
     elif passed:
@@ -199,6 +204,7 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         "reasons": reasons,
         "objections": objections + (["合约安全尚未验证"] if passed else []),
         "security_status": x.get("ave_security_status") or "未验证：未完成权限、持仓集中度及 honeypot 审查",
+        "security_checked": security_checked,
         "invalidation_conditions": ["流动性快速下降", "买盘转弱或卖压增加", "发现权限、持仓集中或 honeypot 风险"],
     }
 
