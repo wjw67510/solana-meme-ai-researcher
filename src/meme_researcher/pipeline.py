@@ -23,6 +23,7 @@ from meme_researcher.launchpad_sources import discover_launchpad_tokens
 from meme_researcher.decision import build_decisions, classify_radar, build_radar_summary
 from meme_researcher.telegram import send_candidate_alerts, send_test_message, send_growth_alerts, send_radar_activity_alerts, send_golden_leaderboard, send_no_recommendation_digest
 from meme_researcher.socials import summarize_social_presence
+from meme_researcher.x_social import collect_x_mentions
 from meme_researcher.wallets import monitor_smart_wallets, append_wallet_snapshot, compare_wallet_history
 from meme_researcher.team import run_team_review
 from meme_researcher.public_wallets import monitor_public_wallets, append_public_wallet_snapshot
@@ -793,6 +794,8 @@ def run_research(limit: int = 30) -> dict[str, Any]:
     total_security_checks = sum(security_checks_by_provider.values())
     gmgn_summary = enrich_with_gmgn(results)
     errors.extend(gmgn_summary.get('errors', []))
+    x_social_summary = collect_x_mentions(results)
+    errors.extend([f"X RSS: {item}" for item in x_social_summary.get('errors', [])])
     results.sort(key=lambda x: (x['research_score'], x['liquidity_usd'], x['volume_24h_usd']), reverse=True)
     for candidate in results:
         candidate.update(classify_radar(candidate))
@@ -808,6 +811,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "started_at": started.isoformat(),
         "source": "First-party launchpad discovery + DexScreener + GeckoTerminal + independent security checks (GoPlus, Honeypot.is, RugCheck, GoPlus Solana Beta) + optional AVE/GMGN",
         "gmgn": gmgn_summary,
+        "x_social_watch": x_social_summary,
         "ave_connected": bool(os.getenv("AVE_API_KEY", "").strip()),
         "ave_discovered_tokens": len(ave_tokens),
         "ave_contract_risk_checks": security_checks_by_provider.get("AVE", 0),
@@ -847,6 +851,7 @@ def render_markdown(report: dict[str, Any]) -> str:
         f"- Source: {report['source']}",
         f"- Profiles discovered by chain: {report.get('discovered_profiles_by_chain', {})}",
         f"- Tokens analyzed: {report['analyzed_tokens']}",
+        f"- X public-feed watch: {(report.get('x_social_watch') or {}).get('status', 'not_configured')} (checked={(report.get('x_social_watch') or {}).get('feeds_checked', 0)}, exact-address matches={(report.get('x_social_watch') or {}).get('matched_mentions', 0)})",
         f"- Collection errors: {len(report['errors'])}",
         "",
         "> Research observations only. Scores are heuristic, not probabilities or buy/sell signals. Data may be delayed, incomplete or manipulated.",
@@ -1009,6 +1014,7 @@ def render_markdown(report: dict[str, Any]) -> str:
             f"- 多源安全状态：{candidate.get('security_provider_results') or '未知'}；风险信号：{'；'.join(candidate.get('ave_risk_flags') or []) or '未观察到已知风险标记（不代表安全）'}",
             f"- LP锁仓证据（GoPlus）：{(candidate.get('goplus_lp_holder_analysis') or {}).get('locked_lp_share_pct', '未知')}%；可识别LP持有人 {(candidate.get('goplus_lp_holder_analysis') or {}).get('lock_coverage_rows', 0)}/{(candidate.get('goplus_lp_holder_analysis') or {}).get('rows', 0)} 条；说明：{(candidate.get('goplus_lp_holder_analysis') or {}).get('note', '未提供LP持有人明细')}",
             f"- 社交资料：{candidate.get('social_status')}；X：{candidate.get('x_url') or '未提供'}；Telegram：{candidate.get('telegram_url') or '未提供'}；官网：{candidate.get('website_url') or '未提供'}",
+            f"- X 监控提及：{candidate.get('x_mention_count', 0)} 个监控账号按完整合约地址提及；账号={', '.join(candidate.get('x_mention_accounts') or []) or '暂无'}；状态={candidate.get('x_mention_status', '未查询')}；仅观察，不加推荐分",
             f"- X粉丝数：{candidate.get('x_followers_status')}；创建者历史：{candidate.get('creator_history_status')}；历史摘要：{candidate.get('creator_history') or '未知'}",
             f"- 推广/社区：Boost={candidate.get('dexscreener_boosted', False)}；社区接管={candidate.get('community_takeover', False)}；备注：{'；'.join(candidate.get('research_notes') or []) or '暂无'}",
             f"- GMGN 5分钟热度：上榜={candidate.get('gmgn_trending', False)}；排名={candidate.get('gmgn_rank', '未知')}；Smart Degen={candidate.get('gmgn_smart_degen_count', '未知')}；KOL={candidate.get('gmgn_renowned_count', '未知')}",
@@ -1063,6 +1069,9 @@ def render_markdown(report: dict[str, Any]) -> str:
         lines.append(f"- 限制：{limitation}")
     lines.extend(["", "## Important limitations", "",
                   "- Social links are self-declared metadata; they do not prove account authenticity, active followers or genuine community engagement.",
+                  "- X official API is not connected. Optional X RSS mirrors are administrator-configured; feeds may be delayed, incomplete or unavailable.",
+                  "- X mention matching requires the exact contract address. Ticker-only posts are ignored; mentions never increase recommendation scores.",
+                  "- X account identity, paid promotion, wallet ownership and post authenticity still require independent verification.",
                   "- X follower counts and creator prior-launch history are not yet connected; these fields remain explicitly unknown rather than guessed.",
                   "- DexScreener boosts may represent paid promotion and are never treated as organic demand.",
                   "- This snapshot does not verify token program authorities, mint/freeze permissions, holder concentration, honeypot behavior or social-account authenticity.",
