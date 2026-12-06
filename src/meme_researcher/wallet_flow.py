@@ -59,12 +59,15 @@ def analyze_early_wallet_flow(
     if earliest_slot is None:
         slots = [row["_slot"] for row in valid if row["_slot"] is not None]
         earliest_slot = min(slots) if slots else None
-    sniper_slots = []
+    early_observed_slots = []
     if earliest_slot is not None:
-        sniper_slots = sorted({
+        early_observed_slots = sorted({
             row["_wallet"] for row in valid
             if row["_slot"] is not None and 0 <= row["_slot"] - earliest_slot <= 2
         })
+    # Without the actual launch slot this is only the first three observed
+    # buyer slots, not a verified launch sniper classification.
+    sniper_slots = early_observed_slots if launch_slot is not None else None
 
     creator_funded: set[str] = set()
     funder_to_buyers: dict[str, set[str]] = defaultdict(set)
@@ -113,6 +116,8 @@ def analyze_early_wallet_flow(
         },
         "unique_buyers_5m": len(all_buyers),
         "sniper_wallets_first_3_slots": sniper_slots,
+        "early_buyers_first_3_observed_slots": early_observed_slots,
+        "first_three_slot_basis": "actual_launch_slot" if launch_slot is not None else "first_observed_buy_slot",
         "creator_funded_wallets": sorted(creator_funded),
         "shared_funder_clusters": shared_funders,
         "wallet_linkage_note": (
