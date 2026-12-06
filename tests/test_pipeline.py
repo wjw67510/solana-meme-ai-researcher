@@ -337,3 +337,33 @@ class EarlyRadarTests(unittest.TestCase):
         self.assertEqual(summary["by_stage"]["EARLY_ACTIVE"], 0)
         self.assertEqual(summary["by_stage"]["WATCH_ONLY"], 1)
         self.assertEqual(summary["by_chain"]["solana"]["NEW_TOKEN_RADAR"], 0)
+
+    def test_malformed_nested_market_fields_do_not_crash(self):
+        result = analyze_pair({
+            "baseToken": "not-an-object",
+            "liquidity": "bad-data",
+            "volume": None,
+            "txns": {"h1": "bad-data", "h24": []},
+            "priceChange": "bad-data",
+            "fdv": "not-a-number",
+            "priceUsd": "nan",
+        })
+        self.assertEqual(result["liquidity_usd"], 0.0)
+        self.assertEqual(result["volume_24h_usd"], 0.0)
+        self.assertEqual(result["token_address"], "")
+        self.assertIsNone(result["price_usd"])
+        self.assertIn("缺少代币地址", result["risk_flags"])
+
+    def test_non_finite_market_numbers_are_normalized(self):
+        result = analyze_pair({
+            "baseToken": {"address": "MINT", "name": "Example", "symbol": "EX"},
+            "liquidity": {"usd": float("nan")},
+            "volume": {"h24": float("inf")},
+            "txns": {"h1": {"buys": float("nan"), "sells": 1}},
+            "priceChange": {"h1": float("inf"), "h24": float("nan")},
+            "priceUsd": float("inf"),
+        })
+        self.assertEqual(result["liquidity_usd"], 0.0)
+        self.assertEqual(result["volume_24h_usd"], 0.0)
+        self.assertEqual(result["buys_1h"], 0)
+        self.assertIsNone(result["price_usd"])
