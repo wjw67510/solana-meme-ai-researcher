@@ -4,7 +4,7 @@ import tempfile
 from pathlib import Path
 from datetime import datetime, timezone
 
-from meme_researcher.x_social import collect_x_mentions, load_x_watch_feeds, parse_x_rss_feed, update_x_post_performance
+from meme_researcher.x_social import collect_x_mentions, load_x_watch_feeds, parse_x_rss_feed, update_x_post_performance, summarize_x_account_performance
 
 
 MINT = "So11111111111111111111111111111111111111112"
@@ -88,6 +88,25 @@ class XSocialTests(unittest.TestCase):
             record = next(iter(state["posts"].values()))
             self.assertIsNone(record["first_observed_price_usd"])
             self.assertEqual(record["observations"], [])
+
+
+    def test_account_performance_requires_minimum_samples_before_observable_status(self):
+        records = {}
+        for index, value in enumerate((10.0, -5.0, 20.0, 0.0, 5.0)):
+            records[str(index)] = {
+                "handle": "goodsource",
+                "forward_returns": {"60m": {"return_pct": value}},
+            }
+        records["few"] = {
+            "handle": "newsource",
+            "forward_returns": {"60m": {"return_pct": 99.0}},
+        }
+        rows = {row["handle"]: row for row in summarize_x_account_performance(records)}
+        self.assertEqual(rows["goodsource"]["horizons"]["60m"]["sample_count"], 5)
+        self.assertEqual(rows["goodsource"]["horizons"]["60m"]["positive_rate_pct"], 60.0)
+        self.assertEqual(rows["goodsource"]["horizons"]["60m"]["median_return_pct"], 5.0)
+        self.assertIn("至少5个", rows["goodsource"]["status"])
+        self.assertIn("样本不足", rows["newsource"]["status"])
 
 
 if __name__ == "__main__":
