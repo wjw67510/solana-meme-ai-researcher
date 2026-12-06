@@ -26,6 +26,8 @@ def strong_candidate(security_checked=True):
         "sources": ["DexScreener", "GeckoTerminal"],
         "risk_flags": [],
         "ave_risk_checked": security_checked,
+        "ave_security_complete": security_checked,
+        "ave_security_missing_fields": [] if security_checked else ["is_honeypot"],
         "ave_security_status": "已取得 AVE 合约风险报告；仍需人工复核" if security_checked else None,
         "ave_risk_flags": [],
         "research_score": 80,
@@ -43,6 +45,15 @@ class StrictGoldenGateTests(unittest.TestCase):
         result = assess_token(strong_candidate(security_checked=True))
         self.assertEqual(result["gem_grade"], "STRONG_WATCH")
         self.assertTrue(result["security_checked"])
+
+    def test_partial_contract_audit_blocks_strong_candidate(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["ave_security_complete"] = False
+        candidate["ave_security_missing_fields"] = ["token_holders_rank"]
+        result = assess_token(candidate)
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+        self.assertFalse(result["security_complete"])
+        self.assertTrue(any("关键权限/持仓字段未知" in x for x in result["objections"]))
 
     def test_unverified_candidate_never_enters_recommendation_shortlist(self):
         summary = build_decisions([strong_candidate(security_checked=False)])
