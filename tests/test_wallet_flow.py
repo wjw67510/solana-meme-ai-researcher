@@ -89,6 +89,55 @@ class EarlyWalletFlowTests(unittest.TestCase):
         self.assertEqual(behavior["creator_funded_early_buyers"], [])
         self.assertEqual(behavior["shared_funder_early_seller_clusters"], {})
 
+    def test_repeat_buyers_are_counted_per_wallet_inside_each_window(self):
+        rows = [
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 10},
+            {"timestamp": 1002, "wallet_address": "A", "side": "buy", "token_delta": 5},
+            {"timestamp": 1065, "wallet_address": "B", "side": "buy", "token_delta": 7},
+            {"timestamp": 1070, "wallet_address": "B", "side": "buy", "token_delta": 3},
+            {"timestamp": 1301, "wallet_address": "C", "side": "buy", "token_delta": 2},
+        ]
+        result = analyze_early_wallet_flow(rows, 1000)
+        one_minute = result["windows"]["1m"]
+        five_minutes = result["windows"]["5m"]
+        self.assertEqual(one_minute["repeat_buyers"], 1)
+        self.assertEqual(one_minute["repeat_buy_transactions"], 1)
+        self.assertEqual(five_minutes["repeat_buyers"], 2)
+        self.assertEqual(five_minutes["repeat_buy_transactions"], 2)
+        self.assertEqual(five_minutes["repeat_buyer_rate_pct"], 66.67)
+
+    def test_early_buyer_repeat_buy_and_rebuy_after_sell_are_reported_without_claiming_holding(self):
+        rows = [
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 10},
+            {"timestamp": 1002, "wallet_address": "B", "side": "buy", "token_delta": 10},
+            {"timestamp": 1100, "wallet_address": "A", "side": "sell", "token_delta": 3},
+            {"timestamp": 1200, "wallet_address": "A", "side": "buy", "token_delta": 2},
+        ]
+        behavior = analyze_early_wallet_flow(rows, 1000)["wallet_behavior"]
+        self.assertEqual(behavior["early_buyer_repeat_buyer_count"], 1)
+        self.assertEqual(behavior["early_buyer_repeat_buy_transactions"], 1)
+        self.assertEqual(behavior["early_buyer_rebuy_after_sell_wallets"], ["A"])
+        self.assertEqual(behavior["early_buyer_observed_sell_rate_pct"], 50.0)
+        self.assertIn("不等于仍持有", behavior["early_buyer_quality_note"])
+
+    def test_repeated_funding_edges_are_deduplicated_across_trade_rows(self):
+        edge = {
+            "signature": "funding-signature",
+            "source": "FUNDER",
+            "destination": "A",
+            "amount": 0.25,
+            "lamports": 250000000,
+            "timestamp": 999,
+        }
+        rows = [
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 10, "native_transfers": [edge]},
+            {"timestamp": 1002, "wallet_address": "A", "side": "buy", "token_delta": 5, "native_transfers": [edge]},
+        ]
+        behavior = analyze_early_wallet_flow(rows, 1000)["wallet_behavior"]
+        self.assertEqual(behavior["decoded_native_transfer_rows"], 1)
+        self.assertEqual(behavior["funding_link_status"], "observed")
+        self.assertEqual(behavior["creator_funded_early_buyers"], [])
+
     def test_liquidity_delta_requires_two_valid_observations(self):
         result = analyze_early_wallet_flow(
             [], 1000, liquidity_observations=[
