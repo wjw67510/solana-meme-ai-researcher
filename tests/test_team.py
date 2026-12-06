@@ -33,7 +33,9 @@ class TeamReviewTests(unittest.TestCase):
         )
         self.assertEqual(report["roles_total"], len(ROLE_NAMES))
         self.assertEqual(report["candidates_reviewed"], 1)
-        self.assertEqual(len(report["candidate_reviews"][0]["role_reviews"]), 8)
+        self.assertEqual(len(report["candidate_reviews"][0]["role_reviews"]), 9)
+        self.assertEqual(len(report["role_execution"]), 9)
+        self.assertTrue(all(x["status"] == "已执行" for x in report["role_execution"]))
         self.assertEqual(report["historical_sample_count"], 0)
         self.assertTrue(any("未知" in x["evidence"] for x in report["candidate_reviews"][0]["role_reviews"]))
 
