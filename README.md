@@ -2,6 +2,19 @@
 
 免费优先的 Solana、BNB Chain、Base 与 Ethereum Meme 代币公开数据研究项目。
 
+## Early launch flow tracking
+
+Each scheduled research pass now stores a per-token observation and compares it with the prior pass:
+- 5-minute unique-buyer count delta when the provider supplies it;
+- liquidity USD change between scans;
+- 5-minute buy/sell ratio when both sides are present;
+- creator and launch-wallet provenance only when explicitly supplied by a source;
+- sniper-wallet list only when a provider returns wallet-level evidence.
+
+The first observation is a baseline, not a trend. Missing creator, sniper, or wallet-linkage data stays unknown. Aggregate buyer counts are not treated as proof of independent wallet identities, and no wallet is copied or traded automatically.
+
+Current launchpad coverage is not complete: Bags public launch-feed discovery is integrated; Raydium LaunchLab is present but LetsBonk attribution is not independently separated; Flaunch, Moonshot and Clanker are present. Jupiter Studio may share Meteora DBC infrastructure, but a DBC event alone cannot reliably label the launch brand. Heaven, Zora and Genius.fun still need verified public read endpoints or reliable on-chain attribution before they can be enabled.
+
 ## 当前版本（v0.9.0 多角色研究团队开发中）
 
 - 多源发现 Solana、BNB Chain、Base 与 Ethereum：DexScreener 最新 token profiles + GeckoTerminal 最新新池列表 + AVE（配置 Key 时）；按链与完整合约地址去重。\n- 新增早期新币决策名单：显示候选币名、合约地址、池龄、流动性、成交量、入选理由、反对理由和安全验证状态；无合格候选时明确显示暂不推荐。\n- 严格金狗候选必须同时通过真实池龄、流动性/成交、5m/15m独立买家、多源交叉，以及 AVE 合约权限/蜜罐/创建者比例/持仓数据完整性检查；普通观察币不进入推荐榜。候选仅供研究，不是买入指令。
