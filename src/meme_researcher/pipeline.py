@@ -362,6 +362,17 @@ def render_markdown(report: dict[str, Any]) -> str:
             f"{item['liquidity_usd']:,.0f} | {item['volume_24h_usd']:,.0f} | "
             f"{item['price_change_24h_pct']:.1f}% | {flags} |"
         )
+    tracker = report.get("golden_tracker") or {}
+    lines.extend(["", "## 1小时 / 6小时 / 24小时前瞻表现（按链分开）", "",
+                  "以下统计以首次观测时间为起点，记录达到时长后的首个快照；不是可成交收益或未来预测。", ""])
+    for chain, chain_data in (tracker.get("forward_performance_by_chain") or {}).items():
+        lines.append(f"### {chain.upper()}（样本 {chain_data.get('cohort_count', 0)}；已复查 {chain_data.get('observed_count', 0)}）")
+        for horizon, stats in (chain_data.get("forward_performance") or {}).items():
+            avg = stats.get("average_return_pct")
+            med = stats.get("median_return_pct")
+            rate = stats.get("positive_rate_pct")
+            lines.append(f"- {horizon}：样本 {stats.get('sample_count', 0)}；平均 {avg if avg is not None else '待积累'}%；中位数 {med if med is not None else '待积累'}%；上涨样本 {rate if rate is not None else '待积累'}%")
+        lines.append("")
     review = report.get("historical_review", {})
     lines.extend(["", "## Historical forward review", "", f"- Valid forward samples: {review.get('sample_count', 0)}", f"- Average next-snapshot price change: {review.get('average_forward_return_pct')}", f"- Positive sample rate: {review.get('positive_rate_pct')}", f"- Note: {review.get('note', '尚无足够连续快照')}"])
     if not report["results"]:
