@@ -5,7 +5,8 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     liq=float(x.get("liquidity_usd") or 0)
     vol=float(x.get("volume_24h_usd") or 0)
     buys=int(x.get("buys_24h") or 0); sells=int(x.get("sells_24h") or 0)
-    change=abs(float(x.get("price_change_24h_pct") or 0))
+    change=abs(float(x.get("price_change_24h_pct") or x.get("ave_price_change_24h_pct") or 0))
+    change_1h=abs(float(x.get("price_change_1h_pct") or 0))
     flags=list(x.get("risk_flags") or [])
     reasons=[]; objections=[]
     if age is not None and 0.25 <= age <= 24: reasons.append(f"交易池约 {age:.1f} 小时，处于早期观察窗口")
@@ -20,7 +21,8 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     else: objections.append(f"24小时成交量不足{min_vol}美元")
     if buys+sells >= min_tx and buys and sells: reasons.append(f"24小时买卖共{buys+sells}笔")
     else: objections.append(f"买卖活跃度不足，极早期池要求至少{min_tx}笔")
-    if change > 80: objections.append("24小时涨跌幅过大")
+    if change > 80: objections.append(f"24小时价格波动过大（{change:.1f}%），疑似极端拉升/砸盘")
+    if change_1h > 40: objections.append(f"1小时价格波动过大（{change_1h:.1f}%），暂不进入重点名单")
     severe={"流动性极低或缺失","24小时价格波动超过100%","FDV与流动性比值过高","缺少代币地址"}
     objections.extend([f for f in flags if f in severe])
     objections.extend(x.get("ave_risk_flags") or [])
