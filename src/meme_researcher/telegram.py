@@ -493,7 +493,12 @@ def send_golden_leaderboard(tracker: dict[str, Any], state_path: Path | None = N
             "sent": sent, "tokens_sent": completed, "completed_tokens": completed}
 
 def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) -> dict[str, Any]:
-    """Alert once when a newly discovered pool first shows measurable short-window activity."""
+    """Alert once when a genuinely young pool first shows measurable short-window buy activity.
+
+    Use GeckoTerminal aggregate windows when present, otherwise use the already
+    decoded provider-classified wallet-flow swaps. This avoids limiting alerts
+    to tokens that happened to appear in GeckoTerminal's new-pool feed.
+    """
     token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
     if not token or not chat_id:
@@ -507,16 +512,48 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
 
     sent = 0
     for row in results:
-        if not row.get("gecko_new_pool"):
-            continue
         age = row.get("pool_age_hours")
         try:
             age = float(age)
         except (TypeError, ValueError):
             continue
-        # Start the early radar after roughly two minutes; strict recommendation gates remain separate.
         if age < 0.03 or age > 2:
             continue
+
+        # Prefer explicit GeckoTerminal short-window fields; fall back only to
+        # already-normalized, provider-classified pool swaps (never transfers).
+        flow = row.get("wallet_flow") if isinstance(row.get("wallet_flow"), dict) else {}
+        windows = flow.get("windows") if isinstance(flow.get("windows"), dict) else {}
+        five = windows.get("5m") if isinstance(windows.get("5m"), dict) else {}
+        fifteen = windows.get("15m") if isinstance(windows.get("15m"), dict) else {}
+
+        def metric(primary: str, window: dict[str, Any], fallback: str) -> int | None:
+            value = row.get(primary)
+            if value is None:
+                value = window.get(fallback)
+            try:
+                return max(0, int(value)) if value is not None else None
+            except (TypeError, ValueError, OverflowError):
+                return None
+
+        liquidity = _number(row.get("liquidity_usd"))
+        buyers5 = metric("buyers_5m", five, "independent_buyers")
+        buys5 = metric("buys_5m", five, "buy_transactions")
+        sells5 = metric("sells_5m", five, "sell_transactions")
+        buyers15 = metric("buyers_15m", fifteen, "independent_buyers")
+        buys15 = metric("buys_15m", fifteen, "buy_transactions")
+        sells15 = metric("sells_15m", fifteen, "sell_transactions")
+
+        def buy_ratio(buys: int | None, sells: int | None) -> float | None:
+            if buys is None or sells is None or buys + sells <= 0:
+                return None
+            return buys / (buys + sells)
+
+        ratio5 = buy_ratio(buys5, sells5)
+        ratio15 = buy_ratio(buys15, sells15)
+        trades5 = buys5 + sells5 if buys5 is not None and sells5 is not None else None
+        trades15 = buys15 + sells15 if buys15 is not None and sells15 is not None else None
+
         chain = str(row.get("chain") or "").lower()
         address = str(row.get("token_address") or "").strip()
         if not chain or not address:
@@ -524,35 +561,26 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
         key = f"{chain}:{address.lower()}"
         if key in state:
             continue
-        liquidity = float(row.get("liquidity_usd") or 0)
-        buyers5 = int(row.get("buyers_5m") or 0)
-        trades5 = int(row.get("buys_5m") or 0) + int(row.get("sells_5m") or 0)
-        buyers15 = int(row.get("buyers_15m") or 0)
-        trades15 = int(row.get("buys_15m") or 0) + int(row.get("sells_15m") or 0)
-        buys5 = int(row.get("buys_5m") or 0)
-        sells5 = int(row.get("sells_5m") or 0)
-        buys15 = int(row.get("buys_15m") or 0)
-        sells15 = int(row.get("sells_15m") or 0)
-        ratio5 = buys5 / (buys5 + sells5) if buys5 + sells5 else 0
-        ratio15 = buys15 / (buys15 + sells15) if buys15 + sells15 else 0
+
         if age < 0.25:
             # For pools younger than 15 minutes, require a stronger first-5m signal.
-            if liquidity >= 5000 and buyers5 >= 5 and trades5 >= 8 and ratio5 >= 0.65:
+            if liquidity >= 5000 and buyers5 is not None and buyers5 >= 5 and trades5 is not None and trades5 >= 8 and ratio5 is not None and ratio5 >= 0.65:
                 window, buyers, trades = "近5分钟·新池早期", buyers5, trades5
             else:
                 continue
-        elif liquidity >= 3000 and buyers5 >= 2 and trades5 >= 3 and ratio5 >= 0.60:
+        elif liquidity >= 3000 and buyers5 is not None and buyers5 >= 2 and trades5 is not None and trades5 >= 3 and ratio5 is not None and ratio5 >= 0.60:
             window, buyers, trades = "近5分钟", buyers5, trades5
-        elif liquidity >= 5000 and buyers15 >= 4 and trades15 >= 8 and ratio15 >= 0.55:
+        elif liquidity >= 5000 and buyers15 is not None and buyers15 >= 4 and trades15 is not None and trades15 >= 8 and ratio15 is not None and ratio15 >= 0.55:
             window, buyers, trades = "近15分钟", buyers15, trades15
         else:
             continue
+
         symbol = escape(str(row.get("token_symbol") or "未知"))
         name = escape(str(row.get("token_name") or "未知"))
         chart, explorer = _token_links(chain, address)
-        message = "\n".join([
+        message = "\\n".join([
             f"🟠 新币活跃雷达｜{window}首次达到早期观察门槛",
-            f"${symbol}（{name}）｜{chain.upper()}",
+            f"\${symbol}（{name}）｜{chain.upper()}",
             f"流动性：{_money(liquidity)}",
             f"池龄：{age * 60:.1f} 分钟",
             f"{window}独立买家：{buyers}｜买卖笔数：{trades}",
