@@ -39,50 +39,79 @@ def _items(data: Any) -> list[dict[str, Any]]:
     return []
 
 
-def discover_new_tokens(limit_per_chain: int = 50) -> tuple[list[dict[str, Any]], list[str]]:
-    """Discover AVE's New-rank tokens; chain identity is kept explicit."""
+def discover_market_tokens(limit_per_chain: int = 50) -> tuple[list[dict[str, Any]], list[str]]:
+    """Sweep AVE's documented discovery/ranking boards; deduplicate by chain + address."""
     errors: list[str] = []
     if not os.getenv("AVE_API_KEY", "").strip():
         return [], ["AVE 未连接：缺少 AVE_API_KEY"]
-    try:
-        rows = _items(_request("/ranks", {"topic": "new", "limit": min(300, limit_per_chain * 4)}))
-    except (AveAPIError, HTTPError, URLError, TimeoutError, ValueError) as exc:
-        return [], [f"AVE 新币列表获取失败：{type(exc).__name__}: {exc}"]
-    normalized = []
-    counts = {"solana": 0, "bsc": 0}
-    for row in rows:
-        chain = str(row.get("chain") or "").lower()
-        if chain not in counts or counts[chain] >= limit_per_chain:
+
+    # These topic IDs are listed by AVE's v2 rank-topics documentation.
+    topics = ("new", "hot", "meme", "gainer", "loser", "solana", "bsc")
+    merged: dict[tuple[str, str], dict[str, Any]] = {}
+    for topic in topics:
+        try:
+            rows = _items(_request("/ranks", {"topic": topic, "limit": min(300, limit_per_chain * 4)}))
+        except (AveAPIError, HTTPError, URLError, TimeoutError, ValueError) as exc:
+            errors.append(f"AVE {topic} 榜单获取失败：{type(exc).__name__}: {exc}")
             continue
-        address = str(row.get("token") or row.get("address") or "").strip()
-        if not address:
-            continue
-        created = row.get("created_at") or row.get("launch_at")
-        normalized.append({
-            "chain": chain,
-            "token_address": address,
-            "token_name": row.get("name") or row.get("token_name") or "Unknown",
-            "token_symbol": row.get("symbol") or "N/A",
-            "price_usd": row.get("current_price_usd"),
-            "liquidity_usd": _num(row.get("main_pair_tvl") or row.get("tvl")),
-            "volume_24h_usd": _num(row.get("token_tx_volume_usd_24h") or row.get("tx_volume_u_24h")),
-            "buys_24h": int(_num(row.get("token_buy_tx_count_24h") or row.get("buy_tx_count_24h"))),
-            "sells_24h": int(_num(row.get("token_sell_tx_count_24h") or row.get("sell_tx_count_24h"))),
-            "price_change_24h_pct": _num(row.get("token_price_change_24h") or row.get("price_change_24h")),
-            "fdv_usd": _num(row.get("fdv")),
-            "pool_age_hours": _age_hours(created),
-            "holders": int(_num(row.get("holders"))),
-            "ave_created_at": created,
-            "ave_source_topic": "new",
-            "research_score": 0,
-            "risk_flags": [],
-            "source": ["AVE"],
-            "url": f"https://ave.ai/token/{address}-{chain}",
-        })
-        counts[chain] += 1
-    return normalized, errors
+        counts = {"solana": 0, "bsc": 0}
+        for row in rows:
+            chain = str(row.get("chain") or row.get("chain_name") or "").lower()
+            if chain in {"bnb", "bnb chain", "binance-smart-chain"}:
+                chain = "bsc"
+            if chain not in counts:
+                # Some chain-specific rank boards omit the chain field.
+                if topic in counts:
+                    chain = topic
+                else:
+                    continue
+            address = str(row.get("token") or row.get("address") or row.get("token_address") or "").strip()
+            if not address:
+                continue
+            key = (chain, address.lower())
+            created = row.get("created_at") or row.get("launch_at")
+            item = merged.get(key)
+            if item is None:
+                item = {
+                    "chain": chain,
+                    "token_address": address,
+                    "token_name": row.get("name") or row.get("token_name") or "Unknown",
+                    "token_symbol": row.get("symbol") or "N/A",
+                    "price_usd": row.get("current_price_usd") or row.get("price"),
+                    "liquidity_usd": _num(row.get("main_pair_tvl") or row.get("tvl")),
+                    "volume_24h_usd": _num(row.get("token_tx_volume_usd_24h") or row.get("tx_volume_u_24h")),
+                    "buys_24h": int(_num(row.get("token_buy_tx_count_24h") or row.get("buy_tx_count_24h"))),
+                    "sells_24h": int(_num(row.get("token_sell_tx_count_24h") or row.get("sell_tx_count_24h"))),
+                    "price_change_1h_pct": _num(row.get("token_price_change_1h") or row.get("price_change_1h")),
+                    "price_change_24h_pct": _num(row.get("token_price_change_24h") or row.get("price_change_24h")),
+                    "fdv_usd": _num(row.get("fdv")),
+                    "pool_age_hours": _age_hours(created),
+                    "holders": int(_num(row.get("holders"))),
+                    "ave_created_at": created,
+                    "ave_source_topics": [],
+                    "research_score": 0,
+                    "risk_flags": [],
+                    "source": ["AVE"],
+                    "url": f"https://ave.ai/token/{address}-{chain}",
+                }
+                merged[key] = item
+            item["ave_source_topics"].append(topic)
+            # Keep the freshest non-empty board values without erasing known values.
+            for field, value in (
+                ("price_usd", row.get("current_price_usd") or row.get("price")),
+                ("liquidity_usd", _num(row.get("main_pair_tvl") or row.get("tvl"))),
+                ("volume_24h_usd", _num(row.get("token_tx_volume_usd_24h") or row.get("tx_volume_u_24h"))),
+                ("price_change_24h_pct", _num(row.get("token_price_change_24h") or row.get("price_change_24h"))),
+            ):
+                if value not in (None, "", 0, 0.0):
+                    item[field] = value
+            counts[chain] += 1
+    return list(merged.values()), errors
 
 
+def discover_new_tokens(limit_per_chain: int = 50) -> tuple[list[dict[str, Any]], list[str]]:
+    """Backward-compatible alias; discovery now sweeps all supported AVE boards."""
+    return discover_market_tokens(limit_per_chain)
 def fetch_contract_risk(token_address: str, chain: str) -> dict[str, Any]:
     token_id = f"{token_address}-{chain}"
     data = _request(f"/contracts/{token_id}")
