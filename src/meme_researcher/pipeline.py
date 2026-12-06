@@ -340,6 +340,7 @@ def main() -> int:
     append_snapshot(history_path, report)
     report["historical_review"] = review_history(history_path)
     report["golden_tracker"] = update_golden_tracker(history_path.parent / "golden_tracker.json", report.get("results", []), report.get("generated_at"))
+    report["golden_tracker"]["ave_connected"] = report.get("ave_connected", False)
     total_shortlist = sum(int((part or {}).get("shortlist_count") or 0) for part in (report.get("decision_summary", {}).get("by_chain") or {}).values())
     report["team_review"] = run_team_review(
         report.get("results", []),

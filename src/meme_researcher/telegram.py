@@ -115,18 +115,28 @@ def send_candidate_alerts(report: dict[str, Any], state_path: Path) -> dict[str,
 
 
 def send_golden_leaderboard(tracker: dict[str, Any]) -> dict[str, Any]:
-    """Send the rolling 24-hour first-seen cohort leaderboard on each scheduled scan."""
+    """Send only repeat-observed 24-hour cohort results; otherwise report accumulation."""
     token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
     if not token or not chat_id:
         return {"status": "not_configured", "sent": 0}
     rows = tracker.get("top_10_24h") or []
+    lines = [
+        "🏆 金狗趋势榜｜24H首次发现追踪",
+        f"已追踪：{tracker.get('tracked_tokens', 0)} 个｜已复查：{tracker.get('observed_count_24h', 0)} 个｜等待下轮复查：{tracker.get('awaiting_followup_count_24h', 0)} 个",
+        f"AVE 多榜：{'已连接' if tracker.get('ave_connected') else '未连接（待配置 AVE_API_KEY）'}",
+        "",
+    ]
     if not rows:
-        return {"status": "no_samples", "sent": 0}
-    lines = ["🏆 金狗趋势榜｜24H首次发现样本", f"有效样本：{tracker.get('cohort_count_24h', 0)}｜累计追踪：{tracker.get('tracked_tokens', 0)}", ""]
-    for i, row in enumerate(rows[:10], 1):
-        metric = "FDV代理" if row.get("metric") == "fdv_proxy" else "市值"
-        lines.append(f"{i}. [{row.get('chain')}] ${row.get('symbol')}｜{metric}倍数 {row.get('peak_multiple', 0):.2f}x｜当前 {row.get('current_multiple', 0):.2f}x｜回撤 {row.get('drawdown_from_peak_pct', 0):.1f}%")
-        lines.append(f"   首次 ${row.get('initial_market_cap_usd', 0):,.0f} → 峰值 ${row.get('peak_market_cap_usd', 0):,.0f}")
-    lines.extend(["", "仅统计系统首次发现后的观测表现，包含失败样本；不代表可成交收益或买入建议。"])
-    return _send_text(token, chat_id, "\n".join(lines)[:3900])
+        lines.extend([
+            "目前尚无完成至少两次观测的有效榜单样本。",
+            "系统正在累计首次发现后的价格/市值变化；不会把刚发现的币虚报成 1 倍金狗。",
+            "样本包括后续上涨和下跌项目，不只保留赢家。",
+        ])
+    else:
+        for i, row in enumerate(rows[:10], 1):
+            metric = "FDV代理" if row.get("metric") == "fdv_proxy" else "市值"
+            lines.append(f"{i}. [{row.get('chain')}] ${row.get('symbol')}｜{metric}最高 {row.get('peak_multiple', 0):.2f}x｜当前 {row.get('current_multiple', 0):.2f}x｜距峰值 {row.get('drawdown_from_peak_pct', 0):.1f}%")
+            lines.append(f"   首次 ${row.get('initial_market_cap_usd', 0):,.0f} → 观测峰值 ${row.get('peak_market_cap_usd', 0):,.0f}")
+    lines.extend(["", "统计从系统首次发现后开始；历史盘中高点不补造，不代表可成交收益或买入建议。"])
+    return _send_text(token, chat_id, "\\n".join(lines)[:3900])

@@ -62,11 +62,14 @@ def update_golden_tracker(path: Path, results: list[dict[str,Any]], generated_at
                     "liquidity_usd":x.get("liquidity_usd"),"volume_24h_usd":x.get("volume_24h_usd")})
     cutoff=now-timedelta(hours=24)
     cohort=[v for v in tokens.values() if _dt(v.get("first_seen_at"))>=cutoff]
-    cohort.sort(key=lambda v:float(v.get("peak_multiple") or 0),reverse=True)
+    observed=[v for v in cohort if int(v.get("observations",0)) >= 2]
+    observed.sort(key=lambda v:float(v.get("peak_multiple") or 0),reverse=True)
     keep=now-timedelta(days=7)
     tokens={k:v for k,v in tokens.items() if _dt(v.get("first_seen_at"))>=keep or _dt(v.get("last_seen_at"))>=keep}
     path.parent.mkdir(parents=True,exist_ok=True)
     path.write_text(json.dumps({"updated_at":now.isoformat(),"tokens":tokens},ensure_ascii=False,indent=2),encoding="utf-8")
     return {"tracked_tokens":len(tokens),"new_tokens":new_count,"cohort_count_24h":len(cohort),
-            "top_10_24h":cohort[:10],
+            "top_10_24h":observed[:10],
+            "observed_count_24h":len(observed),
+            "awaiting_followup_count_24h":len(cohort)-len(observed),
             "note":"按首次观测后的市值倍数排序；无市值时使用FDV代理并单独标记；包含失败样本，不补造历史高点。"}

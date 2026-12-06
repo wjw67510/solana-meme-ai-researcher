@@ -9,11 +9,15 @@ class GoldenTrackerTests(unittest.TestCase):
             path=Path(d)/"golden.json"
             first=update_golden_tracker(path,[{"chain":"solana","token_address":"A","token_symbol":"AAA","market_cap_usd":10000}], "2026-12-06T00:00:00+00:00")
             self.assertEqual(first["new_tokens"],1)
+            self.assertEqual(first["top_10_24h"],[])
+            self.assertEqual(first["awaiting_followup_count_24h"],1)
             second=update_golden_tracker(path,[{"chain":"solana","token_address":"A","token_symbol":"AAA","market_cap_usd":50000},{"chain":"bsc","token_address":"B","token_symbol":"BBB","fdv_usd":20000}], "2026-12-06T00:30:00+00:00")
             self.assertEqual(second["new_tokens"],1)
             self.assertEqual(second["top_10_24h"][0]["peak_multiple"],5.0)
             self.assertEqual(second["top_10_24h"][0]["current_multiple"],5.0)
             self.assertEqual(second["top_10_24h"][0]["metric"],"market_cap")
+            self.assertEqual(second["observed_count_24h"],1)
+            self.assertEqual(second["awaiting_followup_count_24h"],1)
 
 if __name__ == "__main__":
     unittest.main()
