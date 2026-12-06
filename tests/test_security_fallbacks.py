@@ -16,8 +16,8 @@ class SecurityFallbackTests(unittest.TestCase):
             "can_take_back_ownership": "0",
             "creator_percent": "0.02",
             "holders": [{"percent": "0.01", "is_locked": 0} for _ in range(10)],
-            "buy_tax": "0",
-            "sell_tax": "0",
+            "buy_tax": "0.12",
+            "sell_tax": "0.03",
         }
 
         def fake_get_json(url, timeout=20):
@@ -30,6 +30,8 @@ class SecurityFallbackTests(unittest.TestCase):
         self.assertEqual(result["provider"], "GoPlus")
         self.assertEqual(result["normalized"]["creator_percent"], 2.0)
         self.assertEqual(len(result["normalized"]["token_holders_rank"]), 10)
+        self.assertEqual(result["normalized"]["buy_tax"], 12.0)
+        self.assertEqual(result["normalized"]["sell_tax"], 3.0)
 
     def test_goplus_partial_response_does_not_become_complete(self):
         address = "0x456"
