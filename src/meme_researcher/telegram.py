@@ -340,9 +340,9 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
         trades5 = int(row.get("buys_5m") or 0) + int(row.get("sells_5m") or 0)
         buyers15 = int(row.get("buyers_15m") or 0)
         trades15 = int(row.get("buys_15m") or 0) + int(row.get("sells_15m") or 0)
-        if liquidity >= 3000 and buyers5 >= 3 and trades5 >= 5:
+        if liquidity >= 3000 and buyers5 >= 2 and trades5 >= 3:
             window, buyers, trades = "近5分钟", buyers5, trades5
-        elif liquidity >= 5000 and buyers15 >= 6 and trades15 >= 10:
+        elif liquidity >= 5000 and buyers15 >= 4 and trades15 >= 8:
             window, buyers, trades = "近15分钟", buyers15, trades15
         else:
             continue
@@ -350,7 +350,7 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
         name = escape(str(row.get("token_name") or "未知"))
         chart, explorer = _token_links(chain, address)
         message = "\n".join([
-            f"🟠 新币活跃雷达｜{window}首次达到观察门槛",
+            f"🟠 新币活跃雷达｜{window}首次达到早期观察门槛",
             f"${symbol}（{name}）｜{chain.upper()}",
             f"流动性：{_money(liquidity)}",
             f"{window}独立买家：{buyers}｜买卖笔数：{trades}",
