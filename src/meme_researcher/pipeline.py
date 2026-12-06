@@ -29,6 +29,7 @@ from meme_researcher.wallets import monitor_smart_wallets, append_wallet_snapsho
 from meme_researcher.team import run_team_review
 from meme_researcher.public_wallets import monitor_public_wallets, append_public_wallet_snapshot
 from meme_researcher.cross_token_wallets import record_cross_token_early_buyers, update_wallet_forward_performance, build_cross_token_association_graph
+from meme_researcher.identity import normalize_chain_address, token_identity
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -237,13 +238,13 @@ def run_research(limit: int = 30) -> dict[str, Any]:
     # Independent early-pool discovery: retain new pools even when no DexScreener profile exists.
     gecko_discovered_by_chain: dict[str, int] = {}
     gecko_errors: list[str] = []
-    by_identity_gecko = {(str(x.get("chain") or "").lower(), str(x.get("token_address") or "").lower()): x for x in results}
+    by_identity_gecko = {token_identity(x.get("chain"), x.get("token_address")): x for x in results}
     for chain in ("solana", "bsc", "base", "ethereum"):
         try:
             gecko_rows = discover_gecko_new_pools(get_json, chain, limit=limit)
             gecko_discovered_by_chain[chain] = len(gecko_rows)
             for candidate in gecko_rows:
-                key = (chain, str(candidate.get("token_address") or "").lower())
+                key = token_identity(chain, candidate.get("token_address"))
                 existing = by_identity_gecko.get(key)
                 if existing:
                     existing["sources"] = sorted(set(existing.get("sources", ["DexScreener"]) + ["GeckoTerminal"]))
@@ -428,7 +429,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
     except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError) as exc:
         errors.append(f"DexScreener community takeover metadata unavailable: {type(exc).__name__}: {exc}")
     for candidate in results:
-        identity = (str(candidate.get("chain") or "").lower(), str(candidate.get("token_address") or "").lower())
+        identity = token_identity(candidate.get("chain"), candidate.get("token_address"))
         candidate["dexscreener_boosted"] = identity in boost_map
         candidate["community_takeover"] = identity in takeover_map
         if candidate["dexscreener_boosted"]:
@@ -437,9 +438,9 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             candidate.setdefault("research_notes", []).append("DexScreener 标记为社区接管；需核实接管团队与历史背景")
     ave_tokens, ave_errors = discover_market_tokens(limit_per_chain=limit)
     errors.extend(ave_errors)
-    by_identity = {(x.get('chain'), str(x.get('token_address', '')).lower()): x for x in results}
+    by_identity = {token_identity(x.get('chain'), x.get('token_address')): x for x in results}
     for candidate in ave_tokens:
-        key = (candidate['chain'], candidate['token_address'].lower())
+        key = token_identity(candidate['chain'], candidate['token_address'])
         if key in by_identity:
             existing = by_identity[key]
             existing['sources'] = sorted(set(existing.get('sources', ['DexScreener']) + ['AVE']))
@@ -634,7 +635,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
                 row for row in cross_token_wallet_watch.get("repeat_wallets", [])
                 if any(
                     launch["chain"] == str(item.get("chain") or "").lower()
-                    and launch["token_address"] == str(item.get("token_address") or "").lower()
+                    and token_identity(launch.get("chain"), launch.get("token_address")) == token_identity(item.get("chain"), item.get("token_address"))
                     for launch in row.get("launches", [])
                 )
             ]
@@ -810,7 +811,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
     }
     x_followup_targets = [
         item for item in load_x_followup_targets(x_performance_path, limit=8)
-        if (item["chain"], item["token_address"].lower()) not in current_token_ids
+        if token_identity(item["chain"], item["token_address"]) not in current_token_ids
     ]
     x_followup_price_updates = []
     x_followup_errors = []
