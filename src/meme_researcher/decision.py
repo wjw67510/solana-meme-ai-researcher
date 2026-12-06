@@ -148,6 +148,67 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     else:
         objections.append("缺少5分钟/15分钟独立买家数据，短线买盘未确认")
 
+    # Wallet risk is based only on provider-classified swaps and persisted liquidity snapshots.
+    # Thresholds are explicit heuristics, not proof of coordinated selling.
+    flow = x.get("wallet_flow") if isinstance(x.get("wallet_flow"), dict) else {}
+    behavior = flow.get("wallet_behavior") if isinstance(flow.get("wallet_behavior"), dict) else {}
+    five_minute = (flow.get("windows") or {}).get("5m") or {}
+    early_sell_rows = behavior.get("early_buyer_later_sells") or []
+    early_buy_amount = sum(_num(row.get("early_buy_token_amount")) for row in early_sell_rows if isinstance(row, dict))
+    early_sell_amount = sum(_num(row.get("later_sell_token_amount")) for row in early_sell_rows if isinstance(row, dict))
+    early_seller_count = len(early_sell_rows)
+    early_sell_ratio_pct = round(early_sell_amount / early_buy_amount * 100, 2) if early_buy_amount > 0 else None
+    creator_sell_status = behavior.get("creator_sell_status", "unknown_no_creator_wallet")
+    creator_sell_amount = _num(behavior.get("creator_sell_token_amount")) if creator_sell_status == "observed" else None
+    rapid_liquidity_drop = flow.get("rapid_liquidity_drop") is True
+    sell_amount_5m = _num(five_minute.get("sell_token_amount"))
+    buy_amount_5m = _num(five_minute.get("buy_token_amount"))
+    buyers_5m = five_minute.get("independent_buyers")
+    sellers_5m = five_minute.get("independent_sellers")
+    net_sell_pressure = (
+        five_minute.get("sell_token_amount") is not None
+        and five_minute.get("buy_token_amount") is not None
+        and sell_amount_5m > buy_amount_5m
+        and sellers_5m is not None and buyers_5m is not None
+        and int(sellers_5m) >= int(buyers_5m)
+    )
+    wallet_risk = {
+        "early_buyer_sell_wallets": early_seller_count,
+        "early_buyer_sell_amount": round(early_sell_amount, 12),
+        "early_buyer_initial_buy_amount_for_sellers": round(early_buy_amount, 12),
+        "early_buyer_sell_ratio_pct": early_sell_ratio_pct,
+        "creator_sell_status": creator_sell_status,
+        "creator_sell_token_amount": creator_sell_amount,
+        "net_sell_pressure_5m": net_sell_pressure,
+        "rapid_liquidity_drop": rapid_liquidity_drop,
+        "level": "LOW",
+        "signals": [],
+        "thresholds": {
+            "early_buyer_sell_ratio_pct": 25,
+            "rapid_liquidity_drop_pct": -30,
+            "rapid_liquidity_drop_window_minutes": 15,
+        },
+        "note": "只使用已分类池内 swap 和连续流动性快照；阈值是风险筛查规则，不代表钱包协同或确定性跑路。",
+    }
+    if early_sell_ratio_pct is not None and early_sell_ratio_pct >= 25:
+        wallet_risk["signals"].append("早期买家卖出量达到其已观察买入量的25%以上")
+        objections.append(f"早期买家出现后续卖出：{early_seller_count}个钱包，观察卖出量约为对应早期买入量的{early_sell_ratio_pct:.1f}%")
+        points -= 12
+    if creator_sell_status == "observed" and creator_sell_amount is not None and creator_sell_amount > 0:
+        wallet_risk["signals"].append("明确创建者地址出现池内卖出")
+        objections.append(f"观察到创建者地址卖出，卖出代币量约{creator_sell_amount:.8g}")
+        points -= 15
+    if net_sell_pressure:
+        wallet_risk["signals"].append("近5分钟卖出量高于买入量，且独立卖家不少于买家")
+        objections.append("近5分钟出现净卖压：卖出代币量高于买入量，且独立卖家不少于买家")
+        points -= 10
+    if rapid_liquidity_drop:
+        wallet_risk["signals"].append("最近一次流动性快照在15分钟内下降至少30%")
+        objections.append("流动性快速下降：最近一次观测区间15分钟内下降至少30%")
+        points -= 20
+    if wallet_risk["signals"]:
+        wallet_risk["level"] = "HIGH" if rapid_liquidity_drop or creator_sell_status == "observed" or (early_sell_ratio_pct is not None and early_sell_ratio_pct >= 50) else "ELEVATED"
+
     volume_5m = _num(x.get("volume_5m_usd"))
     volume_15m = _num(x.get("volume_15m_usd"))
     volume_acceleration = volume_5m / volume_15m if volume_15m > 0 else None
@@ -232,6 +293,7 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         "gem_score": gem_score,
         "gem_grade": grade,
         "short_window_signal": short,
+        "wallet_risk": wallet_risk,
         "source_count": source_count,
         "volume_5m_usd": volume_5m if x.get("volume_5m_usd") is not None else None,
         "volume_15m_usd": volume_15m if x.get("volume_15m_usd") is not None else None,
@@ -257,7 +319,7 @@ def build_decisions(results: list[dict[str, Any]]) -> dict[str, Any]:
     fields = (
         "chain", "token_name", "token_symbol", "token_address", "price_usd", "pool_age_hours", "security_provider",
         "liquidity_usd", "volume_24h_usd", "decision", "gem_score", "gem_grade", "short_window_signal",
-        "source_count", "reasons", "objections", "security_status", "security_checked", "security_complete", "ave_creator_percent",
+        "source_count", "reasons", "objections", "wallet_risk", "security_status", "security_checked", "security_complete", "ave_creator_percent",
         "ave_top10_holder_percent", "ave_holder_rows_checked", "ave_permissions", "sources",
         "buys_5m", "sells_5m", "buyers_5m", "sellers_5m", "buys_15m", "sells_15m",
         "volume_5m_usd", "volume_15m_usd", "volume_acceleration_ratio", "volume_liquidity_turnover_24h",
