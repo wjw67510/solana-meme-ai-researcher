@@ -46,12 +46,38 @@ def analyze_early_wallet_flow(
 
     def window(seconds: int) -> dict[str, Any]:
         rows = [row for row in valid if row["_ts"] - launch_ts <= seconds]
-        buyers = {row["_wallet"] for row in rows}
+        wallet_tx_counts: dict[str, int] = defaultdict(int)
+        wallet_token_amounts: dict[str, float] = defaultdict(float)
+        for row in rows:
+            wallet_tx_counts[row["_wallet"]] += 1
+            wallet_token_amounts[row["_wallet"]] += row["_delta"]
+
+        def concentration(values: dict[str, float]) -> dict[str, Any]:
+            total = sum(values.values())
+            if total <= 0:
+                return {
+                    "top1_share_pct": None,
+                    "top3_share_pct": None,
+                    "hhi": None,
+                    "largest_wallet_share_pct": None,
+                }
+            shares = [value / total for value in values.values()]
+            return {
+                "top1_share_pct": round(max(shares) * 100, 2),
+                "top3_share_pct": round(sum(sorted(shares, reverse=True)[:3]) * 100, 2),
+                "hhi": round(sum(share * share for share in shares), 4),
+                "largest_wallet_share_pct": round(max(shares) * 100, 2),
+            }
+
+        buyers = set(wallet_tx_counts)
         return {
             "transactions": len(rows),
             "independent_buyers": len(buyers),
             "wallets": sorted(buyers),
             "token_amount_delta": round(sum(row["_delta"] for row in rows), 12),
+            "buy_transaction_concentration": concentration({wallet: float(count) for wallet, count in wallet_tx_counts.items()}),
+            "token_amount_concentration": concentration(wallet_token_amounts),
+            "concentration_note": "集中度只描述可见买入笔数/代币数量分布，不代表钱包属于同一人，也不等于持仓集中度。",
         }
 
     all_buyers = {row["_wallet"] for row in valid}
