@@ -49,6 +49,34 @@ class XSocialTests(unittest.TestCase):
         self.assertEqual(summary["status"], "configured")
 
 
+    def test_solana_contract_address_matching_is_case_sensitive(self):
+        xml = f"""<rss><channel><item><title>Watch {MINT.lower()}</title>
+        <link>https://x.com/example/status/sol-case</link><pubDate>Sun, 06 Dec 2026 16:00:00 GMT</pubDate>
+        </item></channel></rss>"""
+        candidate = {"chain": "solana", "token_address": MINT}
+        collect_x_mentions(
+            [candidate],
+            feeds=[{"handle": "example", "feed_url": "https://rss.example/feed"}],
+            fetcher=lambda _: xml,
+            now=datetime(2026, 12, 6, 16, 5, tzinfo=timezone.utc),
+        )
+        self.assertEqual(candidate["x_mention_count"], 0)
+
+    def test_keeps_newest_post_when_rss_entries_are_not_newest_first(self):
+        xml = f"""<rss><channel>
+        <item><title>Older {MINT}</title><link>https://x.com/example/status/old</link><pubDate>Sun, 06 Dec 2026 15:50:00 GMT</pubDate></item>
+        <item><title>Newer {MINT}</title><link>https://x.com/example/status/new</link><pubDate>Sun, 06 Dec 2026 16:00:00 GMT</pubDate></item>
+        </channel></rss>"""
+        candidate = {"chain": "solana", "token_address": MINT}
+        collect_x_mentions(
+            [candidate],
+            feeds=[{"handle": "example", "feed_url": "https://rss.example/feed"}],
+            fetcher=lambda _: xml,
+            now=datetime(2026, 12, 6, 16, 5, tzinfo=timezone.utc),
+        )
+        self.assertEqual(candidate["x_mention_count"], 1)
+        self.assertTrue(candidate["x_mention_posts"][0]["url"].endswith("/new"))
+
     def test_default_watchlist_includes_public_market_accounts(self):
         feeds = load_x_watch_feeds(None)
         handles = {item["handle"] for item in feeds}
