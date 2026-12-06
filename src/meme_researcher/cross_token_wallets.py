@@ -59,6 +59,7 @@ def record_cross_token_early_buyers(
             "launchpad": str(row.get("launchpad") or "") or None,
             "price_observed_at": _finite_positive(row.get("price_observed_at")),
             "entry_price_usd": _finite_positive(row.get("entry_price_usd")),
+            "direct_funders": sorted({str(x).strip() for x in (row.get("direct_funders") or []) if str(x).strip()}),
         })
 
     # Deduplicate re-runs of the same scan/token/wallet; preserve prior observations.
@@ -226,4 +227,73 @@ def update_wallet_forward_performance(
         "matched_updates": updated,
         "wallet_samples": profiles,
         "note": "收益以扫描器首次可用池价为基准，不是钱包真实成交价或扣除费用后的收益；只有在固定期限窗口内取得实际价格才记样本。缺失价格不补零；不足5个样本标记为初步观察。",
+    }
+
+
+
+def build_cross_token_association_graph(
+    observations: list[dict[str, Any]],
+    *,
+    minimum_wallets_per_funder: int = 2,
+    maximum_clusters: int = 50,
+) -> dict[str, Any]:
+    """Build conservative wallet links from explicit direct pre-buy funding edges.
+
+    A funder-to-wallet edge is evidence of a transfer, not proof of common control.
+    Clusters are scoped by exact chain and token to avoid cross-chain/address mixing.
+    """
+    by_funder: dict[tuple[str, str], set[str]] = {}
+    by_token: dict[tuple[str, str], set[str]] = {}
+    for row in observations:
+        chain = str(row.get("chain") or "").strip().lower()
+        token = str(row.get("token_address") or "").strip().lower()
+        wallet = str(row.get("wallet_address") or "").strip()
+        if not chain or not token or not wallet:
+            continue
+        by_token.setdefault((chain, token), set()).add(wallet)
+        for funder in row.get("direct_funders") or []:
+            funder = str(funder or "").strip()
+            if funder and funder != wallet:
+                by_funder.setdefault((chain, funder), set()).add(wallet)
+
+    clusters = []
+    for (chain, funder), wallets in by_funder.items():
+        if len(wallets) < minimum_wallets_per_funder:
+            continue
+        clusters.append({
+            "chain": chain,
+            "funder_wallet": funder,
+            "recipient_wallet_count": len(wallets),
+            "recipient_wallets": sorted(wallets)[:25],
+            "evidence": "explicit_direct_native_transfer_to_early_buyer",
+            "interpretation": "共同直接资金来源；不证明钱包由同一人控制，也不证明存在操纵",
+        })
+    clusters.sort(key=lambda x: (-x["recipient_wallet_count"], x["chain"], x["funder_wallet"]))
+    repeated_co_buy_groups = []
+    for (chain, token), wallets in by_token.items():
+        # Shared funders must be present in the observed launch records for this token.
+        funders_for_token: dict[str, set[str]] = {}
+        for row in observations:
+            if str(row.get("chain") or "").lower() != chain or str(row.get("token_address") or "").lower() != token:
+                continue
+            wallet = str(row.get("wallet_address") or "").strip()
+            for funder in row.get("direct_funders") or []:
+                funders_for_token.setdefault(str(funder), set()).add(wallet)
+        for funder, recipients in funders_for_token.items():
+            if len(recipients) >= minimum_wallets_per_funder:
+                repeated_co_buy_groups.append({
+                    "chain": chain, "token_address": token,
+                    "funder_wallet": funder,
+                    "wallets": sorted(recipients)[:25],
+                    "wallet_count": len(recipients),
+                    "evidence": "same_explicit_funder_and_same_token_early_buyer_cohort",
+                })
+    repeated_co_buy_groups.sort(key=lambda x: (-x["wallet_count"], x["chain"], x["token_address"]))
+    return {
+        "status": "observed" if clusters or repeated_co_buy_groups else "no_verified_shared_funding_links",
+        "direct_funder_clusters": clusters[:maximum_clusters],
+        "same_token_early_buyer_groups": repeated_co_buy_groups[:maximum_clusters],
+        "cluster_count": len(clusters),
+        "same_token_group_count": len(repeated_co_buy_groups),
+        "note": "只使用明确解码的直接原生币转账作为资金边；未追踪多跳资金路径。共同资金来源仅是链上关联线索，不等于共同控制、团队身份或恶意协同行为。时间相近、金额相似不会自动建立关系。",
     }
