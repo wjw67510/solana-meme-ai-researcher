@@ -291,6 +291,37 @@ def build_decisions(results: list[dict[str, Any]]) -> dict[str, Any]:
         candidate["smart_wallet_overlap_count"] = item.get("smart_wallet_overlap_count", 0)
         candidate["smart_wallets"] = item.get("smart_wallets", [])
         candidates.append(candidate)
+
+    # Near-misses are diagnostic only. They are never included in the recommendation
+    # shortlist or Telegram candidate alerts; every blocker remains visible.
+    near_misses = []
+    for item in sorted(
+        results,
+        key=lambda row: (row.get("gem_score", 0), row.get("research_score", 0)),
+        reverse=True,
+    ):
+        if item.get("gem_grade") == "STRONG_WATCH":
+            continue
+        near_misses.append({
+            "chain": item.get("chain"),
+            "token_name": item.get("token_name"),
+            "token_symbol": item.get("token_symbol"),
+            "token_address": item.get("token_address"),
+            "gem_score": item.get("gem_score"),
+            "gem_grade": item.get("gem_grade"),
+            "pool_age_hours": item.get("pool_age_hours"),
+            "liquidity_usd": item.get("liquidity_usd"),
+            "volume_24h_usd": item.get("volume_24h_usd"),
+            "short_window_signal": item.get("short_window_signal"),
+            "source_count": item.get("source_count"),
+            "security_provider": item.get("security_provider"),
+            "security_checked": item.get("security_checked"),
+            "security_complete": item.get("security_complete"),
+            "blockers": list(item.get("objections") or [])[:8],
+            "diagnostic_only": True,
+        })
+        if len(near_misses) >= 5:
+            break
     return {
         "status": "STRONG_CANDIDATES_AVAILABLE" if picks else "NO_STRONG_CANDIDATES" if eligible else "NO_RECOMMENDATION",
         "summary": "仅展示通过严格多源与短线买盘共振门槛的重点候选；普通观察币不会进入推荐榜。研究筛选不是收益保证或买入指令。" if picks else "本轮没有通过严格金狗候选门槛的代币；普通观察币仅留在雷达，不推送推荐。",
@@ -312,6 +343,7 @@ def build_decisions(results: list[dict[str, Any]]) -> dict[str, Any]:
             "top_blockers": [{"reason": reason, "count": count} for reason, count in blocker_counts.most_common(12)],
         },
         "top_candidates": candidates,
+        "near_misses": near_misses,
     }
 
 
