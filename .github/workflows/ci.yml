@@ -41,7 +41,7 @@ jobs:
   research:
     name: Solana and BNB Chain research snapshot
     runs-on: ubuntu-latest
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/strict-golden-only-alerts'))
     steps:
       - uses: actions/checkout@v4
         with:
@@ -59,8 +59,8 @@ jobs:
           AVE_API_KEY: ${{ secrets.AVE_API_KEY }}
           GMGN_API_KEY: ${{ secrets.GMGN_API_KEY }}
           PUMP_API_KEY: ${{ secrets.PUMP_API_KEY }}
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_BOT_TOKEN: ${{ github.ref == 'refs/heads/main' && secrets.TELEGRAM_BOT_TOKEN || '' }}
+          TELEGRAM_CHAT_ID: ${{ github.ref == 'refs/heads/main' && secrets.TELEGRAM_CHAT_ID || '' }}
           TELEGRAM_TEST_MESSAGE: ${{ inputs.telegram_test }}
         run: python -m meme_researcher.pipeline
       - name: Save long-term history
