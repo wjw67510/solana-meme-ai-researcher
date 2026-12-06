@@ -19,7 +19,7 @@ class AveTests(unittest.TestCase):
             {"chain": "eth", "token": "0xdef", "name": "Other", "symbol": "OTH"},
         ]
         with patch.dict(os.environ, {"AVE_API_KEY": "test-key"}):
-            with patch("meme_researcher.ave._request", return_value=payload):
+            with patch("meme_researcher.ave._request", side_effect=lambda path, params=None: payload if params and params.get("topic") == "new" else []):
                 rows, errors = discover_new_tokens()
         self.assertEqual({x["chain"] for x in rows}, {"solana", "bsc"})
         self.assertEqual({x["token_address"] for x in rows}, {"So111", "0xabc"})
