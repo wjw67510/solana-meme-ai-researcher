@@ -13,6 +13,8 @@ from meme_researcher.solana_launch_stream import (
     record_launches,
     _load,
     _save,
+    extract_native_transfers,
+    fetch_direct_funding_edges,
 )
 
 
@@ -66,6 +68,63 @@ class SolanaLaunchStreamTests(unittest.TestCase):
             }}
         rows = extract_launches("sigjups", METEORA_DBC_PROGRAM, rpc_call=fake_rpc)
         self.assertEqual(rows[0]["launchpad"], "Jupiter Studio")
+
+    def test_extract_native_transfers_reads_only_explicit_parsed_system_transfers(self):
+        tx = {
+            "transaction": {"message": {"instructions": [
+                {"program": "system", "parsed": {"type": "transfer", "info": {
+                    "source": "FUNDER", "destination": "BUYER", "lamports": 250000000}},
+                }},
+                {"program": "spl-token", "parsed": {"type": "transfer", "info": {
+                    "source": "TOKEN_A", "destination": "TOKEN_B", "amount": "999"}},
+                }},
+            ]}},
+            "meta": {"innerInstructions": [{"instructions": [
+                {"program": "system", "parsed": {"type": "transfer", "info": {
+                    "source": "FUNDER2", "destination": "BUYER", "lamports": 500000000}},
+                }}
+            ]}]},
+        }
+        transfers = extract_native_transfers(tx)
+        self.assertEqual(len(transfers), 2)
+        self.assertEqual(transfers[0]["source"], "FUNDER")
+        self.assertEqual(transfers[0]["destination"], "BUYER")
+        self.assertEqual(transfers[0]["amount"], 0.25)
+        self.assertEqual(transfers[1]["amount"], 0.5)
+
+    def test_fetch_direct_funding_edges_requires_pre_buy_time_and_exact_destination(self):
+        calls = []
+        def fake_rpc(method, params):
+            calls.append(method)
+            if method == "getSignaturesForAddress":
+                return [
+                    {"signature": "sig-before", "blockTime": 1500, "err": None},
+                    {"signature": "sig-after", "blockTime": 2100, "err": None},
+                ]
+            if params[0] == "sig-before":
+                return {"meta": {"err": None, "innerInstructions": []},
+                        "transaction": {"message": {"instructions": [
+                            {"parsed": {"type": "transfer", "info": {
+                                "source": "FUNDER", "destination": "BUYER", "lamports": 1000000000}}}
+                        ]}}}
+            return {"meta": {"err": None}, "transaction": {"message": {"instructions": []}}}
+        edges = fetch_direct_funding_edges(
+            ["BUYER"], before_timestamp=2000, rpc_call=fake_rpc,
+            max_wallets=1, max_signatures_per_wallet=10, lookback_seconds=86400,
+        )
+        self.assertEqual(len(edges["BUYER"]), 1)
+        self.assertEqual(edges["BUYER"][0]["source"], "FUNDER")
+        self.assertEqual(edges["BUYER"][0]["destination"], "BUYER")
+        self.assertEqual(edges["BUYER"][0]["timestamp"], 1500)
+        self.assertEqual(calls.count("getTransaction"), 1)
+
+    def test_fetch_direct_funding_edges_returns_empty_when_no_prior_transfer_exists(self):
+        def fake_rpc(method, params):
+            if method == "getSignaturesForAddress":
+                return [{"signature": "sig", "blockTime": 1500, "err": None}]
+            return {"meta": {"err": None}, "transaction": {"message": {"instructions": []}}}
+        edges = fetch_direct_funding_edges(["BUYER"], 2000, rpc_call=fake_rpc)
+        self.assertEqual(edges, {})
 
     def test_event_ledger_deduplicates_and_persists(self):
         with tempfile.TemporaryDirectory() as folder:
