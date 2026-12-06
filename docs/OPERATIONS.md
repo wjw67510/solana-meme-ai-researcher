@@ -65,7 +65,16 @@ GMGN 官方 CLI 支持代币行情、5分钟/1小时热度榜、合约安全、T
 
 当前限制：GMGN 的 token info/security 字段已加入风险阻断（例如 Honeypot、Rug比例过高、Top10/Dev集中度、内幕和Bundler异常），但 GMGN 返回缺字段仍记为未知，不能代替 AVE 完整审查。为了遵守免费档限频，暂不自动调用权重较高的 token holders / token traders（单次权重5）；聪明钱/KOL计数仅使用热度榜公开字段。
 
-## 严格金狗推荐门槛\n\n- 只有真实池龄、流动性、成交活跃、短线独立买家和至少两个公开来源交叉验证均通过的代币，才可能进入重点候选。\n- 即使市场指标通过，也必须成功取得完整合约风险字段：蜜罐/买卖限制、关键权限方法、创建者持仓比例和持有人列表。字段缺失、接口失败或未配置 AVE 时，一律不进入推荐榜。\n- AVE 返回部分字段不等于完成审查；报告会列出缺失字段。完整字段通过也不等于绝对安全，仍需人工复核。\n- 普通 WATCH 只留在雷达，不发推荐通知；没有符合条件的代币时就不推送。\n\n## 下一阶段能力
+## 严格金狗推荐门槛
+
+- 只有真实池龄、流动性、成交活跃、短线独立买家和至少两个公开来源交叉验证均通过的代币，才可能进入重点候选。
+- 即使市场指标通过，也必须成功取得完整合约风险字段：蜜罐/买卖限制、关键权限方法、创建者持仓比例和持有人列表。字段缺失或接口失败时，一律不进入推荐榜。
+- AVE 是可选数据源。未配置 AVE 时，BNB Chain、Base、Ethereum 使用 GoPlus 免费只读 Token Security API 作为独立检查；GoPlus 任一必要字段或前10持有人比例缺失，仍然拦截。
+- Solana 在未配置 AVE 时使用 RugCheck 单币报告补充权限、持仓、流动性和风险标记。RugCheck 报告本身不覆盖本项目全部买卖行为/honeypot 检查，因此目前只能标记为“已检查但不完整”，不能单独通过严格推荐门槛。
+- 报告按链显示已检查、检查不完整、未检查数量，以及最常见拦截原因。完整字段通过也不等于绝对安全，仍需人工复核。
+- 普通 WATCH 只留在雷达，不发推荐通知；没有符合条件的代币时就不推送。
+
+## 下一阶段能力
 
 1. 保存连续历史快照，建立可复现回测。
 2. 增加代币权限、持仓集中度、合约风险等独立数据源；没有数据时必须标记未知。
@@ -105,3 +114,12 @@ GMGN 官方 CLI 支持代币行情、5分钟/1小时热度榜、合约安全、T
 ### BNB Chain: direct Four.Meme TokenCreate events
 
 A separate public BSC JSON-RPC scanner reads logs from the official TokenManager2 V2 contract (0x5c952063c7fc8610ffdb798152d69f0b9550762b). It decodes the documented all-non-indexed TokenCreate event, records token/creator/name/symbol/block/transaction, persists a block cursor, and resumes from the next block on the next run. The first run scans only a bounded recent window. No wallet, private key, signing, or paid RPC key is used. Public RPC limits and outages are recorded as workflow failures; this is not a guaranteed gapless stream.
+
+
+## Free-first security fallback details
+
+- GoPlus EVM endpoint: `GET https://api.gopluslabs.io/api/v1/token_security/{chain_id}?contract_addresses={address}` (chain IDs used here: BNB Chain 56, Base 8453, Ethereum 1). Official docs: https://docs.gopluslabs.io/reference/tokensecurityusingget_1
+- GoPlus support currently documents the Security API as free with a 30 calls/minute limit: https://docs.gopluslabs.io/reference/support. The scanner caps this pass at five candidates per chain per run.
+- RugCheck single-token report: `GET https://api.rugcheck.xyz/v1/tokens/{mint}/report`. The scanner does not request paid forced refresh or bulk endpoints.
+- RugCheck's summary/score and authority fields are supplementary risk evidence, not proof that a token can be sold. Missing buy/sell behavior checks remain unknown and block STRONG_WATCH.
+- Provider errors, rate limits and partial payloads are reported. No payment credentials, wallet keys or signing are used.
