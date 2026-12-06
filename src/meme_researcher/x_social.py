@@ -10,6 +10,8 @@ from pathlib import Path
 import math
 import statistics
 from typing import Any, Callable
+
+from meme_researcher.identity import normalize_chain_address, token_identity
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
@@ -179,12 +181,13 @@ def collect_x_mentions(
             posts_seen += len(posts)
             for post in posts:
                 for address in post["contract_addresses"]:
-                    by_address.setdefault(address.lower(), []).append(post)
+                    address_key = address.lower() if address.lower().startswith("0x") else address
+                    by_address.setdefault(address_key, []).append(post)
         except Exception as exc:
             errors.append(f"{handle}: {type(exc).__name__}: {str(exc)[:120]}")
     matched = 0
     for candidate in candidates:
-        address = str(candidate.get("token_address") or "").lower()
+        address = normalize_chain_address(candidate.get("chain"), candidate.get("token_address"))
         mentions = by_address.get(address, [])
         # Keep only the newest post per watched account for the same token.
         unique: dict[str, dict[str, Any]] = {}
@@ -300,7 +303,7 @@ def load_x_followup_targets(
             baseline_started = published
         if now - baseline_started > timedelta(hours=24) or "1440m" in forward:
             continue
-        key = (chain, address.lower())
+        key = token_identity(chain, address)
         targets.setdefault(key, {"chain": chain, "token_address": address})
     return list(targets.values())[:max(0, min(int(limit), 50))]
 
@@ -377,7 +380,7 @@ def update_x_post_performance(
             published = _parse_published(str(post.get("published_at") or ""))
             if not address or not chain or not handle or not post_url or published is None:
                 continue
-            key = "|".join((chain, address.lower(), handle, post_url))
+            key = "|".join((*token_identity(chain, address), handle, post_url))
             record = posts.get(key)
             if not isinstance(record, dict):
                 record = {
@@ -411,7 +414,7 @@ def update_x_post_performance(
                 continue
             if str(record.get("chain") or "").lower() != chain:
                 continue
-            if str(record.get("token_address") or "").lower() != address.lower():
+            if normalize_chain_address(chain, record.get("token_address")) != normalize_chain_address(chain, address):
                 continue
             published = _parse_published(str(record.get("post_published_at") or ""))
             add_price_observation(record, price, published)
