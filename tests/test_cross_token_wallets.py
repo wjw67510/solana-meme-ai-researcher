@@ -51,6 +51,20 @@ class CrossTokenWalletTests(unittest.TestCase):
             stored = json.loads(path.read_text().strip())
             self.assertEqual(stored["first_buy_timestamp"], 100)
 
+    def test_repeated_scans_of_same_token_do_not_create_new_launch(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "wallets.jsonl"
+            record_cross_token_early_buyers(path, [{
+                "scan_id": "scan-1", "chain": "solana", "token_address": "TOKEN",
+                "wallet_address": "W", "first_buy_timestamp": 100,
+            }])
+            result = record_cross_token_early_buyers(path, [{
+                "scan_id": "scan-2", "chain": "solana", "token_address": "TOKEN",
+                "wallet_address": "W", "first_buy_timestamp": 110,
+            }])
+            self.assertEqual(result["new_wallet_observations"], 0)
+            self.assertEqual(len(path.read_text().splitlines()), 1)
+
     def test_missing_identity_or_timestamp_is_ignored(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "wallets.jsonl"
