@@ -82,6 +82,9 @@ class StrictGoldenGateTests(unittest.TestCase):
         self.assertEqual(summary["status"], "NO_RECOMMENDATION")
         self.assertEqual(summary["shortlist_count"], 0)
         self.assertEqual(summary["top_candidates"], [])
+        self.assertEqual(summary["diagnostics"]["security_not_checked_count"], 1)
+        self.assertEqual(summary["diagnostics"]["short_window_positive_count"], 1)
+        self.assertTrue(summary["diagnostics"]["top_blockers"])
 
 
 if __name__ == "__main__":
