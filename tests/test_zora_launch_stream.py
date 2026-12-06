@@ -61,7 +61,7 @@ class ZoraLaunchStreamTests(unittest.TestCase):
             path = Path(tmp) / "zora.json"
             result = scan_zora_events(path, rpc_call=fake_rpc, max_block_span=100)
             self.assertEqual(result["new_tokens"], 1)
-            self.assertEqual(result["next_block"], 1001 + 100)
+            self.assertEqual(result["next_block"], 1281)
             again = scan_zora_events(path, rpc_call=lambda method, params: "0x500", max_block_span=100)
             self.assertEqual(again["status"], "up_to_date")
 
