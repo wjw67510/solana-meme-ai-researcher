@@ -442,6 +442,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             target["wallet_flow"] = analyze_early_wallet_flow(
                 trades,
                 launch_timestamp=float(target["pool_created_at_unix"]),
+                launch_slot=int(target["launch_slot"]) if str(target.get("launch_slot") or "").isdigit() else None,
                 creator_wallet=target.get("creator_address"),
                 liquidity_observations=liquidity_observations,
             )
