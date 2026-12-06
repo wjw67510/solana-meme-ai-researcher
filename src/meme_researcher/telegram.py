@@ -217,4 +217,4 @@ def send_golden_leaderboard(tracker: dict[str, Any]) -> dict[str, Any]:
         "新币可能快速暴跌或归零。不要只看倍数，还要核对合约、流动性和持有人风险。",
         "AVE 是可选数据源；未连接不影响免费公开数据源继续工作。",
     ])
-    return _send_text(token, chat_id, "\n".join(lines)[:3900])
+    return _send_text(token, chat_id, "\n".join(lines)[:3900], parse_mode="HTML")
