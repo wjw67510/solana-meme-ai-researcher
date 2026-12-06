@@ -700,6 +700,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
                     ) if key in gp_normalized},
                     "ave_top10_holder_percent": gp_summary.get("ave_top10_holder_percent"),
                     "ave_holder_rows_checked": len(gp_normalized.get("token_holders_rank") or []),
+                    "goplus_lp_holder_analysis": gp_normalized.get("lp_holder_analysis"),
                 })
             elif ave:
                 candidate.update({key: value for key, value in ave.items() if key.startswith("ave_")})
