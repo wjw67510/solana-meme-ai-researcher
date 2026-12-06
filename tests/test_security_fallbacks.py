@@ -125,6 +125,18 @@ class SecurityFallbackTests(unittest.TestCase):
         self.assertIn("token.mintAuthority", result["missing_fields"])
         self.assertIn("token.freezeAuthority", result["missing_fields"])
 
+    def test_rugcheck_string_true_metadata_mutability_is_flagged(self):
+        def fake_get_json(url, timeout=20):
+            return {
+                "token": {"mintAuthority": None, "freezeAuthority": None},
+                "tokenMeta": {"mutable": "true"},
+                "topHolders": [{"pct": 0.01} for _ in range(10)],
+                "creatorBalance": "0",
+                "risks": [],
+            }
+        result = fetch_rugcheck_security("MintMutable123", fake_get_json)
+        self.assertTrue(any("Metadata" in flag for flag in result["risk_flags"]))
+
     def test_rugcheck_revoked_authorities_are_not_flagged(self):
         def fake_get_json(url, timeout=20):
             return {
