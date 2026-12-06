@@ -178,8 +178,40 @@ def send_no_recommendation_digest(report: dict[str, Any], state_path: Path, cool
         except (TypeError, ValueError, OverflowError):
             pass
 
-    diagnostics = summary.get("diagnostics") or {}
     by_chain = summary.get("by_chain") or {}
+    diagnostics = summary.get("diagnostics") or {}
+    near = list(summary.get("near_misses") or [])
+    if not diagnostics and by_chain:
+        totals = {
+            "analyzed_count": 0, "security_checked_count": 0,
+            "security_incomplete_count": 0, "security_not_checked_count": 0,
+            "short_window_data_count": 0, "short_window_positive_count": 0,
+        }
+        blocker_totals: dict[str, int] = {}
+        for chain_data in by_chain.values():
+            if not isinstance(chain_data, dict):
+                continue
+            chain_diag = chain_data.get("diagnostics") or {}
+            for key in totals:
+                totals[key] += int(chain_diag.get(key) or 0)
+            for blocker in chain_diag.get("top_blockers") or []:
+                reason = str(blocker.get("reason") or "未知原因")
+                blocker_totals[reason] = blocker_totals.get(reason, 0) + int(blocker.get("count") or 0)
+            near.extend(chain_data.get("near_misses") or [])
+        diagnostics = {
+            **totals,
+            "security_complete_count": max(0, totals["security_checked_count"] - totals["security_incomplete_count"]),
+            "top_blockers": [
+                {"reason": reason, "count": count}
+                for reason, count in sorted(blocker_totals.items(), key=lambda item: item[1], reverse=True)
+            ],
+        }
+    if "security_complete_count" not in diagnostics:
+        diagnostics["security_complete_count"] = max(
+            0, int(diagnostics.get("security_checked_count") or 0)
+            - int(diagnostics.get("security_incomplete_count") or 0)
+        )
+    near.sort(key=lambda item: (item.get("gem_score") or 0, item.get("research_score") or 0), reverse=True)
     lines = [
         "🧭 扫描诊断｜本轮暂无严格推荐",
         f"扫描时间：{report.get('generated_at') or now.isoformat()}",
@@ -194,7 +226,6 @@ def send_no_recommendation_digest(report: dict[str, Any], state_path: Path, cool
         lines.extend(f"• {item.get('reason', '未知原因')} ×{item.get('count', 0)}" for item in blockers[:5])
     else:
         lines.append("• 暂无可用拦截统计")
-    near = summary.get("near_misses") or []
     if near:
         lines.extend(["", "接近观察门槛（仅雷达，不是推荐）："])
         for item in near[:3]:
