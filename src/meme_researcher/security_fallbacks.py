@@ -294,7 +294,7 @@ def fetch_goplus_solana_security(address: str, get_json) -> dict[str, Any]:
     }
 
 
-def fetch_honeypot_is_security(chain: str, address: str, get_json) -> dict[str, Any]:
+def fetch_honeypot_is_security(chain: str, address: str, get_json, pair_address: str | None = None) -> dict[str, Any]:
     """Read-only Honeypot.is simulation for supported EVM tokens; supplemental, never a complete audit."""
     chain_id = EVM_CHAIN_IDS.get(str(chain).lower())
     if not chain_id:
@@ -303,6 +303,8 @@ def fetch_honeypot_is_security(chain: str, address: str, get_json) -> dict[str, 
         "https://api.honeypot.is/v2/IsHoneypot"
         f"?address={quote(address, safe='')}&chainID={chain_id}"
     )
+    if pair_address:
+        url += f"&pair={quote(pair_address, safe='')}"
     payload = get_json(url, timeout=18)
     if not isinstance(payload, dict):
         raise RuntimeError("Honeypot.is returned an unrecognized response")
@@ -322,6 +324,7 @@ def fetch_honeypot_is_security(chain: str, address: str, get_json) -> dict[str, 
     if simulation.get("sellTax") is None:
         missing.append("simulationResult.sellTax（模拟失败或未提供）")
     simulation_success = payload.get("simulationSuccess")
+    holder_analysis = payload.get("holderAnalysis") if isinstance(payload.get("holderAnalysis"), dict) else {}
     risk_flags = []
     reason = hp.get("honeypotReason")
     if is_honeypot is True:
@@ -330,6 +333,13 @@ def fetch_honeypot_is_security(chain: str, address: str, get_json) -> dict[str, 
     try:
         if risk_level is not None and float(risk_level) >= 60:
             risk_flags.append(f"Honeypot.is 综合风险等级偏高：{summary.get('risk')} / {risk_level}")
+    except (TypeError, ValueError):
+        pass
+    try:
+        failed_holders = int(holder_analysis.get("failed") or 0)
+        analyzed_holders = int(holder_analysis.get("holders") or 0)
+        if failed_holders > 0:
+            risk_flags.append(f"Honeypot.is 持有人卖出测试失败：{failed_holders}/{analyzed_holders} 个被抽样钱包")
     except (TypeError, ValueError):
         pass
     for flag in flags:
@@ -372,7 +382,7 @@ def fetch_honeypot_is_security(chain: str, address: str, get_json) -> dict[str, 
         "contract_open_source": contract.get("openSource"),
         "contract_is_proxy": contract.get("isProxy"),
         "contract_has_proxy_calls": contract.get("hasProxyCalls"),
-        "holder_analysis": payload.get("holderAnalysis") if isinstance(payload.get("holderAnalysis"), dict) else {},
+        "holder_analysis": holder_analysis,
         "risk_flags": sorted(set(risk_flags)),
         "note": "Honeypot.is 模拟/风险结果是补充证据；模拟失败或未提供字段必须标为未知，不能视为通过。",
     }
