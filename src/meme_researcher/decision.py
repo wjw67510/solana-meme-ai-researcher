@@ -1,18 +1,54 @@
 from typing import Any
 
 
+def _num(value: Any) -> float:
+    try:
+        return float(value) if value not in (None, "") else 0.0
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _short_window_signal(x: dict[str, Any]) -> dict[str, Any]:
+    """Prefer observable 5m/15m buyer breadth and buy pressure; never infer missing values."""
+    windows = (
+        ("5分钟", "buys_5m", "sells_5m", "buyers_5m", "sellers_5m", "price_change_5m_pct"),
+        ("15分钟", "buys_15m", "sells_15m", "buyers_15m", "sellers_15m", "price_change_15m_pct"),
+    )
+    for label, buy_key, sell_key, buyer_key, seller_key, change_key in windows:
+        has_data = any(key in x and x.get(key) is not None for key in (buy_key, sell_key, buyer_key, seller_key))
+        if not has_data:
+            continue
+        buys, sells = _num(x.get(buy_key)), _num(x.get(sell_key))
+        buyers, sellers = _num(x.get(buyer_key)), _num(x.get(seller_key))
+        trades = buys + sells
+        ratio = buys / trades if trades else 0.0
+        min_trades, min_buyers, min_ratio = (3, 2, 0.60) if label == "5分钟" else (8, 4, 0.55)
+        positive = trades >= min_trades and buyers >= min_buyers and ratio >= min_ratio
+        return {
+            "window": label, "available": True,
+            "buys": int(buys), "sells": int(sells),
+            "buyers": int(buyers), "sellers": int(sellers),
+            "buy_pressure_pct": round(ratio * 100, 1),
+            "positive": positive, "price_change_pct": x.get(change_key),
+        }
+    return {
+        "window": "暂无", "available": False, "buys": None, "sells": None,
+        "buyers": None, "sellers": None, "buy_pressure_pct": None,
+        "positive": False, "price_change_pct": None,
+    }
+
+
 def assess_token(x: dict[str, Any]) -> dict[str, Any]:
-    """Only recommend candidates with verified pool age in the 15m–2h window."""
+    """Research shortlist: verified 15m–2h pool age plus liquidity/activity and transparent momentum evidence."""
     age = x.get("pool_age_hours")
-    liq = float(x.get("liquidity_usd") or 0)
-    vol = float(x.get("volume_24h_usd") or 0)
-    buys = int(x.get("buys_24h") or 0)
-    sells = int(x.get("sells_24h") or 0)
-    change = abs(float(x.get("price_change_24h_pct") or x.get("ave_price_change_24h_pct") or 0))
-    change_1h = abs(float(x.get("price_change_1h_pct") or 0))
+    liq, vol = _num(x.get("liquidity_usd")), _num(x.get("volume_24h_usd"))
+    buys, sells = _num(x.get("buys_24h")), _num(x.get("sells_24h"))
+    change = abs(_num(x.get("price_change_24h_pct") or x.get("ave_price_change_24h_pct")))
+    change_1h = abs(_num(x.get("price_change_1h_pct")))
     flags = list(x.get("risk_flags") or [])
     reasons: list[str] = []
     objections: list[str] = []
+    points = 0
 
     if age is None:
         objections.append("缺少真实交易池创建时间，不能确认是否为早期新币")
@@ -22,40 +58,116 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         objections.append(f"交易池已创建{age:.1f}小时，超过2小时早期推荐窗口")
     else:
         reasons.append(f"真实交易池年龄约{age:.2f}小时，处于15分钟至2小时窗口")
+        points += 20 if age <= 0.5 else 16 if age <= 1 else 12
 
-    if liq >= 25000:
-        reasons.append(f"流动性约{liq:,.0f}美元")
+    if liq >= 100000:
+        reasons.append(f"流动性约USD {liq:,.0f}")
+        points += 15
+    elif liq >= 50000:
+        reasons.append(f"流动性约USD {liq:,.0f}")
+        points += 12
+    elif liq >= 25000:
+        reasons.append(f"流动性约USD {liq:,.0f}")
+        points += 9
     else:
-        objections.append("流动性不足25,000美元")
-    if vol >= 10000:
-        reasons.append(f"24小时成交量约{vol:,.0f}美元")
+        objections.append("流动性不足USD 25,000")
+
+    if vol >= 100000:
+        reasons.append(f"24小时成交量约USD {vol:,.0f}")
+        points += 10
+    elif vol >= 50000:
+        reasons.append(f"24小时成交量约USD {vol:,.0f}")
+        points += 8
+    elif vol >= 10000:
+        reasons.append(f"24小时成交量约USD {vol:,.0f}")
+        points += 6
     else:
-        objections.append("24小时成交量不足10,000美元")
-    if buys + sells >= 80 and buys > 0 and sells > 0:
-        reasons.append(f"24小时买卖共{buys + sells}笔，买卖双方均有活动")
+        objections.append("24小时成交量不足USD 10,000")
+
+    total_trades = buys + sells
+    if total_trades >= 200 and buys > 0 and sells > 0:
+        reasons.append(f"24小时买卖共{int(total_trades)}笔")
+        points += 10
+    elif total_trades >= 80 and buys > 0 and sells > 0:
+        reasons.append(f"24小时买卖共{int(total_trades)}笔")
+        points += 8
     else:
         objections.append("买卖活跃度不足80笔，或缺少买入/卖出一侧")
+
     if change > 80:
         objections.append(f"24小时价格波动过大（{change:.1f}%）")
     if change_1h > 40:
         objections.append(f"1小时价格波动过大（{change_1h:.1f}%）")
 
+    short = _short_window_signal(x)
+    if short["available"]:
+        if short["positive"]:
+            reasons.append(
+                f"{short['window']}买盘较强：{short['buys']}笔买入、"
+                f"{short['buyers']}个独立买家，买入占比{short['buy_pressure_pct']}%"
+            )
+            points += 15
+        else:
+            objections.append(
+                f"{short['window']}买盘尚未形成共振：买入占比{short['buy_pressure_pct']}%，"
+                f"独立买家{short['buyers']}"
+            )
+            if short["buy_pressure_pct"] is not None and short["buy_pressure_pct"] < 40:
+                points -= 8
+        if short["buyers"] is not None:
+            points += 8 if short["buyers"] >= 10 else 5 if short["buyers"] >= 4 else 2 if short["buyers"] >= 2 else 0
+    else:
+        objections.append("缺少5分钟/15分钟独立买家数据，短线买盘未确认")
+
+    sources = x.get("sources") or (["DexScreener"] if x.get("dex") else [])
+    source_count = len(set(str(item) for item in sources if item))
+    if source_count >= 2:
+        reasons.append("至少两个公开数据源交叉发现")
+        points += 10
+    elif source_count == 1:
+        reasons.append(f"当前仅由{sources[0]}提供数据，缺少第二来源交叉确认")
+        points += 4
+    else:
+        objections.append("缺少可核验的数据来源记录")
+
     severe = {
-        "流动性极低或缺失",
-        "24小时价格波动超过100%",
-        "FDV与流动性比值过高",
-        "缺少代币地址",
+        "流动性极低或缺失", "24小时价格波动超过100%",
+        "FDV与流动性比值过高", "缺少代币地址",
     }
     objections.extend(flag for flag in flags if flag in severe)
-    objections.extend(x.get("ave_risk_flags") or [])
-    passed = not objections
+    ave_flags = list(x.get("ave_risk_flags") or [])
+    objections.extend(ave_flags)
+    if x.get("dexscreener_boosted"):
+        objections.append("检测到付费推广/Boost标记，不计入自然热度")
+        points -= 5
+    if x.get("community_takeover"):
+        objections.append("检测到社区接管标记，接管方身份尚需核实")
+        points -= 3
+
+    allowed_missing = (
+        "缺少5分钟/15分钟独立买家数据，短线买盘未确认",
+    )
+    passed = not [item for item in objections if item not in allowed_missing and not item.startswith("当前仅由")]
+    gem_score = max(0, min(100, points))
+    strong = passed and gem_score >= 70 and short["positive"] and source_count >= 2
+    if strong:
+        grade, label = "STRONG_WATCH", "重点关注候选（多源买盘共振，非买入指令）"
+    elif passed:
+        grade, label = "WATCH", "观察机会（等待短线买盘/交叉数据确认）"
+    else:
+        grade, label = "NO_RECOMMENDATION", "暂不推荐"
+
     return {
         "decision": "SHORTLIST" if passed else "INSUFFICIENT_DATA",
-        "decision_label": "早期重点研究候选（非买入指令）" if passed else "暂不推荐",
+        "decision_label": label,
+        "gem_score": gem_score,
+        "gem_grade": grade,
+        "short_window_signal": short,
+        "source_count": source_count,
         "reasons": reasons,
         "objections": objections + (["合约安全尚未验证"] if passed else []),
-        "security_status": "未验证：未完成权限、持仓集中度及 honeypot 审查",
-        "invalidation_conditions": ["流动性快速下降", "买卖活跃度衰退", "发现权限或 honeypot 风险"],
+        "security_status": x.get("ave_security_status") or "未验证：未完成权限、持仓集中度及 honeypot 审查",
+        "invalidation_conditions": ["流动性快速下降", "买盘转弱或卖压增加", "发现权限、持仓集中或 honeypot 风险"],
     }
 
 
@@ -63,10 +175,13 @@ def build_decisions(results: list[dict[str, Any]]) -> dict[str, Any]:
     for item in results:
         item.update(assess_token(item))
     picks = [item for item in results if item["decision"] == "SHORTLIST"]
-    picks.sort(key=lambda item: (item.get("research_score", 0), item.get("volume_24h_usd", 0)), reverse=True)
+    picks.sort(key=lambda item: (item.get("gem_score", 0), item.get("research_score", 0), item.get("volume_24h_usd", 0)), reverse=True)
     fields = (
         "chain", "token_name", "token_symbol", "token_address", "price_usd", "pool_age_hours",
-        "liquidity_usd", "volume_24h_usd", "decision", "reasons", "objections", "security_status",
+        "liquidity_usd", "volume_24h_usd", "decision", "gem_score", "gem_grade", "short_window_signal",
+        "source_count", "reasons", "objections", "security_status", "sources",
+        "buys_5m", "sells_5m", "buyers_5m", "sellers_5m", "buys_15m", "sells_15m",
+        "buyers_15m", "sellers_15m", "price_change_5m_pct", "price_change_15m_pct",
         "url", "social_presence", "social_status", "x_url", "telegram_url", "discord_url",
         "website_url", "x_followers", "x_followers_status", "creator_launch_history",
         "creator_history_status", "dexscreener_boosted", "community_takeover", "research_notes",
@@ -82,8 +197,9 @@ def build_decisions(results: list[dict[str, Any]]) -> dict[str, Any]:
         candidates.append(candidate)
     return {
         "status": "SHORTLIST_AVAILABLE" if picks else "NO_RECOMMENDATION",
-        "summary": "以下候选通过真实池龄、流动性、成交活跃度和基础风险筛选，仍需人工核验，不是买入指令。" if picks else "本轮没有通过15分钟至2小时早期筛选的代币，暂不推荐。",
+        "summary": "候选已按真实池龄、流动性、短线买家广度和多源交叉证据排序；不是收益保证或买入指令。" if picks else "本轮没有通过15分钟至2小时早期筛选的代币，暂不推荐。",
         "shortlist_count": len(picks),
+        "strong_watch_count": sum(1 for item in picks if item.get("gem_grade") == "STRONG_WATCH"),
         "top_candidates": candidates,
     }
 
@@ -91,10 +207,8 @@ def build_decisions(results: list[dict[str, Any]]) -> dict[str, Any]:
 def classify_radar(x: dict[str, Any]) -> dict[str, Any]:
     """Discovery stages are separate from recommendation eligibility."""
     age = x.get("pool_age_hours")
-    liq = float(x.get("liquidity_usd") or 0)
-    vol = float(x.get("volume_24h_usd") or 0)
-    buys = int(x.get("buys_24h") or 0)
-    sells = int(x.get("sells_24h") or 0)
+    liq, vol = _num(x.get("liquidity_usd")), _num(x.get("volume_24h_usd"))
+    buys, sells = _num(x.get("buys_24h")), _num(x.get("sells_24h"))
     if age is None:
         stage, label = "DATA_PENDING", "池龄未核实"
         reasons = ["没有真实交易池创建时间；不进入早期推荐"]
