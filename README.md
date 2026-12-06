@@ -121,4 +121,4 @@ These are transparent screening features, not a trained prediction model or a cl
 
 除市场聚合与 AVE/GMGN 复核外，研究扫描现已增加第一方发行入口：Raydium LaunchLab（Solana 最新发行列表）、Clanker（Base/Ethereum 部署账本），以及独立的 Flap/four.meme（BNB Chain）实时发行事件监听。发行源头只负责发现候选，不会自动视为金狗；必须继续通过交易池活跃度、流动性、合约安全和交叉验证门槛。
 
-Pump.fun 官方开发 API 不提供官方新币发行行情流；其链上创建事件监听仍需单独接入。不会把未经官方支持的网页私有接口当作可靠数据源，也不会为了扩展来源启用付费服务。
+Pump.fun 官方开发 API 不提供官方新币发行行情流，因此开发分支新增 Solana 公共 RPC WebSocket 监听 Pump.fun Create/CreateV2 与 Raydium LaunchLab 创建事件，持久化 mint 后交给主扫描继续验证。公共 RPC 有限流、断线和时间窗口遗漏风险；不把它描述成无间断专业索引服务。不会把未经官方支持的网页私有接口当作可靠数据源，也不会为了扩展来源启用付费服务。
