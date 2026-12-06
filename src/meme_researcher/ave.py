@@ -87,6 +87,7 @@ def discover_market_tokens(limit_per_chain: int = 50) -> tuple[list[dict[str, An
                     "price_change_1h_pct": _num(row.get("token_price_change_1h") or row.get("price_change_1h")),
                     "price_change_24h_pct": _num(row.get("token_price_change_24h") or row.get("price_change_24h")),
                     "fdv_usd": _num(row.get("fdv")),
+                    "market_cap_usd": _num(row.get("market_cap") or row.get("market_cap_usd")),
                     "pool_age_hours": _age_hours(created),
                     "holders": int(_num(row.get("holders"))),
                     "ave_created_at": created,
@@ -104,6 +105,7 @@ def discover_market_tokens(limit_per_chain: int = 50) -> tuple[list[dict[str, An
                 ("liquidity_usd", _num(row.get("main_pair_tvl") or row.get("tvl"))),
                 ("volume_24h_usd", _num(row.get("token_tx_volume_usd_24h") or row.get("tx_volume_u_24h"))),
                 ("price_change_24h_pct", _num(row.get("token_price_change_24h") or row.get("price_change_24h"))),
+                ("market_cap_usd", _num(row.get("market_cap") or row.get("market_cap_usd"))),
             ):
                 if value not in (None, "", 0, 0.0):
                     item[field] = value
