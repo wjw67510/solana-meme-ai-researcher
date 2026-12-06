@@ -722,7 +722,6 @@ def render_markdown(report: dict[str, Any]) -> str:
     ]
     lines.extend(["", "## 发行后前5分钟买盘质量与撤退预警", "",
                   "只对可验证的池内 swap 方向进行判断；缺少卖出记录时标记卖压未知，不当作安全信号。"])
-    flow_rows = []
     for item in report.get("results", []):
         flow_quality = ((item.get("wallet_flow") or {}).get("flow_quality") or {})
         if not flow_quality:
