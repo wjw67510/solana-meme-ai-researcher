@@ -91,7 +91,8 @@ python -m meme_researcher.pipeline
 ## Flap / four.meme live launch and buy-flow radar
 
 - Uses Shrine's documented public BNB Chain WebSocket stream for Flap and four.meme launch events and curve trades; no API key is required by the provider documentation.
-- During each scheduled run, the workflow listens for up to 8 minutes, sends a launch alert when a new token is created, then sends the full contract address in a separate Telegram message.
-- The advanced stream also counts five-minute buy events and distinct buyer addresses. It sends an early activity alert after at least 3 buys from at least 2 distinct wallets, with a 30-minute per-token cooldown.
+- A dedicated GitHub Actions workflow listens for up to 210 seconds every five minutes (and can be started manually), sends a launch alert when a new token is created, then sends the full contract address in a separate Telegram message.
+- The stream counts five-minute buy events and distinct buyer addresses. It sends an activity alert after at least 3 buys from at least 2 distinct wallets, with a 30-minute per-token cooldown.
+- Rolling five-minute trade windows and deduplication state are persisted between scheduled runs; GitHub scheduling can still be delayed and is not a 24/7 server.
 - The system labels these as public trade-flow observations, not smart-money signals. Wallets are not called smart wallets without a separate performance-based classification.
 - GitHub scheduled runs are not an always-on server: they may be delayed, the listener has gaps between runs, and a reconnect only receives the provider's latest replay event rather than a full historical backlog.
