@@ -2,14 +2,21 @@ name: Project checks and research
 
 on:
   push:
-    branches: ["main", "bootstrap/**"]
+    branches: ["main", "bootstrap/**", "improve/**"]
+    paths-ignore:
+      - "data/snapshots.jsonl"
+      - "reports/**"
   pull_request:
   workflow_dispatch:
   schedule:
     - cron: "17 */6 * * *"
 
 permissions:
-  contents: read
+  contents: write
+
+concurrency:
+  group: solana-research-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   test:
@@ -31,6 +38,8 @@ jobs:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -40,6 +49,16 @@ jobs:
         env:
           TOKEN_LIMIT: "30"
         run: python -m meme_researcher.pipeline
+      - name: Save long-term history
+        if: success()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/snapshots.jsonl
+          if ! git diff --cached --quiet; then
+            git commit -m "data: save automated research snapshot"
+            git push origin HEAD:main
+          fi
       - name: Upload research report
         if: always()
         uses: actions/upload-artifact@v4
