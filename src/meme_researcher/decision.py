@@ -175,14 +175,18 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     # A strong candidate must have a successful contract-risk response.
     # Unknown security is a hard blocker; missing data is never interpreted as safe.
     security_checked = bool(x.get("ave_risk_checked"))
+    security_complete = bool(x.get("ave_security_complete"))
     if not security_checked:
         objections.append("未完成独立合约风险检查（权限、蜜罐与持仓风险未知）")
+    elif not security_complete:
+        missing = list(x.get("ave_security_missing_fields") or [])
+        objections.append("合约风险数据不完整，关键权限/持仓字段未知" + (f"：{','.join(missing)}" if missing else ""))
     allowed_missing = (
         "缺少5分钟/15分钟独立买家数据，短线买盘未确认",
     )
     passed = not [item for item in objections if item not in allowed_missing and not item.startswith("当前仅由")]
     gem_score = max(0, min(100, points))
-    strong = passed and security_checked and gem_score >= 70 and short["positive"] and source_count >= 2
+    strong = passed and security_checked and security_complete and gem_score >= 70 and short["positive"] and source_count >= 2
     if strong:
         grade, label = "STRONG_WATCH", "重点关注候选（多源买盘共振，非买入指令）"
     elif passed:
@@ -205,6 +209,7 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         "objections": objections + (["合约安全尚未验证"] if passed else []),
         "security_status": x.get("ave_security_status") or "未验证：未完成权限、持仓集中度及 honeypot 审查",
         "security_checked": security_checked,
+        "security_complete": security_complete,
         "invalidation_conditions": ["流动性快速下降", "买盘转弱或卖压增加", "发现权限、持仓集中或 honeypot 风险"],
     }
 
@@ -220,7 +225,7 @@ def build_decisions(results: list[dict[str, Any]]) -> dict[str, Any]:
     fields = (
         "chain", "token_name", "token_symbol", "token_address", "price_usd", "pool_age_hours",
         "liquidity_usd", "volume_24h_usd", "decision", "gem_score", "gem_grade", "short_window_signal",
-        "source_count", "reasons", "objections", "security_status", "sources",
+        "source_count", "reasons", "objections", "security_status", "security_checked", "security_complete", "sources",
         "buys_5m", "sells_5m", "buyers_5m", "sellers_5m", "buys_15m", "sells_15m",
         "volume_5m_usd", "volume_15m_usd", "volume_acceleration_ratio", "volume_liquidity_turnover_24h",
         "buyers_15m", "sellers_15m", "price_change_5m_pct", "price_change_15m_pct",
