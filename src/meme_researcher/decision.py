@@ -8,16 +8,20 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     change=abs(float(x.get("price_change_24h_pct") or 0))
     flags=list(x.get("risk_flags") or [])
     reasons=[]; objections=[]
-    if age is not None and age <= 24: reasons.append(f"交易池约 {age:.1f} 小时，处于早期观察窗口")
+    if age is not None and 0.25 <= age <= 24: reasons.append(f"交易池约 {age:.1f} 小时，处于早期观察窗口")
+    elif age is not None and age < 0.25: objections.append("交易池创建不足15分钟，尚无足够稳定数据")
     else: objections.append("交易池超过24小时或缺少创建时间")
-    if liq >= 10000: reasons.append(f"流动性约 {liq:,.0f} 美元")
-    else: objections.append("流动性不足1万美元")
-    if vol >= 5000: reasons.append(f"24小时成交量约 {vol:,.0f} 美元")
-    else: objections.append("24小时成交量不足5000美元")
-    if buys+sells >= 40 and buys and sells: reasons.append(f"24小时买卖共{buys+sells}笔")
-    else: objections.append("买卖活跃度不足或数据不完整")
+    min_liq = 25000 if age is not None and age < 2 else 10000
+    min_vol = 10000 if age is not None and age < 2 else 5000
+    min_tx = 80 if age is not None and age < 2 else 40
+    if liq >= min_liq: reasons.append(f"流动性约 {liq:,.0f} 美元")
+    else: objections.append(f"流动性不足{min_liq}美元")
+    if vol >= min_vol: reasons.append(f"24小时成交量约 {vol:,.0f} 美元")
+    else: objections.append(f"24小时成交量不足{min_vol}美元")
+    if buys+sells >= min_tx and buys and sells: reasons.append(f"24小时买卖共{buys+sells}笔")
+    else: objections.append(f"买卖活跃度不足，极早期池要求至少{min_tx}笔")
     if change > 80: objections.append("24小时涨跌幅过大")
-    severe={"流动性极低或缺失","24小时价格波动超过100%","交易池创建不足2小时，数据极不稳定","FDV与流动性比值过高","缺少代币地址"}
+    severe={"流动性极低或缺失","24小时价格波动超过100%","FDV与流动性比值过高","缺少代币地址"}
     objections.extend([f for f in flags if f in severe])
     passed=not objections
     return {"decision":"SHORTLIST" if passed else "INSUFFICIENT_DATA",
