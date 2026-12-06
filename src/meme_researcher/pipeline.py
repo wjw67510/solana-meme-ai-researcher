@@ -288,7 +288,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "ave_connected": bool(os.getenv("AVE_API_KEY", "").strip()),
         "ave_discovered_tokens": len(ave_tokens),
         "ave_contract_risk_checks": ave_risk_checks,
-        "ave_status": "已配置 API Key" if os.getenv("AVE_API_KEY", "").strip() else "等待配置免费 API Key",
+        "ave_status": "已配置 API Key" if os.getenv("AVE_API_KEY", "").strip() else "未配置 AVE_API_KEY（合约审查不可用，候选将被严格拦截）",
         "chains": ["solana", "bsc", "base", "ethereum"],
         "discovered_profiles_by_chain": discovered_by_chain,
         "gecko_new_pools_by_chain": gecko_discovered_by_chain,
@@ -408,6 +408,14 @@ def render_markdown(report: dict[str, Any]) -> str:
                   f"- 团队结论：{team.get('team_conclusion', '暂无')}", ""])
     for role in team.get("roles_run", []):
         lines.append(f"- 已执行：{role}")
+    for review_item in team.get("candidate_reviews", []):
+        lines.extend(["", f"### 岗位复核：[{review_item.get('chain', 'unknown')}] {review_item.get('token_symbol') or 'Unknown'}",
+                      f"- 合约：{review_item.get('token_address') or '未知'}",
+                      f"- 当前结论：{review_item.get('decision') or '暂不推荐'}"])
+        for note in review_item.get("role_reviews", []):
+            lines.append(f"- **{note.get('role')}｜{note.get('status')}**：{note.get('evidence')}")
+        for blocker in review_item.get("blockers", []):
+            lines.append(f"- 阻断项：{blocker}")
     for limitation in team.get("limitations", []):
         lines.append(f"- 限制：{limitation}")
     lines.extend(["", "## Important limitations", "",
