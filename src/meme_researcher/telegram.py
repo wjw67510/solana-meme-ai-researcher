@@ -229,7 +229,7 @@ def send_growth_alerts(tracker: dict[str, Any], state_path: Path) -> dict[str, A
             h1 = None
         if h1 is not None and h1 >= 30 and current >= 1.2:
             last_accel = _dt(item_state.get("last_acceleration_at")) if item_state.get("last_acceleration_at") else None
-            now = _dt(tracker.get("updated_at"))
+            now = _dt(tracker.get("updated_at")) or datetime.now(timezone.utc)
             if last_accel is None or now - last_accel >= timedelta(hours=1):
                 alert_lines.append(f"⚡ 短时加速：近1小时涨幅 {h1:.1f}%")
                 item_state["last_acceleration_at"] = now.isoformat()

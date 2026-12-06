@@ -9,6 +9,26 @@ from meme_researcher.telegram import send_candidate_alerts, send_test_message, _
 
 
 class TelegramTests(unittest.TestCase):
+    def test_growth_alert_uses_current_time_when_tracker_timestamp_is_missing(self):
+        import json
+        tracker = {"updated_at": None, "tokens": {
+            "solana:abc": {"chain": "solana", "symbol": "AAA", "address": "ABC123",
+                "current_multiple": 1.3, "peak_multiple": 1.3, "drawdown_from_peak_pct": 0,
+                "first_seen_at": "2026-12-06T08:00:00+00:00", "peak_at": "2026-12-06T08:30:00+00:00",
+                "liquidity_usd": 25000, "volume_24h_usd": 50000, "price_change_1h_pct": 40}
+        }}
+        calls = []
+        def fake_send(token, chat_id, message, parse_mode=None):
+            calls.append(message)
+            return {"status": "sent", "sent": 1}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"
+        }), patch("meme_researcher.telegram._send_text", side_effect=fake_send):
+            result = send_growth_alerts(tracker, Path(folder) / "growth.json")
+        self.assertEqual(result["status"], "sent")
+        self.assertTrue(calls)
+        self.assertIn("短时加速", calls[0])
+
     def test_missing_secrets_does_not_send(self):
         report = {"decision_summary": {"top_candidates": [{"chain": "solana", "token_address": "abc"}]}}
         with tempfile.TemporaryDirectory() as folder:
