@@ -270,7 +270,7 @@ def build_decisions(results: list[dict[str, Any]]) -> dict[str, Any]:
         "gmgn_is_honeypot", "gmgn_rug_ratio", "gmgn_owner_renounced", "gmgn_renounced_mint",
         "gmgn_renounced_freeze", "gmgn_dev_team_hold_rate", "gmgn_creator_hold_rate",
         "gmgn_wash_trading", "gmgn_creator_address", "gmgn_creator_token_status",
-        "gmgn_diligence_status", "gmgn_diligence_missing_fields", "early_flow",
+        "gmgn_diligence_status", "gmgn_diligence_missing_fields", "early_flow", "wallet_flow", "wallet_flow_source", "wallet_flow_trade_rows",
     )
     # Explain every empty recommendation cycle with counts, not a vague zero.
     from collections import Counter
@@ -317,6 +317,9 @@ def build_decisions(results: list[dict[str, Any]]) -> dict[str, Any]:
             "security_provider": item.get("security_provider"),
             "security_checked": item.get("security_checked"),
             "security_complete": item.get("security_complete"),
+            "wallet_flow": item.get("wallet_flow"),
+            "wallet_flow_source": item.get("wallet_flow_source"),
+            "wallet_flow_trade_rows": item.get("wallet_flow_trade_rows"),
             "blockers": list(item.get("objections") or [])[:8],
             "diagnostic_only": True,
         })
