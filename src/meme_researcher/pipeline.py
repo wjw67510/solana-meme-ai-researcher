@@ -414,6 +414,7 @@ def main() -> int:
         tracker = report.get('golden_tracker') or {}
         report['golden_telegram'] = send_golden_leaderboard(tracker)
         report['growth_alerts'] = send_growth_alerts(tracker, history_path.parent / 'growth_alert_state.json')
+        report['radar_activity_alerts'] = send_radar_activity_alerts(report.get('results', []), history_path.parent / 'radar_activity_alert_state.json')
     report["telegram_notification"] = notification
     (output / "latest.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     (output / "latest.md").write_text(render_markdown(report), encoding="utf-8")
