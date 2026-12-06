@@ -58,7 +58,7 @@ class SolanaLaunchStreamTests(unittest.TestCase):
         self.assertEqual(rows[0]["launchpad"], "Pump.fun")
         self.assertEqual(rows[0]["verification_status"], "awaiting_market_and_security_checks")
 
-    def test_jupiter_studio_suffix_is_attributed_without_guessing_other_dbc_tokens(self):
+    def test_dbc_mint_suffix_does_not_guess_jupiter_studio_brand(self):
         def fake_rpc(method, params):
             return {"slot": 321, "blockTime": 1790000000, "meta": {
                 "err": None,
@@ -67,7 +67,7 @@ class SolanaLaunchStreamTests(unittest.TestCase):
                 "postTokenBalances": [{"mint": "MintWithSuffixjups"}],
             }}
         rows = extract_launches("sigjups", METEORA_DBC_PROGRAM, rpc_call=fake_rpc)
-        self.assertEqual(rows[0]["launchpad"], "Jupiter Studio")
+        self.assertEqual(rows[0]["launchpad"], "Meteora DBC（具体发行品牌未确认）")
 
     def test_extract_native_transfers_reads_only_explicit_parsed_system_transfers(self):
         tx = {
