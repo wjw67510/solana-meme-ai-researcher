@@ -116,6 +116,7 @@ class StrictGoldenGateTests(unittest.TestCase):
     def test_gmgn_false_string_is_not_treated_as_honeypot(self):
         candidate = strong_candidate(security_checked=True)
         candidate["chain"] = "base"
+        candidate["contract_source_verified"] = True
         candidate["gmgn_is_honeypot"] = "false"
         result = assess_token(candidate)
         self.assertEqual(result["gem_grade"], "STRONG_WATCH")
