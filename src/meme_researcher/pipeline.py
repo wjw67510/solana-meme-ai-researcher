@@ -10,6 +10,7 @@ from typing import Any
 from meme_researcher.history import append_snapshot, review_history
 from meme_researcher.ave import discover_new_tokens, fetch_contract_risk, summarize_contract_risk
 from meme_researcher.decision import build_decisions
+from meme_researcher.telegram import send_candidate_alerts
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -278,6 +279,9 @@ def main() -> int:
     history_path = output.parent / "data" / "snapshots.jsonl"
     append_snapshot(history_path, report)
     report["historical_review"] = review_history(history_path)
+    sent_path = history_path.parent / "telegram_sent.json"
+    notification = send_candidate_alerts(report, sent_path)
+    report["telegram_notification"] = notification
     (output / "latest.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     (output / "latest.md").write_text(render_markdown(report), encoding="utf-8")
     print(f"Analyzed {report['analyzed_tokens']} tokens; errors={len(report['errors'])}")

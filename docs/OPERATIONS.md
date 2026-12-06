@@ -7,6 +7,16 @@
 - 也可在 Actions 页面手动运行 Project checks and research。
 - 运行完成后，在该次任务的 Artifacts 下载 JSON 和 Markdown 报告。
 
+## Telegram 手机提醒配置
+
+1. 在 Telegram 中联系 `@BotFather`，发送 `/newbot`，按提示创建机器人并复制 Bot Token。
+2. 打开新建机器人的聊天，点击 Start，或发送 `/start`。
+3. 获取 Chat ID：可在 Telegram 搜索 `@userinfobot` 并按提示获取自己的数字 ID；将它作为私聊 Chat ID。先向你自己创建的机器人发送 `/start`。不要把 Bot Token 发给任何人。
+4. 打开 GitHub 仓库 Settings → Secrets and variables → Actions → New repository secret，新增 `TELEGRAM_BOT_TOKEN` 和 `TELEGRAM_CHAT_ID`。
+5. 到 Actions 手动运行一次工作流；若本轮有新候选，机器人会发消息。
+
+Bot Token 相当于机器人密码，只放在 GitHub Secret 中，不要提交到代码或发到聊天。
+
 ## 免费优先说明
 
 当前流程不需要配置付费 API Key，也不需要服务器充值。GitHub Actions 对公共仓库有免费运行政策，但额度和限制以 GitHub 当前账户政策为准。DexScreener 公共 API 无需本项目配置 API Key，但受服务商速率限制与服务条款约束。
