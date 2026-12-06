@@ -62,6 +62,8 @@ def analyze_early_wallet_flow(
         buy_wallet_tx_counts: dict[str, int] = defaultdict(int)
         for row in buy_rows:
             buy_wallet_tx_counts[row["_wallet"]] += 1
+        repeat_buyers = sum(1 for count in buy_wallet_tx_counts.values() if count > 1)
+        repeat_buy_transactions = sum(max(0, count - 1) for count in buy_wallet_tx_counts.values())
 
         def concentration(values: dict[str, float]) -> dict[str, Any]:
             total = sum(values.values())
@@ -86,6 +88,9 @@ def analyze_early_wallet_flow(
             "sell_transactions": len(sell_rows),
             "independent_buyers": len(buyers),
             "independent_sellers": len(sellers),
+            "repeat_buyers": repeat_buyers,
+            "repeat_buy_transactions": repeat_buy_transactions,
+            "repeat_buyer_rate_pct": round(repeat_buyers / len(buyers) * 100, 2) if buyers else None,
             "wallets": sorted(buyers | sellers),
             "buy_token_amount": round(buy_amount, 12),
             "sell_token_amount": round(sell_amount, 12),
@@ -114,6 +119,7 @@ def analyze_early_wallet_flow(
 
     creator_funded: set[str] = set()
     funder_to_buyers: dict[str, set[str]] = defaultdict(set)
+    seen_native_transfer_edges: set[tuple[Any, ...]] = set()
     for row in valid:
         if row["_side"] != "buy":
             continue
@@ -125,6 +131,16 @@ def analyze_early_wallet_flow(
             amount = _number(transfer.get("amount"))
             if not source or destination != row["_wallet"] or amount is None or amount <= 0:
                 continue
+            signature = str(transfer.get("signature") or "").strip()
+            edge_key = (
+                signature, source, destination,
+                str(transfer.get("lamports") or ""),
+                round(amount, 12),
+                _number(transfer.get("timestamp")),
+            )
+            if edge_key in seen_native_transfer_edges:
+                continue
+            seen_native_transfer_edges.add(edge_key)
             funder_to_buyers[source].add(destination)
             if creator_wallet and source == creator_wallet:
                 creator_funded.add(destination)
@@ -145,6 +161,26 @@ def analyze_early_wallet_flow(
         )
         entry["first_buy_timestamp"] = min(entry["first_buy_timestamp"], row["_ts"])
         entry["buy_token_amount"] += row["_delta"]
+
+    early_buyer_repeat_buyers = []
+    early_buyer_rebuy_after_sell = []
+    for wallet, buy_data in first_five_minute_buys.items():
+        wallet_rows = [row for row in valid if row["_wallet"] == wallet]
+        wallet_buys = [row for row in wallet_rows if row["_side"] == "buy"]
+        wallet_sells = [row for row in wallet_rows if row["_side"] == "sell"]
+        if len(wallet_buys) > 1:
+            early_buyer_repeat_buyers.append({
+                "wallet_address": wallet,
+                "buy_transactions": len(wallet_buys),
+                "repeat_buy_transactions": len(wallet_buys) - 1,
+                "first_buy_timestamp": min(row["_ts"] for row in wallet_buys),
+                "last_buy_timestamp": max(row["_ts"] for row in wallet_buys),
+            })
+        if wallet_sells and any(
+            buy["_ts"] > min(sell["_ts"] for sell in wallet_sells)
+            for buy in wallet_buys
+        ):
+            early_buyer_rebuy_after_sell.append(wallet)
 
     early_buyer_later_sells = []
     for wallet, buy_data in first_five_minute_buys.items():
@@ -186,13 +222,18 @@ def analyze_early_wallet_flow(
         for funder, wallets in shared_funder_early_buyer_clusters.items()
         if len(set(wallets) & early_buyer_seller_addresses) >= 2
     }
-    native_transfer_rows = sum(
-        len(row.get("native_transfers") or []) for row in valid
-        if isinstance(row.get("native_transfers"), list)
-    )
+    native_transfer_rows = len(seen_native_transfer_edges)
+    early_buyer_count = len(first_five_minute_buys)
+    early_buyer_seller_count = len(early_buyer_later_sells)
     wallet_behavior = {
-        "early_buyer_wallets_in_first_5m": len(first_five_minute_buys),
-        "early_buyers_with_later_observed_sells": len(early_buyer_later_sells),
+        "early_buyer_wallets_in_first_5m": early_buyer_count,
+        "early_buyers_with_later_observed_sells": early_buyer_seller_count,
+        "early_buyer_observed_sell_rate_pct": round(early_buyer_seller_count / early_buyer_count * 100, 2) if early_buyer_count else None,
+        "early_buyer_repeat_buyers": sorted(early_buyer_repeat_buyers, key=lambda item: item["repeat_buy_transactions"], reverse=True),
+        "early_buyer_repeat_buyer_count": len(early_buyer_repeat_buyers),
+        "early_buyer_repeat_buy_transactions": sum(item["repeat_buy_transactions"] for item in early_buyer_repeat_buyers),
+        "early_buyer_rebuy_after_sell_wallets": sorted(early_buyer_rebuy_after_sell),
+        "early_buyer_quality_note": "重复买入是可见成交行为，不代表盈利或聪明钱；未观察到卖出不等于仍持有，卖出比例只覆盖数据源返回的成交记录。",
         "early_buyer_later_sells": sorted(
             early_buyer_later_sells, key=lambda item: item["later_sell_token_amount"], reverse=True
         ),
