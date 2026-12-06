@@ -232,7 +232,7 @@ def build_decisions(results: list[dict[str, Any]]) -> dict[str, Any]:
         candidate["smart_wallets"] = item.get("smart_wallets", [])
         candidates.append(candidate)
     return {
-        "status": "STRONG_CANDIDATES_AVAILABLE" if picks else "NO_STRONG_CANDIDATES",
+        "status": "STRONG_CANDIDATES_AVAILABLE" if picks else "NO_STRONG_CANDIDATES" if eligible else "NO_RECOMMENDATION",
         "summary": "仅展示通过严格多源与短线买盘共振门槛的重点候选；普通观察币不会进入推荐榜。研究筛选不是收益保证或买入指令。" if picks else "本轮没有通过严格金狗候选门槛的代币；普通观察币仅留在雷达，不推送推荐。",
         "shortlist_count": len(picks),
         "strong_watch_count": len(picks),
