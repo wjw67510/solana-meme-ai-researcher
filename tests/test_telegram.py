@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from meme_researcher.telegram import send_candidate_alerts, send_test_message
+from meme_researcher.telegram import send_candidate_alerts, send_test_message, send_golden_leaderboard
 
 
 class TelegramTests(unittest.TestCase):
@@ -60,6 +60,30 @@ class TelegramTests(unittest.TestCase):
                 second = send_candidate_alerts(report, state)
                 self.assertEqual(second["status"], "already_sent")
         self.assertEqual(mocked.call_count, 1)
+
+    def test_golden_leaderboard_is_readable_and_has_contract_link(self):
+        tracker = {
+            "tracked_tokens": 1, "observed_count_24h": 1, "awaiting_followup_count_24h": 0,
+            "top_10_24h": [{
+                "chain": "solana", "symbol": "ZEPE", "name": "Zepe Token",
+                "address": "So11111111111111111111111111111111111111112",
+                "initial_market_cap_usd": 10000, "current_market_cap_usd": 15000,
+                "peak_market_cap_usd": 16000, "current_multiple": 1.5,
+                "peak_multiple": 1.6, "drawdown_from_peak_pct": -6.25,
+                "liquidity_usd": 5000, "volume_24h_usd": 12000,
+                "risk_flags": ["流动性偏低"],
+            }],
+        }
+        with patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "x", "TELEGRAM_CHAT_ID": "1"}):
+            with patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as sender:
+                result = send_golden_leaderboard(tracker)
+        message = sender.call_args.args[2]
+        self.assertEqual(result["status"], "sent")
+        self.assertIn("\\n", message)
+        self.assertIn("So11111111111111111111111111111111111111112", message)
+        self.assertIn("https://solscan.io/token/", message)
+        self.assertIn("风险提示：流动性偏低", message)
+        self.assertNotIn("\\\\n", message)
 
 
 if __name__ == "__main__":
