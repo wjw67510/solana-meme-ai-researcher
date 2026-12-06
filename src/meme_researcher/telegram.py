@@ -141,7 +141,7 @@ def send_golden_leaderboard(tracker: dict[str, Any]) -> dict[str, Any]:
     rows = tracker.get("top_10_24h") or []
     lines = [
         "🏆 新币24小时观察榜（系统首次发现后）",
-        f"纳入追踪 {tracker.get('tracked_tokens', 0)} 个｜已复查 {tracker.get('observed_count_24h', 0)} 个｜等待复查 {tracker.get('awaiting_followup_count_24h', 0)} 个",
+        f"近24小时新发现 {tracker.get('cohort_count_24h', 0)} 个｜已复查 {tracker.get('observed_count_24h', 0)} 个｜等待复查 {tracker.get('awaiting_followup_count_24h', 0)} 个",
         "说明：最高/当前倍数，都是相对系统第一次发现时的市值；不是买入收益。",
         "",
     ]
