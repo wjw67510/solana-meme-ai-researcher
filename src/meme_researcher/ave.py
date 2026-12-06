@@ -1,0 +1,149 @@
+from __future__ import annotations
+
+import json
+import os
+from typing import Any
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+BASE = "https://prod.ave-api.com/v2"
+
+
+class AveAPIError(RuntimeError):
+    pass
+
+
+def _request(path: str, params: dict[str, Any] | None = None, timeout: int = 20) -> Any:
+    key = os.getenv("AVE_API_KEY", "").strip()
+    if not key:
+        raise AveAPIError("AVE_API_KEY is not configured")
+    url = f"{BASE}{path}"
+    if params:
+        url += "?" + urlencode(params)
+    request = Request(url, headers={"X-API-KEY": key, "Accept": "application/json", "User-Agent": "multi-chain-meme-researcher/0.6"})
+    with urlopen(request, timeout=timeout) as response:
+        payload = json.loads(response.read().decode("utf-8"))
+    if not isinstance(payload, dict) or payload.get("status") not in (1, "1", True):
+        raise AveAPIError(str(payload.get("msg", "AVE API returned an unsuccessful response")) if isinstance(payload, dict) else "Unexpected AVE response")
+    return payload.get("data")
+
+
+def _items(data: Any) -> list[dict[str, Any]]:
+    if isinstance(data, list):
+        return [x for x in data if isinstance(x, dict)]
+    if isinstance(data, dict):
+        for key in ("list", "tokens", "items", "data"):
+            if isinstance(data.get(key), list):
+                return [x for x in data[key] if isinstance(x, dict)]
+    return []
+
+
+def discover_new_tokens(limit_per_chain: int = 50) -> tuple[list[dict[str, Any]], list[str]]:
+    """Discover AVE's New-rank tokens; chain identity is kept explicit."""
+    errors: list[str] = []
+    if not os.getenv("AVE_API_KEY", "").strip():
+        return [], ["AVE 未连接：缺少 AVE_API_KEY"]
+    try:
+        rows = _items(_request("/ranks", {"topic": "new", "limit": min(300, limit_per_chain * 4)}))
+    except (AveAPIError, HTTPError, URLError, TimeoutError, ValueError) as exc:
+        return [], [f"AVE 新币列表获取失败：{type(exc).__name__}: {exc}"]
+    normalized = []
+    counts = {"solana": 0, "bsc": 0}
+    for row in rows:
+        chain = str(row.get("chain") or "").lower()
+        if chain not in counts or counts[chain] >= limit_per_chain:
+            continue
+        address = str(row.get("token") or row.get("address") or "").strip()
+        if not address:
+            continue
+        created = row.get("created_at") or row.get("launch_at")
+        normalized.append({
+            "chain": chain,
+            "token_address": address,
+            "token_name": row.get("name") or row.get("token_name") or "Unknown",
+            "token_symbol": row.get("symbol") or "N/A",
+            "price_usd": row.get("current_price_usd"),
+            "liquidity_usd": _num(row.get("main_pair_tvl") or row.get("tvl")),
+            "volume_24h_usd": _num(row.get("token_tx_volume_usd_24h") or row.get("tx_volume_u_24h")),
+            "buys_24h": int(_num(row.get("token_buy_tx_count_24h") or row.get("buy_tx_count_24h"))),
+            "sells_24h": int(_num(row.get("token_sell_tx_count_24h") or row.get("sell_tx_count_24h"))),
+            "price_change_24h_pct": _num(row.get("token_price_change_24h") or row.get("price_change_24h")),
+            "fdv_usd": _num(row.get("fdv")),
+            "pool_age_hours": _age_hours(created),
+            "holders": int(_num(row.get("holders"))),
+            "ave_created_at": created,
+            "ave_source_topic": "new",
+            "research_score": 0,
+            "risk_flags": [],
+            "source": ["AVE"],
+            "url": f"https://ave.ai/token/{address}-{chain}",
+        })
+        counts[chain] += 1
+    return normalized, errors
+
+
+def fetch_contract_risk(token_address: str, chain: str) -> dict[str, Any]:
+    token_id = f"{token_address}-{chain}"
+    data = _request(f"/contracts/{token_id}")
+    return data if isinstance(data, dict) else {}
+
+
+def _num(value: Any) -> float:
+    try:
+        return float(value or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _age_hours(timestamp: Any) -> float | None:
+    try:
+        import time
+        value = float(timestamp)
+        if value > 10**12:
+            value /= 1000
+        return max(0.0, (time.time() - value) / 3600)
+    except (TypeError, ValueError):
+        return None
+
+
+def summarize_contract_risk(data: dict[str, Any]) -> dict[str, Any]:
+    """Translate AVE/GoPlus signals into explicit warnings; unknown is never treated as safe."""
+    flags: list[str] = []
+    def active(key: str) -> bool:
+        value = data.get(key)
+        return value is True or str(value).lower() in {"1", "true", "yes"}
+    for key, label in (
+        ("is_honeypot", "AVE 检测到 honeypot 风险"),
+        ("cannot_buy", "AVE 检测到无法买入风险"),
+        ("cannot_sell_all", "AVE 检测到无法全部卖出风险"),
+        ("has_black_method", "合约存在黑名单相关方法"),
+        ("has_mint_method", "合约存在增发方法"),
+        ("hidden_owner", "合约存在隐藏管理员风险"),
+        ("can_take_back_ownership", "合约存在收回所有权风险"),
+        ("external_call", "合约存在外部调用风险"),
+        ("selfdestruct", "合约存在自毁相关风险"),
+    ):
+        if active(key):
+            flags.append(label)
+    buy_tax = _num(data.get("buy_tax"))
+    sell_tax = _num(data.get("sell_tax"))
+    if buy_tax > 10:
+        flags.append(f"买入税偏高：{buy_tax:g}%")
+    if sell_tax > 10:
+        flags.append(f"卖出税偏高：{sell_tax:g}%")
+    creator_pct = _num(data.get("creator_percent"))
+    if creator_pct > 5:
+        flags.append(f"创建者持仓比例偏高：{creator_pct:g}%")
+    holders = data.get("token_holders_rank") or []
+    if isinstance(holders, list):
+        top10 = sum(_num(x.get("percent")) * 100 for x in holders[:10] if isinstance(x, dict) and not x.get("is_lp"))
+        if top10 > 40:
+            flags.append(f"前十持有人集中度偏高：约{top10:.1f}%")
+    if data.get("err_code") not in (None, 0, "0"):
+        status = "AVE 风险接口返回异常，未完成检查"
+    elif data:
+        status = "已取得 AVE 合约风险报告；仍需人工复核"
+    else:
+        status = "AVE 未返回风险数据，安全状态未知"
+    return {"ave_risk_checked": bool(data), "ave_risk_score": data.get("risk_score"), "ave_honeypot": data.get("is_honeypot"), "ave_risk_flags": flags, "ave_security_status": status}
