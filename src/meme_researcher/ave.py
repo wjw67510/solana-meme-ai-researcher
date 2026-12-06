@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 import os
 from typing import Any
+
+from meme_researcher.identity import normalize_chain_address
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -74,7 +76,7 @@ def discover_market_tokens(limit_per_chain: int = 50) -> tuple[list[dict[str, An
             address = str(row.get("token") or row.get("address") or row.get("token_address") or "").strip()
             if not address:
                 continue
-            key = (chain, address.lower())
+            key = (chain, normalize_chain_address(chain, address))
             created = row.get("created_at") or row.get("launch_at")
             item = merged.get(key)
             if item is None:
