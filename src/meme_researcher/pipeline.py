@@ -51,21 +51,30 @@ def fetch_token_pairs(address: str) -> list[dict[str, Any]]:
 
 
 def _number(value: Any) -> float:
+    """Convert untrusted provider values to finite floats; invalid values become 0."""
     try:
-        return float(value or 0)
-    except (TypeError, ValueError):
+        number = float(value or 0)
+    except (TypeError, ValueError, OverflowError):
         return 0.0
+    return number if __import__("math").isfinite(number) else 0.0
+
+
+def _mapping(value: Any) -> dict[str, Any]:
+    """Treat malformed nested API objects as empty mappings."""
+    return value if isinstance(value, dict) else {}
 
 
 def analyze_pair(pair: dict[str, Any]) -> dict[str, Any]:
-    liquidity = _number((pair.get("liquidity") or {}).get("usd"))
-    volume = _number((pair.get("volume") or {}).get("h24"))
-    txns = pair.get("txns") or {}
-    h1 = txns.get("h1") or {}
-    h24 = txns.get("h24") or {}
+    pair = _mapping(pair)
+    base_token = _mapping(pair.get("baseToken"))
+    liquidity = _number(_mapping(pair.get("liquidity")).get("usd"))
+    volume = _number(_mapping(pair.get("volume")).get("h24"))
+    txns = _mapping(pair.get("txns"))
+    h1 = _mapping(txns.get("h1"))
+    h24 = _mapping(txns.get("h24"))
     buys_1h, sells_1h = _number(h1.get("buys")), _number(h1.get("sells"))
     buys_24h, sells_24h = _number(h24.get("buys")), _number(h24.get("sells"))
-    price_change = pair.get("priceChange") or {}
+    price_change = _mapping(pair.get("priceChange"))
     change_1h, change_24h = _number(price_change.get("h1")), _number(price_change.get("h24"))
     fdv = _number(pair.get("fdv"))
     pair_created = _number(pair.get("pairCreatedAt"))
@@ -97,7 +106,7 @@ def analyze_pair(pair: dict[str, Any]) -> dict[str, Any]:
         flags.append("交易池创建不足2小时，数据极不稳定")
     if fdv and liquidity and fdv / liquidity > 100:
         flags.append("FDV与流动性比值过高")
-    if not pair.get("baseToken", {}).get("address"):
+    if not base_token.get("address"):
         flags.append("缺少代币地址")
 
     score = min(100, score)
@@ -108,9 +117,9 @@ def analyze_pair(pair: dict[str, Any]) -> dict[str, Any]:
 
     return {
         "chain": "solana",
-        "token_address": (pair.get("baseToken") or {}).get("address", ""),
-        "token_name": (pair.get("baseToken") or {}).get("name", "Unknown"),
-        "token_symbol": (pair.get("baseToken") or {}).get("symbol", "N/A"),
+        "token_address": base_token.get("address", ""),
+        "token_name": base_token.get("name", "Unknown"),
+        "token_symbol": base_token.get("symbol", "N/A"),
         "dex": pair.get("dexId", "unknown"),
         "pair_address": pair.get("pairAddress", ""),
         "url": pair.get("url", ""),
@@ -215,7 +224,10 @@ def main() -> int:
     output.mkdir(parents=True, exist_ok=True)
     report = run_research(limit)
     history_path = output.parent / "data" / "snapshots.jsonl"
-    append_snapshot(history_path, report)
+    # A failed/empty provider response is not a market observation. Do not
+    # append an empty row that would interrupt valid adjacent snapshots.
+    if report["analyzed_tokens"] > 0:
+        append_snapshot(history_path, report)
     report["historical_review"] = review_history(history_path)
     (output / "latest.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     (output / "latest.md").write_text(render_markdown(report), encoding="utf-8")
