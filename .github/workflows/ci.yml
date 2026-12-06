@@ -51,6 +51,15 @@ jobs:
           python-version: "3.12"
       - name: Install project
         run: python -m pip install -e .
+      - name: Listen for Flap and four.meme launches
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        timeout-minutes: 9
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          FLAP_STREAM_SECONDS: "480"
+          FLAP_STREAM_STATE: data/flap_launch_seen.json
+        run: python -m meme_researcher.flap_stream
       - name: Collect public multi-chain market snapshot
         env:
           TOKEN_LIMIT: "30"
@@ -70,6 +79,7 @@ jobs:
           if [ -f data/telegram_sent.json ]; then git add data/telegram_sent.json; fi
           if [ -f data/growth_alert_state.json ]; then git add data/growth_alert_state.json; fi
           if [ -f data/radar_activity_alert_state.json ]; then git add data/radar_activity_alert_state.json; fi
+          if [ -f data/flap_launch_seen.json ]; then git add data/flap_launch_seen.json; fi
           if [ -f data/wallets.jsonl ]; then git add data/wallets.jsonl; fi
           if ! git diff --cached --quiet; then
             git commit -m "data: save automated research snapshot"
