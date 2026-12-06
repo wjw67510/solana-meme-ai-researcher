@@ -267,7 +267,7 @@ def fetch_goplus_solana_security(address: str, get_json) -> dict[str, Any]:
     result = payload.get("result")
     if not isinstance(result, dict):
         raise RuntimeError("GoPlus Solana response has no result object")
-    row = result.get(address) or result.get(address.lower()) or result.get(address.upper())
+    row = result.get(address)
     if not isinstance(row, dict) and len(result) == 1:
         row = next(iter(result.values()))
     if not isinstance(row, dict):
