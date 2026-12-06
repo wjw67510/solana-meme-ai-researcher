@@ -62,6 +62,9 @@ class GoldenTrackerTests(unittest.TestCase):
             self.assertEqual(summary["sample_count"], 2)
             self.assertEqual(summary["positive_rate_pct"], 50.0)
             self.assertAlmostEqual(summary["average_return_pct"], 0.0)
+            self.assertEqual(result["forward_performance_by_chain"]["solana"]["forward_performance"]["1h"]["sample_count"], 1)
+            self.assertEqual(result["forward_performance_by_chain"]["base"]["forward_performance"]["1h"]["sample_count"], 1)
+            self.assertEqual(result["forward_performance_by_chain"]["ethereum"]["cohort_count"], 0)
 
             # Later snapshots must not overwrite the first checkpoint.
             later = update_golden_tracker(

@@ -137,6 +137,14 @@ def update_golden_tracker(
     cohort = [row for row in tokens.values() if _dt(row.get("first_seen_at")) >= cutoff]
     observed = [row for row in cohort if int(row.get("observations", 0)) >= 2]
     observed.sort(key=lambda row: float(row.get("peak_multiple") or 0), reverse=True)
+    by_chain: dict[str, dict[str, Any]] = {}
+    for chain in ("solana", "bsc", "base", "ethereum"):
+        chain_rows = [row for row in cohort if row.get("chain") == chain]
+        by_chain[chain] = {
+            "cohort_count": len(chain_rows),
+            "observed_count": sum(int(row.get("observations", 0)) >= 2 for row in chain_rows),
+            "forward_performance": _forward_summary(chain_rows),
+        }
 
     keep = now - timedelta(days=7)
     tokens = {
@@ -158,6 +166,7 @@ def update_golden_tracker(
         "observed_count_24h": len(observed),
         "awaiting_followup_count_24h": len(cohort) - len(observed),
         "forward_performance_24h_cohort": _forward_summary(cohort),
+        "forward_performance_by_chain": by_chain,
         "note": (
             "按首次观测后的市值倍数排序；无市值时使用FDV代理并单独标记；包含失败样本。"
             "1h/6h/24h表现取达到对应时长后的首个快照，不回填未来数据、不删除下跌样本。"

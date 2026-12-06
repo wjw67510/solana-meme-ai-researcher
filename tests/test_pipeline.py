@@ -37,6 +37,20 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("暂无可用数据", text)
         self.assertIn("Important limitations", text)
 
+    def test_markdown_shows_per_chain_forward_performance(self):
+        text = render_markdown({
+            "generated_at": "2026-01-01T00:00:00+00:00", "source": "test",
+            "discovered_profiles": 0, "analyzed_tokens": 0, "errors": [], "results": [],
+            "golden_tracker": {"forward_performance_by_chain": {
+                "solana": {"cohort_count": 2, "observed_count": 1, "forward_performance": {
+                    "1h": {"sample_count": 1, "average_return_pct": -25.0, "median_return_pct": -25.0, "positive_rate_pct": 0.0}
+                }}
+            }}
+        })
+        self.assertIn("SOLANA", text)
+        self.assertIn("平均 -25.0%", text)
+        self.assertIn("不是可成交收益", text)
+
     def test_extreme_price_move_never_enters_shortlist(self):
         from meme_researcher.decision import assess_token
         x = {"pool_age_hours": 1, "liquidity_usd": 50000, "volume_24h_usd": 50000,
