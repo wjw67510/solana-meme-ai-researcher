@@ -30,6 +30,43 @@ class CreatorHistoryTests(unittest.TestCase):
             self.assertEqual(rows[2]["creator_history_status"], "unknown_no_creator_address")
             self.assertEqual(summary["creators_checked"], 2)
 
+    def test_same_creator_address_is_isolated_between_chains(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "snapshots.jsonl"
+            append_snapshot(path, {"results": [
+                {"chain": "bsc", "token_address": "OLD-BSC", "creator_address": "SAME-WALLET", "price_usd": 1.0}
+            ]})
+            append_snapshot(path, {"results": [
+                {"chain": "bsc", "token_address": "OLD-BSC", "creator_address": "SAME-WALLET", "price_usd": 2.0}
+            ]})
+            rows = [
+                {"chain": "bsc", "token_address": "NEW-BSC", "creator_address": "SAME-WALLET"},
+                {"chain": "solana", "token_address": "NEW-SOL", "creator_address": "SAME-WALLET"},
+            ]
+            result = analyze_creator_history(rows, path)
+            self.assertEqual(rows[0]["creator_history"]["prior_observed_token_count"], 1)
+            self.assertEqual(rows[1]["creator_history"]["prior_observed_token_count"], 0)
+            self.assertEqual(result["creators_checked"], 2)
+
+    def test_creator_history_requires_chain_identity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "snapshots.jsonl"
+            result = analyze_creator_history(
+                [{"token_address": "NEW", "creator_address": "WALLET"}], path
+            )
+            self.assertEqual(result["creators_checked"], 0)
+            self.assertEqual(result["creator_summaries"], {})
+
+    def test_non_finite_prices_are_ignored(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "snapshots.jsonl"
+            append_snapshot(path, {"results": [
+                {"chain": "solana", "token_address": "OLD", "creator_address": "W", "price_usd": float("inf")}
+            ]})
+            rows = [{"chain": "solana", "token_address": "NEW", "creator_address": "W"}]
+            analyze_creator_history(rows, path)
+            self.assertEqual(rows[0]["creator_history"]["prior_observed_token_count"], 0)
+
     def test_snapshot_persists_explicit_creator_address(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "snapshots.jsonl"
