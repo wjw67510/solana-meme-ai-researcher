@@ -13,6 +13,7 @@ from meme_researcher.ave import discover_market_tokens, fetch_contract_risk, sum
 from meme_researcher.security_fallbacks import fetch_goplus_security, fetch_rugcheck_security
 from meme_researcher.gmgn import enrich_with_gmgn
 from meme_researcher.gecko import discover_gecko_new_pools
+from meme_researcher.early_flow import track_early_flow
 from meme_researcher.launchpad_sources import discover_launchpad_tokens
 from meme_researcher.decision import build_decisions, classify_radar, build_radar_summary
 from meme_researcher.telegram import send_candidate_alerts, send_test_message, send_growth_alerts, send_radar_activity_alerts, send_golden_leaderboard
@@ -455,8 +456,10 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         candidate.update(classify_radar(candidate))
     radar_summary = build_radar_summary(results)
     wallet_report = monitor_smart_wallets(results)
+    early_flow_summary = track_early_flow(results, Path("data/early_flow_snapshots.json"))
     return {
         "wallet_watch": wallet_report,
+        "early_flow_tracking": early_flow_summary,
         "schema_version": 2,
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "started_at": started.isoformat(),
