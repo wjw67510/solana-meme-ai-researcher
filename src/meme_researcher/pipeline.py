@@ -10,7 +10,7 @@ from typing import Any
 from meme_researcher.history import append_snapshot, review_history
 from meme_researcher.golden import update_golden_tracker
 from meme_researcher.ave import discover_market_tokens, fetch_contract_risk, summarize_contract_risk
-from meme_researcher.security_fallbacks import fetch_goplus_security, fetch_rugcheck_security
+from meme_researcher.security_fallbacks import fetch_goplus_security, fetch_goplus_solana_security, fetch_rugcheck_security
 from meme_researcher.gmgn import enrich_with_gmgn
 from meme_researcher.gecko import discover_gecko_new_pools, fetch_gecko_pool_trades
 from meme_researcher.wallet_flow import analyze_early_wallet_flow
@@ -551,7 +551,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "chains": ["solana", "bsc", "base", "ethereum"],
         "discovered_profiles_by_chain": discovered_by_chain,
         "gecko_new_pools_by_chain": gecko_discovered_by_chain,
-        "discovery_sources": ["Bags public launch feed", "Raydium LaunchLab newest mints (LetsBonk attribution not yet separated)", "Moonshot new-token view", "Pump.fun + Raydium LaunchLab + Meteora DBC on-chain creation events", "Clanker deployed-token ledger (Base/Ethereum)", "Flap live launch stream", "Four.Meme TokenCreate on-chain events", "DexScreener latest token profiles", "GeckoTerminal new pools", "AVE (when configured)", "GMGN trending (when configured)"],
+        "discovery_sources": ["Bags public launch feed", "Raydium LaunchLab newest mints (LetsBonk attribution not yet separated)", "Solana on-chain listener: Pump.fun, Raydium LaunchLab, Meteora DBC (Jupiter Studio suffix attribution), Heaven", "Moonshot new-token view", "Pump.fun + Raydium LaunchLab + Meteora DBC on-chain creation events", "Clanker deployed-token ledger (Base/Ethereum)", "Flap live launch stream", "Four.Meme TokenCreate on-chain events", "DexScreener latest token profiles", "GeckoTerminal new pools", "AVE (when configured)", "GMGN trending (when configured)"],
         "launchpad_discovered_by_source": launchpad_discovered_by_source,
         "analyzed_tokens": len(results),
         "radar_summary": radar_summary,
