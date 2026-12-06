@@ -736,7 +736,7 @@ def render_markdown(report: dict[str, Any]) -> str:
             f"最大买家份额={flow_quality.get('top_buyer_token_share_5m_pct')}%；"
             f"提示：{flags}"
         )
-    if not flow_rows and not any((item.get("wallet_flow") or {}).get("flow_quality") for item in report.get("results", [])):
+    if not any((item.get("wallet_flow") or {}).get("flow_quality") for item in report.get("results", [])):
         lines.append("- 本轮没有可用的早期钱包成交质量数据。")
     lines.append("")
     radar = report.get("radar_summary") or {}
