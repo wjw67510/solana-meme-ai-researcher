@@ -175,7 +175,9 @@ The scanner can observe public posts through administrator-configured RSS mirror
 
 Use only feeds for accounts you have independently verified. A public RSS mirror is not an official X API and may be delayed, incomplete, unavailable, or subject to its operator's terms. Do not assume that a verified badge proves a post is genuine or that a mention is an endorsement.
 
-The watcher only matches complete token contract addresses in recent posts; ticker/name-only mentions are ignored to avoid symbol collisions. It records the source handle, post link, timestamp and basic promotion-disclosure flags. X mentions do **not** add recommendation points and never override security, liquidity, wallet-flow or creator-risk blockers. No X login, private key, paid API or trading permission is required.
+When `X_WATCH_FEEDS_JSON` is empty, the scanner tries a small default public RSSHub watchlist: Elon Musk, CZ, Vitalik Buterin, Lookonchain, ZachXBT, Jupiter, Pump.fun and Solana. You can override it with your own verified feed list. The shared RSSHub instance is a third-party mirror, not the official X API; it can be delayed, rate-limited or incomplete, and fast-posting accounts may have missed posts.
+
+The watcher matches complete token contract addresses only; ticker/name-only mentions are ignored. It records the source handle, post link, timestamp and basic promotion-disclosure flags. A post-performance ledger records the first scanner-observed price and later +5m/+15m/+1h/+6h/+24h observations when available. **The first observed price is not the historical price at the post timestamp**; the report records the delay and never invents an at-post price. X mentions do **not** add recommendation points and never override security, liquidity, wallet-flow or creator-risk blockers. No X login cookie, private key, wallet permission or trading permission is used.
 
 
 ### Public exchange / fund / market-maker wallet watch (read-only)
