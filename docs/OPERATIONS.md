@@ -93,3 +93,10 @@ GMGN 官方 CLI 支持代币行情、5分钟/1小时热度榜、合约安全、T
 **Pump.fun 链上监听已加入开发分支**：由于 Pump.fun 官方开发 API 不提供官方新币发行行情流，新增 Solana 公共 RPC WebSocket 监听 Pump Program 的 Create/CreateV2 日志，并按官方创建指令账户定义提取 mint；同时监听 Raydium LaunchLab 创建日志。每 5 分钟启动一次、单次约 210 秒，记录事件到 data/solana_launch_events.json，再由主扫描补市场数据和安全检查。公共 RPC 可能限流、断连或漏掉时间窗口，报告必须保留错误状态；这不是零延迟、无间断的专业索引服务。
 
 **免费边界**：本次新增的 Raydium 与 Clanker 读取接口为公开只读入口；仍需遵守服务商限频。不会为此自动开通付费套餐。
+
+
+### Additional direct launchpad coverage
+
+- **Moonshot (Solana)**: added the documented public `/tokens/v1/new/solana` view as a direct new-token discovery source. It does not require a wallet or signing.
+- **Meteora DBC (Solana)**: the public Solana RPC event listener now also watches the DBC program and recognizes both SPL and Token-2022 pool initialization instructions. New token mints are extracted only from transaction token-balance changes; if no mint can be established, no token is fabricated. DBC is also used by launch partners such as Jupiter Studio and Believe, so this source is a launch-protocol feed rather than a reliable attribution to one front-end brand.
+- The Bitquery launchpad documentation identifies additional launch ecosystems including Heaven, Bags, Jupiter Studio, Moonit and LetsBonk migration markers. Bitquery currently documents API-key based access and a limited free trial, so it is not silently added as a dependency or paid service.
