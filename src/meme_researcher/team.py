@@ -92,6 +92,7 @@ def run_team_review(
     wallet_watch = wallet_watch or {}
     reviews = [_candidate_review(item, historical_review, wallet_watch) for item in results]
     shortlist = int(decision_summary.get("shortlist_count") or 0)
+    samples = int(historical_review.get("sample_count") or 0)
     unknown_social = sum(1 for item in results if item.get("x_followers") is None)
     unknown_creator = sum(1 for item in results if item.get("creator_launch_history") is None)
     security_complete = sum(
