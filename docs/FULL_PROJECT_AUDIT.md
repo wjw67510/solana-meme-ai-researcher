@@ -2,6 +2,10 @@
 
 Audit baseline: main commit `b59f0cf6abd96ba1009dc7ad3ff6913da5edb841` (2026-12-06). This document distinguishes code paths, scheduled execution, and live provider validation. A module existing in source code does not prove its upstream service is currently returning complete data.
 
+## Last observed production snapshot
+
+The most recent successful main-branch research artifact inspected during this audit was run #921, triggered by a push (not by the scheduled cron). It analyzed 280 tokens and recorded 184 provider errors, 27 security-provider checks and 0 strict recommendations. Per-chain, only five tokens were sent through the security-check selection cap; every checked token was still marked security-incomplete. The X report showed 8/8 feeds returning HTTP 404 and zero matched posts. GeckoTerminal returned HTTP 429 and its circuit breaker skipped seven remaining pool-trade requests; Flaunch returned HTTP 522; Moonshot had a DNS lookup failure. Launchpad adapter counts included Bags 120, Raydium LaunchLab 30, LetsBonk 30 and Clanker Base 20, while on-chain event-ledger counts were zero in that snapshot. These are observations from that specific run, not claims about the state of every later run.
+
 ## Current coverage
 
 | Area | Implemented in code | Important live/coverage limit |
