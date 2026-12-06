@@ -115,6 +115,26 @@ class StrictGoldenGateTests(unittest.TestCase):
         self.assertTrue(any("流动性快速下降" in item for item in result["objections"]))
         self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
 
+    def test_creator_funded_early_buyers_who_sell_raise_elevated_risk(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["wallet_flow"] = {
+            "wallet_behavior": {
+                "early_buyer_later_sells": [],
+                "creator_sell_status": "no_creator_sell_in_observed_feed",
+                "creator_funded_early_buyers_that_sold": ["A", "B"],
+                "shared_funder_early_seller_clusters": {"CREATOR": ["A", "B"]},
+            },
+            "windows": {"5m": {"buy_token_amount": 100, "sell_token_amount": 10,
+                                "independent_buyers": 5, "independent_sellers": 1}},
+            "rapid_liquidity_drop": False,
+        }
+        result = assess_token(candidate)
+        self.assertEqual(result["wallet_risk"]["level"], "ELEVATED")
+        self.assertEqual(result["wallet_risk"]["creator_funded_early_buyers_that_sold"], 2)
+        self.assertIn("CREATOR", result["wallet_risk"]["shared_funder_early_seller_clusters"])
+        self.assertTrue(any("创建者直接注资的早期买家" in item for item in result["objections"]))
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+
     def test_missing_wallet_evidence_does_not_create_false_risk(self):
         result = assess_token(strong_candidate(security_checked=True))
         self.assertEqual(result["wallet_risk"]["level"], "LOW")
