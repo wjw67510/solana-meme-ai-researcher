@@ -11,6 +11,13 @@
 - GitHub Actions：推送/PR 自动单元测试；每 30 分钟定时采集；配置 AVE_API_KEY 后增加 AVE 新币榜与合约风险报告交叉检查；也支持手动运行。
 - 每次成功采集后，将代币价格与当时评分追加保存到仓库历史记录，供后续连续时点复核。\n- 自动比较相邻快照中相同代币的价格变化，显示样本数、平均变化和正向样本比例；样本不足时明确显示不足，不伪造回测成绩。\n- Actions 自动保存历史记录，避免每次运行后历史数据丢失；数据文件变更不会触发重复采集。\n- 研究报告以 GitHub Actions Artifact 保存 14 天。
 
+## 社交与推广线索（v0.7 开发中）
+
+- 从 DexScreener token profile 与交易池元数据提取 X、Telegram、Discord、官网链接。
+- 额外读取 DexScreener 最新 Boost 与 Community Takeover 标记；Boost 可能是付费曝光，不作为真实人气或推荐加分。
+- 报告明确区分“找到社交链接”和“真实粉丝/互动”。当前 X 粉丝数、账号真实性、创建者历史发币数量仍显示未知，不会猜测或填 0。
+- DexScreener 提供的链接属于项目自填/公开元数据，不能证明账号真实或社区活跃。
+
 ## Telegram 新币提醒（可选）
 
 - 配置 GitHub Actions Secrets：`TELEGRAM_BOT_TOKEN` 与 `TELEGRAM_CHAT_ID`。
