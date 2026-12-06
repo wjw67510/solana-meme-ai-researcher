@@ -19,7 +19,7 @@ def _truthy(value: Any) -> bool:
 
 def _first(mapping: dict[str, Any], *keys: str) -> Any:
     for key in keys:
-        if key in mapping and mapping[key] is not None:
+        if key in mapping and mapping[key] not in (None, ""):
             return mapping[key]
     return None
 
@@ -67,6 +67,14 @@ def fetch_goplus_security(chain: str, address: str, get_json) -> dict[str, Any]:
         except (TypeError, ValueError):
             pass
 
+    def percentage_points(value: Any) -> Any:
+        if value in (None, ""):
+            return None
+        try:
+            return float(value) * 100
+        except (TypeError, ValueError):
+            return value
+
     normalized = {
         "is_honeypot": _first(row, "is_honeypot", "honeypot"),
         "cannot_buy": _first(row, "cannot_buy"),
@@ -77,8 +85,10 @@ def fetch_goplus_security(chain: str, address: str, get_json) -> dict[str, Any]:
         "can_take_back_ownership": _first(row, "can_take_back_ownership"),
         "creator_percent": creator_percent,
         "token_holders_rank": normalized_holders,
-        "buy_tax": _first(row, "buy_tax"),
-        "sell_tax": _first(row, "sell_tax"),
+        "buy_tax": percentage_points(_first(row, "buy_tax")),
+        "sell_tax": percentage_points(_first(row, "sell_tax")),
+        "external_call": _first(row, "external_call"),
+        "selfdestruct": _first(row, "selfdestruct"),
         "err_code": 0,
     }
     required = (
