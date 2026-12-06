@@ -77,6 +77,52 @@ class StrictGoldenGateTests(unittest.TestCase):
         self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
         self.assertTrue(any("Rug 风险比例偏高" in x for x in result["objections"]))
 
+    def test_early_buyer_sell_pressure_is_a_candidate_blocker(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["wallet_flow"] = {
+            "wallet_behavior": {
+                "early_buyer_later_sells": [
+                    {"early_buy_token_amount": 100, "later_sell_token_amount": 35},
+                    {"early_buy_token_amount": 100, "later_sell_token_amount": 0},
+                ],
+                "creator_sell_status": "unknown_no_creator_wallet",
+            },
+            "windows": {"5m": {"buy_token_amount": 100, "sell_token_amount": 20,
+                                "independent_buyers": 5, "independent_sellers": 2}},
+            "rapid_liquidity_drop": False,
+        }
+        result = assess_token(candidate)
+        self.assertEqual(result["wallet_risk"]["level"], "ELEVATED")
+        self.assertEqual(result["wallet_risk"]["early_buyer_sell_ratio_pct"], 17.5)
+        # The aggregate ratio is below the 25% rule; do not block on this evidence alone.
+        self.assertFalse(any("早期买家出现后续卖出" in item for item in result["objections"]))
+
+    def test_creator_sell_and_rapid_liquidity_drop_raise_high_wallet_risk(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["wallet_flow"] = {
+            "wallet_behavior": {
+                "early_buyer_later_sells": [],
+                "creator_sell_status": "observed",
+                "creator_sell_token_amount": 12.5,
+            },
+            "windows": {"5m": {"buy_token_amount": 100, "sell_token_amount": 150,
+                                "independent_buyers": 3, "independent_sellers": 4}},
+            "rapid_liquidity_drop": True,
+        }
+        result = assess_token(candidate)
+        self.assertEqual(result["wallet_risk"]["level"], "HIGH")
+        self.assertTrue(result["wallet_risk"]["net_sell_pressure_5m"])
+        self.assertTrue(result["wallet_risk"]["rapid_liquidity_drop"])
+        self.assertTrue(any("创建者地址卖出" in item for item in result["objections"]))
+        self.assertTrue(any("流动性快速下降" in item for item in result["objections"]))
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+
+    def test_missing_wallet_evidence_does_not_create_false_risk(self):
+        result = assess_token(strong_candidate(security_checked=True))
+        self.assertEqual(result["wallet_risk"]["level"], "LOW")
+        self.assertFalse(result["wallet_risk"]["signals"])
+        self.assertIsNone(result["wallet_risk"]["early_buyer_sell_ratio_pct"])
+
     def test_unverified_candidate_never_enters_recommendation_shortlist(self):
         summary = build_decisions([strong_candidate(security_checked=False)])
         self.assertEqual(summary["status"], "NO_RECOMMENDATION")
