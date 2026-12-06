@@ -255,7 +255,7 @@ def build_decisions(results: list[dict[str, Any]]) -> dict[str, Any]:
     picks = [item for item in eligible if item.get("gem_grade") == "STRONG_WATCH"]
     picks.sort(key=lambda item: (item.get("gem_score", 0), item.get("research_score", 0), item.get("volume_24h_usd", 0)), reverse=True)
     fields = (
-        "chain", "token_name", "token_symbol", "token_address", "price_usd", "pool_age_hours",
+        "chain", "token_name", "token_symbol", "token_address", "price_usd", "pool_age_hours", "security_provider",
         "liquidity_usd", "volume_24h_usd", "decision", "gem_score", "gem_grade", "short_window_signal",
         "source_count", "reasons", "objections", "security_status", "security_checked", "security_complete", "ave_creator_percent",
         "ave_top10_holder_percent", "ave_holder_rows_checked", "ave_permissions", "sources",
