@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from meme_researcher.telegram import send_candidate_alerts
+from meme_researcher.telegram import send_candidate_alerts, send_test_message
 
 
 class TelegramTests(unittest.TestCase):
@@ -21,6 +21,19 @@ class TelegramTests(unittest.TestCase):
             with patch.dict(os.environ, env):
                 result = send_candidate_alerts({"decision_summary": {"top_candidates": []}}, Path(folder) / "sent.json")
         self.assertEqual(result["status"], "no_candidates")
+
+
+    def test_test_message_sends_without_candidate_report(self):
+        class Response:
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def read(self): return b'{"ok": true, "result": {"message_id": 2}}'
+        env = {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"}
+        with patch.dict(os.environ, env):
+            with patch("meme_researcher.telegram.urlopen", return_value=Response()) as mocked:
+                result = send_test_message()
+        self.assertEqual(result["status"], "sent")
+        self.assertEqual(mocked.call_count, 1)
 
     def test_success_sends_and_deduplicates(self):
         report = {
