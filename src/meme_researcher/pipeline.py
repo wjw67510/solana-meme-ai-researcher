@@ -240,7 +240,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "ave_connected": bool(os.getenv("AVE_API_KEY", "").strip()),
         "ave_discovered_tokens": len(ave_tokens),
         "ave_contract_risk_checks": ave_risk_checks,
-        "ave_status": "已配置 API Key" if os.getenv("AVE_API_KEY", "").strip() else "等待配置免费 API Key",
+        "ave_status": "已配置 API Key" if os.getenv("AVE_API_KEY", "").strip() else "可选未配置；免费公开数据源继续运行",
         "chains": ["solana", "bsc", "base", "ethereum"],
         "discovered_profiles_by_chain": discovered_by_chain,
         "analyzed_tokens": len(results),
@@ -248,7 +248,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "methodology": "Separate Solana, BNB, Base and Ethereum screening. DexScreener public market data plus optional AVE enrichment. Public RPC wallet watch is read-only. Not an investment recommendation.",
         "results": results,
         "decision_summary": {
-            "summary": "Solana 与 BNB Chain 分开筛选；以下候选仅供研究观察，不是买入指令。",
+            "summary": "Solana、BNB Chain、Base、Ethereum 各链独立筛选；以下候选仅供研究观察，不是买入指令。",
             "status": "SHORTLIST_AVAILABLE" if any(build_decisions([x for x in results if x.get("chain") == chain])["status"] == "SHORTLIST_AVAILABLE" for chain in ("solana", "bsc", "base", "ethereum")) else "NO_RECOMMENDATION",
             "by_chain": {chain: build_decisions([x for x in results if x.get("chain") == chain]) for chain in ("solana", "bsc", "base", "ethereum")},
             "top_candidates": [dict(candidate, chain=chain) for chain in ("solana", "bsc", "base", "ethereum") for candidate in build_decisions([x for x in results if x.get("chain") == chain])["top_candidates"]],
