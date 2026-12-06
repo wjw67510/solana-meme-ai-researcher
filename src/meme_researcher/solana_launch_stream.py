@@ -275,6 +275,40 @@ def record_launches(state: dict[str, Any], launches: list[dict[str, Any]], max_r
     return added
 
 
+def replay_program_gaps(state: dict[str, Any], programs: tuple[str, ...], rpc_call=_rpc, limit: int = 100) -> dict[str, Any]:
+    """Replay recent confirmed program transactions since the saved signature cursor."""
+    cursors = state.setdefault("program_cursors", {})
+    summaries = {}
+    added_total = 0
+    for program in programs:
+        previous = cursors.get(program) if isinstance(cursors, dict) else None
+        gap = backfill_recent_signatures(program, previous, rpc_call=rpc_call, limit=limit)
+        added = 0
+        for row in gap.get("signatures") or []:
+            signature = row.get("signature")
+            if not signature:
+                continue
+            try:
+                launches = extract_launches(signature, program, rpc_call=rpc_call)
+                added += record_launches(state, launches)
+            except Exception:
+                continue
+        latest = gap.get("latest_signature")
+        if latest and isinstance(cursors, dict):
+            cursors[program] = latest
+        summaries[program] = {
+            "status": gap.get("status", "unknown"),
+            "checked": gap.get("checked", 0),
+            "replayed": len(gap.get("signatures") or []),
+            "new_launch_tokens": added,
+            "cursor_found": gap.get("cursor_found"),
+        }
+        added_total += added
+    state["last_gap_replay_at"] = int(time.time())
+    state["gap_replay"] = summaries
+    return {"programs": summaries, "new_launch_tokens": added_total}
+
+
 async def run_listener(state_path: Path, seconds: int = 210) -> dict[str, Any]:
     state = _load(state_path)
     subscriptions = {}
@@ -283,6 +317,9 @@ async def run_listener(state_path: Path, seconds: int = 210) -> dict[str, Any]:
     errors: list[str] = []
     deadline = time.monotonic() + max(20, seconds)
     programs = (PUMP_PROGRAM, RAYDIUM_LAUNCHLAB_PROGRAM, METEORA_DBC_PROGRAM, HEAVEN_PROGRAM)
+    gap_replay = await asyncio.to_thread(replay_program_gaps, state, programs)
+    added += int(gap_replay.get("new_launch_tokens") or 0)
+    _save(state_path, state)
 
     while time.monotonic() < deadline:
         try:
@@ -323,8 +360,10 @@ async def run_listener(state_path: Path, seconds: int = 210) -> dict[str, Any]:
                     if program is None:
                         continue
                     received += 1
+                    state.setdefault("program_cursors", {})[program] = signature
                     launchpad = _launch_kind(program, value.get("logs") or [])
                     if not launchpad:
+                        _save(state_path, state)
                         continue
                     try:
                         launches = await asyncio.to_thread(extract_launches, signature, program)
@@ -347,6 +386,8 @@ async def run_listener(state_path: Path, seconds: int = 210) -> dict[str, Any]:
         "log_notifications": received,
         "new_launch_tokens": added,
         "stored_launch_tokens": len(state.get("events") or {}),
+        "gap_replay": gap_replay.get("programs", {}),
+        "gap_replay_new_launch_tokens": gap_replay.get("new_launch_tokens", 0),
         "errors": errors[:20],
     }
 
