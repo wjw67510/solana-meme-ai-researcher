@@ -29,7 +29,7 @@ jobs:
       - name: Scan recent Four.Meme creation events
         env:
           FOUR_MEME_STATE_PATH: data/fourmeme_launch_events.json
-          BSC_RPC_HTTP: https://bsc-dataseed.binance.org
+          BSC_RPC_HTTP: https://bsc-rpc.publicnode.com
         run: python -m meme_researcher.fourmeme_launch_stream
       - name: Persist Four.Meme event ledger
         if: always()
