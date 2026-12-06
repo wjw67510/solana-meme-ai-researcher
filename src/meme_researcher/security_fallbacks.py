@@ -347,6 +347,95 @@ def fetch_goplus_solana_security(address: str, get_json) -> dict[str, Any]:
     }
 
 
+
+def _base58_encode(raw: bytes) -> str:
+    alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+    zeros = len(raw) - len(raw.lstrip(b"\\x00"))
+    number = int.from_bytes(raw, "big")
+    encoded = ""
+    while number:
+        number, remainder = divmod(number, 58)
+        encoded = alphabet[remainder] + encoded
+    return "1" * zeros + encoded
+
+
+def fetch_solana_mint_authority_rpc(address: str, post_json, rpc_urls: list[str] | None = None) -> dict[str, Any]:
+    """Read SPL/Token-2022 mint authority directly from public Solana RPC, with endpoint mirrors."""
+    import os
+
+    endpoints = rpc_urls or [
+        os.getenv("SOLANA_RPC_URL", "").strip(),
+        "https://api.mainnet-beta.solana.com",
+        "https://solana-rpc.publicnode.com",
+    ]
+    endpoints = list(dict.fromkeys(url for url in endpoints if url))
+    errors: list[str] = []
+    supported_programs = {
+        "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+        "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+    }
+    for endpoint in endpoints:
+        try:
+            payload = post_json(endpoint, {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "getAccountInfo",
+                "params": [address, {"encoding": "base64", "commitment": "confirmed"}],
+            }, timeout=15)
+            if not isinstance(payload, dict) or payload.get("error"):
+                raise RuntimeError("RPC returned an error or invalid response")
+            value = ((payload.get("result") or {}).get("value"))
+            if not isinstance(value, dict):
+                raise RuntimeError("mint account not found")
+            owner = str(value.get("owner") or "")
+            if owner not in supported_programs:
+                raise RuntimeError("account owner is not a supported SPL Token program")
+            account_data = value.get("data")
+            if not isinstance(account_data, list) or not account_data or not isinstance(account_data[0], str):
+                raise RuntimeError("RPC did not return base64 account data")
+            import base64
+            raw = base64.b64decode(account_data[0], validate=True)
+            if len(raw) < 82:
+                raise RuntimeError("mint account data is shorter than the SPL Mint base layout")
+            mint_option = int.from_bytes(raw[0:4], "little")
+            freeze_option = int.from_bytes(raw[46:50], "little")
+            if mint_option not in (0, 1) or freeze_option not in (0, 1):
+                raise RuntimeError("mint authority option fields are invalid")
+            mint_authority = _base58_encode(raw[4:36]) if mint_option == 1 else None
+            freeze_authority = _base58_encode(raw[50:82]) if freeze_option == 1 else None
+            flags = []
+            if mint_authority:
+                flags.append("Solana RPC 镜像确认 Mint Authority 仍存在")
+            if freeze_authority:
+                flags.append("Solana RPC 镜像确认 Freeze Authority 仍存在")
+            return {
+                "provider": "Solana public RPC mirror",
+                "status": "partial",
+                "checked": True,
+                "complete": False,
+                "owner_program": owner,
+                "mint_authority": mint_authority,
+                "freeze_authority": freeze_authority,
+                "mint_authority_revoked": mint_option == 0,
+                "freeze_authority_revoked": freeze_option == 0,
+                "risk_flags": flags,
+                "missing_fields": [
+                    "RPC 只读取 Mint 权限，不验证买卖模拟、蜜罐行为、持有人分布、LP 锁仓或 Token-2022 全部扩展",
+                ],
+                "endpoint_kind": "public_rpc_or_mirror",
+            }
+        except Exception as exc:
+            errors.append(f"{type(exc).__name__}: {str(exc)[:100]}")
+    return {
+        "provider": "Solana public RPC mirror",
+        "status": "unavailable",
+        "checked": False,
+        "complete": False,
+        "missing_fields": ["所有配置的 Solana RPC/镜像端点均未返回有效 Mint 账户数据"],
+        "errors": errors[:3],
+    }
+
+
 def fetch_honeypot_is_security(chain: str, address: str, get_json, pair_address: str | None = None) -> dict[str, Any]:
     """Read-only Honeypot.is simulation for supported EVM tokens; supplemental, never a complete audit."""
     chain_id = EVM_CHAIN_IDS.get(str(chain).lower())
