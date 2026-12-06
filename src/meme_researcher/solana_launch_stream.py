@@ -29,6 +29,95 @@ def _rpc(method: str, params: list[Any], timeout: int = 12) -> Any:
     return payload.get("result")
 
 
+def extract_native_transfers(tx: dict[str, Any]) -> list[dict[str, Any]]:
+    """Decode explicit System Program SOL transfers from a jsonParsed transaction."""
+    meta = tx.get("meta") or {}
+    message = ((tx.get("transaction") or {}).get("message") or {})
+    instructions = list(message.get("instructions") or [])
+    for group in meta.get("innerInstructions") or []:
+        if isinstance(group, dict):
+            instructions.extend(group.get("instructions") or [])
+    transfers = []
+    for instruction in instructions:
+        if not isinstance(instruction, dict):
+            continue
+        parsed = instruction.get("parsed")
+        if not isinstance(parsed, dict) or parsed.get("type") != "transfer":
+            continue
+        info = parsed.get("info") or {}
+        source = str(info.get("source") or "").strip()
+        destination = str(info.get("destination") or "").strip()
+        try:
+            lamports = int(info.get("lamports"))
+        except (TypeError, ValueError):
+            continue
+        if not source or not destination or lamports <= 0:
+            continue
+        transfers.append({
+            "source": source,
+            "destination": destination,
+            "lamports": lamports,
+            "amount": lamports / 1_000_000_000,
+            "asset": "SOL",
+            "instruction_source": "solana_system_program",
+        })
+    return transfers
+
+
+def fetch_direct_funding_edges(
+    wallet_addresses: list[str],
+    before_timestamp: int | float,
+    rpc_call=_rpc,
+    max_wallets: int = 5,
+    max_signatures_per_wallet: int = 12,
+    lookback_seconds: int = 86400,
+) -> dict[str, list[dict[str, Any]]]:
+    """Find explicit inbound SOL transfers shortly before launch; bounded public-RPC lookups."""
+    try:
+        cutoff = float(before_timestamp)
+    except (TypeError, ValueError):
+        return {}
+    if not (cutoff > 0):
+        return {}
+    result: dict[str, list[dict[str, Any]]] = {}
+    for wallet in list(dict.fromkeys(str(x).strip() for x in wallet_addresses if str(x).strip()))[:max_wallets]:
+        try:
+            signatures = rpc_call("getSignaturesForAddress", [
+                wallet, {"limit": max_signatures_per_wallet, "before": None, "until": None, "commitment": "confirmed"},
+            ]) or []
+        except Exception:
+            continue
+        edges = []
+        for signature_row in signatures:
+            if not isinstance(signature_row, dict) or signature_row.get("err") is not None:
+                continue
+            block_time = signature_row.get("blockTime")
+            if not isinstance(block_time, (int, float)) or not (cutoff - lookback_seconds <= block_time < cutoff):
+                continue
+            signature = signature_row.get("signature")
+            if not signature:
+                continue
+            try:
+                tx = rpc_call("getTransaction", [
+                    signature,
+                    {"encoding": "jsonParsed", "commitment": "confirmed", "maxSupportedTransactionVersion": 0},
+                ])
+            except Exception:
+                continue
+            if not isinstance(tx, dict) or (tx.get("meta") or {}).get("err") is not None:
+                continue
+            for transfer in extract_native_transfers(tx):
+                if transfer["destination"] == wallet:
+                    edges.append({
+                        **transfer,
+                        "timestamp": block_time,
+                        "signature": signature,
+                    })
+        if edges:
+            result[wallet] = edges
+    return result
+
+
 def _launch_kind(program: str, logs: list[str]) -> str | None:
     joined = " ".join(str(line) for line in logs).lower()
     if program == PUMP_PROGRAM and ("instruction: create" in joined or "instruction: create_v2" in joined):
