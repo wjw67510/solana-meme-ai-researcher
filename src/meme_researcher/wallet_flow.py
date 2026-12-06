@@ -133,6 +133,54 @@ def analyze_early_wallet_flow(
         funder: sorted(wallets) for funder, wallets in funder_to_buyers.items()
         if len(wallets) >= 2
     }
+
+    # Link later sells to the exact wallets observed buying in the first five minutes.
+    # This is address-level continuity, not proof of common ownership or intent.
+    first_five_minute_buys: dict[str, dict[str, float]] = {}
+    for row in valid:
+        if row["_side"] != "buy" or row["_ts"] - launch_ts > 300:
+            continue
+        entry = first_five_minute_buys.setdefault(
+            row["_wallet"], {"first_buy_timestamp": row["_ts"], "buy_token_amount": 0.0}
+        )
+        entry["first_buy_timestamp"] = min(entry["first_buy_timestamp"], row["_ts"])
+        entry["buy_token_amount"] += row["_delta"]
+
+    early_buyer_later_sells = []
+    for wallet, buy_data in first_five_minute_buys.items():
+        sells = [
+            row for row in valid
+            if row["_side"] == "sell" and row["_wallet"] == wallet
+            and row["_ts"] >= buy_data["first_buy_timestamp"]
+        ]
+        if sells:
+            early_buyer_later_sells.append({
+                "wallet_address": wallet,
+                "first_buy_timestamp": buy_data["first_buy_timestamp"],
+                "early_buy_token_amount": round(buy_data["buy_token_amount"], 12),
+                "later_sell_transactions": len(sells),
+                "later_sell_token_amount": round(sum(row["_delta"] for row in sells), 12),
+                "first_sell_timestamp": min(row["_ts"] for row in sells),
+                "last_sell_timestamp": max(row["_ts"] for row in sells),
+            })
+    creator_sells = [
+        row for row in valid
+        if creator_wallet and row["_wallet"] == creator_wallet and row["_side"] == "sell"
+    ]
+    wallet_behavior = {
+        "early_buyer_wallets_in_first_5m": len(first_five_minute_buys),
+        "early_buyers_with_later_observed_sells": len(early_buyer_later_sells),
+        "early_buyer_later_sells": sorted(
+            early_buyer_later_sells, key=lambda item: item["later_sell_token_amount"], reverse=True
+        ),
+        "creator_wallet": creator_wallet or None,
+        "creator_sell_transactions": len(creator_sells) if creator_wallet else None,
+        "creator_sell_token_amount": round(sum(row["_delta"] for row in creator_sells), 12) if creator_wallet else None,
+        "creator_sell_first_timestamp": min((row["_ts"] for row in creator_sells), default=None) if creator_wallet else None,
+        "creator_sell_last_timestamp": max((row["_ts"] for row in creator_sells), default=None) if creator_wallet else None,
+        "creator_sell_status": "observed" if creator_sells else "no_creator_sell_in_observed_feed" if creator_wallet else "unknown_no_creator_wallet",
+        "note": "只将前5分钟实际买入的钱包与后续同地址卖出匹配；统计范围受数据源返回的近期成交记录限制。创建者卖出仅在明确创建者地址与卖家地址完全一致时计入。",
+    }
     liquidity = []
     for observation in sorted(
         (x for x in (liquidity_observations or []) if isinstance(x, dict)),
@@ -171,6 +219,7 @@ def analyze_early_wallet_flow(
         "first_three_slot_basis": "actual_launch_slot" if launch_slot is not None else "first_observed_buy_slot",
         "creator_funded_wallets": sorted(creator_funded),
         "shared_funder_clusters": shared_funders,
+        "wallet_behavior": wallet_behavior,
         "wallet_linkage_note": "仅依据已解码的直接原生币转账建立关联；同区块出现或相似行为不等于同一控制人",
         "liquidity_observations": liquidity,
         "liquidity_change_pct": liquidity_change,
