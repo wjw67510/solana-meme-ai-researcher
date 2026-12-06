@@ -1,6 +1,6 @@
 import unittest
 
-from meme_researcher.security_fallbacks import fetch_goplus_security, fetch_goplus_solana_security, fetch_rugcheck_security, fetch_honeypot_is_security
+from meme_researcher.security_fallbacks import fetch_goplus_security, fetch_goplus_solana_security, fetch_rugcheck_security, fetch_honeypot_is_security, fetch_honeypot_is_security
 
 
 class SecurityFallbackTests(unittest.TestCase):
@@ -111,6 +111,53 @@ class SecurityFallbackTests(unittest.TestCase):
         self.assertIn("Solana honeypot 行为检查", result["missing_fields"])
         self.assertNotIn("is_honeypot", result.get("fields", {}))
 
+
+    def test_honeypot_is_evm_simulation_is_supplemental_not_complete(self):
+        address = "0xabc123"
+        def fake_get_json(url, timeout=20):
+            self.assertIn("/v2/IsHoneypot", url)
+            self.assertIn("chainID=56", url)
+            self.assertIn("pair=0xpair", url)
+            return {
+                "honeypotResult": {"isHoneypot": True, "honeypotReason": "sell blocked"},
+                "simulationResult": {"buyTax": 2.0, "sellTax": 18.0, "buyGas": "100000", "sellGas": "120000"},
+                "simulationSuccess": True,
+                "summary": {"risk": "honeypot", "riskLevel": 95,
+                            "flags": [{"flag": "BLOCKED", "description": "Transfers blocked"}]},
+                "contractCode": {"openSource": True, "isProxy": False},
+                "holderAnalysis": {"holders": "4", "failed": "1", "successful": "3"},
+            }
+        result = fetch_honeypot_is_security("bsc", address, fake_get_json, "0xpair")
+        self.assertTrue(result["checked"])
+        self.assertFalse(result["complete"])
+        self.assertTrue(result["is_honeypot"])
+        self.assertEqual(result["risk_level"], 95)
+        self.assertTrue(any("Honeypot" in flag for flag in result["risk_flags"]))
+        self.assertTrue(any("卖出测试失败" in flag for flag in result["risk_flags"]))
+        self.assertTrue(any("持有人集中度" in field for field in result["missing_fields"]))
+
+    def test_honeypot_is_reads_documented_summary_flags_and_failed_simulation(self):
+        def fake_get_json(url, timeout=20):
+            return {
+                "summary": {"risk": "high", "riskLevel": 72,
+                            "flags": [{"flag": "CLOSED_SOURCE", "description": "Source unavailable"}]},
+                "simulationSuccess": False,
+                "simulationError": "Insufficient liquidity",
+                "honeypotResult": {"isHoneypot": False},
+                "contractCode": {"openSource": False, "isProxy": True, "hasProxyCalls": True},
+            }
+        result = fetch_honeypot_is_security("base", "0xdef", fake_get_json)
+        self.assertFalse(result["complete"])
+        self.assertFalse(result["simulation_success"])
+        self.assertEqual(result["risk_level"], 72)
+        self.assertTrue(any("Source unavailable" in flag for flag in result["risk_flags"]))
+        self.assertTrue(any("模拟失败" in flag for flag in result["risk_flags"]))
+        self.assertIn("实际买卖模拟未成功", result["missing_fields"])
+
+    def test_honeypot_is_unsupported_chain_stays_unknown(self):
+        result = fetch_honeypot_is_security("solana", "Mint123", lambda *a, **k: {})
+        self.assertFalse(result["checked"])
+        self.assertFalse(result["complete"])
 
 if __name__ == "__main__":
     unittest.main()
