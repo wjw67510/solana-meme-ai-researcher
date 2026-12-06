@@ -457,7 +457,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             key=lambda x: (x.get("volume_24h_usd", 0), x.get("liquidity_usd", 0)),
             reverse=True,
         )[:5])
-    security_checks_by_provider = {"AVE": 0, "GoPlus": 0, "RugCheck": 0}
+    security_checks_by_provider = {"AVE": 0, "GoPlus": 0, "GoPlusSolanaBeta": 0, "RugCheck": 0}
     security_check_errors = []
     for candidate in risk_targets:
         chain = str(candidate.get("chain") or "").lower()
@@ -483,25 +483,43 @@ def run_research(limit: int = 30) -> dict[str, Any]:
                 candidate["ave_risk_flags"] = list(candidate.get("ave_risk_flags") or []) + list(result.get("raw_risk_flags") or [])
                 security_checks_by_provider["GoPlus"] += 1
             elif chain == "solana":
-                result = fetch_rugcheck_security(address, get_json)
-                candidate["security_provider"] = "RugCheck"
-                candidate["ave_risk_checked"] = bool(result.get("checked"))
-                candidate["ave_security_complete"] = bool(result.get("complete"))
-                candidate["ave_security_missing_fields"] = list(result.get("missing_fields") or [])
+                # Query both independent read-only providers. Neither source is allowed
+                # to turn unknown buy/sell execution into a safe result.
+                provider_results = []
+                for provider_name, fetcher in (
+                    ("RugCheck", lambda: fetch_rugcheck_security(address, get_json)),
+                    ("GoPlusSolanaBeta", lambda: fetch_goplus_solana_security(address, get_json)),
+                ):
+                    try:
+                        provider_results.append((provider_name, fetcher()))
+                        security_checks_by_provider[provider_name] += 1
+                    except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError, KeyError, TypeError) as provider_exc:
+                        security_check_errors.append(
+                            f"{chain}:{address[:8]}… {provider_name}: {type(provider_exc).__name__}: {str(provider_exc)[:160]}"
+                        )
+                rug = next((value for name, value in provider_results if name == "RugCheck"), {})
+                gp = next((value for name, value in provider_results if name == "GoPlusSolanaBeta"), {})
+                candidate["security_provider"] = "RugCheck + GoPlusSolanaBeta"
+                candidate["ave_risk_checked"] = bool(provider_results)
+                candidate["ave_security_complete"] = False
+                candidate["ave_security_missing_fields"] = sorted(set(
+                    list(rug.get("missing_fields") or []) + list(gp.get("missing_fields") or [])
+                ))
                 candidate["ave_security_status"] = (
-                    "RugCheck 独立风险报告字段完整；仍需人工复核"
-                    if result.get("complete") else
-                    "RugCheck 已返回报告，但权限/持仓/蜜罐字段不完整，不能判定安全"
+                    "RugCheck 与 GoPlus Solana Beta 补充检查已运行；买卖模拟/蜜罐证据仍不完整，禁止判定安全"
+                    if provider_results else
+                    "RugCheck 与 GoPlus Solana Beta 均未取得报告，安全状态未知"
                 )
-                candidate["ave_risk_flags"] = list(result.get("risk_flags") or [])
-                candidate["rugcheck_risk_score_normalised"] = result.get("risk_score_normalised")
-                candidate["rugcheck_lp_locked_pct"] = result.get("lp_locked_pct")
-                candidate["rugcheck_mint_authority"] = result.get("mint_authority")
-                candidate["rugcheck_freeze_authority"] = result.get("freeze_authority")
+                candidate["ave_risk_flags"] = list(rug.get("risk_flags") or []) + list(gp.get("risk_flags") or [])
+                candidate["rugcheck_risk_score_normalised"] = rug.get("risk_score_normalised")
+                candidate["rugcheck_lp_locked_pct"] = rug.get("lp_locked_pct")
+                candidate["rugcheck_mint_authority"] = rug.get("mint_authority")
+                candidate["rugcheck_freeze_authority"] = rug.get("freeze_authority")
+                candidate["goplus_solana_beta_fields"] = gp.get("fields") or {}
+                candidate["goplus_solana_beta_top_holders"] = gp.get("top_holders") or []
                 candidate["risk_flags"].extend(candidate["ave_risk_flags"])
-                security_checks_by_provider["RugCheck"] += 1
         except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError, KeyError, TypeError) as exc:
-            provider = "AVE" if os.getenv("AVE_API_KEY", "").strip() else ("RugCheck" if chain == "solana" else "GoPlus")
+            provider = "AVE" if os.getenv("AVE_API_KEY", "").strip() else ("RugCheck + GoPlusSolanaBeta" if chain == "solana" else "GoPlus")
             candidate["security_provider"] = provider
             candidate["ave_security_status"] = provider + " 合约风险检查失败，安全状态未知"
             security_check_errors.append(f"{chain}:{address[:8]}… {provider}: {type(exc).__name__}: {str(exc)[:180]}")
@@ -529,7 +547,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "security_checks_total": total_security_checks,
         "security_checks_by_provider": security_checks_by_provider,
         "ave_status": "已配置 API Key" if os.getenv("AVE_API_KEY", "").strip() else "未配置（已尝试 GoPlus/RugCheck 免费只读安全源）",
-        "security_provider_status": {"AVE": "configured" if os.getenv("AVE_API_KEY", "").strip() else "not_configured", "GoPlus": "free_public_fallback_for_evm", "RugCheck": "free_single_token_report_for_solana"},
+        "security_provider_status": {"AVE": "configured" if os.getenv("AVE_API_KEY", "").strip() else "not_configured", "GoPlus": "free_public_fallback_for_evm", "RugCheck": "free_single_token_report_for_solana", "GoPlusSolanaBeta": "free_beta_supplemental_solana_security"},
         "chains": ["solana", "bsc", "base", "ethereum"],
         "discovered_profiles_by_chain": discovered_by_chain,
         "gecko_new_pools_by_chain": gecko_discovered_by_chain,
