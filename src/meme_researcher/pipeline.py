@@ -363,7 +363,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         launchpad_counts["genius_fun_bsc_onchain_recent"] = 0
 
     by_identity_launchpad = {
-        (str(x.get("chain") or "").lower(), str(x.get("token_address") or "").lower()): x
+        token_identity(x.get("chain"), x.get("token_address")): x
         for x in results
     }
     for launch in launchpad_rows:
@@ -371,7 +371,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         address = str(launch.get("token_address") or "").strip()
         if not chain or not address:
             continue
-        key = (chain, address.lower())
+        key = token_identity(chain, address)
         existing = by_identity_launchpad.get(key)
         if existing:
             merge_launch_metadata(existing, launch)
@@ -806,7 +806,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
     x_social_summary = collect_x_mentions(results)
     x_performance_path = Path("data/x_post_performance.json")
     current_token_ids = {
-        (str(item.get("chain") or "").lower(), str(item.get("token_address") or "").lower())
+        token_identity(item.get("chain"), item.get("token_address"))
         for item in results if item.get("chain") and item.get("token_address")
     }
     x_followup_targets = [
