@@ -660,8 +660,8 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             gp_summary = summarize_contract_risk(gp_normalized) if gp_normalized else {}
             candidate["security_provider"] = " + ".join(name for name, _ in provider_results) or "无可用安全源"
             candidate["security_provider_results"] = {
-                name: {"status": value.get("status"), "complete": bool(value.get("complete")),
-                       "missing_fields": value.get("missing_fields") or []}
+                name: {"status": value.get("status") or value.get("ave_security_status") or ("complete" if value.get("ave_security_complete") else "partial"), "complete": bool(value.get("complete") or value.get("ave_security_complete")),
+                       "missing_fields": value.get("missing_fields") or value.get("ave_security_missing_fields") or []}
                 for name, value in provider_results
             }
             candidate["ave_risk_checked"] = bool(provider_results)
@@ -777,7 +777,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "ave_contract_risk_checks": security_checks_by_provider.get("AVE", 0),
         "security_checks_total": total_security_checks,
         "security_checks_by_provider": security_checks_by_provider,
-        "ave_status": "已配置 API Key" if os.getenv("AVE_API_KEY", "").strip() else "未配置（已尝试 GoPlus/RugCheck 免费只读安全源）",
+        "ave_status": "已配置 API Key" if os.getenv("AVE_API_KEY", "").strip() else "未配置（已尝试 GoPlus、Honeypot.is、RugCheck 等免费只读安全源）",
         "security_provider_status": {"AVE": "optional_enrichment_when_configured", "GoPlus": "always_attempted_free_public_evm_security", "Honeypot.is": "always_attempted_free_public_evm_simulation", "RugCheck": "free_single_token_report_for_solana", "GoPlusSolanaBeta": "free_beta_supplemental_solana_security"},
         "chains": ["solana", "bsc", "base", "ethereum"],
         "discovered_profiles_by_chain": discovered_by_chain,
