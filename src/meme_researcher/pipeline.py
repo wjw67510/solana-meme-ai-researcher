@@ -360,9 +360,7 @@ def main() -> int:
     wallet_history_path = history_path.parent / "wallets.jsonl"
     report["wallet_watch_history"] = compare_wallet_history(wallet_history_path, report.get("wallet_watch") or {})
     append_wallet_snapshot(wallet_history_path, report.get("wallet_watch") or {})
-    public_wallet_path = history_path.parent / "wallet_watchlist.json"
-    report["public_wallet_watch"] = monitor_public_wallets(public_wallet_path)
-    append_public_wallet_snapshot(history_path.parent / "wallet_watch_history.jsonl", report["public_wallet_watch"])
+    append_public_wallet_snapshot(history_path.parent / "wallet_watch_history.jsonl", report.get("public_wallet_watch") or {})
     sent_path = history_path.parent / "telegram_sent.json"
     notification = send_test_message() if os.getenv('TELEGRAM_TEST_MESSAGE', '').strip().lower() == 'true' else send_candidate_alerts(report, sent_path)
     if os.getenv('TELEGRAM_TEST_MESSAGE', '').strip().lower() != 'true':
