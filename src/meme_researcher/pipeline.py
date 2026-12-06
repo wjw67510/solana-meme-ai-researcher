@@ -16,6 +16,7 @@ from meme_researcher.telegram import send_candidate_alerts, send_test_message, s
 from meme_researcher.socials import summarize_social_presence
 from meme_researcher.wallets import monitor_smart_wallets, append_wallet_snapshot, compare_wallet_history
 from meme_researcher.team import run_team_review
+from meme_researcher.public_wallets import monitor_public_wallets, append_public_wallet_snapshot
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -332,6 +333,12 @@ def render_markdown(report: dict[str, Any]) -> str:
                   f"- 本轮重点研究候选：{audit.get('recommendation_count', 0)}",
                   f"- 数据源错误数：{audit.get('provider_errors', 0)}",
                   "- 若候选为0，请先看上面的分层数量和下方数据源错误，不代表扫描没有运行。", ""])
+    public_wallet_watch = report.get("public_wallet_watch") or {}
+    lines.extend(["", "## 自定义公开钱包观察（只读）", "",
+                  f"- 状态：{public_wallet_watch.get('status', 'unknown')}",
+                  f"- 已配置地址：{public_wallet_watch.get('wallet_count', 0)} 个；本轮实际查询：{public_wallet_watch.get('monitored_count', 0)} 个",
+                  f"- 成功读取：{public_wallet_watch.get('observed_count', 0)} 个；不可用：{len(public_wallet_watch.get('errors') or [])} 个",
+                  f"- 说明：{public_wallet_watch.get('note', '暂无')}", ""])
     wallet_watch = report.get("wallet_watch") or {}
     lines.extend(["", "## 智能钱包观察", "",
                   f"- 状态：{wallet_watch.get('status', 'unknown')}",
@@ -422,6 +429,10 @@ def main() -> int:
         report["historical_review"],
         report.get("wallet_watch") or {},
     )
+    public_wallet_watch_path = history_path.parent / "public_wallets.json"
+    report["public_wallet_watch"] = monitor_public_wallets(public_wallet_watch_path)
+    if report["public_wallet_watch"].get("wallet_count"):
+        append_public_wallet_snapshot(history_path.parent / "public_wallets_history.jsonl", report["public_wallet_watch"])
     wallet_history_path = history_path.parent / "wallets.jsonl"
     report["wallet_watch_history"] = compare_wallet_history(wallet_history_path, report.get("wallet_watch") or {})
     append_wallet_snapshot(wallet_history_path, report.get("wallet_watch") or {})
@@ -451,6 +462,8 @@ def main() -> int:
     for chain, decision in (report.get("decision_summary", {}).get("by_chain") or {}).items():
         print(f"Decision {chain}: status={decision.get('status')}; shortlist={decision.get('shortlist_count', 0)}; strong_watch={decision.get('strong_watch_count', 0)}")
     print(f"Telegram candidate alerts: {notification.get('status')} (tokens={notification.get('sent', 0)}, messages={notification.get('messages_sent', 0)})")
+    public_watch = report.get("public_wallet_watch") or {}
+    print(f"Public wallet watch: {public_watch.get('status')} (configured={public_watch.get('wallet_count', 0)}, observed={public_watch.get('observed_count', 0)})")
     for channel in ("golden_telegram", "growth_alerts", "radar_activity_alerts"):
         outcome = report.get(channel) or {}
         print(f"Telegram {channel}: {outcome.get('status', 'not_run')} (sent={outcome.get('sent', 0)})")
