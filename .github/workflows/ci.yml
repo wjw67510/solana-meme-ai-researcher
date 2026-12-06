@@ -96,8 +96,6 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git fetch origin main
-          git rebase origin/main
           git add data/snapshots.jsonl
           if [ -f data/golden_tracker.json ]; then git add data/golden_tracker.json; fi
           if [ -f data/telegram_sent.json ]; then git add data/telegram_sent.json; fi
@@ -110,15 +108,17 @@ jobs:
           if [ -f data/public_wallets_history.jsonl ]; then git add data/public_wallets_history.jsonl; fi
           if [ -f data/x_post_performance.json ]; then git add data/x_post_performance.json; fi
           if ! git diff --cached --quiet; then
+            # Commit generated state before rebasing. Rebasing with these files
+            # unstaged fails with "cannot rebase: You have unstaged changes".
             git commit -m "data: save automated research snapshot"
             pushed=false
             for attempt in 1 2 3; do
+              git fetch origin main
+              git rebase origin/main
               if git push origin HEAD:main; then
                 pushed=true
                 break
               fi
-              git fetch origin main
-              git rebase origin/main
             done
             if [ "$pushed" != "true" ]; then
               echo "Failed to push workflow state after three rebase attempts"
