@@ -1,6 +1,10 @@
 import unittest
 
-from meme_researcher.flap_stream import format_launch_event, record_trade_event
+from meme_researcher.flap_stream import (
+    format_launch_event,
+    record_trade_event,
+    prune_state,
+)
 
 
 class FlapStreamEventTests(unittest.TestCase):
@@ -34,10 +38,6 @@ class FlapStreamEventTests(unittest.TestCase):
         self.assertIn("来源 FOURMEME", detail)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class FlapTradeResonanceTests(unittest.TestCase):
     def test_alerts_after_three_buys_from_two_distinct_wallets(self):
         state = {}
@@ -67,3 +67,27 @@ class FlapTradeResonanceTests(unittest.TestCase):
         self.assertIsNone(record_trade_event(state, fresh, now=1000))
         self.assertIsNone(record_trade_event(state, fresh, now=1000))
         self.assertEqual(len(state["_trade_windows"]["0xdef"]["events"]), 1)
+
+
+class FlapStatePruningTests(unittest.TestCase):
+    def test_prunes_expired_windows_but_keeps_recent_activity(self):
+        state = {
+            "_trade_windows": {
+                "old": {"events": [], "seen": [], "last_activity": 1},
+                "fresh": {
+                    "events": [{"time": 699990, "type": "buy", "trader": "a"}],
+                    "seen": ["tx"], "last_activity": 699990
+                }
+            },
+            "old_alert": {"recorded_at": 1},
+            "fresh_alert": {"recorded_at": 699990}
+        }
+        prune_state(state, now=700000)
+        self.assertNotIn("old", state["_trade_windows"])
+        self.assertIn("fresh", state["_trade_windows"])
+        self.assertNotIn("old_alert", state)
+        self.assertIn("fresh_alert", state)
+
+
+if __name__ == "__main__":
+    unittest.main()
