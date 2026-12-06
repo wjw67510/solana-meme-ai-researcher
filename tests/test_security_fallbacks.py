@@ -34,6 +34,32 @@ class SecurityFallbackTests(unittest.TestCase):
         self.assertEqual(result["normalized"]["buy_tax"], 12.0)
         self.assertEqual(result["normalized"]["sell_tax"], 3.0)
 
+    def test_goplus_lp_holder_lock_coverage_is_reported_without_assuming_missing_is_unlocked(self):
+        address = "0xlp123"
+        row = {
+            "is_honeypot": "0", "cannot_buy": "0", "cannot_sell_all": "0",
+            "is_blacklisted": "0", "is_mintable": "0", "hidden_owner": "0",
+            "can_take_back_ownership": "0", "is_open_source": "1",
+            "creator_percent": "0.02",
+            "holders": [{"percent": "0.01"} for _ in range(10)],
+            "lp_holders": [
+                {"percent": "0.20", "is_locked": 1},
+                {"percent": "0.10", "is_locked": 0},
+                {"percent": "0.05"},
+            ],
+        }
+        result = fetch_goplus_security(
+            "base", address,
+            lambda url, timeout=20: {"code": 1, "result": {address: row}},
+        )
+        analysis = result["normalized"]["lp_holder_analysis"]
+        self.assertEqual(analysis["rows"], 3)
+        self.assertAlmostEqual(analysis["lp_share_pct"], 35.0)
+        self.assertAlmostEqual(analysis["locked_lp_share_pct"], 20.0)
+        self.assertEqual(analysis["lock_coverage_rows"], 2)
+        self.assertFalse(analysis["lock_coverage_complete"])
+        self.assertIn("不代表锁仓合约", analysis["note"])
+
     def test_goplus_partial_response_does_not_become_complete(self):
         address = "0x456"
 
