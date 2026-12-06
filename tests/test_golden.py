@@ -18,6 +18,10 @@ class GoldenTrackerTests(unittest.TestCase):
             self.assertEqual(second["top_10_24h"][0]["metric"],"market_cap")
             self.assertEqual(second["observed_count_24h"],1)
             self.assertEqual(second["awaiting_followup_count_24h"],1)
+            third=update_golden_tracker(path,[{"chain":"base","token_address":"0xBase","token_symbol":"BASE","market_cap_usd":30000,"risk_flags":["流动性偏低"]}], "2026-12-06T01:00:00+00:00")
+            self.assertEqual(third["tracked_tokens"],3)
+            stored=__import__("json").loads(path.read_text(encoding="utf-8"))["tokens"]["base:0xbase"]
+            self.assertEqual(stored["risk_flags"],["流动性偏低"])
 
 if __name__ == "__main__":
     unittest.main()
