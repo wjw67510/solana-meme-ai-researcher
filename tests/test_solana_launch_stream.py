@@ -22,6 +22,7 @@ class SolanaLaunchStreamTests(unittest.TestCase):
         self.assertEqual(_launch_kind(RAYDIUM_LAUNCHLAB_PROGRAM, ["Program log: Instruction: Initialize"]), "Raydium LaunchLab")
         self.assertEqual(_launch_kind(METEORA_DBC_PROGRAM, ["Program log: Instruction: initialize_virtual_pool_with_token2022"]), "Meteora DBC")
         self.assertEqual(_launch_kind(HEAVEN_PROGRAM, ["Program log: Instruction: create_standard_liquidity_pool"]), "Heaven")
+        self.assertEqual(_launch_kind(HEAVEN_PROGRAM, ["Program log: Instruction: CreateStandardLiquidityPool"]), "Heaven")
         self.assertIsNone(_launch_kind(PUMP_PROGRAM, ["Program log: Instruction: Buy"]))
 
     def test_only_new_token_mints_from_post_balances_are_extracted(self):
