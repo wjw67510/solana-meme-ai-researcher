@@ -114,29 +114,78 @@ def send_candidate_alerts(report: dict[str, Any], state_path: Path) -> dict[str,
     return {"status": "sent", "sent": len(pending), "message": "Telegram candidate alert delivered"}
 
 
+def _explorer_token_url(chain: str, address: str) -> str:
+    bases = {
+        "solana": "https://solscan.io/token/",
+        "bsc": "https://bscscan.com/token/",
+        "base": "https://basescan.org/token/",
+        "ethereum": "https://etherscan.io/token/",
+    }
+    return bases.get(chain, "") + address if chain in bases and address else ""
+
+
+def _usd(value: Any) -> str:
+    try:
+        return f"${float(value):,.0f}"
+    except (TypeError, ValueError):
+        return "暂无数据"
+
+
 def send_golden_leaderboard(tracker: dict[str, Any]) -> dict[str, Any]:
-    """Send only repeat-observed 24-hour cohort results; otherwise report accumulation."""
+    """Send a concise, plain-language 24-hour first-observed performance report."""
     token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
     if not token or not chat_id:
         return {"status": "not_configured", "sent": 0}
+
     rows = tracker.get("top_10_24h") or []
     lines = [
-        "🏆 金狗趋势榜｜24H首次发现追踪",
-        f"已追踪：{tracker.get('tracked_tokens', 0)} 个｜已复查：{tracker.get('observed_count_24h', 0)} 个｜等待下轮复查：{tracker.get('awaiting_followup_count_24h', 0)} 个",
-        f"AVE 多榜：{'已连接' if tracker.get('ave_connected') else '未连接（可选；免费公开数据源照常运行）'}",
+        "🏆 新币24小时观察榜（系统首次发现后）",
+        f"纳入追踪 {tracker.get('tracked_tokens', 0)} 个｜已复查 {tracker.get('observed_count_24h', 0)} 个｜等待复查 {tracker.get('awaiting_followup_count_24h', 0)} 个",
+        "说明：最高/当前倍数，都是相对系统第一次发现时的市值；不是买入收益。",
         "",
     ]
     if not rows:
         lines.extend([
-            "目前尚无完成至少两次观测的有效榜单样本。",
-            "系统正在累计首次发现后的价格/市值变化；不会把刚发现的币虚报成 1 倍金狗。",
-            "样本包括后续上涨和下跌项目，不只保留赢家。",
+            "目前还没有完成至少两次观测的币。",
+            "系统会继续复查；数据不足时不做排名。",
         ])
     else:
-        for i, row in enumerate(rows[:10], 1):
-            metric = "FDV代理" if row.get("metric") == "fdv_proxy" else "市值"
-            lines.append(f"{i}. [{row.get('chain')}] ${row.get('symbol')}｜{metric}最高 {row.get('peak_multiple', 0):.2f}x｜当前 {row.get('current_multiple', 0):.2f}x｜距峰值 {row.get('drawdown_from_peak_pct', 0):.1f}%")
-            lines.append(f"   首次 ${row.get('initial_market_cap_usd', 0):,.0f} → 观测峰值 ${row.get('peak_market_cap_usd', 0):,.0f}")
-    lines.extend(["", "统计从系统首次发现后开始；历史盘中高点不补造，不代表可成交收益或买入建议。"])
-    return _send_text(token, chat_id, "\\n".join(lines)[:3900])
+        for i, row in enumerate(rows[:6], 1):
+            chain = str(row.get("chain") or "").lower()
+            chain_name = {"solana": "Solana", "bsc": "BNB链", "base": "Base", "ethereum": "以太坊"}.get(chain, chain)
+            symbol = str(row.get("symbol") or "未知币")
+            name = str(row.get("name") or "").strip()
+            initial = row.get("initial_market_cap_usd")
+            current = row.get("current_market_cap_usd")
+            peak = row.get("peak_market_cap_usd")
+            peak_multiple = float(row.get("peak_multiple") or 0)
+            current_multiple = float(row.get("current_multiple") or 0)
+            peak_gain = (peak_multiple - 1) * 100
+            current_gain = (current_multiple - 1) * 100
+            drawdown = float(row.get("drawdown_from_peak_pct") or 0)
+            address = str(row.get("address") or "")
+            explorer = _explorer_token_url(chain, address)
+            metric_label = "FDV估算" if row.get("metric") == "fdv_proxy" else "市值"
+            risk_flags = row.get("risk_flags") or []
+            lines.extend([
+                f"{i}. ${symbol}｜{chain_name}" + (f"｜{name}" if name and name.lower() != symbol.lower() else ""),
+                f"表现：最高 {peak_multiple:.2f} 倍（+{peak_gain:.1f}%）；现在 {current_multiple:.2f} 倍（{current_gain:+.1f}%）",
+                f"{metric_label}：首次 {_usd(initial)} → 现在 {_usd(current)} → 最高 {_usd(peak)}",
+                f"走势：从发现后的最高点回落 {abs(drawdown):.1f}%" if drawdown < 0 else "走势：目前仍在观测高点",
+                f"流动性：{_usd(row.get('liquidity_usd'))}｜24小时成交量：{_usd(row.get('volume_24h_usd'))}",
+                f"合约地址：{address or '数据源未提供'}",
+                f"查看合约：{explorer}" if explorer else "查看合约：暂无浏览器链接",
+                f"风险提示：{'；'.join(str(x) for x in risk_flags[:3])}" if risk_flags else "风险提示：尚无完整合约安全检测结果，不能视为安全",
+                "",
+            ])
+        if len(rows) > 6:
+            lines.append(f"另有 {len(rows) - 6} 个完成复查的项目未在本条展开。")
+    lines.extend([
+        "重要：这是发现后的表现记录，不代表现在还能买到同样价格，也不是买入建议。",
+        "合约地址请核对链别；不要只凭倍数追高。",
+    ])
+    message = "\\n".join(lines)
+    if len(message) > 3900:
+        message = message[:3850] + "\\n…内容较长，已缩短；请查看系统报告。"
+    return _send_text(token, chat_id, message)
