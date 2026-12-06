@@ -57,6 +57,8 @@ def record_cross_token_early_buyers(
             "scan_id": scan, "chain": chain, "token_address": token,
             "wallet_address": wallet, "first_buy_timestamp": timestamp,
             "launchpad": str(row.get("launchpad") or "") or None,
+            "price_observed_at": _finite_positive(row.get("price_observed_at")),
+            "entry_price_usd": _finite_positive(row.get("entry_price_usd")),
         })
 
     # Deduplicate re-runs of the same scan/token/wallet; preserve prior observations.
@@ -104,4 +106,117 @@ def record_cross_token_early_buyers(
         "history_rows_retained": len(prior),
         "history_limit": history_limit,
         "note": "跨币重复出现仅代表同一公开地址在多个新币前5分钟买入记录中出现；不代表盈利、共同控制或未来表现。没有完整成交/持仓与固定期限价格数据，不计算胜率或收益率。",
+    }
+
+
+
+def _finite_positive(value: Any) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if number <= 0 or number != number or number in (float("inf"), float("-inf")):
+        return None
+    return number
+
+
+def update_wallet_forward_performance(
+    path: Path,
+    current_results: list[dict[str, Any]],
+    *,
+    observed_at: float,
+    horizons: dict[str, int] | None = None,
+    grace_seconds: dict[str, int] | None = None,
+) -> dict[str, Any]:
+    """Attach fixed-horizon token-price observations to early-buyer appearances.
+
+    Entry is the scanner's first available pool price, NOT the wallet's execution
+    price. Outcomes are therefore token-price proxies, not wallet PnL.
+    """
+    horizons = horizons or {"15m": 900, "1h": 3600, "6h": 21600}
+    grace_seconds = grace_seconds or {"15m": 900, "1h": 1800, "6h": 7200}
+    if not path.exists():
+        return {"status": "no_wallet_history", "wallet_samples": {}, "matched_updates": 0}
+    try:
+        rows = [
+            json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+    except (OSError, json.JSONDecodeError):
+        return {"status": "history_unavailable", "wallet_samples": {}, "matched_updates": 0}
+
+    prices: dict[tuple[str, str], float] = {}
+    for item in current_results:
+        chain = str(item.get("chain") or "").lower()
+        token = str(item.get("token_address") or "").lower()
+        price = _finite_positive(item.get("price_usd"))
+        if chain and token and price is not None:
+            prices[(chain, token)] = price
+
+    updated = 0
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        chain = str(row.get("chain") or "").lower()
+        token = str(row.get("token_address") or "").lower()
+        entry_at = _finite_positive(row.get("price_observed_at"))
+        entry_price = _finite_positive(row.get("entry_price_usd"))
+        if not chain or not token or entry_at is None or entry_price is None:
+            continue
+        current_price = prices.get((chain, token))
+        if current_price is None:
+            continue
+        for label, seconds in horizons.items():
+            if row.get("forward_returns", {}).get(label) is not None:
+                continue
+            grace = int(grace_seconds.get(label, seconds))
+            elapsed = float(observed_at) - entry_at
+            if elapsed < seconds or elapsed > seconds + grace:
+                continue
+            value = round((current_price / entry_price - 1.0) * 100.0, 4)
+            row.setdefault("forward_returns", {})[label] = {
+                "return_pct": value,
+                "elapsed_seconds": round(elapsed, 1),
+                "observed_at": float(observed_at),
+                "status": "observed",
+            }
+            updated += 1
+
+    # Persist only when a horizon observation was actually matched.
+    if updated:
+        path.write_text(
+            "".join(json.dumps(row, ensure_ascii=False) + "\\n" for row in rows),
+            encoding="utf-8",
+        )
+
+    by_wallet: dict[str, dict[str, list[float]]] = {}
+    for row in rows:
+        wallet = str(row.get("wallet_address") or "")
+        if not wallet:
+            continue
+        for label in horizons:
+            result = (row.get("forward_returns") or {}).get(label)
+            if isinstance(result, dict) and result.get("status") == "observed":
+                value = _finite_positive(1 + float(result.get("return_pct", 0)) / 100)
+                if value is not None:
+                    by_wallet.setdefault(wallet, {}).setdefault(label, []).append(
+                        float(result.get("return_pct"))
+                    )
+
+    profiles: dict[str, Any] = {}
+    for wallet, horizon_data in by_wallet.items():
+        profiles[wallet] = {}
+        for label, values in horizon_data.items():
+            profiles[wallet][label] = {
+                "sample_count": len(values),
+                "average_token_return_pct": round(sum(values) / len(values), 3),
+                "positive_rate_pct": round(sum(v > 0 for v in values) / len(values) * 100, 1),
+                "evidence_grade": "PRELIMINARY" if len(values) < 5 else "OBSERVED_5_PLUS",
+            }
+    return {
+        "status": "observed" if profiles else "awaiting_horizon_data",
+        "wallets_with_horizon_data": len(profiles),
+        "matched_updates": updated,
+        "wallet_samples": profiles,
+        "note": "收益以扫描器首次可用池价为基准，不是钱包真实成交价或扣除费用后的收益；只有在固定期限窗口内取得实际价格才记样本。缺失价格不补零；不足5个样本标记为初步观察。",
     }
