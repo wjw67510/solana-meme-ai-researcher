@@ -24,7 +24,7 @@ from meme_researcher.socials import summarize_social_presence
 from meme_researcher.wallets import monitor_smart_wallets, append_wallet_snapshot, compare_wallet_history
 from meme_researcher.team import run_team_review
 from meme_researcher.public_wallets import monitor_public_wallets, append_public_wallet_snapshot
-from meme_researcher.cross_token_wallets import record_cross_token_early_buyers, update_wallet_forward_performance
+from meme_researcher.cross_token_wallets import record_cross_token_early_buyers, update_wallet_forward_performance, build_cross_token_association_graph
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -530,6 +530,12 @@ def run_research(limit: int = 30) -> dict[str, Any]:
                     "launchpad": item.get("launchpad"),
                     "price_observed_at": started.timestamp(),
                     "entry_price_usd": item.get("price_usd"),
+                    "direct_funders": [
+                        str(edge.get("source") or "").strip()
+                        for edge in (trade.get("native_transfers") or [])
+                        if str(edge.get("destination") or "").strip() == str(trade.get("wallet_address") or "").strip()
+                        and str(edge.get("source") or "").strip()
+                    ],
                 })
     # Do not leak raw trade rows into the report or persisted snapshots.
     for item in results:
@@ -538,6 +544,15 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         Path("data/cross_token_early_buyers.jsonl"),
         cross_token_observations,
     )
+    cross_token_history_path = Path("data/cross_token_early_buyers.jsonl")
+    try:
+        cross_token_history_rows = [
+            parsed for line in cross_token_history_path.read_text(encoding="utf-8").splitlines()
+            if line.strip() for parsed in [json.loads(line)] if isinstance(parsed, dict)
+        ]
+    except (OSError, json.JSONDecodeError):
+        cross_token_history_rows = []
+    cross_token_association_graph = build_cross_token_association_graph(cross_token_history_rows)
     cross_token_wallet_performance = update_wallet_forward_performance(
         Path("data/cross_token_early_buyers.jsonl"),
         results,
@@ -678,6 +693,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "methodology": "Separate Solana, BNB Chain, Base and Ethereum screening. DexScreener public market data plus optional AVE discovery and contract risk reports. Not an investment recommendation.",
         "cross_token_wallet_watch": cross_token_wallet_watch,
         "cross_token_wallet_performance": cross_token_wallet_performance,
+        "cross_token_association_graph": cross_token_association_graph,
         "results": results,
         "decision_summary": {
             "summary": "Solana、BNB Chain、Base、Ethereum 四链独立筛选；只有通过短线买盘、多源交叉和合约风险检查的重点候选才会进入推荐榜。",
