@@ -23,7 +23,7 @@ from meme_researcher.launchpad_sources import discover_launchpad_tokens
 from meme_researcher.decision import build_decisions, classify_radar, build_radar_summary
 from meme_researcher.telegram import send_candidate_alerts, send_test_message, send_growth_alerts, send_radar_activity_alerts, send_golden_leaderboard, send_no_recommendation_digest
 from meme_researcher.socials import summarize_social_presence
-from meme_researcher.x_social import collect_x_mentions, update_x_post_performance
+from meme_researcher.x_social import collect_x_mentions, update_x_post_performance, load_x_followup_targets
 from meme_researcher.wallets import monitor_smart_wallets, append_wallet_snapshot, compare_wallet_history
 from meme_researcher.team import run_team_review
 from meme_researcher.public_wallets import monitor_public_wallets, append_public_wallet_snapshot
@@ -795,8 +795,37 @@ def run_research(limit: int = 30) -> dict[str, Any]:
     gmgn_summary = enrich_with_gmgn(results)
     errors.extend(gmgn_summary.get('errors', []))
     x_social_summary = collect_x_mentions(results)
-    x_post_performance_summary = update_x_post_performance(results, Path("data/x_post_performance.json"))
+    x_performance_path = Path("data/x_post_performance.json")
+    current_token_ids = {
+        (str(item.get("chain") or "").lower(), str(item.get("token_address") or "").lower())
+        for item in results if item.get("chain") and item.get("token_address")
+    }
+    x_followup_targets = [
+        item for item in load_x_followup_targets(x_performance_path, limit=8)
+        if (item["chain"], item["token_address"].lower()) not in current_token_ids
+    ]
+    x_followup_price_updates = []
+    x_followup_errors = []
+    for tracked in x_followup_targets:
+        try:
+            pairs = fetch_token_pairs(tracked["token_address"], tracked["chain"])
+            analyzed_pairs = [analyze_pair(pair, tracked["chain"]) for pair in pairs]
+            if analyzed_pairs:
+                best_pair = max(analyzed_pairs, key=lambda row: (_number(row.get("liquidity_usd")), _number(row.get("volume_24h_usd"))))
+                x_followup_price_updates.append({
+                    "chain": tracked["chain"],
+                    "token_address": tracked["token_address"],
+                    "price_usd": best_pair.get("price_usd"),
+                })
+        except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError, KeyError, TypeError) as exc:
+            x_followup_errors.append(f"{tracked['chain']}:{tracked['token_address'][:8]}… X follow-up price: {type(exc).__name__}: {str(exc)[:120]}")
+    x_social_summary["followup_tokens_checked"] = len(x_followup_targets)
+    x_social_summary["followup_price_lookup_errors"] = len(x_followup_errors)
+    x_post_performance_summary = update_x_post_performance(
+        results, x_performance_path, price_updates=x_followup_price_updates,
+    )
     errors.extend([f"X RSS: {item}" for item in x_social_summary.get('errors', [])])
+    errors.extend(x_followup_errors)
     results.sort(key=lambda x: (x['research_score'], x['liquidity_usd'], x['volume_24h_usd']), reverse=True)
     for candidate in results:
         candidate.update(classify_radar(candidate))
