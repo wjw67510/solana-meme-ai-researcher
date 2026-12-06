@@ -46,7 +46,7 @@ class AveTests(unittest.TestCase):
         with patch.dict(os.environ, {"AVE_API_KEY":"test-key"}):
             with patch("meme_researcher.ave._request", side_effect=fake_request):
                 rows, errors = discover_market_tokens()
-        self.assertEqual(set(calls), {"new","hot","meme","gainer","loser","solana","bsc"})
+        self.assertEqual(set(calls), {"new","hot","meme","gainer","loser","solana","bsc","base","ethereum"})
         self.assertEqual(len(rows), 2)
         self.assertEqual(rows[0]["ave_source_topics"], ["new","gainer"])
         self.assertEqual(errors, [])
