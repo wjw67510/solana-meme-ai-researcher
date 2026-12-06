@@ -1,6 +1,6 @@
 import unittest
 
-from meme_researcher.security_fallbacks import fetch_goplus_security, fetch_goplus_solana_security, fetch_rugcheck_security
+from meme_researcher.security_fallbacks import fetch_goplus_security, fetch_goplus_solana_security, fetch_rugcheck_security, fetch_honeypot_is_security
 
 
 class SecurityFallbackTests(unittest.TestCase):
@@ -34,6 +34,63 @@ class SecurityFallbackTests(unittest.TestCase):
         self.assertEqual(result["normalized"]["buy_tax"], 12.0)
         self.assertEqual(result["normalized"]["sell_tax"], 3.0)
 
+    def test_goplus_integer_zero_open_source_is_flagged(self):
+        address = "0xclosedsource"
+        row = {
+            "is_honeypot": "0", "cannot_buy": "0", "cannot_sell_all": "0",
+            "is_blacklisted": "0", "is_mintable": "0", "hidden_owner": "0",
+            "can_take_back_ownership": "0", "is_open_source": 0,
+            "creator_percent": "0.01",
+            "holders": [{"percent": "0.01"} for _ in range(10)],
+        }
+        result = fetch_goplus_security(
+            "base", address,
+            lambda url, timeout=20: {"code": 1, "result": {address: row}},
+        )
+        self.assertTrue(any("未验证合约源码" in flag for flag in result["raw_risk_flags"]))
+
+    def test_goplus_missing_lp_holder_rows_remain_unknown(self):
+        address = "0xno-lp-data"
+        row = {
+            "is_honeypot": "0", "cannot_buy": "0", "cannot_sell_all": "0",
+            "is_blacklisted": "0", "is_mintable": "0", "hidden_owner": "0",
+            "can_take_back_ownership": "0", "is_open_source": "1",
+            "creator_percent": "0.01",
+            "holders": [{"percent": "0.01"} for _ in range(10)],
+        }
+        result = fetch_goplus_security(
+            "base", address,
+            lambda url, timeout=20: {"code": 1, "result": {address: row}},
+        )
+        self.assertIsNone(result["normalized"]["lp_holder_analysis"])
+
+    def test_goplus_lp_holder_lock_coverage_is_reported_without_assuming_missing_is_unlocked(self):
+        address = "0xlp123"
+        row = {
+            "is_honeypot": "0", "cannot_buy": "0", "cannot_sell_all": "0",
+            "is_blacklisted": "0", "is_mintable": "0", "hidden_owner": "0",
+            "can_take_back_ownership": "0", "is_open_source": "1",
+            "creator_percent": "0.02",
+            "holders": [{"percent": "0.01"} for _ in range(10)],
+            "lp_holders": [
+                {"percent": "0.20", "is_locked": 1},
+                {"percent": "0.10", "is_locked": 0},
+                {"percent": "0.05"},
+            ],
+        }
+        result = fetch_goplus_security(
+            "base", address,
+            lambda url, timeout=20: {"code": 1, "result": {address: row}},
+        )
+        analysis = result["normalized"]["lp_holder_analysis"]
+        self.assertEqual(analysis["rows"], 3)
+        self.assertAlmostEqual(analysis["lp_share_pct"], 35.0)
+        self.assertAlmostEqual(analysis["observed_locked_lp_share_pct"], 20.0)
+        self.assertIsNone(analysis["locked_lp_share_pct"])
+        self.assertEqual(analysis["lock_coverage_rows"], 2)
+        self.assertFalse(analysis["lock_coverage_complete"])
+        self.assertIn("不代表锁仓合约", analysis["note"])
+
     def test_goplus_partial_response_does_not_become_complete(self):
         address = "0x456"
 
@@ -63,6 +120,66 @@ class SecurityFallbackTests(unittest.TestCase):
         self.assertIn("creatorBalance/creator", result["missing_fields"])
         self.assertTrue(result["risk_flags"])
         self.assertNotIn("is_honeypot", result)
+
+    def test_rugcheck_active_authorities_and_mutable_metadata_are_explicit_risks(self):
+        def fake_get_json(url, timeout=20):
+            return {
+                "token": {"mintAuthority": "MintAuth111", "freezeAuthority": "FreezeAuth222"},
+                "tokenMeta": {"mutable": True},
+                "topHolders": [{"pct": 0.01} for _ in range(10)],
+                "creatorBalance": "100",
+                "risks": [],
+                "lpLockedPct": 65,
+            }
+        result = fetch_rugcheck_security("MintRisk123", fake_get_json)
+        self.assertFalse(result["mint_authority_revoked"])
+        self.assertFalse(result["freeze_authority_revoked"])
+        self.assertTrue(result["metadata_mutable"])
+        self.assertTrue(any("Mint Authority" in flag for flag in result["risk_flags"]))
+        self.assertTrue(any("Freeze Authority" in flag for flag in result["risk_flags"]))
+        self.assertTrue(any("Metadata" in flag for flag in result["risk_flags"]))
+        self.assertEqual(result["lp_locked_pct"], 65)
+
+    def test_rugcheck_missing_authority_keys_remain_unknown_not_revoked(self):
+        def fake_get_json(url, timeout=20):
+            return {
+                "token": {},
+                "tokenMeta": {},
+                "topHolders": [{"pct": 0.01} for _ in range(10)],
+                "creatorBalance": "0",
+                "risks": [],
+            }
+        result = fetch_rugcheck_security("MintUnknown123", fake_get_json)
+        self.assertIsNone(result["mint_authority_revoked"])
+        self.assertIsNone(result["freeze_authority_revoked"])
+        self.assertIn("token.mintAuthority", result["missing_fields"])
+        self.assertIn("token.freezeAuthority", result["missing_fields"])
+
+    def test_rugcheck_string_true_metadata_mutability_is_flagged(self):
+        def fake_get_json(url, timeout=20):
+            return {
+                "token": {"mintAuthority": None, "freezeAuthority": None},
+                "tokenMeta": {"mutable": "true"},
+                "topHolders": [{"pct": 0.01} for _ in range(10)],
+                "creatorBalance": "0",
+                "risks": [],
+            }
+        result = fetch_rugcheck_security("MintMutable123", fake_get_json)
+        self.assertTrue(any("Metadata" in flag for flag in result["risk_flags"]))
+
+    def test_rugcheck_revoked_authorities_are_not_flagged(self):
+        def fake_get_json(url, timeout=20):
+            return {
+                "token": {"mintAuthority": None, "freezeAuthority": None},
+                "tokenMeta": {"mutable": False},
+                "topHolders": [{"pct": 0.01} for _ in range(10)],
+                "creatorBalance": "0",
+                "risks": [],
+            }
+        result = fetch_rugcheck_security("MintSafe123", fake_get_json)
+        self.assertTrue(result["mint_authority_revoked"])
+        self.assertTrue(result["freeze_authority_revoked"])
+        self.assertEqual(result["risk_flags"], [])
 
     def test_unsupported_goplus_chain_is_not_checked(self):
         result = fetch_goplus_security("solana", "Mint123", lambda *a, **k: {})
@@ -111,6 +228,53 @@ class SecurityFallbackTests(unittest.TestCase):
         self.assertIn("Solana honeypot 行为检查", result["missing_fields"])
         self.assertNotIn("is_honeypot", result.get("fields", {}))
 
+
+    def test_honeypot_is_evm_simulation_is_supplemental_not_complete(self):
+        address = "0xabc123"
+        def fake_get_json(url, timeout=20):
+            self.assertIn("/v2/IsHoneypot", url)
+            self.assertIn("chainID=56", url)
+            self.assertIn("pair=0xpair", url)
+            return {
+                "honeypotResult": {"isHoneypot": True, "honeypotReason": "sell blocked"},
+                "simulationResult": {"buyTax": 2.0, "sellTax": 18.0, "buyGas": "100000", "sellGas": "120000"},
+                "simulationSuccess": True,
+                "summary": {"risk": "honeypot", "riskLevel": 95,
+                            "flags": [{"flag": "BLOCKED", "description": "Transfers blocked"}]},
+                "contractCode": {"openSource": True, "isProxy": False},
+                "holderAnalysis": {"holders": "4", "failed": "1", "successful": "3"},
+            }
+        result = fetch_honeypot_is_security("bsc", address, fake_get_json, "0xpair")
+        self.assertTrue(result["checked"])
+        self.assertFalse(result["complete"])
+        self.assertTrue(result["is_honeypot"])
+        self.assertEqual(result["risk_level"], 95)
+        self.assertTrue(any("Honeypot" in flag for flag in result["risk_flags"]))
+        self.assertTrue(any("卖出测试失败" in flag for flag in result["risk_flags"]))
+        self.assertTrue(any("持有人集中度" in field for field in result["missing_fields"]))
+
+    def test_honeypot_is_reads_documented_summary_flags_and_failed_simulation(self):
+        def fake_get_json(url, timeout=20):
+            return {
+                "summary": {"risk": "high", "riskLevel": 72,
+                            "flags": [{"flag": "CLOSED_SOURCE", "description": "Source unavailable"}]},
+                "simulationSuccess": False,
+                "simulationError": "Insufficient liquidity",
+                "honeypotResult": {"isHoneypot": False},
+                "contractCode": {"openSource": False, "isProxy": True, "hasProxyCalls": True},
+            }
+        result = fetch_honeypot_is_security("base", "0xdef", fake_get_json)
+        self.assertFalse(result["complete"])
+        self.assertFalse(result["simulation_success"])
+        self.assertEqual(result["risk_level"], 72)
+        self.assertTrue(any("Source unavailable" in flag for flag in result["risk_flags"]))
+        self.assertTrue(any("模拟失败" in flag for flag in result["risk_flags"]))
+        self.assertIn("实际买卖模拟未成功", result["missing_fields"])
+
+    def test_honeypot_is_unsupported_chain_stays_unknown(self):
+        result = fetch_honeypot_is_security("solana", "Mint123", lambda *a, **k: {})
+        self.assertFalse(result["checked"])
+        self.assertFalse(result["complete"])
 
 if __name__ == "__main__":
     unittest.main()

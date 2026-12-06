@@ -56,6 +56,47 @@ def fetch_goplus_security(chain: str, address: str, get_json) -> dict[str, Any]:
                 "is_lp": _truthy(holder.get("is_lp")),
             })
 
+    # GoPlus exposes LP holders separately from token holders. Measure only
+    # explicit LP-holder rows; missing lock fields remain unknown, never "unlocked".
+    lp_rows = row.get("lp_holders")
+    lp_analysis = None
+    if isinstance(lp_rows, list) and lp_rows:
+        lp_total = 0.0
+        locked_total = 0.0
+        burned_total = 0.0
+        known_lock_rows = 0
+        for lp in lp_rows:
+            if not isinstance(lp, dict):
+                continue
+            raw_pct = _first(lp, "percent", "percentage")
+            try:
+                pct = float(raw_pct) * 100 if raw_pct is not None else None
+            except (TypeError, ValueError):
+                pct = None
+            if pct is not None and pct >= 0:
+                lp_total += pct
+            lock_value = _first(lp, "is_locked", "locked")
+            if lock_value is not None:
+                known_lock_rows += 1
+                if _truthy(lock_value) and pct is not None:
+                    locked_total += pct
+            burn_value = _first(lp, "burn_ratio", "burn_percent")
+            try:
+                if burn_value is not None:
+                    burned_total += float(burn_value) * (100 if float(burn_value) <= 1 else 1)
+            except (TypeError, ValueError):
+                pass
+        lp_analysis = {
+            "rows": len(lp_rows),
+            "lp_share_pct": round(lp_total, 4) if lp_total else None,
+            "observed_locked_lp_share_pct": round(locked_total, 4) if known_lock_rows and lp_total else None,
+            "locked_lp_share_pct": round(locked_total, 4) if known_lock_rows == len(lp_rows) and lp_total else None,
+            "lock_coverage_rows": known_lock_rows,
+            "lock_coverage_complete": known_lock_rows == len(lp_rows),
+            "burn_ratio_sum_pct": round(burned_total, 4) if burned_total else None,
+            "note": "按 GoPlus 返回的 LP holder 行统计；不代表锁仓合约已独立审计，也不证明流动性永久不可撤回。",
+        }
+
     creator_percent = _first(row, "creator_percent", "creator_percentage")
     if creator_percent is not None:
         try:
@@ -86,6 +127,7 @@ def fetch_goplus_security(chain: str, address: str, get_json) -> dict[str, Any]:
         "is_open_source": _first(row, "is_open_source"),
         "creator_percent": creator_percent,
         "token_holders_rank": normalized_holders,
+        "lp_holder_analysis": lp_analysis,
         "buy_tax": percentage_points(_first(row, "buy_tax")),
         "sell_tax": percentage_points(_first(row, "sell_tax")),
         "external_call": _first(row, "external_call"),
@@ -116,7 +158,7 @@ def fetch_goplus_security(chain: str, address: str, get_json) -> dict[str, Any]:
                         "transfer_pausable", "slippage_modifiable", "personal_slippage_modifiable",
                         "trading_cooldown", "is_proxy")
             if key in row and _truthy(row.get(key))
-        ] + (["GoPlus 未验证合约源码（is_open_source=0）"] if row.get("is_open_source") == "0" else []),
+        ] + (["GoPlus 未验证合约源码（is_open_source=0）"] if row.get("is_open_source") in (0, "0", False) else []),
     }
 
 
@@ -165,6 +207,15 @@ def fetch_rugcheck_security(address: str, get_json) -> dict[str, Any]:
     ])
     risks = payload.get("risks") if isinstance(payload.get("risks"), list) else []
     risk_flags = []
+    mint_authority = token.get("mintAuthority")
+    freeze_authority = token.get("freezeAuthority")
+    metadata_mutable = meta.get("mutable")
+    if mint_authority not in (None, ""):
+        risk_flags.append("RugCheck：Mint Authority 仍存在，代币增发权限未撤销")
+    if freeze_authority not in (None, ""):
+        risk_flags.append("RugCheck：Freeze Authority 仍存在，账户冻结权限未撤销")
+    if _truthy(metadata_mutable):
+        risk_flags.append("RugCheck：代币 Metadata 仍可修改")
     for risk in risks:
         if not isinstance(risk, dict):
             continue
@@ -181,9 +232,11 @@ def fetch_rugcheck_security(address: str, get_json) -> dict[str, Any]:
         "missing_fields": missing,
         "risk_score_normalised": payload.get("score_normalised"),
         "risk_flags": risk_flags,
-        "mint_authority": token.get("mintAuthority"),
-        "freeze_authority": token.get("freezeAuthority"),
-        "metadata_mutable": meta.get("mutable"),
+        "mint_authority": mint_authority,
+        "freeze_authority": freeze_authority,
+        "mint_authority_revoked": (mint_authority in (None, "") if "mintAuthority" in token else None),
+        "freeze_authority_revoked": (freeze_authority in (None, "") if "freezeAuthority" in token else None),
+        "metadata_mutable": metadata_mutable,
         "lp_locked_pct": payload.get("lpLockedPct"),
         "holder_rows": len(normalized_holders) if isinstance(normalized_holders, list) else 0,
         "note": "RugCheck 风险报告是独立风险信号；不把未提供的蜜罐/买卖权限字段推断为安全。",
@@ -291,4 +344,98 @@ def fetch_goplus_solana_security(address: str, get_json) -> dict[str, Any]:
         "top_holders": holder_rows,
         "risk_flags": risks,
         "note": "GoPlus Solana Beta 仅作为补充风险证据；不等同于买卖模拟或蜜罐检测。",
+    }
+
+
+def fetch_honeypot_is_security(chain: str, address: str, get_json, pair_address: str | None = None) -> dict[str, Any]:
+    """Read-only Honeypot.is simulation for supported EVM tokens; supplemental, never a complete audit."""
+    chain_id = EVM_CHAIN_IDS.get(str(chain).lower())
+    if not chain_id:
+        return {"provider": "Honeypot.is", "status": "unsupported_chain", "checked": False, "complete": False}
+    url = (
+        "https://api.honeypot.is/v2/IsHoneypot"
+        f"?address={quote(address, safe='')}&chainID={chain_id}"
+    )
+    if pair_address:
+        url += f"&pair={quote(pair_address, safe='')}"
+    payload = get_json(url, timeout=18)
+    if not isinstance(payload, dict):
+        raise RuntimeError("Honeypot.is returned an unrecognized response")
+    hp = payload.get("honeypotResult") if isinstance(payload.get("honeypotResult"), dict) else {}
+    simulation = payload.get("simulationResult") if isinstance(payload.get("simulationResult"), dict) else {}
+    contract = payload.get("contractCode") if isinstance(payload.get("contractCode"), dict) else {}
+    summary = payload.get("summary") if isinstance(payload.get("summary"), dict) else {}
+    # Current docs describe summary.flags; legacy top-level flags may also appear.
+    flags = summary.get("flags") if isinstance(summary.get("flags"), list) else payload.get("flags")
+    flags = flags if isinstance(flags, list) else []
+    is_honeypot = hp.get("isHoneypot")
+    missing = []
+    if not isinstance(is_honeypot, bool):
+        missing.append("honeypotResult.isHoneypot")
+    if simulation.get("buyTax") is None:
+        missing.append("simulationResult.buyTax（模拟失败或未提供）")
+    if simulation.get("sellTax") is None:
+        missing.append("simulationResult.sellTax（模拟失败或未提供）")
+    simulation_success = payload.get("simulationSuccess")
+    holder_analysis = payload.get("holderAnalysis") if isinstance(payload.get("holderAnalysis"), dict) else {}
+    risk_flags = []
+    reason = hp.get("honeypotReason")
+    if is_honeypot is True:
+        risk_flags.append("Honeypot.is 模拟/分析检测为 Honeypot" + (f"：{reason}" if reason else ""))
+    risk_level = summary.get("riskLevel")
+    try:
+        if risk_level is not None and float(risk_level) >= 60:
+            risk_flags.append(f"Honeypot.is 综合风险等级偏高：{summary.get('risk')} / {risk_level}")
+    except (TypeError, ValueError):
+        pass
+    try:
+        failed_holders = int(holder_analysis.get("failed") or 0)
+        analyzed_holders = int(holder_analysis.get("holders") or 0)
+        if failed_holders > 0:
+            risk_flags.append(f"Honeypot.is 持有人卖出测试失败：{failed_holders}/{analyzed_holders} 个被抽样钱包")
+    except (TypeError, ValueError):
+        pass
+    for flag in flags:
+        if isinstance(flag, dict):
+            label = flag.get("description") or flag.get("flag") or flag.get("type")
+            if label:
+                risk_flags.append(f"Honeypot.is 风险标记：{label}")
+        elif flag:
+            risk_flags.append(f"Honeypot.is 风险标记：{str(flag)[:120]}")
+    buy_tax, sell_tax = simulation.get("buyTax"), simulation.get("sellTax")
+    try:
+        if buy_tax is not None and float(buy_tax) > 10:
+            risk_flags.append(f"Honeypot.is 买入税偏高：{float(buy_tax):g}%")
+    except (TypeError, ValueError):
+        missing.append("simulationResult.buyTax（格式无效）")
+    try:
+        if sell_tax is not None and float(sell_tax) > 10:
+            risk_flags.append(f"Honeypot.is 卖出税偏高：{float(sell_tax):g}%")
+    except (TypeError, ValueError):
+        missing.append("simulationResult.sellTax（格式无效）")
+    if simulation_success is False:
+        missing.append("实际买卖模拟未成功")
+        if payload.get("simulationError"):
+            risk_flags.append(f"Honeypot.is 模拟失败：{str(payload.get('simulationError'))[:160]}")
+    return {
+        "provider": "Honeypot.is",
+        "status": "partial" if missing else "supplemental",
+        "checked": True,
+        "complete": False,
+        "missing_fields": missing + ["持有人集中度/前10持有人分布与完整管理员权限（此接口不提供）"],
+        "is_honeypot": is_honeypot,
+        "honeypot_reason": reason,
+        "risk": summary.get("risk"),
+        "risk_level": risk_level,
+        "buy_tax": buy_tax,
+        "sell_tax": sell_tax,
+        "buy_gas": simulation.get("buyGas"),
+        "sell_gas": simulation.get("sellGas"),
+        "simulation_success": simulation_success,
+        "contract_open_source": contract.get("openSource"),
+        "contract_is_proxy": contract.get("isProxy"),
+        "contract_has_proxy_calls": contract.get("hasProxyCalls"),
+        "holder_analysis": holder_analysis,
+        "risk_flags": sorted(set(risk_flags)),
+        "note": "Honeypot.is 模拟/风险结果是补充证据；模拟失败或未提供字段必须标为未知，不能视为通过。",
     }
