@@ -46,7 +46,8 @@ class XSocialTests(unittest.TestCase):
         self.assertEqual(candidate["x_mention_count"], 1)
         self.assertEqual(candidate["research_score"], 88)
         self.assertEqual(summary["matched_mentions"], 1)
-        self.assertEqual(summary["status"], "configured")
+        self.assertEqual(summary["status"], "active")
+        self.assertEqual(summary["feeds_succeeded"], 1)
 
 
     def test_solana_contract_address_matching_is_case_sensitive(self):
@@ -84,6 +85,36 @@ class XSocialTests(unittest.TestCase):
         self.assertIn("cz_binance", handles)
         self.assertIn("vitalikbuterin", handles)
         self.assertTrue(all(item["feed_url"].startswith("https://") for item in feeds))
+        self.assertTrue(all("/exclude_rts_replies" not in item["feed_url"] for item in feeds))
+
+    def test_all_failed_x_feeds_are_reported_unavailable(self):
+        candidate = {"chain": "solana", "token_address": MINT}
+        summary = collect_x_mentions(
+            [candidate],
+            feeds=[{"handle": "one", "feed_url": "https://rss.example/one"}],
+            fetcher=lambda _: (_ for _ in ()).throw(RuntimeError("feed unavailable")),
+            now=datetime(2026, 12, 6, 16, 5, tzinfo=timezone.utc),
+        )
+        self.assertEqual(summary["status"], "unavailable")
+        self.assertEqual(summary["feeds_succeeded"], 0)
+        self.assertEqual(len(summary["errors"]), 1)
+
+    def test_partial_x_feed_failure_is_not_reported_fully_active(self):
+        candidate = {"chain": "solana", "token_address": MINT}
+        feeds = [
+            {"handle": "ok", "feed_url": "https://rss.example/ok"},
+            {"handle": "bad", "feed_url": "https://rss.example/bad"},
+        ]
+        def fetch(url):
+            if url.endswith("/bad"):
+                raise RuntimeError("feed unavailable")
+            return "<rss><channel></channel></rss>"
+        summary = collect_x_mentions(
+            [candidate], feeds=feeds, fetcher=fetch,
+            now=datetime(2026, 12, 6, 16, 5, tzinfo=timezone.utc),
+        )
+        self.assertEqual(summary["status"], "partial")
+        self.assertEqual(summary["feeds_succeeded"], 1)
 
     def test_post_performance_uses_first_observation_not_post_time_price(self):
         post = {
