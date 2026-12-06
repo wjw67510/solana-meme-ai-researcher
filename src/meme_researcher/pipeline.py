@@ -253,7 +253,17 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             candidate['community_takeover'] = key in takeover_map
             results.append(candidate)
             by_identity[key] = candidate
-    risk_targets = sorted(results, key=lambda x: (x.get('volume_24h_usd', 0), x.get('liquidity_usd', 0)), reverse=True)[:20] if os.getenv('AVE_API_KEY', '').strip() else []
+    # Give each supported chain a fair share of the read-only contract-risk
+    # budget. Candidates without a successful check remain blocked by decision.py.
+    risk_targets = []
+    if os.getenv('AVE_API_KEY', '').strip():
+        for chain in ("solana", "bsc", "base", "ethereum"):
+            chain_rows = [x for x in results if x.get("chain") == chain]
+            risk_targets.extend(sorted(
+                chain_rows,
+                key=lambda x: (x.get("volume_24h_usd", 0), x.get("liquidity_usd", 0)),
+                reverse=True,
+            )[:10])
     ave_risk_checks = 0
     for candidate in risk_targets:
         try:
@@ -290,8 +300,8 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "methodology": "Separate Solana, BNB Chain, Base and Ethereum screening. DexScreener public market data plus optional AVE discovery and contract risk reports. Not an investment recommendation.",
         "results": results,
         "decision_summary": {
-            "summary": "Solana 与 BNB Chain 分开筛选；以下候选仅供研究观察，不是买入指令。",
-            "status": "SHORTLIST_AVAILABLE" if any(build_decisions([x for x in results if x.get("chain") == chain])["status"] == "SHORTLIST_AVAILABLE" for chain in ("solana", "bsc", "base", "ethereum")) else "NO_RECOMMENDATION",
+            "summary": "Solana、BNB Chain、Base、Ethereum 四链独立筛选；只有通过短线买盘、多源交叉和合约风险检查的重点候选才会进入推荐榜。",
+            "status": "STRONG_CANDIDATES_AVAILABLE" if any(build_decisions([x for x in results if x.get("chain") == chain])["status"] == "STRONG_CANDIDATES_AVAILABLE" for chain in ("solana", "bsc", "base", "ethereum")) else "NO_STRONG_CANDIDATES",
             "by_chain": {chain: build_decisions([x for x in results if x.get("chain") == chain]) for chain in ("solana", "bsc", "base", "ethereum")},
             "top_candidates": [dict(candidate, chain=chain) for chain in ("solana", "bsc", "base", "ethereum") for candidate in build_decisions([x for x in results if x.get("chain") == chain])["top_candidates"]],
         },
