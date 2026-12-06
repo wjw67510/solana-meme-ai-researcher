@@ -1,29 +1,46 @@
 # Solana Meme AI Researcher
 
-本仓库用于构建一个以 Solana meme token 研究为核心的自动化研究项目。
+免费优先的 Solana Meme 代币公开数据研究项目。
 
-## 当前阶段
+## 已实现（v0.2.0）
 
-这是第一阶段的基础骨架，不代表 AI 员工已经能够自主联网研究或自动交易。
+- 自动发现 DexScreener 最新公开 Solana token profiles。
+- 拉取交易池公开指标：流动性、24 小时成交量、买卖笔数、价格波动、FDV、交易池年龄。
+- 透明规则评分与风险提示；多角色报告说明数据、研究、风险、回测和工程检查职责。
+- 输出 JSON 与 Markdown 报告。
+- GitHub Actions：推送/PR 自动单元测试；每 6 小时定时采集；也支持手动运行。
+- 研究报告以 GitHub Actions Artifact 保存 14 天。
 
-- GitHub Actions：在推送代码和提交 Pull Request 时执行基础检查。
-- 团队角色：先定义研究、数据核验、风险审查、工程测试和报告整理职责。
-- 默认安全策略：只做公开数据研究与模拟分析；不保存钱包私钥，不自动签名、不自动下单。
-- 成本原则：优先使用 GitHub 公共仓库与免费额度；任何需要付费 API、持续运行服务器或充值的步骤，必须先说明并取得同意。
+## 手机管理
 
-## 目录
+1. 打开仓库的 Actions 页面。
+2. 选择 **Project checks and research**。
+3. 点击 **Run workflow** 可立即启动一次研究。
+4. 运行完成后打开任务记录，在 **Artifacts** 下载 `solana-research-<运行编号>`。
 
-- `docs/TEAM_ROLES.md`：虚拟研究团队职责与工作流程
-- `.github/workflows/ci.yml`：基础自动检查
+仓库地址：https://github.com/wjw67510/solana-meme-ai-researcher/actions
 
-## 下一阶段
+## 免费与运行边界
 
-1. 确定公开数据源及其速率限制。
-2. 建立可复现的数据采集、清洗和质量检查模块。
-3. 建立研究评分、风险标记和历史回测；不把评分描述为收益保证。
-4. 再接入可免费使用且有明确额度的模型服务；密钥只放 GitHub Actions Secrets，绝不提交到代码。
-5. 通过 Issue / Pull Request 审核产出，未经批准不自动部署或执行资金操作。
+- 不需要配置付费 API Key，不需要自建服务器。
+- GitHub Actions 公共仓库免费额度及限额以 GitHub 当前政策为准。
+- DexScreener 公共 API 无需本项目配置 API Key，但受其速率限制和服务条款约束。
+- 目前是自动化、可解释的规则研究流水线，不是已经接入大语言模型的自主 AI 员工团队。
+- 当前没有历史数据库，因此尚未进行可靠的时间序列回测；下一阶段需积累连续快照。
+- 当前不连接钱包、不读取私钥、不签名、不自动交易。
 
-## 运行
+## 研究分数的含义
 
-推送到分支或创建 Pull Request 时，GitHub Actions 会运行基础检查。当前没有模型 API 或自动交易功能。
+分数是根据流动性、成交量、交易活跃度等指标构建的启发式观察分，不是上涨概率、项目安全认证或买卖信号。风险提示也不等于完整合约审计。
+
+## 本地运行
+
+需要 Python 3.10+：
+
+```bash
+python -m pip install -e .
+python -m unittest discover -s tests -v
+python -m meme_researcher.pipeline
+```
+
+完整操作说明见 [docs/OPERATIONS.md](docs/OPERATIONS.md)，团队角色见 [docs/TEAM_ROLES.md](docs/TEAM_ROLES.md)。
