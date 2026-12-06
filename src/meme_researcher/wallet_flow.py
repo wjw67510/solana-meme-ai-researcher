@@ -19,12 +19,11 @@ def analyze_early_wallet_flow(
     creator_wallet: str | None = None,
     liquidity_observations: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Analyze normalized, read-only launch transactions; never infer missing wallet links.
+    """Analyze normalized, explicitly classified pool swaps; never infer sells from transfers.
 
-    Each transaction may contain: timestamp, slot, buyer_wallet, token_delta,
-    and native_transfers=[{"source": wallet, "destination": wallet, "amount": float}].
-    Native transfers must come from a transaction decoder; this function does not
-    pretend raw account co-occurrence proves common ownership.
+    Each transaction may contain timestamp, slot, wallet_address, side ("buy"/"sell"),
+    token_delta (positive token quantity), and optional decoded native_transfers.
+    Legacy buyer_wallet + positive token_delta rows without side remain buy observations.
     """
     launch_ts = _number(launch_timestamp)
     if launch_ts is None:
@@ -36,31 +35,39 @@ def analyze_early_wallet_flow(
             continue
         timestamp = _number(tx.get("timestamp"))
         slot = _number(tx.get("slot"))
-        wallet = str(tx.get("buyer_wallet") or "").strip()
+        wallet = str(tx.get("wallet_address") or tx.get("buyer_wallet") or tx.get("seller_wallet") or "").strip()
         delta = _number(tx.get("token_delta"))
+        side = str(tx.get("side") or "buy").strip().lower()
+        if side not in {"buy", "sell"}:
+            continue
         if timestamp is None or timestamp < launch_ts or not wallet or delta is None or delta <= 0:
             continue
         valid.append({**tx, "_ts": timestamp, "_slot": int(slot) if slot is not None else None,
-                      "_wallet": wallet, "_delta": delta})
+                      "_wallet": wallet, "_delta": delta, "_side": side})
     valid.sort(key=lambda row: (row["_ts"], row["_slot"] or 0))
 
     def window(seconds: int) -> dict[str, Any]:
         rows = [row for row in valid if row["_ts"] - launch_ts <= seconds]
-        wallet_tx_counts: dict[str, int] = defaultdict(int)
-        wallet_token_amounts: dict[str, float] = defaultdict(float)
-        for row in rows:
-            wallet_tx_counts[row["_wallet"]] += 1
-            wallet_token_amounts[row["_wallet"]] += row["_delta"]
+        buy_rows = [row for row in rows if row["_side"] == "buy"]
+        sell_rows = [row for row in rows if row["_side"] == "sell"]
+
+        def by_wallet(source: list[dict[str, Any]]) -> dict[str, float]:
+            values: dict[str, float] = defaultdict(float)
+            for row in source:
+                values[row["_wallet"]] += row["_delta"]
+            return values
+
+        buy_wallet_amounts = by_wallet(buy_rows)
+        sell_wallet_amounts = by_wallet(sell_rows)
+        buy_wallet_tx_counts: dict[str, int] = defaultdict(int)
+        for row in buy_rows:
+            buy_wallet_tx_counts[row["_wallet"]] += 1
 
         def concentration(values: dict[str, float]) -> dict[str, Any]:
             total = sum(values.values())
             if total <= 0:
-                return {
-                    "top1_share_pct": None,
-                    "top3_share_pct": None,
-                    "hhi": None,
-                    "largest_wallet_share_pct": None,
-                }
+                return {"top1_share_pct": None, "top3_share_pct": None, "hhi": None,
+                        "largest_wallet_share_pct": None}
             shares = [value / total for value in values.values()]
             return {
                 "top1_share_pct": round(max(shares) * 100, 2),
@@ -69,18 +76,29 @@ def analyze_early_wallet_flow(
                 "largest_wallet_share_pct": round(max(shares) * 100, 2),
             }
 
-        buyers = set(wallet_tx_counts)
+        buy_amount = sum(row["_delta"] for row in buy_rows)
+        sell_amount = sum(row["_delta"] for row in sell_rows)
+        buyers = set(buy_wallet_amounts)
+        sellers = set(sell_wallet_amounts)
         return {
             "transactions": len(rows),
+            "buy_transactions": len(buy_rows),
+            "sell_transactions": len(sell_rows),
             "independent_buyers": len(buyers),
-            "wallets": sorted(buyers),
-            "token_amount_delta": round(sum(row["_delta"] for row in rows), 12),
-            "buy_transaction_concentration": concentration({wallet: float(count) for wallet, count in wallet_tx_counts.items()}),
-            "token_amount_concentration": concentration(wallet_token_amounts),
+            "independent_sellers": len(sellers),
+            "wallets": sorted(buyers | sellers),
+            "buy_token_amount": round(buy_amount, 12),
+            "sell_token_amount": round(sell_amount, 12),
+            "net_buy_token_amount": round(buy_amount - sell_amount, 12),
+            "buy_sell_amount_ratio": round(buy_amount / sell_amount, 4) if sell_amount > 0 else (None if buy_amount <= 0 else "no_observed_sells"),
+            "buy_transaction_concentration": concentration({wallet: float(count) for wallet, count in buy_wallet_tx_counts.items()}),
+            "token_amount_concentration": concentration(buy_wallet_amounts),
+            "seller_token_amount_concentration": concentration(sell_wallet_amounts),
             "concentration_note": "集中度只描述可见买入笔数/代币数量分布，不代表钱包属于同一人，也不等于持仓集中度。",
+            "flow_note": "买卖数量按数据源明确标记的池内 swap 方向统计；不把普通转账推断为卖出。",
         }
 
-    all_buyers = {row["_wallet"] for row in valid}
+    all_buyers = {row["_wallet"] for row in valid if row["_side"] == "buy"}
     earliest_slot = launch_slot
     if earliest_slot is None:
         slots = [row["_slot"] for row in valid if row["_slot"] is not None]
@@ -89,15 +107,16 @@ def analyze_early_wallet_flow(
     if earliest_slot is not None:
         early_observed_slots = sorted({
             row["_wallet"] for row in valid
-            if row["_slot"] is not None and 0 <= row["_slot"] - earliest_slot <= 2
+            if row["_side"] == "buy" and row["_slot"] is not None
+            and 0 <= row["_slot"] - earliest_slot <= 2
         })
-    # Without the actual launch slot this is only the first three observed
-    # buyer slots, not a verified launch sniper classification.
     sniper_slots = early_observed_slots if launch_slot is not None else None
 
     creator_funded: set[str] = set()
     funder_to_buyers: dict[str, set[str]] = defaultdict(set)
     for row in valid:
+        if row["_side"] != "buy":
+            continue
         for transfer in row.get("native_transfers") or []:
             if not isinstance(transfer, dict):
                 continue
@@ -130,21 +149,16 @@ def analyze_early_wallet_flow(
         liquidity_change = round((last - first) / first * 100, 2)
 
     return {
-        "status": "observed" if valid else "no_verified_buy_transactions",
-        "windows": {
-            "1m": window(60),
-            "3m": window(180),
-            "5m": window(300),
-        },
+        "status": "observed" if valid else "no_verified_pool_swaps",
+        "windows": {"1m": window(60), "3m": window(180), "5m": window(300)},
         "unique_buyers_5m": window(300)["independent_buyers"],
+        "unique_sellers_5m": window(300)["independent_sellers"],
         "sniper_wallets_first_3_slots": sniper_slots,
         "early_buyers_first_3_observed_slots": early_observed_slots,
         "first_three_slot_basis": "actual_launch_slot" if launch_slot is not None else "first_observed_buy_slot",
         "creator_funded_wallets": sorted(creator_funded),
         "shared_funder_clusters": shared_funders,
-        "wallet_linkage_note": (
-            "仅依据已解码的直接原生币转账建立关联；同区块出现或相似行为不等于同一控制人"
-        ),
+        "wallet_linkage_note": "仅依据已解码的直接原生币转账建立关联；同区块出现或相似行为不等于同一控制人",
         "liquidity_observations": liquidity,
         "liquidity_change_pct": liquidity_change,
         "missing": [
@@ -153,6 +167,7 @@ def analyze_early_wallet_flow(
                 ("creator_wallet", bool(creator_wallet)),
                 ("two_or_more_liquidity_snapshots", len(liquidity) >= 2),
                 ("launch_slot", launch_slot is not None),
+                ("verified_sell_swaps", any(row["_side"] == "sell" for row in valid)),
             ) if not present
         ],
     }
