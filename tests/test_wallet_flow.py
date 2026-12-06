@@ -60,6 +60,35 @@ class EarlyWalletFlowTests(unittest.TestCase):
         self.assertEqual(result["creator_funded_wallets"], ["A", "B"])
         self.assertEqual(result["shared_funder_clusters"], {"CREATOR": ["A", "B"], "FUNDER": ["C", "D"]})
 
+    def test_creator_funded_early_buyers_who_later_sell_are_identified_by_direct_transfer(self):
+        rows = [
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 100,
+             "native_transfers": [{"source": "CREATOR", "destination": "A", "amount": 0.5}]},
+            {"timestamp": 1002, "wallet_address": "B", "side": "buy", "token_delta": 100,
+             "native_transfers": [{"source": "CREATOR", "destination": "B", "amount": 0.5}]},
+            {"timestamp": 1003, "wallet_address": "C", "side": "buy", "token_delta": 100,
+             "native_transfers": [{"source": "FUNDER", "destination": "C", "amount": 0.2}]},
+            {"timestamp": 1300, "wallet_address": "A", "side": "sell", "token_delta": 30},
+            {"timestamp": 1301, "wallet_address": "B", "side": "sell", "token_delta": 40},
+        ]
+        result = analyze_early_wallet_flow(rows, 1000, creator_wallet="CREATOR")
+        behavior = result["wallet_behavior"]
+        self.assertEqual(behavior["creator_funded_early_buyers"], ["A", "B"])
+        self.assertEqual(behavior["creator_funded_early_buyers_that_sold"], ["A", "B"])
+        self.assertEqual(behavior["shared_funder_early_seller_clusters"], {"CREATOR": ["A", "B"]})
+        self.assertEqual(behavior["funding_link_status"], "observed")
+        self.assertEqual(behavior["decoded_native_transfer_rows"], 3)
+
+    def test_funding_relationships_are_unknown_without_decoded_transfer_evidence(self):
+        result = analyze_early_wallet_flow(
+            [{"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 1}],
+            1000,
+        )
+        behavior = result["wallet_behavior"]
+        self.assertEqual(behavior["funding_link_status"], "unknown_no_decoded_native_transfers")
+        self.assertEqual(behavior["creator_funded_early_buyers"], [])
+        self.assertEqual(behavior["shared_funder_early_seller_clusters"], {})
+
     def test_liquidity_delta_requires_two_valid_observations(self):
         result = analyze_early_wallet_flow(
             [], 1000, liquidity_observations=[
