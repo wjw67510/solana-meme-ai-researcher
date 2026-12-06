@@ -744,6 +744,9 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             candidate["rugcheck_lp_locked_pct"] = rug.get("lp_locked_pct")
             candidate["rugcheck_mint_authority"] = rug.get("mint_authority")
             candidate["rugcheck_freeze_authority"] = rug.get("freeze_authority")
+            candidate["rugcheck_mint_authority_revoked"] = rug.get("mint_authority_revoked")
+            candidate["rugcheck_freeze_authority_revoked"] = rug.get("freeze_authority_revoked")
+            candidate["rugcheck_metadata_mutable"] = rug.get("metadata_mutable")
             candidate["goplus_solana_beta_fields"] = gp.get("fields") or {}
             candidate["goplus_solana_beta_top_holders"] = gp.get("top_holders") or []
             candidate["risk_flags"].extend(candidate["ave_risk_flags"])
@@ -970,6 +973,8 @@ def render_markdown(report: dict[str, Any]) -> str:
             f"- 安全来源：{candidate.get('security_provider') or '未知'}；状态：{candidate.get('security_status')}；完整检查={candidate.get('security_complete', False)}",
             f"- 创建者持仓：{candidate.get('ave_creator_percent', '未知')}%；前10持有人集中度：{candidate.get('ave_top10_holder_percent', '未知')}%；持有人记录：{candidate.get('ave_holder_rows_checked', 0)}条",
             f"- 合约权限检查：{candidate.get('ave_permissions') or '未知'}；缺失字段：{'、'.join(candidate.get('ave_security_missing_fields') or []) or '无'}",
+            f"- Solana权限：Mint Authority={candidate.get('rugcheck_mint_authority') or '已撤销/未返回'}；Freeze Authority={candidate.get('rugcheck_freeze_authority') or '已撤销/未返回'}；Metadata可修改={candidate.get('rugcheck_metadata_mutable', '未知')}；RugCheck LP锁仓={candidate.get('rugcheck_lp_locked_pct', '未知')}%",
+            f"- 多源安全状态：{candidate.get('security_provider_results') or '未知'}；风险信号：{'；'.join(candidate.get('ave_risk_flags') or []) or '未观察到已知风险标记（不代表安全）'}",
             f"- LP锁仓证据（GoPlus）：{(candidate.get('goplus_lp_holder_analysis') or {}).get('locked_lp_share_pct', '未知')}%；可识别LP持有人 {(candidate.get('goplus_lp_holder_analysis') or {}).get('lock_coverage_rows', 0)}/{(candidate.get('goplus_lp_holder_analysis') or {}).get('rows', 0)} 条；说明：{(candidate.get('goplus_lp_holder_analysis') or {}).get('note', '未提供LP持有人明细')}",
             f"- 社交资料：{candidate.get('social_status')}；X：{candidate.get('x_url') or '未提供'}；Telegram：{candidate.get('telegram_url') or '未提供'}；官网：{candidate.get('website_url') or '未提供'}",
             f"- X粉丝数：{candidate.get('x_followers_status')}；创建者历史：{candidate.get('creator_history_status')}；历史摘要：{candidate.get('creator_history') or '未知'}",
