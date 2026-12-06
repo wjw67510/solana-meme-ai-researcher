@@ -49,7 +49,7 @@ def load_x_watch_feeds(raw: str | None = None) -> list[dict[str, str]]:
         raw = os.getenv("X_WATCH_FEEDS_JSON")
         if not raw:
             rows = [
-                {"handle": handle, "feed_url": f"https://rsshub.app/twitter/user/{handle}/exclude_rts_replies"}
+                {"handle": handle, "feed_url": f"https://rsshub.app/twitter/user/{handle}"}
                 for handle in DEFAULT_X_WATCH_HANDLES
             ]
         else:
@@ -168,6 +168,7 @@ def collect_x_mentions(
     errors: list[str] = []
     posts_seen = 0
     checked = 0
+    succeeded = 0
     for feed in feeds[:30]:
         handle = str(feed.get("handle") or "").lstrip("@").lower()
         url = _safe_feed_url(feed.get("feed_url"))
@@ -176,6 +177,7 @@ def collect_x_mentions(
         checked += 1
         try:
             posts = parse_x_rss_feed(fetcher(url), handle, now=now)
+            succeeded += 1
             posts_seen += len(posts)
             for post in posts:
                 for address in post["contract_addresses"]:
@@ -202,10 +204,19 @@ def collect_x_mentions(
         candidate["x_mention_posts"] = ordered[:5]
         candidate["x_mention_latest_at"] = ordered[0]["published_at"] if ordered else None
         candidate["x_mention_status"] = "发现精确合约地址提及，需核验账号与资金行为" if ordered else "未发现可匹配的监控账号合约地址提及"
+    if not feeds:
+        status = "not_configured"
+    elif succeeded == 0 and checked > 0:
+        status = "unavailable"
+    elif errors:
+        status = "partial"
+    else:
+        status = "active"
     return {
-        "status": "configured" if feeds else "not_configured",
+        "status": status,
         "feeds_configured": len(feeds),
         "feeds_checked": checked,
+        "feeds_succeeded": succeeded,
         "posts_with_contract_addresses": posts_seen,
         "matched_mentions": matched,
         "errors": errors[:20],
