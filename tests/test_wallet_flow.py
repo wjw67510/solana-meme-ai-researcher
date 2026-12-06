@@ -28,6 +28,23 @@ class EarlyWalletFlowTests(unittest.TestCase):
         self.assertIsNone(result["sniper_wallets_first_3_slots"])
         self.assertEqual(result["first_three_slot_basis"], "first_observed_buy_slot")
 
+    def test_unique_buyers_five_minutes_excludes_later_buys(self):
+        rows = [
+            {"timestamp": 1001, "slot": 1, "buyer_wallet": "A", "token_delta": 1},
+            {"timestamp": 1002, "slot": 2, "buyer_wallet": "B", "token_delta": 1},
+            {"timestamp": 1400, "slot": 20, "buyer_wallet": "C", "token_delta": 1},
+        ]
+        result = analyze_early_wallet_flow(rows, 1000)
+        self.assertEqual(result["unique_buyers_5m"], 2)
+
+    def test_missing_actual_launch_slot_remains_missing_when_buy_slots_exist(self):
+        rows = [
+            {"timestamp": 1001, "slot": 701, "buyer_wallet": "A", "token_delta": 1},
+        ]
+        result = analyze_early_wallet_flow(rows, 1000, launch_slot=None)
+        self.assertIn("launch_slot", result["missing"])
+        self.assertIsNone(result["sniper_wallets_first_3_slots"])
+
     def test_creator_funding_and_shared_funder_are_explicit_edges_only(self):
         rows = [
             {"timestamp": 1001, "slot": 11, "buyer_wallet": "A", "token_delta": 1,
