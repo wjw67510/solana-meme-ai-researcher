@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections import Counter, defaultdict
+from collections import defaultdict
 from typing import Any
 
 
@@ -88,10 +88,6 @@ def analyze_early_wallet_flow(
         funder: sorted(wallets) for funder, wallets in funder_to_buyers.items()
         if len(wallets) >= 2
     }
-    linked_wallets = set(creator_funded)
-    for wallets in shared_funders.values():
-        linked_wallets.update(wallets)
-
     liquidity = []
     for observation in sorted(
         (x for x in (liquidity_observations or []) if isinstance(x, dict)),
@@ -114,7 +110,7 @@ def analyze_early_wallet_flow(
             "3m": window(180),
             "5m": window(300),
         },
-        "unique_buyers_5m": len(all_buyers),
+        "unique_buyers_5m": window(300)["independent_buyers"],
         "sniper_wallets_first_3_slots": sniper_slots,
         "early_buyers_first_3_observed_slots": early_observed_slots,
         "first_three_slot_basis": "actual_launch_slot" if launch_slot is not None else "first_observed_buy_slot",
@@ -130,7 +126,7 @@ def analyze_early_wallet_flow(
                 ("decoded_native_transfers", any(row.get("native_transfers") for row in valid)),
                 ("creator_wallet", bool(creator_wallet)),
                 ("two_or_more_liquidity_snapshots", len(liquidity) >= 2),
-                ("launch_slot", earliest_slot is not None),
+                ("launch_slot", launch_slot is not None),
             ) if not present
         ],
     }
