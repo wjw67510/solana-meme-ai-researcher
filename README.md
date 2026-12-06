@@ -151,3 +151,13 @@ BNB Chain now has a direct Four.Meme TokenManager2 V2 TokenCreate event scanner 
 - GoPlus results are also marked partial whenever any required field or the first ten holder percentages are missing. No missing field is interpreted as a clean result.
 - Each chain is capped at five security lookups per scan to limit provider load. Reports expose provider counts, per-chain checked/incomplete/unchecked counts, and the most common blockers.
 - These are independent public security signals, not a guarantee of safety or profitability. No paid API, wallet, private key, signing or trading is required by these fallbacks.
+
+
+## 防跑路硬拦截与 Solana RPC 镜像复核
+
+- 明确检测到 Honeypot、无法买入/卖出、黑名单限制、隐藏所有者、可夺回所有权、自毁能力或额外增发权限时，候选直接进入“暂不推荐”，不能被高成交量或高评分抵消。
+- Solana 在 RugCheck / GoPlus Solana Beta 之外，增加只读 getAccountInfo 直读 Mint 账户权限的备用路径。
+- RPC 顺序：可选 SOLANA_RPC_URL → Solana 官方公共 RPC → PublicNode 公共 RPC 镜像；主端点失败时尝试下一个。镜像只提供链上账户状态，不等于 TP Wallet 私有安全接口。
+- 直接读取 SPL Token / Token-2022 Mint 基础布局中的 Mint Authority 与 Freeze Authority；RPC 结果仍为部分检查，不能替代买卖模拟、蜜罐检测、持有人集中度、LP 锁仓或 Token-2022 全部扩展检查。
+- 缺失、超时、非 Token 程序账户或格式异常均标记为未知/不可用，不会当成安全通过。镜像数据不会单独让候选通过严格安全门槛。
+- 这套检测只能降低已知风险，无法保证发现所有新型跑路方式；任何一个安全源都不能提供 100% 保证。
