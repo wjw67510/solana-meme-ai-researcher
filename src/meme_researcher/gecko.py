@@ -74,6 +74,12 @@ def discover_gecko_new_pools(
                 age_hours = max(0.0, (datetime.now(timezone.utc) - dt).total_seconds() / 3600)
             except (TypeError, ValueError, OverflowError):
                 pass
+        created_unix = None
+        if created:
+            try:
+                created_unix = dt.timestamp()
+            except (NameError, UnboundLocalError):
+                created_unix = None
         row = {
             "chain": chain,
             "token_address": address,
@@ -107,6 +113,7 @@ def discover_gecko_new_pools(
             "fdv_usd": round(_num(attrs.get("fdv_usd")), 2),
             "market_cap_usd": round(_num(attrs.get("market_cap_usd")), 2),
             "pool_age_hours": round(age_hours, 3) if age_hours is not None else None,
+            "pool_created_at_unix": created_unix,
             "pair_address": str(attrs.get("address") or ""),
             "url": f"https://www.geckoterminal.com/{network}/pools/{attrs.get('address') or ''}",
             "sources": ["GeckoTerminal"],
@@ -122,3 +129,58 @@ def discover_gecko_new_pools(
         if len(rows) >= limit:
             break
     return list(rows.values())
+
+
+
+def fetch_gecko_pool_trades(
+    get_json: Callable[[str], Any],
+    chain: str,
+    pool_address: str,
+) -> list[dict[str, Any]]:
+    """Fetch public recent pool trades and normalize buy-side wallet observations."""
+    network = GECKO_NETWORKS.get(chain)
+    if not network or not pool_address:
+        return []
+    payload = get_json(
+        f"https://api.geckoterminal.com/api/v2/networks/{network}/pools/{pool_address}/trades"
+    )
+    if not isinstance(payload, dict):
+        return []
+    rows = []
+    for item in payload.get("data") or []:
+        if not isinstance(item, dict):
+            continue
+        attrs = item.get("attributes") or {}
+        if str(attrs.get("kind") or "").lower() != "buy":
+            continue
+        wallet = str(attrs.get("tx_from_address") or "").strip()
+        timestamp_raw = attrs.get("block_timestamp")
+        if not wallet or not timestamp_raw:
+            continue
+        try:
+            timestamp = datetime.fromisoformat(str(timestamp_raw).replace("Z", "+00:00"))
+            if timestamp.tzinfo is None:
+                timestamp = timestamp.replace(tzinfo=timezone.utc)
+            timestamp_unix = timestamp.timestamp()
+        except (TypeError, ValueError, OverflowError):
+            continue
+        amount = _num(attrs.get("to_token_amount"))
+        if amount <= 0:
+            amount = _num(attrs.get("from_token_amount"))
+        if amount <= 0:
+            continue
+        slot = attrs.get("block_number")
+        try:
+            slot = int(slot) if slot is not None else None
+        except (TypeError, ValueError):
+            slot = None
+        rows.append({
+            "timestamp": timestamp_unix,
+            "slot": slot,
+            "buyer_wallet": wallet,
+            "token_delta": amount,
+            "tx_hash": attrs.get("tx_hash") or item.get("id"),
+            "volume_usd": _num(attrs.get("volume_in_usd")),
+            "source": "GeckoTerminal",
+        })
+    return rows
