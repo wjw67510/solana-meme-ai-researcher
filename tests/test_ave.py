@@ -49,11 +49,16 @@ class AveTests(unittest.TestCase):
             "is_honeypot": False, "cannot_buy": False, "cannot_sell_all": False,
             "has_black_method": False, "has_mint_method": False,
             "hidden_owner": False, "can_take_back_ownership": False,
-            "creator_percent": 1.2, "token_holders_rank": [], "err_code": "0",
+            "creator_percent": 1.2,
+            "token_holders_rank": [{"percent": 0.02, "is_lp": False} for _ in range(10)],
+            "err_code": "0",
         }
         result = summarize_contract_risk(payload)
         self.assertTrue(result["ave_security_complete"])
         self.assertEqual(result["ave_security_missing_fields"], [])
+        self.assertEqual(result["ave_holder_rows_checked"], 10)
+        self.assertEqual(result["ave_top10_holder_percent"], 20.0)
+        self.assertEqual(result["ave_creator_percent"], 1.2)
 
     def test_market_discovery_sweeps_and_deduplicates_topics(self):
         calls = []
