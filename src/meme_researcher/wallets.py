@@ -147,4 +147,4 @@ def append_wallet_snapshot(path: Path, report: dict[str, Any]) -> None:
         ],
     }
     with path.open("a", encoding="utf-8") as stream:
-        stream.write(json.dumps(row, ensure_ascii=False) + "\\n")
+        stream.write(json.dumps(row, ensure_ascii=False) + "\n")
