@@ -10,6 +10,7 @@ from typing import Any
 from meme_researcher.history import append_snapshot, review_history
 from meme_researcher.golden import update_golden_tracker
 from meme_researcher.ave import discover_market_tokens, fetch_contract_risk, summarize_contract_risk
+from meme_researcher.security_fallbacks import fetch_goplus_security, fetch_rugcheck_security
 from meme_researcher.gmgn import enrich_with_gmgn
 from meme_researcher.gecko import discover_gecko_new_pools
 from meme_researcher.launchpad_sources import discover_launchpad_tokens
@@ -386,27 +387,67 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             candidate['community_takeover'] = key in takeover_map
             results.append(candidate)
             by_identity[key] = candidate
-    # Give each supported chain a fair share of the read-only contract-risk
-    # budget. Candidates without a successful check remain blocked by decision.py.
+    # Run a bounded, free-first security pass. AVE remains optional; when it is
+    # absent, use GoPlus for EVM chains and RugCheck for Solana. Unknown fields
+    # remain unknown and incomplete reports never pass the strict recommendation gate.
     risk_targets = []
-    if os.getenv('AVE_API_KEY', '').strip():
-        for chain in ("solana", "bsc", "base", "ethereum"):
-            chain_rows = [x for x in results if x.get("chain") == chain]
-            risk_targets.extend(sorted(
-                chain_rows,
-                key=lambda x: (x.get("volume_24h_usd", 0), x.get("liquidity_usd", 0)),
-                reverse=True,
-            )[:10])
-    ave_risk_checks = 0
+    for chain in ("solana", "bsc", "base", "ethereum"):
+        chain_rows = [x for x in results if x.get("chain") == chain and x.get("token_address")]
+        risk_targets.extend(sorted(
+            chain_rows,
+            key=lambda x: (x.get("volume_24h_usd", 0), x.get("liquidity_usd", 0)),
+            reverse=True,
+        )[:5])
+    security_checks_by_provider = {"AVE": 0, "GoPlus": 0, "RugCheck": 0}
+    security_check_errors = []
     for candidate in risk_targets:
+        chain = str(candidate.get("chain") or "").lower()
+        address = str(candidate.get("token_address") or "")
         try:
-            risk_data = fetch_contract_risk(candidate['token_address'], candidate['chain'])
-            candidate.update(summarize_contract_risk(risk_data))
-            ave_risk_checks += 1
-            candidate['risk_flags'].extend(candidate.get('ave_risk_flags', []))
-        except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError) as exc:
-            candidate['ave_security_status'] = 'AVE 合约风险检查失败或不可用'
-            errors.append('AVE contract risk lookup failed: ' + type(exc).__name__ + ': ' + str(exc))
+            if os.getenv("AVE_API_KEY", "").strip():
+                risk_data = fetch_contract_risk(address, chain)
+                candidate.update(summarize_contract_risk(risk_data))
+                candidate["security_provider"] = "AVE"
+                security_checks_by_provider["AVE"] += 1
+            elif chain in {"bsc", "base", "ethereum"}:
+                result = fetch_goplus_security(chain, address, get_json)
+                normalized = result.get("normalized") or {}
+                candidate.update(summarize_contract_risk(normalized))
+                candidate["security_provider"] = "GoPlus"
+                candidate["ave_security_status"] = (
+                    "GoPlus 免费公开安全检查字段完整；仍需人工复核"
+                    if result.get("complete") else
+                    "GoPlus 已返回部分安全数据；缺失字段仍未知"
+                )
+                candidate["ave_security_complete"] = bool(result.get("complete"))
+                candidate["ave_security_missing_fields"] = list(result.get("missing_fields") or [])
+                candidate["ave_risk_flags"] = list(candidate.get("ave_risk_flags") or []) + list(result.get("raw_risk_flags") or [])
+                security_checks_by_provider["GoPlus"] += 1
+            elif chain == "solana":
+                result = fetch_rugcheck_security(address, get_json)
+                candidate["security_provider"] = "RugCheck"
+                candidate["ave_risk_checked"] = bool(result.get("checked"))
+                candidate["ave_security_complete"] = bool(result.get("complete"))
+                candidate["ave_security_missing_fields"] = list(result.get("missing_fields") or [])
+                candidate["ave_security_status"] = (
+                    "RugCheck 独立风险报告字段完整；仍需人工复核"
+                    if result.get("complete") else
+                    "RugCheck 已返回报告，但权限/持仓/蜜罐字段不完整，不能判定安全"
+                )
+                candidate["ave_risk_flags"] = list(result.get("risk_flags") or [])
+                candidate["rugcheck_risk_score_normalised"] = result.get("risk_score_normalised")
+                candidate["rugcheck_lp_locked_pct"] = result.get("lp_locked_pct")
+                candidate["rugcheck_mint_authority"] = result.get("mint_authority")
+                candidate["rugcheck_freeze_authority"] = result.get("freeze_authority")
+                candidate["risk_flags"].extend(candidate["ave_risk_flags"])
+                security_checks_by_provider["RugCheck"] += 1
+        except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError, KeyError, TypeError) as exc:
+            provider = "AVE" if os.getenv("AVE_API_KEY", "").strip() else ("RugCheck" if chain == "solana" else "GoPlus")
+            candidate["security_provider"] = provider
+            candidate["ave_security_status"] = provider + " 合约风险检查失败，安全状态未知"
+            security_check_errors.append(f"{chain}:{address[:8]}… {provider}: {type(exc).__name__}: {str(exc)[:180]}")
+    errors.extend(security_check_errors)
+    total_security_checks = sum(security_checks_by_provider.values())
     gmgn_summary = enrich_with_gmgn(results)
     errors.extend(gmgn_summary.get('errors', []))
     results.sort(key=lambda x: (x['research_score'], x['liquidity_usd'], x['volume_24h_usd']), reverse=True)
@@ -423,8 +464,11 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "gmgn": gmgn_summary,
         "ave_connected": bool(os.getenv("AVE_API_KEY", "").strip()),
         "ave_discovered_tokens": len(ave_tokens),
-        "ave_contract_risk_checks": ave_risk_checks,
-        "ave_status": "已配置 API Key" if os.getenv("AVE_API_KEY", "").strip() else "未配置 AVE_API_KEY（合约审查不可用，候选将被严格拦截）",
+        "ave_contract_risk_checks": security_checks_by_provider.get("AVE", 0),
+        "security_checks_total": total_security_checks,
+        "security_checks_by_provider": security_checks_by_provider,
+        "ave_status": "已配置 API Key" if os.getenv("AVE_API_KEY", "").strip() else "未配置（已尝试 GoPlus/RugCheck 免费只读安全源）",
+        "security_provider_status": {"AVE": "configured" if os.getenv("AVE_API_KEY", "").strip() else "not_configured", "GoPlus": "free_public_fallback_for_evm", "RugCheck": "free_single_token_report_for_solana"},
         "chains": ["solana", "bsc", "base", "ethereum"],
         "discovered_profiles_by_chain": discovered_by_chain,
         "gecko_new_pools_by_chain": gecko_discovered_by_chain,
@@ -432,7 +476,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "launchpad_discovered_by_source": launchpad_discovered_by_source,
         "analyzed_tokens": len(results),
         "radar_summary": radar_summary,
-        "scan_audit": {"profiles_discovered": sum(discovered_by_chain.values()) + sum(gecko_discovered_by_chain.values()), "dexscreener_profiles_discovered": sum(discovered_by_chain.values()), "gecko_new_pools_discovered": sum(gecko_discovered_by_chain.values()), "tokens_analyzed": len(results), "provider_errors": len(errors), "provider_error_details": errors[:20], "recommendation_count": sum(int((part or {}).get("shortlist_count") or 0) for part in ({chain: build_decisions([x for x in results if x.get("chain") == chain]) for chain in ("solana", "bsc", "base", "ethereum")}).values())},
+        "scan_audit": {"profiles_discovered": sum(discovered_by_chain.values()) + sum(gecko_discovered_by_chain.values()), "dexscreener_profiles_discovered": sum(discovered_by_chain.values()), "gecko_new_pools_discovered": sum(gecko_discovered_by_chain.values()), "tokens_analyzed": len(results), "provider_errors": len(errors), "provider_error_details": errors[:20], "security_checks_total": total_security_checks, "security_checks_by_provider": security_checks_by_provider, "security_check_errors": security_check_errors[:20], "recommendation_count": sum(int((part or {}).get("shortlist_count") or 0) for part in ({chain: build_decisions([x for x in results if x.get("chain") == chain]) for chain in ("solana", "bsc", "base", "ethereum")}).values())},
         "errors": errors,
         "methodology": "Separate Solana, BNB Chain, Base and Ethereum screening. DexScreener public market data plus optional AVE discovery and contract risk reports. Not an investment recommendation.",
         "results": results,
