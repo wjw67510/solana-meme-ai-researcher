@@ -291,7 +291,14 @@ def load_x_followup_targets(
         forward = record.get("forward_returns") or {}
         if not chain or not address or published is None:
             continue
-        if now - published > timedelta(hours=24) or "1440m" in forward:
+        try:
+            baseline_started = datetime.fromisoformat(str(record.get("first_observed_at") or "").replace("Z", "+00:00"))
+            if baseline_started.tzinfo is None:
+                baseline_started = baseline_started.replace(tzinfo=timezone.utc)
+            baseline_started = baseline_started.astimezone(timezone.utc)
+        except (TypeError, ValueError):
+            baseline_started = published
+        if now - baseline_started > timedelta(hours=24) or "1440m" in forward:
             continue
         key = (chain, address.lower())
         targets.setdefault(key, {"chain": chain, "token_address": address})
