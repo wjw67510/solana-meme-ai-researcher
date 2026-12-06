@@ -24,7 +24,7 @@ def get_json(url: str, timeout: int = 20) -> Any:
         return json.loads(response.read().decode("utf-8"))
 
 
-def discover_solana_tokens(limit: int = 30) -> list[dict[str, Any]]:
+def discover_tokens(chain: str, limit: int = 30) -> list[dict[str, Any]]:
     """Discover recently surfaced Solana token profiles; public endpoint, no key."""
     payload = get_json(f"{DEX_BASE}/token-profiles/latest/v1")
     if not isinstance(payload, list):
@@ -32,7 +32,7 @@ def discover_solana_tokens(limit: int = 30) -> list[dict[str, Any]]:
     seen: set[str] = set()
     found: list[dict[str, Any]] = []
     for item in payload:
-        if not isinstance(item, dict) or item.get("chainId") != "solana":
+        if not isinstance(item, dict) or str(item.get("chainId", "")).lower() != chain:
             continue
         address = str(item.get("tokenAddress") or "").strip()
         if not address or address in seen:
@@ -44,11 +44,11 @@ def discover_solana_tokens(limit: int = 30) -> list[dict[str, Any]]:
     return found
 
 
-def fetch_token_pairs(address: str) -> list[dict[str, Any]]:
-    payload = get_json(f"{DEX_BASE}/token-pairs/v1/solana/{address}")
+def fetch_token_pairs(address: str, chain: str = "solana") -> list[dict[str, Any]]:
+    payload = get_json(f"{DEX_BASE}/token-pairs/v1/{chain}/{address}")
     if not isinstance(payload, list):
         return []
-    return [p for p in payload if isinstance(p, dict) and p.get("chainId") == "solana"]
+    return [p for p in payload if isinstance(p, dict) and str(p.get("chainId", "")).lower() == chain]
 
 
 def _number(value: Any) -> float:
@@ -58,7 +58,7 @@ def _number(value: Any) -> float:
         return 0.0
 
 
-def analyze_pair(pair: dict[str, Any]) -> dict[str, Any]:
+def analyze_pair(pair: dict[str, Any], chain: str | None = None) -> dict[str, Any]:
     liquidity = _number((pair.get("liquidity") or {}).get("usd"))
     volume = _number((pair.get("volume") or {}).get("h24"))
     txns = pair.get("txns") or {}
@@ -108,7 +108,7 @@ def analyze_pair(pair: dict[str, Any]) -> dict[str, Any]:
         score = min(score, 70)
 
     return {
-        "chain": "solana",
+        "chain": str(chain or pair.get("chainId") or "solana").lower(),
         "token_address": (pair.get("baseToken") or {}).get("address", ""),
         "token_name": (pair.get("baseToken") or {}).get("name", "Unknown"),
         "token_symbol": (pair.get("baseToken") or {}).get("symbol", "N/A"),
@@ -134,22 +134,26 @@ def run_research(limit: int = 30) -> dict[str, Any]:
     started = datetime.now(timezone.utc)
     errors: list[str] = []
     results: list[dict[str, Any]] = []
-    try:
-        tokens = discover_solana_tokens(limit=limit)
-    except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError) as exc:
-        tokens = []
-        errors.append(f"token discovery failed: {type(exc).__name__}: {exc}")
-    for token in tokens:
-        address = str(token.get("tokenAddress") or "")
+    discovered_by_chain: dict[str, int] = {}
+    for chain in ("solana", "bsc"):
         try:
-            pairs = fetch_token_pairs(address)
-            analyzed = [analyze_pair(p) for p in pairs]
-            if analyzed:
-                best = max(analyzed, key=lambda x: (x["liquidity_usd"], x["volume_24h_usd"]))
-                best["profile_url"] = token.get("url")
-                results.append(best)
+            tokens = discover_tokens(chain, limit=limit)
+            discovered_by_chain[chain] = len(tokens)
         except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError) as exc:
-            errors.append(f"{address[:8]}…: {type(exc).__name__}: {exc}")
+            tokens = []
+            discovered_by_chain[chain] = 0
+            errors.append(f"{chain} discovery failed: {type(exc).__name__}: {exc}")
+        for token in tokens:
+            address = str(token.get("tokenAddress") or "")
+            try:
+                pairs = fetch_token_pairs(address, chain)
+                analyzed = [analyze_pair(p, chain) for p in pairs]
+                if analyzed:
+                    best = max(analyzed, key=lambda x: (x["liquidity_usd"], x["volume_24h_usd"]))
+                    best["profile_url"] = token.get("url")
+                    results.append(best)
+            except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError) as exc:
+                errors.append(f"{chain}:{address[:8]}…: {type(exc).__name__}: {exc}")
 
     results.sort(key=lambda x: (x["research_score"], x["liquidity_usd"], x["volume_24h_usd"]), reverse=True)
     return {
@@ -158,19 +162,23 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "started_at": started.isoformat(),
         "source": "DexScreener public API",
         "chain": "solana",
-        "discovered_profiles": len(tokens),
+        "discovered_profiles_by_chain": discovered_by_chain,
         "analyzed_tokens": len(results),
         "errors": errors,
         "methodology": "Rule-based screening of liquidity, 24h volume, transactions, volatility and pool age. Not an investment recommendation.",
         "results": results,
-        "decision_summary": build_decisions(results),
+        "decision_summary": {
+            "status": "SHORTLIST_AVAILABLE" if any(build_decisions([x for x in results if x.get("chain") == chain])["status"] == "SHORTLIST_AVAILABLE" for chain in ("solana", "bsc")) else "NO_RECOMMENDATION",
+            "by_chain": {chain: build_decisions([x for x in results if x.get("chain") == chain]) for chain in ("solana", "bsc")},
+            "top_candidates": [dict(candidate, chain=chain) for chain in ("solana", "bsc") for candidate in build_decisions([x for x in results if x.get("chain") == chain])["top_candidates"]],
+        },
         "historical_review": {"sample_count": 0, "average_forward_return_pct": None, "positive_rate_pct": None, "note": "尚无足够连续快照"},
     }
 
 
 def render_markdown(report: dict[str, Any]) -> str:
     lines = [
-        "# Solana Meme Token Research Snapshot",
+        "# Solana + BNB Chain Meme Token Research Snapshot",
         "",
         f"- Generated: {report['generated_at']}",
         f"- Source: {report['source']}",
