@@ -233,7 +233,8 @@ def build_decisions(results: list[dict[str, Any]]) -> dict[str, Any]:
         "url", "social_presence", "social_status", "x_url", "telegram_url", "discord_url",
         "website_url", "x_followers", "x_followers_status", "creator_launch_history",
         "creator_history_status", "dexscreener_boosted", "community_takeover", "research_notes",
-        "smart_wallet_overlap_count", "smart_wallets",
+        "smart_wallet_overlap_count", "smart_wallets", "gmgn_trending", "gmgn_rank", "gmgn_smart_degen_count",
+        "gmgn_renowned_count", "gmgn_top10_holder_rate", "gmgn_insider_rate", "gmgn_bundler_rate",
     )
     candidates = []
     for item in picks[:5]:
