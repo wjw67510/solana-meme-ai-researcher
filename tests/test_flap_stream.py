@@ -1,6 +1,6 @@
 import unittest
 
-from meme_researcher.flap_stream import format_launch_event
+from meme_researcher.flap_stream import format_launch_event, record_trade_event
 
 
 class FlapStreamEventTests(unittest.TestCase):
@@ -36,3 +36,34 @@ class FlapStreamEventTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FlapTradeResonanceTests(unittest.TestCase):
+    def test_alerts_after_three_buys_from_two_distinct_wallets(self):
+        state = {}
+        base = {
+            "type": "buy", "protocol": "FLAP", "launchpad": "FLAP",
+            "token": "0xabc", "symbol": "EARLY", "name": "Early Token",
+            "timestamp": 1000
+        }
+        self.assertIsNone(record_trade_event(state, {**base, "trader": "0xwallet-a", "txHash": "tx1"}, now=1000))
+        self.assertIsNone(record_trade_event(state, {**base, "trader": "0xwallet-a", "txHash": "tx2"}, now=1001))
+        result = record_trade_event(state, {**base, "trader": "0xwallet-b", "txHash": "tx3"}, now=1002)
+        self.assertIsNotNone(result)
+        detail, address = result
+        self.assertEqual(address, "0xabc")
+        self.assertIn("至少3笔买入", detail)
+        self.assertIn("独立买家：2", detail)
+
+    def test_ignores_old_trade_and_deduplicates_trade_id(self):
+        state = {}
+        base = {
+            "type": "buy", "protocol": "FOURMEME", "launchpad": "FOURMEME",
+            "token": "0xdef", "trader": "0xwallet-a", "timestamp": 100,
+            "txHash": "same-tx", "logIndex": 1
+        }
+        self.assertIsNone(record_trade_event(state, base, now=1000))
+        fresh = {**base, "timestamp": 1000}
+        self.assertIsNone(record_trade_event(state, fresh, now=1000))
+        self.assertIsNone(record_trade_event(state, fresh, now=1000))
+        self.assertEqual(len(state["_trade_windows"]["0xdef"]["events"]), 1)
