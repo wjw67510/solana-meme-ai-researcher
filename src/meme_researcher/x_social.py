@@ -44,7 +44,7 @@ def _safe_feed_url(value: Any) -> str | None:
 
 def load_x_watch_feeds(raw: str | None = None) -> list[dict[str, str]]:
     """Load a small, explicit allowlist of public RSS mirror feeds; no X credentials."""
-    if raw is None:
+    if raw is None or not str(raw).strip():
         raw = os.getenv("X_WATCH_FEEDS_JSON")
         if not raw:
             rows = [
