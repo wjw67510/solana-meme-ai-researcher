@@ -131,10 +131,39 @@ def _mapping(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+def _append_liquidity_observation(
+    observations: list[dict[str, Any]],
+    liquidity_value: Any,
+    timestamp: float,
+) -> bool:
+    """Append only an explicitly supplied, finite, non-negative liquidity value.
+
+    Missing/invalid provider fields are unknown, not a zero-liquidity event.
+    An explicit numeric zero is retained because it may represent a real pool drain.
+    """
+    if liquidity_value is None:
+        return False
+    try:
+        amount = float(liquidity_value)
+    except (TypeError, ValueError, OverflowError):
+        return False
+    if not math.isfinite(amount) or amount < 0:
+        return False
+    observations.append({"timestamp": timestamp, "liquidity_usd": round(amount, 2)})
+    return True
+
+
 def analyze_pair(pair: dict[str, Any], chain: str | None = None, profile: dict[str, Any] | None = None) -> dict[str, Any]:
     pair = _mapping(pair)
     base_token = _mapping(pair.get("baseToken"))
-    liquidity = _number(_mapping(pair.get("liquidity")).get("usd"))
+    liquidity_raw = _mapping(pair.get("liquidity")).get("usd")
+    liquidity = _number(liquidity_raw)
+    liquidity_observed = liquidity_raw is not None
+    if liquidity_observed:
+        try:
+            liquidity_observed = math.isfinite(float(liquidity_raw)) and float(liquidity_raw) >= 0
+        except (TypeError, ValueError, OverflowError):
+            liquidity_observed = False
     volume = _number(_mapping(pair.get("volume")).get("h24"))
     txns = _mapping(pair.get("txns"))
     h1 = _mapping(txns.get("h1"))
@@ -194,7 +223,7 @@ def analyze_pair(pair: dict[str, Any], chain: str | None = None, profile: dict[s
         "pair_address": pair.get("pairAddress", ""),
         "url": pair.get("url", ""),
         "price_usd": pair.get("priceUsd") if _number(pair.get("priceUsd")) > 0 else None,
-        "liquidity_usd": round(liquidity, 2),
+        "liquidity_usd": round(liquidity, 2) if liquidity_observed else None,
         "volume_24h_usd": round(volume, 2),
         "buys_24h": int(buys_24h),
         "sells_24h": int(sells_24h),
@@ -542,10 +571,11 @@ def run_research(limit: int = 30) -> dict[str, Any]:
                 liquidity_observations = load_liquidity_observations(
                     Path("data/snapshots.jsonl"), chain, address,
                 )
-                liquidity_observations.append({
-                    "timestamp": datetime.now(timezone.utc).timestamp(),
-                    "liquidity_usd": _number(target.get("liquidity_usd")),
-                })
+                _append_liquidity_observation(
+                    liquidity_observations,
+                    target.get("liquidity_usd"),
+                    datetime.now(timezone.utc).timestamp(),
+                )
                 target["wallet_flow"] = analyze_early_wallet_flow(
                     trades,
                     launch_timestamp=float(target["pool_created_at_unix"]),
