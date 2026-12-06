@@ -778,6 +778,15 @@ def render_markdown(report: dict[str, Any]) -> str:
         launches = ", ".join(f"{x.get('chain')}:{str(x.get('token_address') or '')[:8]}…" for x in wallet.get("launches", []))
         lines.append(f"- 重复钱包 {wallet.get('wallet_address')}：出现于 {wallet.get('distinct_launch_count')} 个新币；{launches}")
     lines.append("")
+    association = report.get("cross_token_association_graph") or {}
+    lines.extend(["", "## 跨新币钱包资金关联图谱", "",
+                  f"- 可验证共同直接资金来源簇：{association.get('cluster_count', 0)} 个",
+                  f"- 同一新币早期买家共同资金组：{association.get('same_token_group_count', 0)} 个",
+                  f"- 状态：{association.get('status', 'unknown')}",
+                  f"- 证据边界：{association.get('note', '暂无')}", ""])
+    for cluster in (association.get("direct_funder_clusters") or [])[:20]:
+        lines.append(f"- 资金来源 {cluster.get('funder_wallet')} → {cluster.get('recipient_wallet_count')} 个早期买家（{cluster.get('chain')}）：{', '.join(cluster.get('recipient_wallets') or [])}")
+    lines.append("")
     performance = report.get("cross_token_wallet_performance") or {}
     lines.extend(["", "## 早期买家钱包历史表现（固定期限观察）", "",
                   f"- 有后续价格数据的钱包：{performance.get('wallets_with_horizon_data', 0)} 个",
