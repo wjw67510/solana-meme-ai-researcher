@@ -54,6 +54,31 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("24小时价格波动超过100%", result["risk_flags"])
         self.assertLessEqual(result["research_score"], 70)
 
+    def test_missing_liquidity_is_unknown_not_zero(self):
+        result = analyze_pair({
+            "baseToken": {"address": "So111", "name": "Unknown", "symbol": "UNK"},
+            "volume": {"h24": 1000}, "txns": {}, "priceChange": {},
+        })
+        self.assertIsNone(result["liquidity_usd"])
+        self.assertIn("流动性极低或缺失", result["risk_flags"])
+
+    def test_explicit_zero_liquidity_is_preserved_as_observed(self):
+        result = analyze_pair({
+            "baseToken": {"address": "So111", "name": "Drained", "symbol": "DRN"},
+            "liquidity": {"usd": 0}, "volume": {"h24": 1000}, "txns": {},
+            "priceChange": {},
+        })
+        self.assertEqual(result["liquidity_usd"], 0)
+
+    def test_missing_or_invalid_liquidity_does_not_create_snapshot(self):
+        from meme_researcher.pipeline import _append_liquidity_observation
+        observations = []
+        for value in (None, "", "not-a-number", float("nan"), float("inf"), -1):
+            self.assertFalse(_append_liquidity_observation(observations, value, 1000))
+        self.assertEqual(observations, [])
+        self.assertTrue(_append_liquidity_observation(observations, 0, 1001))
+        self.assertEqual(observations, [{"timestamp": 1001, "liquidity_usd": 0.0}])
+
     def test_markdown_handles_empty_results(self):
         text = render_markdown({
             "generated_at": "2026-01-01T00:00:00+00:00", "source": "test",
