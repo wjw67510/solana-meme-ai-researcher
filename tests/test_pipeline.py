@@ -54,6 +54,15 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("24小时价格波动超过100%", result["risk_flags"])
         self.assertLessEqual(result["research_score"], 70)
 
+    def test_pair_rank_key_handles_missing_liquidity_and_volume(self):
+        from meme_researcher.pipeline import _pair_rank_key
+        rows = [
+            {"liquidity_usd": None, "volume_24h_usd": 5000},
+            {"liquidity_usd": 1000, "volume_24h_usd": 100},
+            {"liquidity_usd": 2000, "volume_24h_usd": None},
+        ]
+        self.assertEqual(max(rows, key=_pair_rank_key)["liquidity_usd"], 2000)
+
     def test_missing_liquidity_is_unknown_not_zero(self):
         result = analyze_pair({
             "baseToken": {"address": "So111", "name": "Unknown", "symbol": "UNK"},

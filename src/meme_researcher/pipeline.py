@@ -131,6 +131,11 @@ def _mapping(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+def _pair_rank_key(item: dict[str, Any]) -> tuple[float, float]:
+    """Rank pools safely when a provider omitted liquidity or volume."""
+    return (_number(item.get("liquidity_usd")), _number(item.get("volume_24h_usd")))
+
+
 def _append_liquidity_observation(
     observations: list[dict[str, Any]],
     liquidity_value: Any,
@@ -261,7 +266,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
                 pairs = fetch_token_pairs(address, chain)
                 analyzed = [analyze_pair(p, chain, token) for p in pairs]
                 if analyzed:
-                    best = max(analyzed, key=lambda x: (x["liquidity_usd"], x["volume_24h_usd"]))
+                    best = max(analyzed, key=_pair_rank_key)
                     best["profile_url"] = token.get("url")
                     results.append(best)
             except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError) as exc:
@@ -698,7 +703,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         chain_rows = [x for x in results if x.get("chain") == chain and x.get("token_address")]
         risk_targets.extend(sorted(
             chain_rows,
-            key=lambda x: (x.get("volume_24h_usd", 0), x.get("liquidity_usd", 0)),
+            key=lambda x: (_number(x.get("volume_24h_usd")), _number(x.get("liquidity_usd"))),
             reverse=True,
         )[:5])
     security_checks_by_provider = {"AVE": 0, "GoPlus": 0, "Honeypot.is": 0, "GoPlusSolanaBeta": 0, "RugCheck": 0, "SolanaRPC": 0}
@@ -870,7 +875,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
     )
     errors.extend([f"X RSS: {item}" for item in x_social_summary.get('errors', [])])
     errors.extend(x_followup_errors)
-    results.sort(key=lambda x: (x['research_score'], x['liquidity_usd'], x['volume_24h_usd']), reverse=True)
+    results.sort(key=lambda x: (_number(x.get('research_score')), _number(x.get('liquidity_usd')), _number(x.get('volume_24h_usd'))), reverse=True)
     for candidate in results:
         candidate.update(classify_radar(candidate))
     radar_summary = build_radar_summary(results)
@@ -1120,10 +1125,13 @@ def render_markdown(report: dict[str, Any]) -> str:
         ])
     for item in report["results"][:25]:
         flags = "；".join(item["risk_flags"]) or "未触发规则标记"
+        liquidity_label = f"{_number(item.get('liquidity_usd')):,.0f}" if item.get("liquidity_usd") is not None else "未知"
+        volume_label = f"{_number(item.get('volume_24h_usd')):,.0f}" if item.get("volume_24h_usd") is not None else "未知"
+        price_change = item.get("price_change_24h_pct")
+        price_label = f"{_number(price_change):.1f}%" if price_change is not None else "未知"
         lines.append(
             f"| {item['chain']} | {item['token_symbol']} ({item['token_name']}) | {item['research_score']} | "
-            f"{item['liquidity_usd']:,.0f} | {item['volume_24h_usd']:,.0f} | "
-            f"{item['price_change_24h_pct']:.1f}% | {flags} |"
+            f"{liquidity_label} | {volume_label} | {price_label} | {flags} |"
         )
     tracker = report.get("golden_tracker") or {}
     lines.extend(["", "## 1小时 / 6小时 / 24小时前瞻表现（按链分开）", "",
