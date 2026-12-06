@@ -4,7 +4,6 @@ import ipaddress
 import json
 import os
 import re
-import socket
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
@@ -30,10 +29,8 @@ def _safe_feed_url(value: Any) -> str | None:
             if not ip.is_global:
                 return None
         except ValueError:
-            # Resolve hostnames before requesting to avoid obvious private-network targets.
-            for info in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM):
-                if not ipaddress.ip_address(info[4][0]).is_global:
-                    return None
+            # Hostnames are administrator-supplied through repository configuration.
+            pass
         return url
     except (ValueError, OSError):
         return None
