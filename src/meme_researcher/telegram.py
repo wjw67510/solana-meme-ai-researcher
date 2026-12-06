@@ -514,7 +514,8 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
             age = float(age)
         except (TypeError, ValueError):
             continue
-        if age < 0.25 or age > 2:
+        # Start the early radar after roughly two minutes; strict recommendation gates remain separate.
+        if age < 0.03 or age > 2:
             continue
         chain = str(row.get("chain") or "").lower()
         address = str(row.get("token_address") or "").strip()
@@ -534,7 +535,13 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
         sells15 = int(row.get("sells_15m") or 0)
         ratio5 = buys5 / (buys5 + sells5) if buys5 + sells5 else 0
         ratio15 = buys15 / (buys15 + sells15) if buys15 + sells15 else 0
-        if liquidity >= 3000 and buyers5 >= 2 and trades5 >= 3 and ratio5 >= 0.60:
+        if age < 0.25:
+            # For pools younger than 15 minutes, require a stronger first-5m signal.
+            if liquidity >= 5000 and buyers5 >= 5 and trades5 >= 8 and ratio5 >= 0.65:
+                window, buyers, trades = "近5分钟·新池早期", buyers5, trades5
+            else:
+                continue
+        elif liquidity >= 3000 and buyers5 >= 2 and trades5 >= 3 and ratio5 >= 0.60:
             window, buyers, trades = "近5分钟", buyers5, trades5
         elif liquidity >= 5000 and buyers15 >= 4 and trades15 >= 8 and ratio15 >= 0.55:
             window, buyers, trades = "近15分钟", buyers15, trades15
@@ -547,6 +554,7 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
             f"🟠 新币活跃雷达｜{window}首次达到早期观察门槛",
             f"${symbol}（{name}）｜{chain.upper()}",
             f"流动性：{_money(liquidity)}",
+            f"池龄：{age * 60:.1f} 分钟",
             f"{window}独立买家：{buyers}｜买卖笔数：{trades}",
             f"近5分钟涨跌：{row.get('price_change_5m_pct', '暂无')}%",
             f"近15分钟涨跌：{row.get('price_change_15m_pct', '暂无')}%",
