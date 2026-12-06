@@ -279,9 +279,68 @@ def analyze_early_wallet_flow(
                 and 0 <= liquidity_interval_minutes <= 15
             )
 
+    windows = {"1m": window(60), "3m": window(180), "5m": window(300)}
+    one, three, five = windows["1m"], windows["3m"], windows["5m"]
+    def _share(value: Any) -> float | None:
+        parsed = _number(value)
+        return parsed if parsed is not None else None
+
+    buyer_growth = None
+    if one["independent_buyers"] > 0:
+        buyer_growth = round((five["independent_buyers"] - one["independent_buyers"]) / one["independent_buyers"] * 100, 2)
+    buy_sell_ratio = five["buy_sell_amount_ratio"]
+    top_buyer_share = five["token_amount_concentration"]["top1_share_pct"]
+    evidence_complete = (
+        five["buy_transactions"] > 0
+        and five["independent_buyers"] > 0
+        and five["sell_transactions"] > 0
+        and five["independent_sellers"] > 0
+    )
+    flow_flags = []
+    if five["sell_transactions"] == 0:
+        flow_flags.append("5分钟未观察到可验证卖出：卖压未知，不能视为零风险")
+    if five["buy_transactions"] == 0:
+        flow_flags.append("5分钟没有可验证买入")
+    if top_buyer_share is not None and top_buyer_share >= 50:
+        flow_flags.append("买入代币数量高度集中于单一钱包")
+    if buy_sell_ratio == "no_observed_sells":
+        flow_flags.append("买卖数量比不可计算：当前成交源未提供卖出")
+    elif isinstance(buy_sell_ratio, (int, float)) and buy_sell_ratio < 1:
+        flow_flags.append("5分钟卖出代币数量超过买入")
+    if five["independent_sellers"] >= five["independent_buyers"] > 0 and isinstance(buy_sell_ratio, (int, float)) and buy_sell_ratio < 1:
+        flow_flags.append("独立卖家不少于独立买家，且卖出数量占优")
+    if five["repeat_buyer_rate_pct"] is not None and five["repeat_buyer_rate_pct"] >= 40:
+        flow_flags.append("存在较多重复买入地址；不代表净流入或盈利")
+    if not evidence_complete:
+        flow_status = "INSUFFICIENT_EVIDENCE"
+    elif isinstance(buy_sell_ratio, (int, float)) and buy_sell_ratio < 1:
+        flow_status = "SELL_PRESSURE"
+    elif top_buyer_share is not None and top_buyer_share >= 50:
+        flow_status = "CONCENTRATED_BUYS"
+    elif five["net_buy_token_amount"] > 0 and five["independent_buyers"] >= 3:
+        flow_status = "BUY_SIDE_BUILDING"
+    else:
+        flow_status = "MIXED"
+    flow_quality = {
+        "status": flow_status,
+        "unique_buyer_growth_1m_to_5m_pct": buyer_growth,
+        "unique_buyers_1m": one["independent_buyers"],
+        "unique_buyers_3m": three["independent_buyers"],
+        "unique_buyers_5m": five["independent_buyers"],
+        "net_buy_token_amount_5m": five["net_buy_token_amount"],
+        "buy_sell_amount_ratio_5m": buy_sell_ratio,
+        "top_buyer_token_share_5m_pct": top_buyer_share,
+        "repeat_buyer_rate_5m_pct": five["repeat_buyer_rate_pct"],
+        "independent_sellers_5m": five["independent_sellers"],
+        "evidence_complete": evidence_complete,
+        "flags": flow_flags,
+        "note": "只对数据源明确分类的池内买卖成交做判断；无卖出记录代表卖压未知，不代表没有卖压。钱包集中和重复买入均不证明同一控制人或真实持仓。",
+    }
+
     return {
         "status": "observed" if any(row["_side"] == "buy" for row in valid) else "sell_only" if valid else "no_verified_pool_swaps",
-        "windows": {"1m": window(60), "3m": window(180), "5m": window(300)},
+        "flow_quality": flow_quality,
+        "windows": windows,
         "unique_buyers_5m": window(300)["independent_buyers"],
         "unique_sellers_5m": window(300)["independent_sellers"],
         "sniper_wallets_first_3_slots": sniper_slots,
