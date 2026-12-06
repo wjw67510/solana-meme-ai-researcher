@@ -27,6 +27,14 @@ class SolanaLaunchStreamTests(unittest.TestCase):
         }}
         self.assertEqual(_token_mints(tx), ["NewMint"])
 
+    def test_pump_create_uses_documented_first_instruction_account_when_no_balance(self):
+        from meme_researcher.solana_launch_stream import _token_mints
+        tx = {"transaction": {"message": {
+            "accountKeys": ["MintFromCreate", PUMP_PROGRAM],
+            "instructions": [{"programIdIndex": 1, "accounts": [0, 1]}],
+        }}, "meta": {"preTokenBalances": [], "postTokenBalances": []}}
+        self.assertEqual(_token_mints(tx, PUMP_PROGRAM), ["MintFromCreate"])
+
     def test_extract_launches_reads_transaction_and_marks_pending_verification(self):
         def fake_rpc(method, params):
             self.assertEqual(method, "getTransaction")
