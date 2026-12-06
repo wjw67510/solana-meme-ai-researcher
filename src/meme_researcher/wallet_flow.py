@@ -144,9 +144,22 @@ def analyze_early_wallet_flow(
             continue
         liquidity.append({"timestamp": timestamp, "liquidity_usd": round(amount, 2)})
     liquidity_change = None
-    if len(liquidity) >= 2 and liquidity[0]["liquidity_usd"] > 0:
+    liquidity_interval_change = None
+    liquidity_interval_minutes = None
+    rapid_liquidity_drop = False
+    if len(liquidity) >= 2:
         first, last = liquidity[0]["liquidity_usd"], liquidity[-1]["liquidity_usd"]
-        liquidity_change = round((last - first) / first * 100, 2)
+        if first > 0:
+            liquidity_change = round((last - first) / first * 100, 2)
+        previous, current = liquidity[-2], liquidity[-1]
+        previous_amount = previous["liquidity_usd"]
+        if previous_amount > 0:
+            liquidity_interval_change = round((current["liquidity_usd"] - previous_amount) / previous_amount * 100, 2)
+            liquidity_interval_minutes = round((current["timestamp"] - previous["timestamp"]) / 60, 2)
+            rapid_liquidity_drop = (
+                liquidity_interval_change <= -30
+                and 0 <= liquidity_interval_minutes <= 15
+            )
 
     return {
         "status": "observed" if any(row["_side"] == "buy" for row in valid) else "sell_only" if valid else "no_verified_pool_swaps",
@@ -161,6 +174,9 @@ def analyze_early_wallet_flow(
         "wallet_linkage_note": "仅依据已解码的直接原生币转账建立关联；同区块出现或相似行为不等于同一控制人",
         "liquidity_observations": liquidity,
         "liquidity_change_pct": liquidity_change,
+        "liquidity_last_interval_change_pct": liquidity_interval_change,
+        "liquidity_last_interval_minutes": liquidity_interval_minutes,
+        "rapid_liquidity_drop": rapid_liquidity_drop,
         "missing": [
             name for name, present in (
                 ("decoded_native_transfers", any(row.get("native_transfers") for row in valid)),
