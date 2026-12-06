@@ -29,7 +29,7 @@ jobs:
         timeout-minutes: 2
         env:
           GENIUS_STATE_PATH: data/genius_launch_events.json
-          BSC_RPC_HTTP: https://bsc-dataseed.binance.org
+          BSC_RPC_HTTP: https://bsc-rpc.publicnode.com
         run: python -m meme_researcher.genius_launch_stream
       - name: Persist Genius.fun launch event ledger
         if: always()
