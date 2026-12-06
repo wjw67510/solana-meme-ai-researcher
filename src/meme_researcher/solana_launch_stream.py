@@ -118,6 +118,51 @@ def fetch_direct_funding_edges(
     return result
 
 
+def backfill_recent_signatures(
+    program: str,
+    last_signature: str | None,
+    rpc_call=_rpc,
+    limit: int = 100,
+) -> dict[str, Any]:
+    """Fetch a bounded gap-fill window since the last persisted program signature.
+
+    Solana returns signatures newest-first. We stop at the previous cursor and
+    return chronological rows so the caller can replay launches in order.
+    If the cursor is not found within the cap, the result explicitly marks the
+    gap as truncated rather than claiming complete recovery.
+    """
+    cap = max(1, min(int(limit), 1000))
+    try:
+        rows = rpc_call("getSignaturesForAddress", [
+            program, {"limit": cap, "commitment": "confirmed"}
+        ]) or []
+    except Exception as exc:
+        return {"signatures": [], "status": "rpc_error", "error": f"{type(exc).__name__}: {str(exc)[:140]}"}
+    if not isinstance(rows, list):
+        return {"signatures": [], "status": "invalid_response"}
+    found_cursor = not last_signature
+    collected = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        signature = row.get("signature")
+        if not signature:
+            continue
+        if last_signature and signature == last_signature:
+            found_cursor = True
+            break
+        if row.get("err") is None:
+            collected.append(row)
+    collected.reverse()
+    return {
+        "signatures": collected,
+        "status": "complete" if found_cursor else "truncated",
+        "checked": len(rows),
+        "cursor_found": found_cursor,
+        "latest_signature": rows[0].get("signature") if rows and isinstance(rows[0], dict) else None,
+    }
+
+
 def _launch_kind(program: str, logs: list[str]) -> str | None:
     joined = " ".join(str(line) for line in logs).lower()
     if program == PUMP_PROGRAM and ("instruction: create" in joined or "instruction: create_v2" in joined):
