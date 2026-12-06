@@ -203,7 +203,7 @@ def collect_x_mentions(
         "posts_with_contract_addresses": posts_seen,
         "matched_mentions": matched,
         "errors": errors[:20],
-        "note": "仅读取显式配置的公开 RSS 镜像；只按完整合约地址匹配，不按币名/代号猜测；不增加推荐分、不构成买入信号。" if feeds else "未配置 X_WATCH_FEEDS_JSON；没有连接 X 官方 API，也不会伪称已监控推特。",
+        "note": "读取默认或显式配置的公开 RSS 镜像；只按完整合约地址匹配，不按币名/代号猜测；不增加推荐分、不构成买入信号。RSSHub 是第三方镜像，可能延迟或漏报。" if feeds else "没有可用 X RSS 监控源；未连接 X 官方 API。",
     }
 
 
@@ -269,6 +269,10 @@ def update_x_post_performance(
                 }
                 posts[key] = record
             if price is not None:
+                if _valid_price(record.get("first_observed_price_usd")) is None:
+                    record["first_observed_at"] = now.isoformat()
+                    record["first_observed_price_usd"] = price
+                    record["observation_delay_minutes"] = round(max(0.0, (now - published).total_seconds() / 60), 2)
                 observations = record.setdefault("observations", [])
                 if not observations or observations[-1].get("observed_at") != now.isoformat():
                     observations.append({"observed_at": now.isoformat(), "price_usd": price})
