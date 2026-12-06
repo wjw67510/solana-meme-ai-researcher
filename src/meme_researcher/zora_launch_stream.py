@@ -126,6 +126,39 @@ def scan_zora_events(state_path: Path, rpc_call=rpc, max_block_span: int = 1500)
     }
 
 
+
+def load_recent_zora_launches(state_path: Path, cutoff_timestamp: float) -> list[dict[str, Any]]:
+    """Load recent exact factory events for the research pipeline; ignore stale/malformed rows."""
+    state = _load(state_path)
+    events = state.get("events") or {}
+    if not isinstance(events, dict):
+        return []
+    rows = []
+    for event in events.values():
+        if not isinstance(event, dict):
+            continue
+        try:
+            discovered = float(event.get("discovered_at") or 0)
+        except (TypeError, ValueError):
+            continue
+        address = str(event.get("token_address") or "").strip()
+        if discovered < cutoff_timestamp or not address:
+            continue
+        rows.append({
+            "chain": "base",
+            "token_address": address,
+            "token_name": "Unknown",
+            "token_symbol": "N/A",
+            "launchpad": "Zora",
+            "launchpad_discovered": True,
+            "creator_address": event.get("creator_address"),
+            "launch_signature": event.get("launch_signature"),
+            "launch_slot": event.get("launch_block"),
+            "sources": ["ZoraFactory CoinCreated event"],
+        })
+    return rows
+
+
 def main() -> int:
     path = Path(os.getenv("ZORA_STATE_PATH", "data/zora_launch_events.json"))
     result = scan_zora_events(path)
