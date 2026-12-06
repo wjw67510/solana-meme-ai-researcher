@@ -53,7 +53,7 @@ class GoldenTrackerTests(unittest.TestCase):
                 ],
                 "2026-12-06T01:10:00+00:00",
             )
-            up = result["tokens"]["solana:up"]["forward_checkpoints"]["1h"]
+            up = result["tokens"]["solana:UP"]["forward_checkpoints"]["1h"]
             down = result["tokens"]["base:down"]["forward_checkpoints"]["1h"]
             self.assertEqual(up["multiple"], 1.5)
             self.assertEqual(up["elapsed_hours"], 1.17)
