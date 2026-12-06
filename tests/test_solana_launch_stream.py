@@ -5,6 +5,7 @@ from pathlib import Path
 from meme_researcher.solana_launch_stream import (
     PUMP_PROGRAM,
     METEORA_DBC_PROGRAM,
+    HEAVEN_PROGRAM,
     RAYDIUM_LAUNCHLAB_PROGRAM,
     _launch_kind,
     _token_mints,
@@ -20,6 +21,7 @@ class SolanaLaunchStreamTests(unittest.TestCase):
         self.assertEqual(_launch_kind(PUMP_PROGRAM, ["Program log: Instruction: CreateV2"]), "Pump.fun")
         self.assertEqual(_launch_kind(RAYDIUM_LAUNCHLAB_PROGRAM, ["Program log: Instruction: Initialize"]), "Raydium LaunchLab")
         self.assertEqual(_launch_kind(METEORA_DBC_PROGRAM, ["Program log: Instruction: initialize_virtual_pool_with_token2022"]), "Meteora DBC")
+        self.assertEqual(_launch_kind(HEAVEN_PROGRAM, ["Program log: Instruction: create_standard_liquidity_pool"]), "Heaven")
         self.assertIsNone(_launch_kind(PUMP_PROGRAM, ["Program log: Instruction: Buy"]))
 
     def test_only_new_token_mints_from_post_balances_are_extracted(self):
@@ -52,6 +54,17 @@ class SolanaLaunchStreamTests(unittest.TestCase):
         self.assertEqual(rows[0]["token_address"], "MintABC")
         self.assertEqual(rows[0]["launchpad"], "Pump.fun")
         self.assertEqual(rows[0]["verification_status"], "awaiting_market_and_security_checks")
+
+    def test_jupiter_studio_suffix_is_attributed_without_guessing_other_dbc_tokens(self):
+        def fake_rpc(method, params):
+            return {"slot": 321, "blockTime": 1790000000, "meta": {
+                "err": None,
+                "logMessages": ["Program log: Instruction: initialize_virtual_pool_with_spl_token"],
+                "preTokenBalances": [],
+                "postTokenBalances": [{"mint": "MintWithSuffixjups"}],
+            }}
+        rows = extract_launches("sigjups", METEORA_DBC_PROGRAM, rpc_call=fake_rpc)
+        self.assertEqual(rows[0]["launchpad"], "Jupiter Studio")
 
     def test_event_ledger_deduplicates_and_persists(self):
         with tempfile.TemporaryDirectory() as folder:
