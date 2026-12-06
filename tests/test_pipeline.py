@@ -108,3 +108,34 @@ class EarlyTokenDecisionTests(unittest.TestCase):
     def test_empty_results_means_no_recommendation(self):
         from meme_researcher.decision import build_decisions
         self.assertEqual(build_decisions([])["status"],"NO_RECOMMENDATION")
+
+
+class EarlyRadarTests(unittest.TestCase):
+    def test_very_new_token_is_kept_on_radar_not_rejected(self):
+        from meme_researcher.decision import classify_radar
+        result = classify_radar({"pool_age_hours": 0.2, "liquidity_usd": 900, "volume_24h_usd": 100})
+        self.assertEqual(result["radar_stage"], "NEW_TOKEN_RADAR")
+        self.assertIn("不代表推荐", result["radar_reasons"][0])
+
+    def test_early_active_requires_multiple_market_signals(self):
+        from meme_researcher.decision import classify_radar
+        active = classify_radar({"pool_age_hours": 2, "liquidity_usd": 8000, "volume_24h_usd": 2500, "buys_24h": 20, "sells_24h": 18})
+        weak = classify_radar({"pool_age_hours": 2, "liquidity_usd": 8000, "volume_24h_usd": 2500, "buys_24h": 20, "sells_24h": 0})
+        self.assertEqual(active["radar_stage"], "EARLY_ACTIVE")
+        self.assertEqual(weak["radar_stage"], "WATCH_NEEDS_DATA")
+
+    def test_missing_age_is_data_pending_not_silent_drop(self):
+        from meme_researcher.decision import classify_radar
+        self.assertEqual(classify_radar({})["radar_stage"], "DATA_PENDING")
+
+    def test_radar_summary_counts_each_stage_and_chain(self):
+        from meme_researcher.decision import classify_radar, build_radar_summary
+        rows = [
+            {"chain": "solana", **classify_radar({"pool_age_hours": 0.5})},
+            {"chain": "bsc", **classify_radar({"pool_age_hours": 3, "liquidity_usd": 9000, "volume_24h_usd": 3000, "buys_24h": 15, "sells_24h": 14})},
+        ]
+        summary = build_radar_summary(rows)
+        self.assertEqual(summary["discovered_total"], 2)
+        self.assertEqual(summary["by_stage"]["NEW_TOKEN_RADAR"], 1)
+        self.assertEqual(summary["by_stage"]["EARLY_ACTIVE"], 1)
+        self.assertEqual(summary["by_chain"]["solana"]["NEW_TOKEN_RADAR"], 1)
