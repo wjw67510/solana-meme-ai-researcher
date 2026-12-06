@@ -8,7 +8,7 @@ class EarlyWalletFlowTests(unittest.TestCase):
         rows = [
             {"timestamp": 1001, "slot": 501, "buyer_wallet": "A", "token_delta": 10},
             {"timestamp": 1002, "slot": 502, "buyer_wallet": "A", "token_delta": 5},
-            {"timestamp": 1061, "slot": 503, "buyer_wallet": "B", "token_delta": 7},
+            {"timestamp": 1061, "slot": 502, "buyer_wallet": "B", "token_delta": 7},
             {"timestamp": 1299, "slot": 504, "buyer_wallet": "C", "token_delta": 9},
         ]
         result = analyze_early_wallet_flow(rows, 1000, launch_slot=500)
