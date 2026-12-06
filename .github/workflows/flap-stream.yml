@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: flap-live-stream-main
+  group: multi-chain-research-refs/heads/main
   cancel-in-progress: false
 
 jobs:
