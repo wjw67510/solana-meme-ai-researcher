@@ -1,10 +1,23 @@
 # Solana Meme AI Researcher
 
-免费优先的 Solana、BNB Chain、Base 与 EthereumMeme 代币公开数据研究项目。
+免费优先的 Solana、BNB Chain、Base 与 Ethereum Meme 代币公开数据研究项目。
+
+## Early launch flow tracking
+
+Each scheduled research pass now stores a per-token observation and compares it with the prior pass:
+- 5-minute unique-buyer count delta when the provider supplies it;
+- liquidity USD change between scans;
+- 5-minute buy/sell ratio when both sides are present;
+- creator and launch-wallet provenance only when explicitly supplied by a source;
+- sniper-wallet list only when a provider returns wallet-level evidence.
+
+The first observation is a baseline, not a trend. Missing creator, sniper, or wallet-linkage data stays unknown. Aggregate buyer counts are not treated as proof of independent wallet identities, and no wallet is copied or traded automatically.
+
+Current launchpad coverage is not complete: Bags public launch-feed discovery is integrated; Raydium LaunchLab is present but LetsBonk attribution is not independently separated; Flaunch, Moonshot and Clanker are present. Jupiter Studio may share Meteora DBC infrastructure, but a DBC event alone cannot reliably label the launch brand. Heaven, Zora and Genius.fun still need verified public read endpoints or reliable on-chain attribution before they can be enabled.
 
 ## 当前版本（v0.9.0 多角色研究团队开发中）
 
-- 多源发现 Solana、BNB Chain、Base 与 Ethereum：DexScreener 最新 token profiles + GeckoTerminal 最新新池列表 + AVE（配置 Key 时）；按链与完整合约地址去重。\n- 新增早期新币决策名单：显示候选币名、合约地址、池龄、流动性、成交量、入选理由、反对理由和安全验证状态；无合格候选时明确显示暂不推荐。\n- 候选仅供优先研究，不是买入指令；合约权限、持仓集中度和 honeypot 未验证时明确标注。
+- 多源发现 Solana、BNB Chain、Base 与 Ethereum：DexScreener 最新 token profiles + GeckoTerminal 最新新池列表 + AVE（配置 Key 时）；按链与完整合约地址去重。\n- 新增早期新币决策名单：显示候选币名、合约地址、池龄、流动性、成交量、入选理由、反对理由和安全验证状态；无合格候选时明确显示暂不推荐。\n- 严格金狗候选必须同时通过真实池龄、流动性/成交、5m/15m独立买家、多源交叉，以及 AVE 合约权限/蜜罐/创建者比例/持仓数据完整性检查；普通观察币不进入推荐榜。候选仅供研究，不是买入指令。
 - 拉取交易池公开指标：流动性、24 小时成交量、买卖笔数、价格波动、FDV、交易池年龄。
 - 透明规则评分与风险提示；多角色报告说明数据、研究、风险、回测和工程检查职责。
 - 输出 JSON 与 Markdown 报告。
@@ -50,7 +63,7 @@
 
 每轮扫描都会执行九个研究岗位：总指挥、链上与市场数据、社交社区、创建者历史、聪明钱钱包、合约风险、统计回测、反方质疑、最终决策。每个候选都会生成角色复核证据，汇总到 JSON/Markdown 报告；不是只在 README 中列岗位名称。
 
-当前使用本地可复现的确定性研究角色，不需要付费模型 API。它不等于九个独立常驻 LLM 代理；未接入的数据（例如 X 粉丝、真实互动、创建者历史）会明确标为未知。完整岗位与边界见 [docs/TEAM_ROLES.md](docs/TEAM_ROLES.md)。
+当前使用本地可复现的确定性研究角色，不需要付费模型 API。每个候选均输出九个岗位的执行记录、证据和阻断项；它不等于九个独立常驻 LLM 代理。未接入的数据（例如 X 粉丝、真实互动、创建者历史）会明确标为未知。完整岗位与边界见 [docs/TEAM_ROLES.md](docs/TEAM_ROLES.md)。
 
 ## 手机管理
 
@@ -115,3 +128,26 @@ python -m meme_researcher.pipeline
 - The public June 2026 research dataset is a useful feature checklist (holder concentration, creator holdings, wallet funding clusters, buyer/seller breadth, net flow, and time-bucket momentum), but its authors disclose survivorship bias and a negative live expected-value result. Its future-return labels must never be used as features at detection time.
 
 These are transparent screening features, not a trained prediction model or a claim that a token will become a multi-bagger.
+
+
+## 发射平台源头发现
+
+除市场聚合与 AVE/GMGN 复核外，研究扫描现已增加第一方发行入口：Raydium LaunchLab（Solana 最新发行列表）、Clanker（Base/Ethereum 部署账本），以及独立的 Flap/four.meme（BNB Chain）实时发行事件监听。发行源头只负责发现候选，不会自动视为金狗；必须继续通过交易池活跃度、流动性、合约安全和交叉验证门槛。
+
+Pump.fun 官方开发 API 不提供官方新币发行行情流，因此开发分支新增 Solana 公共 RPC WebSocket 监听 Pump.fun Create/CreateV2 与 Raydium LaunchLab 创建事件，持久化 mint 后交给主扫描继续验证。公共 RPC 有限流、断线和时间窗口遗漏风险；不把它描述成无间断专业索引服务。不会把未经官方支持的网页私有接口当作可靠数据源，也不会为了扩展来源启用付费服务。
+
+
+Additional Solana sources now include Moonshot's public new-token view and Meteora DBC on-chain pool-initialization events (both SPL and Token-2022). DBC is a shared launch protocol used by multiple launch partners; discovery does not imply verified front-end attribution or token quality.
+
+
+BNB Chain now has a direct Four.Meme TokenManager2 V2 TokenCreate event scanner using public BSC JSON-RPC. It persists a block cursor and feeds newly created token contracts into the radar for market/security verification. Public RPC limits can cause gaps; no paid key or wallet is required.
+
+
+## Free-first independent security fallback (development branch)
+
+- When AVE is not configured, EVM candidates (BNB Chain, Base, Ethereum) receive a read-only GoPlus Token Security lookup. The official GoPlus support page describes the Security API as free with a conservative limit of 30 calls/minute: https://docs.gopluslabs.io/reference/support
+- Solana candidates receive a single-token RugCheck report from https://api.rugcheck.xyz/v1/tokens/{mint}/report. This adds authority, holder, liquidity and risk-flag evidence where returned.
+- RugCheck does **not** establish all of the project's buy/sell honeypot behavior checks. Its results are therefore marked partial for the strict gate; missing behavior fields remain unknown. This fallback alone cannot promote a Solana token to STRONG_WATCH.
+- GoPlus results are also marked partial whenever any required field or the first ten holder percentages are missing. No missing field is interpreted as a clean result.
+- Each chain is capped at five security lookups per scan to limit provider load. Reports expose provider counts, per-chain checked/incomplete/unchecked counts, and the most common blockers.
+- These are independent public security signals, not a guarantee of safety or profitability. No paid API, wallet, private key, signing or trading is required by these fallbacks.

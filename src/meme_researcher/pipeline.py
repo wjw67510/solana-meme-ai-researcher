@@ -7,16 +7,26 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from meme_researcher.history import append_snapshot, review_history
+from meme_researcher.history import append_snapshot, load_liquidity_observations, review_history, compare_candidate_rechecks
+from meme_researcher.creator_history import analyze_creator_history
 from meme_researcher.golden import update_golden_tracker
 from meme_researcher.ave import discover_market_tokens, fetch_contract_risk, summarize_contract_risk
-from meme_researcher.gecko import discover_gecko_new_pools
+from meme_researcher.security_fallbacks import fetch_goplus_security, fetch_goplus_solana_security, fetch_rugcheck_security
+from meme_researcher.gmgn import enrich_with_gmgn
+from meme_researcher.gecko import discover_gecko_new_pools, fetch_gecko_pool_trades
+from meme_researcher.wallet_flow import analyze_early_wallet_flow
+from meme_researcher.solana_launch_stream import fetch_direct_funding_edges
+from meme_researcher.zora_launch_stream import load_recent_zora_launches
+from meme_researcher.genius_launch_stream import load_recent_genius_launches
+from meme_researcher.early_flow import track_early_flow
+from meme_researcher.launchpad_sources import discover_launchpad_tokens
 from meme_researcher.decision import build_decisions, classify_radar, build_radar_summary
-from meme_researcher.telegram import send_candidate_alerts, send_test_message, send_growth_alerts, send_radar_activity_alerts, send_golden_leaderboard
+from meme_researcher.telegram import send_candidate_alerts, send_test_message, send_growth_alerts, send_radar_activity_alerts, send_golden_leaderboard, send_no_recommendation_digest
 from meme_researcher.socials import summarize_social_presence
 from meme_researcher.wallets import monitor_smart_wallets, append_wallet_snapshot, compare_wallet_history
 from meme_researcher.team import run_team_review
 from meme_researcher.public_wallets import monitor_public_wallets, append_public_wallet_snapshot
+from meme_researcher.cross_token_wallets import record_cross_token_early_buyers, update_wallet_forward_performance, build_cross_token_association_graph
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -30,6 +40,32 @@ def get_json(url: str, timeout: int = 20) -> Any:
         if response.status != 200:
             raise RuntimeError(f"HTTP {response.status} from data provider")
         return json.loads(response.read().decode("utf-8"))
+
+
+def merge_launch_metadata(candidate: dict[str, Any], launch: dict[str, Any]) -> dict[str, Any]:
+    """Merge launch metadata without losing prior source attribution."""
+    launchpad = str(launch.get("launchpad") or "").strip()
+    sources = candidate.get("sources")
+    if not isinstance(sources, list):
+        sources = []
+    candidate["sources"] = sorted(set(str(x) for x in sources if x) | ({launchpad} if launchpad else set()))
+    launchpads = candidate.get("launchpads")
+    if not isinstance(launchpads, list):
+        launchpads = [str(candidate["launchpad"])] if candidate.get("launchpad") else []
+    if launchpad and launchpad not in launchpads:
+        launchpads.append(launchpad)
+    if launchpads:
+        candidate["launchpads"] = sorted(set(launchpads))
+    if launchpad and not candidate.get("launchpad"):
+        candidate["launchpad"] = launchpad
+    candidate["launchpad_discovered"] = True
+    if launch.get("launchpad_created_at") is not None and candidate.get("launchpad_created_at") is None:
+        candidate["launchpad_created_at"] = launch["launchpad_created_at"]
+    for field in ("creator_address", "launch_wallet", "launch_signature", "launch_slot", "launch_protocol"):
+        value = launch.get(field)
+        if value not in (None, "") and candidate.get(field) in (None, ""):
+            candidate[field] = value
+    return candidate
 
 
 def discover_tokens(chain: str, limit: int = 30) -> list[dict[str, Any]]:
@@ -78,6 +114,7 @@ def analyze_pair(pair: dict[str, Any], chain: str | None = None, profile: dict[s
     change_1h, change_24h = _number(price_change.get("h1")), _number(price_change.get("h24"))
     fdv = _number(pair.get("fdv"))
     pair_created = _number(pair.get("pairCreatedAt"))
+    pool_created_at_unix = pair_created / 1000 if pair_created else None
     age_hours = max(0.0, (datetime.now(timezone.utc).timestamp() * 1000 - pair_created) / 3_600_000) if pair_created else None
 
     score = 0
@@ -138,6 +175,7 @@ def analyze_pair(pair: dict[str, Any], chain: str | None = None, profile: dict[s
         "fdv_usd": round(fdv, 2),
         "market_cap_usd": round(_number(pair.get("marketCap") or pair.get("marketCapUsd") or fdv), 2),
         "pool_age_hours": round(age_hours, 2) if age_hours is not None else None,
+        "pool_created_at_unix": pool_created_at_unix,
         "research_score": score,
         "risk_flags": flags,
         "score_explanation": "启发式观察分，不是预测概率或买卖信号",
@@ -200,6 +238,153 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             gecko_errors.append(f"{chain} GeckoTerminal new-pool discovery failed: {type(exc).__name__}: {exc}")
     errors.extend(gecko_errors)
 
+    # First-party launchpad discovery: distinct Raydium LaunchLab and LetsBonk indexes, Bags, Moonshot, Clanker and Flaunch feeds.
+    # A launch event is only an early radar lead; market and security gates still decide eligibility.
+    launchpad_rows, launchpad_counts, launchpad_errors = discover_launchpad_tokens(get_json, limit=limit)
+    errors.extend(launchpad_errors)
+    # Merge the independently persisted Solana on-chain launch ledger (Pump.fun + LaunchLab).
+    # Only recent events are replayed into the radar; security and market gates remain unchanged.
+    solana_launch_state_path = Path("data/solana_launch_events.json")
+    if solana_launch_state_path.exists():
+        try:
+            launch_state = json.loads(solana_launch_state_path.read_text(encoding="utf-8"))
+            launch_events = (launch_state.get("events") or {}).values() if isinstance(launch_state, dict) else []
+            cutoff = datetime.now(timezone.utc).timestamp() - 48 * 3600
+            pump_count = 0
+            for event in launch_events:
+                if not isinstance(event, dict):
+                    continue
+                if float(event.get("discovered_at") or 0) < cutoff:
+                    continue
+                address = str(event.get("token_address") or "").strip()
+                if not address:
+                    continue
+                launchpad_rows.append({
+                    "chain": "solana",
+                    "token_address": address,
+                    "token_name": "Unknown",
+                    "token_symbol": "N/A",
+                    "launchpad": str(event.get("launchpad") or "Solana launchpad"),
+                    "launchpad_created_at": event.get("timestamp"),
+                    "launchpad_discovered": True,
+                    "sources": [str(event.get("launchpad") or "Solana launchpad")],
+                })
+                pump_count += 1
+            launchpad_counts["solana_onchain_recent"] = pump_count
+        except (OSError, ValueError, TypeError, AttributeError) as exc:
+            errors.append(f"Solana launch event ledger unavailable: {type(exc).__name__}: {str(exc)[:160]}")
+            launchpad_counts["solana_onchain_recent"] = 0
+    else:
+        launchpad_counts["solana_onchain_recent"] = 0
+    launchpad_discovered_by_source = launchpad_counts
+    # Merge the BNB Chain Four.Meme TokenCreate event ledger.
+    fourmeme_state_path = Path("data/fourmeme_launch_events.json")
+    if fourmeme_state_path.exists():
+        try:
+            fourmeme_state = json.loads(fourmeme_state_path.read_text(encoding="utf-8"))
+            fourmeme_events = (fourmeme_state.get("events") or {}).values() if isinstance(fourmeme_state, dict) else []
+            cutoff = datetime.now(timezone.utc).timestamp() - 48 * 3600
+            fourmeme_count = 0
+            for event in fourmeme_events:
+                if not isinstance(event, dict) or float(event.get("discovered_at") or 0) < cutoff:
+                    continue
+                address = str(event.get("token_address") or "").strip()
+                if not address:
+                    continue
+                launchpad_rows.append({
+                    "chain": "bsc",
+                    "token_address": address,
+                    "token_name": str(event.get("token_name") or "Unknown"),
+                    "token_symbol": str(event.get("token_symbol") or "N/A"),
+                    "launchpad": "four.meme",
+                    "launchpad_created_at": event.get("launch_time"),
+                    "launchpad_discovered": True,
+                    "creator_address": event.get("creator_address"),
+                    "sources": ["four.meme TokenCreate event"],
+                })
+                fourmeme_count += 1
+            launchpad_counts["fourmeme_bsc_onchain_recent"] = fourmeme_count
+        except (OSError, ValueError, TypeError, AttributeError) as exc:
+            errors.append(f"Four.Meme launch event ledger unavailable: {type(exc).__name__}: {str(exc)[:160]}")
+            launchpad_counts["fourmeme_bsc_onchain_recent"] = 0
+    else:
+        launchpad_counts["fourmeme_bsc_onchain_recent"] = 0
+
+    # Merge recent Zora Base factory events captured by the scheduled read-only radar.
+    zora_state_path = Path("data/zora_launch_events.json")
+    try:
+        zora_rows = load_recent_zora_launches(
+            zora_state_path, datetime.now(timezone.utc).timestamp() - 48 * 3600
+        )
+        launchpad_rows.extend(zora_rows)
+        launchpad_counts["zora_base_onchain_recent"] = len(zora_rows)
+    except (OSError, ValueError, TypeError, AttributeError) as exc:
+        errors.append(f"Zora launch event ledger unavailable: {type(exc).__name__}: {str(exc)[:160]}")
+        launchpad_counts["zora_base_onchain_recent"] = 0
+
+    # Merge recent Genius.fun BNB factory launches; the factory event is provenance, not a safety signal.
+    genius_state_path = Path("data/genius_launch_events.json")
+    try:
+        genius_rows = load_recent_genius_launches(
+            genius_state_path, datetime.now(timezone.utc).timestamp() - 48 * 3600
+        )
+        launchpad_rows.extend(genius_rows)
+        launchpad_counts["genius_fun_bsc_onchain_recent"] = len(genius_rows)
+    except (OSError, ValueError, TypeError, AttributeError) as exc:
+        errors.append(f"Genius.fun launch event ledger unavailable: {type(exc).__name__}: {str(exc)[:160]}")
+        launchpad_counts["genius_fun_bsc_onchain_recent"] = 0
+
+    by_identity_launchpad = {
+        (str(x.get("chain") or "").lower(), str(x.get("token_address") or "").lower()): x
+        for x in results
+    }
+    for launch in launchpad_rows:
+        chain = str(launch.get("chain") or "").lower()
+        address = str(launch.get("token_address") or "").strip()
+        if not chain or not address:
+            continue
+        key = (chain, address.lower())
+        existing = by_identity_launchpad.get(key)
+        if existing:
+            merge_launch_metadata(existing, launch)
+            continue
+        try:
+            pairs = fetch_token_pairs(address, chain)
+            analyzed = [analyze_pair(pair, chain) for pair in pairs]
+            if analyzed:
+                candidate = max(analyzed, key=lambda x: (x["liquidity_usd"], x["volume_24h_usd"]))
+                candidate["sources"] = sorted(set(candidate.get("sources", []) + [launch["launchpad"]]))
+            else:
+                candidate = {
+                    **launch,
+                    "dex": "unindexed_launchpad",
+                    "pair_address": "",
+                    "url": "",
+                    "price_usd": None,
+                    "liquidity_usd": 0.0,
+                    "volume_24h_usd": 0.0,
+                    "buys_24h": 0,
+                    "sells_24h": 0,
+                    "buys_1h": 0,
+                    "sells_1h": 0,
+                    "price_change_1h_pct": 0.0,
+                    "price_change_24h_pct": 0.0,
+                    "fdv_usd": 0.0,
+                    "market_cap_usd": 0.0,
+                    "pool_age_hours": None,
+                    "research_score": 0,
+                    "risk_flags": ["发射平台已发现，但尚无可验证的公开交易池数据"],
+                    "score_explanation": "发射平台源头发现；等待市场与合约数据验证",
+                }
+            merge_launch_metadata(candidate, launch)
+            candidate.update(summarize_social_presence())
+            candidate["dexscreener_boosted"] = False
+            candidate["community_takeover"] = False
+            results.append(candidate)
+            by_identity_launchpad[key] = candidate
+        except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError) as exc:
+            errors.append(f"{chain}:{address[:8]}… launchpad token market lookup failed: {type(exc).__name__}: {exc}")
+
     # Promotion metadata is context only, never a quality signal.
     boost_map: set[tuple[str, str]] = set()
     takeover_map: set[tuple[str, str]] = set()
@@ -253,45 +438,303 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             candidate['community_takeover'] = key in takeover_map
             results.append(candidate)
             by_identity[key] = candidate
-    risk_targets = sorted(results, key=lambda x: (x.get('volume_24h_usd', 0), x.get('liquidity_usd', 0)), reverse=True)[:20] if os.getenv('AVE_API_KEY', '').strip() else []
-    ave_risk_checks = 0
-    for candidate in risk_targets:
+    # Inspect up to three genuinely new pools per chain. This expands early-wallet
+    # coverage beyond the single highest-liquidity pool while keeping the public
+    # GeckoTerminal request budget explicit and bounded (12 calls per scan).
+    wallet_flow_errors = []
+    wallet_flow_checked = 0
+    wallet_flow_observed = 0
+    wallet_flow_request_cap = 12
+    wallet_flow_requests = 0
+    funding_wallet_lookup_cap = 10
+    funding_wallets_checked = 0
+    for chain in ("solana", "bsc", "base", "ethereum"):
+        flow_targets = [
+            item for item in results
+            if str(item.get("chain") or "").lower() == chain
+            and item.get("pair_address")
+            and item.get("pool_created_at_unix") is not None
+            and item.get("pool_age_hours") is not None
+            and 0 <= _number(item.get("pool_age_hours")) <= 2
+        ]
+        flow_targets.sort(key=lambda item: _number(item.get("liquidity_usd")), reverse=True)
+        for target in flow_targets[:3]:
+            if wallet_flow_requests >= wallet_flow_request_cap:
+                break
+            wallet_flow_requests += 1
+            address = str(target.get("token_address") or "")
+            try:
+                trades = fetch_gecko_pool_trades(get_json, chain, str(target.get("pair_address")))
+                funding_lookup_wallets = {}
+                if chain == "solana":
+                    first_buys = {}
+                    for trade in trades:
+                        if trade.get("side") != "buy" or not trade.get("wallet_address"):
+                            continue
+                        wallet = str(trade["wallet_address"])
+                        try:
+                            trade_ts = float(trade.get("timestamp"))
+                        except (TypeError, ValueError):
+                            continue
+                        if trade_ts < float(target["pool_created_at_unix"]):
+                            continue
+                        first_buys[wallet] = min(first_buys.get(wallet, trade_ts), trade_ts)
+                    remaining_funding_budget = max(0, funding_wallet_lookup_cap - funding_wallets_checked)
+                    funding_targets = sorted(first_buys.items(), key=lambda item: item[1])[:min(5, remaining_funding_budget)]
+                    for wallet, first_buy_ts in funding_targets:
+                        funding_wallets_checked += 1
+                        funding_lookup_wallets.update(fetch_direct_funding_edges(
+                            [wallet], first_buy_ts, max_wallets=1,
+                            max_signatures_per_wallet=12, lookback_seconds=86400,
+                        ))
+                    for wallet, edges in funding_lookup_wallets.items():
+                        first_buy_ts = first_buys.get(wallet)
+                        if first_buy_ts is None:
+                            continue
+                        first_buy_row = next((
+                            trade for trade in trades
+                            if str(trade.get("wallet_address") or "") == wallet
+                            and trade.get("side") == "buy"
+                            and _number(trade.get("timestamp")) == first_buy_ts
+                        ), None)
+                        if first_buy_row is not None:
+                            first_buy_row["native_transfers"] = edges
+
+                liquidity_observations = load_liquidity_observations(
+                    Path("data/snapshots.jsonl"), chain, address,
+                )
+                liquidity_observations.append({
+                    "timestamp": datetime.now(timezone.utc).timestamp(),
+                    "liquidity_usd": _number(target.get("liquidity_usd")),
+                })
+                target["wallet_flow"] = analyze_early_wallet_flow(
+                    trades,
+                    launch_timestamp=float(target["pool_created_at_unix"]),
+                    launch_slot=int(target["launch_slot"]) if str(target.get("launch_slot") or "").isdigit() else None,
+                    creator_wallet=target.get("creator_address"),
+                    liquidity_observations=liquidity_observations,
+                )
+                target["wallet_flow_source"] = "GeckoTerminal public recent-pool-trades"
+                target["wallet_flow_trade_rows"] = len(trades)
+                target["_wallet_flow_trades"] = trades
+                wallet_flow_checked += 1
+                wallet_flow_observed += int(target["wallet_flow"].get("status") == "observed")
+            except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError, KeyError, TypeError) as exc:
+                wallet_flow_errors.append(
+                    f"{chain}:{address[:8]}… GeckoTerminal trades: "
+                    f"{type(exc).__name__}: {str(exc)[:160]}"
+                )
+                target["wallet_flow"] = {
+                    "status": "unavailable",
+                    "missing": ["public_recent_trades_unavailable"],
+                    "creator_funded_wallets": [],
+                    "sniper_wallets_first_3_slots": None,
+                    "early_buyers_first_3_observed_slots": [],
+                }
+    errors.extend(wallet_flow_errors)
+    # Build a cross-token early-buyer cohort from the actual provider-classified
+    # buy swaps already fetched above. No guessed launch times or wallet labels.
+    cross_token_observations = []
+    scan_id = started.isoformat()
+    for item in results:
+        flow = item.get("wallet_flow") or {}
+        if flow.get("status") != "observed":
+            continue
         try:
-            risk_data = fetch_contract_risk(candidate['token_address'], candidate['chain'])
-            candidate.update(summarize_contract_risk(risk_data))
-            ave_risk_checks += 1
-            candidate['risk_flags'].extend(candidate.get('ave_risk_flags', []))
-        except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError) as exc:
-            candidate['ave_security_status'] = 'AVE 合约风险检查失败或不可用'
-            errors.append('AVE contract risk lookup failed: ' + type(exc).__name__ + ': ' + str(exc))
+            launch_ts = float(item.get("pool_created_at_unix"))
+        except (TypeError, ValueError):
+            continue
+        if launch_ts <= 0:
+            continue
+        for trade in (item.get("_wallet_flow_trades") or []):
+            if trade.get("side") != "buy" or not trade.get("wallet_address"):
+                continue
+            try:
+                trade_ts = float(trade.get("timestamp"))
+            except (TypeError, ValueError):
+                continue
+            if launch_ts <= trade_ts <= launch_ts + 300:
+                cross_token_observations.append({
+                    "scan_id": scan_id,
+                    "chain": item.get("chain"),
+                    "token_address": item.get("token_address"),
+                    "wallet_address": trade.get("wallet_address"),
+                    "first_buy_timestamp": trade_ts,
+                    "launchpad": item.get("launchpad"),
+                    "price_observed_at": started.timestamp(),
+                    "entry_price_usd": item.get("price_usd"),
+                    "direct_funders": [
+                        str(edge.get("source") or "").strip()
+                        for edge in (trade.get("native_transfers") or [])
+                        if str(edge.get("destination") or "").strip() == str(trade.get("wallet_address") or "").strip()
+                        and str(edge.get("source") or "").strip()
+                    ],
+                })
+    # Do not leak raw trade rows into the report or persisted snapshots.
+    for item in results:
+        item.pop("_wallet_flow_trades", None)
+    cross_token_wallet_watch = record_cross_token_early_buyers(
+        Path("data/cross_token_early_buyers.jsonl"),
+        cross_token_observations,
+    )
+    cross_token_history_path = Path("data/cross_token_early_buyers.jsonl")
+    try:
+        cross_token_history_rows = [
+            parsed for line in cross_token_history_path.read_text(encoding="utf-8").splitlines()
+            if line.strip() for parsed in [json.loads(line)] if isinstance(parsed, dict)
+        ]
+    except (OSError, json.JSONDecodeError):
+        cross_token_history_rows = []
+    cross_token_association_graph = build_cross_token_association_graph(cross_token_history_rows)
+    cross_token_wallet_performance = update_wallet_forward_performance(
+        Path("data/cross_token_early_buyers.jsonl"),
+        results,
+        observed_at=started.timestamp(),
+    )
+    for item in results:
+        item["cross_token_early_buyer_watch"] = {
+            "matched_repeat_wallets": [
+                row for row in cross_token_wallet_watch.get("repeat_wallets", [])
+                if any(
+                    launch["chain"] == str(item.get("chain") or "").lower()
+                    and launch["token_address"] == str(item.get("token_address") or "").lower()
+                    for launch in row.get("launches", [])
+                )
+            ]
+        }
+    wallet_flow_summary = {
+        "status": "checked" if wallet_flow_checked else "no_eligible_recent_pools",
+        "pool_trade_feeds_checked": wallet_flow_checked,
+        "pools_with_verified_buy_wallets": wallet_flow_observed,
+        "provider_errors": len(wallet_flow_errors),
+        "max_requests_per_scan": wallet_flow_request_cap,
+        "pool_trade_feeds_requested": wallet_flow_requests,
+        "max_pools_per_chain": 3,
+        "funding_wallets_checked": funding_wallets_checked,
+        "funding_wallet_lookup_cap": funding_wallet_lookup_cap,
+        "note": "每条链最多对流动性排名前三且池龄不超过2小时的池读取公开成交；每轮最多追查10个Solana早期买家钱包的直接SOL转账；首批观察买家不是恶意狙击证明。",
+    }
+
+    # Run a bounded, free-first security pass. AVE remains optional; when it is
+    # absent, use GoPlus for EVM chains and RugCheck for Solana. Unknown fields
+    # remain unknown and incomplete reports never pass the strict recommendation gate.
+    risk_targets = []
+    for chain in ("solana", "bsc", "base", "ethereum"):
+        chain_rows = [x for x in results if x.get("chain") == chain and x.get("token_address")]
+        risk_targets.extend(sorted(
+            chain_rows,
+            key=lambda x: (x.get("volume_24h_usd", 0), x.get("liquidity_usd", 0)),
+            reverse=True,
+        )[:5])
+    security_checks_by_provider = {"AVE": 0, "GoPlus": 0, "GoPlusSolanaBeta": 0, "RugCheck": 0}
+    security_check_errors = []
+    for candidate in risk_targets:
+        chain = str(candidate.get("chain") or "").lower()
+        address = str(candidate.get("token_address") or "")
+        try:
+            if os.getenv("AVE_API_KEY", "").strip():
+                risk_data = fetch_contract_risk(address, chain)
+                candidate.update(summarize_contract_risk(risk_data))
+                candidate["security_provider"] = "AVE"
+                security_checks_by_provider["AVE"] += 1
+            elif chain in {"bsc", "base", "ethereum"}:
+                result = fetch_goplus_security(chain, address, get_json)
+                normalized = result.get("normalized") or {}
+                candidate.update(summarize_contract_risk(normalized))
+                candidate["security_provider"] = "GoPlus"
+                candidate["ave_security_status"] = (
+                    "GoPlus 免费公开安全检查字段完整；仍需人工复核"
+                    if result.get("complete") else
+                    "GoPlus 已返回部分安全数据；缺失字段仍未知"
+                )
+                candidate["ave_security_complete"] = bool(result.get("complete"))
+                candidate["ave_security_missing_fields"] = list(result.get("missing_fields") or [])
+                candidate["ave_risk_flags"] = list(candidate.get("ave_risk_flags") or []) + list(result.get("raw_risk_flags") or [])
+                security_checks_by_provider["GoPlus"] += 1
+            elif chain == "solana":
+                # Query both independent read-only providers. Neither source is allowed
+                # to turn unknown buy/sell execution into a safe result.
+                provider_results = []
+                for provider_name, fetcher in (
+                    ("RugCheck", lambda: fetch_rugcheck_security(address, get_json)),
+                    ("GoPlusSolanaBeta", lambda: fetch_goplus_solana_security(address, get_json)),
+                ):
+                    try:
+                        provider_results.append((provider_name, fetcher()))
+                        security_checks_by_provider[provider_name] += 1
+                    except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError, KeyError, TypeError) as provider_exc:
+                        security_check_errors.append(
+                            f"{chain}:{address[:8]}… {provider_name}: {type(provider_exc).__name__}: {str(provider_exc)[:160]}"
+                        )
+                rug = next((value for name, value in provider_results if name == "RugCheck"), {})
+                gp = next((value for name, value in provider_results if name == "GoPlusSolanaBeta"), {})
+                candidate["security_provider"] = "RugCheck + GoPlusSolanaBeta"
+                candidate["ave_risk_checked"] = bool(provider_results)
+                candidate["ave_security_complete"] = False
+                candidate["ave_security_missing_fields"] = sorted(set(
+                    list(rug.get("missing_fields") or []) + list(gp.get("missing_fields") or [])
+                ))
+                candidate["ave_security_status"] = (
+                    "RugCheck 与 GoPlus Solana Beta 补充检查已运行；买卖模拟/蜜罐证据仍不完整，禁止判定安全"
+                    if provider_results else
+                    "RugCheck 与 GoPlus Solana Beta 均未取得报告，安全状态未知"
+                )
+                candidate["ave_risk_flags"] = list(rug.get("risk_flags") or []) + list(gp.get("risk_flags") or [])
+                candidate["rugcheck_risk_score_normalised"] = rug.get("risk_score_normalised")
+                candidate["rugcheck_lp_locked_pct"] = rug.get("lp_locked_pct")
+                candidate["rugcheck_mint_authority"] = rug.get("mint_authority")
+                candidate["rugcheck_freeze_authority"] = rug.get("freeze_authority")
+                candidate["goplus_solana_beta_fields"] = gp.get("fields") or {}
+                candidate["goplus_solana_beta_top_holders"] = gp.get("top_holders") or []
+                candidate["risk_flags"].extend(candidate["ave_risk_flags"])
+        except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError, KeyError, TypeError) as exc:
+            provider = "AVE" if os.getenv("AVE_API_KEY", "").strip() else ("RugCheck + GoPlusSolanaBeta" if chain == "solana" else "GoPlus")
+            candidate["security_provider"] = provider
+            candidate["ave_security_status"] = provider + " 合约风险检查失败，安全状态未知"
+            security_check_errors.append(f"{chain}:{address[:8]}… {provider}: {type(exc).__name__}: {str(exc)[:180]}")
+    errors.extend(security_check_errors)
+    total_security_checks = sum(security_checks_by_provider.values())
+    gmgn_summary = enrich_with_gmgn(results)
+    errors.extend(gmgn_summary.get('errors', []))
     results.sort(key=lambda x: (x['research_score'], x['liquidity_usd'], x['volume_24h_usd']), reverse=True)
     for candidate in results:
         candidate.update(classify_radar(candidate))
     radar_summary = build_radar_summary(results)
     wallet_report = monitor_smart_wallets(results)
+    early_flow_summary = track_early_flow(results, Path("data/early_flow_snapshots.json"))
     return {
         "wallet_watch": wallet_report,
+        "early_flow_tracking": early_flow_summary,
+        "wallet_flow_tracking": wallet_flow_summary,
         "schema_version": 2,
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "started_at": started.isoformat(),
-        "source": "DexScreener public API + GeckoTerminal public new-pools API + AVE API (when configured)",
+        "source": "First-party launchpad discovery (Bags, LetsBonk, Raydium LaunchLab, Moonshot, Jupiter Studio and Heaven on-chain, Clanker, Flaunch, Flap/four.meme stream) + DexScreener + GeckoTerminal + optional AVE/GMGN",
+        "gmgn": gmgn_summary,
         "ave_connected": bool(os.getenv("AVE_API_KEY", "").strip()),
         "ave_discovered_tokens": len(ave_tokens),
-        "ave_contract_risk_checks": ave_risk_checks,
-        "ave_status": "已配置 API Key" if os.getenv("AVE_API_KEY", "").strip() else "等待配置免费 API Key",
+        "ave_contract_risk_checks": security_checks_by_provider.get("AVE", 0),
+        "security_checks_total": total_security_checks,
+        "security_checks_by_provider": security_checks_by_provider,
+        "ave_status": "已配置 API Key" if os.getenv("AVE_API_KEY", "").strip() else "未配置（已尝试 GoPlus/RugCheck 免费只读安全源）",
+        "security_provider_status": {"AVE": "configured" if os.getenv("AVE_API_KEY", "").strip() else "not_configured", "GoPlus": "free_public_fallback_for_evm", "RugCheck": "free_single_token_report_for_solana", "GoPlusSolanaBeta": "free_beta_supplemental_solana_security"},
         "chains": ["solana", "bsc", "base", "ethereum"],
         "discovered_profiles_by_chain": discovered_by_chain,
         "gecko_new_pools_by_chain": gecko_discovered_by_chain,
-        "discovery_sources": ["DexScreener latest token profiles", "GeckoTerminal new pools", "AVE (when configured)"],
+        "discovery_sources": ["Bags public launch feed", "Raydium LaunchLab newest mints (LetsBonk attribution not yet separated)", "Solana on-chain listener: Pump.fun, Raydium LaunchLab, Meteora DBC (Jupiter Studio suffix attribution), Heaven", "Moonshot new-token view", "Pump.fun + Raydium LaunchLab + Meteora DBC/Jupiter Studio + Heaven on-chain creation events", "Clanker deployed-token ledger (Base/Ethereum)", "Flap live launch stream", "Four.Meme TokenCreate on-chain events", "DexScreener latest token profiles", "GeckoTerminal new pools", "AVE (when configured)", "GMGN trending (when configured)"],
+        "launchpad_discovered_by_source": launchpad_discovered_by_source,
         "analyzed_tokens": len(results),
         "radar_summary": radar_summary,
-        "scan_audit": {"profiles_discovered": sum(discovered_by_chain.values()) + sum(gecko_discovered_by_chain.values()), "dexscreener_profiles_discovered": sum(discovered_by_chain.values()), "gecko_new_pools_discovered": sum(gecko_discovered_by_chain.values()), "tokens_analyzed": len(results), "provider_errors": len(errors), "provider_error_details": errors[:20], "recommendation_count": sum(int((part or {}).get("shortlist_count") or 0) for part in ({chain: build_decisions([x for x in results if x.get("chain") == chain]) for chain in ("solana", "bsc", "base", "ethereum")}).values())},
+        "scan_audit": {"profiles_discovered": sum(discovered_by_chain.values()) + sum(gecko_discovered_by_chain.values()), "dexscreener_profiles_discovered": sum(discovered_by_chain.values()), "gecko_new_pools_discovered": sum(gecko_discovered_by_chain.values()), "tokens_analyzed": len(results), "provider_errors": len(errors), "provider_error_details": errors[:20], "security_checks_total": total_security_checks, "security_checks_by_provider": security_checks_by_provider, "security_check_errors": security_check_errors[:20], "recommendation_count": sum(int((part or {}).get("shortlist_count") or 0) for part in ({chain: build_decisions([x for x in results if x.get("chain") == chain]) for chain in ("solana", "bsc", "base", "ethereum")}).values())},
         "errors": errors,
         "methodology": "Separate Solana, BNB Chain, Base and Ethereum screening. DexScreener public market data plus optional AVE discovery and contract risk reports. Not an investment recommendation.",
+        "cross_token_wallet_watch": cross_token_wallet_watch,
+        "cross_token_wallet_performance": cross_token_wallet_performance,
+        "cross_token_association_graph": cross_token_association_graph,
         "results": results,
         "decision_summary": {
-            "summary": "Solana 与 BNB Chain 分开筛选；以下候选仅供研究观察，不是买入指令。",
-            "status": "SHORTLIST_AVAILABLE" if any(build_decisions([x for x in results if x.get("chain") == chain])["status"] == "SHORTLIST_AVAILABLE" for chain in ("solana", "bsc", "base", "ethereum")) else "NO_RECOMMENDATION",
+            "summary": "Solana、BNB Chain、Base、Ethereum 四链独立筛选；只有通过短线买盘、多源交叉和合约风险检查的重点候选才会进入推荐榜。",
+            "status": "STRONG_CANDIDATES_AVAILABLE" if any(build_decisions([x for x in results if x.get("chain") == chain])["status"] == "STRONG_CANDIDATES_AVAILABLE" for chain in ("solana", "bsc", "base", "ethereum")) else "NO_STRONG_CANDIDATES",
             "by_chain": {chain: build_decisions([x for x in results if x.get("chain") == chain]) for chain in ("solana", "bsc", "base", "ethereum")},
             "top_candidates": [dict(candidate, chain=chain) for chain in ("solana", "bsc", "base", "ethereum") for candidate in build_decisions([x for x in results if x.get("chain") == chain])["top_candidates"]],
         },
@@ -314,6 +757,25 @@ def render_markdown(report: dict[str, Any]) -> str:
         "| Chain | Token | Score | Liquidity USD | 24h volume USD | 24h change | Risk flags |",
         "|---|---|---:|---:|---:|---:|---|",
     ]
+    lines.extend(["", "## 发行后前5分钟买盘质量与撤退预警", "",
+                  "只对可验证的池内 swap 方向进行判断；缺少卖出记录时标记卖压未知，不当作安全信号。"])
+    for item in report.get("results", []):
+        flow_quality = ((item.get("wallet_flow") or {}).get("flow_quality") or {})
+        if not flow_quality:
+            continue
+        flags = "；".join(flow_quality.get("flags") or []) or "暂无明确异常标记"
+        lines.append(
+            f"- [{item.get('chain')}] {item.get('token_symbol') or item.get('token_name')}: "
+            f"{flow_quality.get('status', 'unknown')}；"
+            f"买家1m/3m/5m={flow_quality.get('unique_buyers_1m')}/"
+            f"{flow_quality.get('unique_buyers_3m')}/{flow_quality.get('unique_buyers_5m')}；"
+            f"买卖数量比={flow_quality.get('buy_sell_amount_ratio_5m')}；"
+            f"最大买家份额={flow_quality.get('top_buyer_token_share_5m_pct')}%；"
+            f"提示：{flags}"
+        )
+    if not any((item.get("wallet_flow") or {}).get("flow_quality") for item in report.get("results", [])):
+        lines.append("- 本轮没有可用的早期钱包成交质量数据。")
+    lines.append("")
     radar = report.get("radar_summary") or {}
     stage_counts = radar.get("by_stage") or {}
     lines.extend(["", "## 新币雷达分层（收录不等于推荐）", "",
@@ -332,7 +794,74 @@ def render_markdown(report: dict[str, Any]) -> str:
                   f"- 实际分析代币数：{audit.get('tokens_analyzed', 0)}",
                   f"- 本轮重点研究候选：{audit.get('recommendation_count', 0)}",
                   f"- 数据源错误数：{audit.get('provider_errors', 0)}",
-                  "- 若候选为0，请先看上面的分层数量和下方数据源错误，不代表扫描没有运行。", ""])
+                  f"- 独立安全检查次数：{audit.get('security_checks_total', 0)}；分来源：{audit.get('security_checks_by_provider', {})}",
+                  "- 若候选为0，请查看每条链的拦截原因，不能把未知安全状态当作通过。", ""])
+    for chain, summary in (report.get("decision_summary", {}).get("by_chain") or {}).items():
+        diag = summary.get("diagnostics") or {}
+        lines.extend([
+            f"### {chain.upper()} 推荐拦截诊断",
+            f"- 分析 {diag.get('analyzed_count', 0)}；已检查安全 {diag.get('security_checked_count', 0)}；安全数据不完整 {diag.get('security_incomplete_count', 0)}；未检查 {diag.get('security_not_checked_count', 0)}",
+            f"- 有短线数据 {diag.get('short_window_data_count', 0)}；短线买盘达标 {diag.get('short_window_positive_count', 0)}；多源交叉 {diag.get('multi_source_count', 0)}；池龄未知 {diag.get('unknown_pool_age_count', 0)}",
+            "- 最常见拦截原因：" + ("；".join(f"{item.get('reason')}（{item.get('count')}）" for item in diag.get("top_blockers", [])[:6]) or "暂无"),
+            "",
+        ])
+    rechecks = report.get("candidate_rechecks") or {}
+    lines.extend(["", "## 候选币持续复查（同链同合约历史比较）", "",
+                  f"- 本轮复查：{rechecks.get('checked_count', 0)} 个；首次观察：{rechecks.get('first_observation_count', 0)} 个；风险升级：{rechecks.get('risk_escalation_count', 0)} 个",
+                  f"- 说明：{rechecks.get('note', '尚无数据')}"])
+    for review in (rechecks.get("risk_escalations") or [])[:20]:
+        lines.append(
+            f"- ⚠️ {review.get('chain')}:{str(review.get('token_address') or '')[:10]}…："
+            + "；".join(review.get("signals") or [])
+            + f"；流动性变化={review.get('liquidity_delta_pct', '未知')}%；买卖笔数比变化={review.get('buy_pressure_delta_pct', '未知')}%"
+        )
+    lines.append("")
+    flow = report.get("wallet_flow_tracking") or {}
+    lines.extend(["", "## 早期钱包成交追踪（只读观察）", "",
+                  f"- 本轮读取交易池：{flow.get('pool_trade_feeds_checked', 0)} 个（每链最多3个，最多12次公开请求）",
+                  f"- 找到可验证买家钱包的交易池：{flow.get('pools_with_verified_buy_wallets', 0)} 个",
+                  f"- 数据源错误：{flow.get('provider_errors', 0)}",
+                  f"- Solana直接资金追查：{flow.get('funding_wallets_checked', 0)} / {flow.get('funding_wallet_lookup_cap', 10)} 个钱包",
+                  f"- 说明：{flow.get('note', '尚未执行')}",
+                  "- 前三观察区块的买家只表示较早出现，不等于恶意狙击；创建者关联钱包必须有明确原生币转账证据。", ""])
+    cross_wallet = report.get("cross_token_wallet_watch") or {}
+    lines.extend(["", "## 跨新币重复早期买家观察", "",
+                  f"- 本轮前5分钟买家地址：{cross_wallet.get('current_early_buyer_wallets', 0)} 个",
+                  f"- 新增钱包观察记录：{cross_wallet.get('new_wallet_observations', 0)} 条",
+                  f"- 曾在至少两个不同新币早期出现的钱包：{cross_wallet.get('repeat_wallet_count', 0)} 个",
+                  f"- 历史记录保留：{cross_wallet.get('history_rows_retained', 0)} / {cross_wallet.get('history_limit', 0)} 条",
+                  f"- 说明：{cross_wallet.get('note', '尚无可用观察数据')}", ""])
+    for wallet in (cross_wallet.get("repeat_wallets") or [])[:20]:
+        launches = ", ".join(f"{x.get('chain')}:{str(x.get('token_address') or '')[:8]}…" for x in wallet.get("launches", []))
+        lines.append(f"- 重复钱包 {wallet.get('wallet_address')}：出现于 {wallet.get('distinct_launch_count')} 个新币；{launches}")
+    lines.append("")
+    association = report.get("cross_token_association_graph") or {}
+    lines.extend(["", "## 跨新币钱包资金关联图谱", "",
+                  f"- 可验证共同直接资金来源簇：{association.get('cluster_count', 0)} 个",
+                  f"- 同一新币早期买家共同资金组：{association.get('same_token_group_count', 0)} 个",
+                  f"- 状态：{association.get('status', 'unknown')}",
+                  f"- 证据边界：{association.get('note', '暂无')}", ""])
+    for cluster in (association.get("direct_funder_clusters") or [])[:20]:
+        lines.append(f"- 资金来源 {cluster.get('funder_wallet')} → {cluster.get('recipient_wallet_count')} 个早期买家（{cluster.get('chain')}）：{', '.join(cluster.get('recipient_wallets') or [])}")
+    lines.append("")
+    performance = report.get("cross_token_wallet_performance") or {}
+    lines.extend(["", "## 早期买家钱包历史表现（固定期限观察）", "",
+                  f"- 有后续价格数据的钱包：{performance.get('wallets_with_horizon_data', 0)} 个",
+                  f"- 本轮新增固定期限匹配：{performance.get('matched_updates', 0)} 条",
+                  f"- 状态：{performance.get('status', 'unknown')}",
+                  f"- 说明：{performance.get('note', '尚无后续价格数据')}", ""])
+    for wallet, horizons in list((performance.get("wallet_samples") or {}).items())[:20]:
+        details = []
+        for label, stats in horizons.items():
+            details.append(f"{label}:样本{stats.get('sample_count')}、均值{stats.get('average_token_return_pct')}%、正收益占比{stats.get('positive_rate_pct')}%、{stats.get('evidence_grade')}")
+        lines.append(f"- {wallet}：{'；'.join(details)}")
+    lines.append("")
+    gmgn = report.get("gmgn") or {}
+    lines.extend(["", "## GMGN 独立热度交叉观察（只读）", "",
+                  f"- 状态：{gmgn.get('status', 'unknown')}",
+                  f"- 各链榜单收录：{gmgn.get('queried_by_chain', {})}",
+                  f"- 与本轮候选匹配：{gmgn.get('matched_tokens', 0)} 个",
+                  f"- 说明：{gmgn.get('note', '未连接')}", ""])
     public_wallet_watch = report.get("public_wallet_watch") or {}
     lines.extend(["", "## 自定义公开钱包观察（只读）", "",
                   f"- 状态：{public_wallet_watch.get('status', 'unknown')}",
@@ -348,19 +877,43 @@ def render_markdown(report: dict[str, Any]) -> str:
                   f"- 说明：{wallet_watch.get('note', '暂无')}", ""])
     decisions = report.get("decision_summary", {})
     lines.extend(["", "## 本轮早期新币筛选结论", "", decisions.get("summary", "暂无结论"), ""])
+    near_misses = decisions.get("near_misses") or []
+    if near_misses:
+        lines.extend(["", "## 最接近门槛但未通过的观察对象（不是推荐）", "",
+                      "以下只用于解释本轮为什么没有金狗候选；不会进入推荐榜或候选推送。", ""])
+        for item in near_misses:
+            blockers = "；".join(str(x) for x in (item.get("blockers") or [])[:5]) or "暂无明确阻断项"
+            lines.append(
+                f"- [{item.get('chain')}] {item.get('token_symbol')}：评分 {item.get('gem_score')}；"
+                f"池龄 {item.get('pool_age_hours')} 小时；流动性 USD {item.get('liquidity_usd')}；"
+                f"安全完整={item.get('security_complete')}；未通过原因：{blockers}"
+            )
+        lines.append("")
     for candidate in decisions.get("top_candidates", []):
         lines.extend([
             f"### [{candidate.get('chain', 'solana')}] {candidate.get('token_symbol')}（{candidate.get('token_name')}）",
             f"- 合约地址：{candidate.get('token_address')}",
             f"- 池龄：{candidate.get('pool_age_hours')} 小时；流动性：{candidate.get('liquidity_usd')} 美元；24小时成交量：{candidate.get('volume_24h_usd')} 美元",
             f"- 结论：{candidate.get('decision')}；研究信号分：{candidate.get('gem_score', '暂无')}/100",
+            f"- 流动性变化：总变化 {((candidate.get('wallet_flow') or {}).get('liquidity_change_pct', '数据不足'))}%；最近区间 {((candidate.get('wallet_flow') or {}).get('liquidity_last_interval_change_pct', '数据不足'))}% / {((candidate.get('wallet_flow') or {}).get('liquidity_last_interval_minutes', '未知'))}分钟；快速下降警报={((candidate.get('wallet_flow') or {}).get('rapid_liquidity_drop', False))}",
+            f"- 钱包级早期买卖：{(candidate.get('wallet_flow') or {}).get('status', '暂无数据')}；5分钟买家/卖家：{((candidate.get('wallet_flow') or {}).get('windows') or {}).get('5m', {}).get('independent_buyers', '未知')}/{((candidate.get('wallet_flow') or {}).get('windows') or {}).get('5m', {}).get('independent_sellers', '未知')}；净买入代币量：{((candidate.get('wallet_flow') or {}).get('windows') or {}).get('5m', {}).get('net_buy_token_amount', '未知')}",
+            f"- 5分钟买卖笔数：{((candidate.get('wallet_flow') or {}).get('windows') or {}).get('5m', {}).get('buy_transactions', '未知')}/{((candidate.get('wallet_flow') or {}).get('windows') or {}).get('5m', {}).get('sell_transactions', '未知')}；买卖量比：{((candidate.get('wallet_flow') or {}).get('windows') or {}).get('5m', {}).get('buy_sell_amount_ratio', '未知')}；来源：{candidate.get('wallet_flow_source', '未知')}",
+            f"- 买家质量：5分钟重复买家 {((candidate.get('wallet_flow') or {}).get('windows') or {}).get('5m', {}).get('repeat_buyers', '未知')} 个；重复买家率 {((candidate.get('wallet_flow') or {}).get('windows') or {}).get('5m', {}).get('repeat_buyer_rate_pct', '未知')}%；前5分钟买家中重复买入 {((candidate.get('wallet_flow') or {}).get('wallet_behavior') or {}).get('early_buyer_repeat_buyer_count', '未知')} 个；卖出后再买的钱包 {len(((candidate.get('wallet_flow') or {}).get('wallet_behavior') or {}).get('early_buyer_rebuy_after_sell_wallets') or [])} 个。未观察到卖出不代表仍持有。",
+            f"- 早期买家后续卖出：{((candidate.get('wallet_flow') or {}).get('wallet_behavior') or {}).get('early_buyers_with_later_observed_sells', '未知')} / {((candidate.get('wallet_flow') or {}).get('wallet_behavior') or {}).get('early_buyer_wallets_in_first_5m', '未知')} 个早期买家；创建者卖出：{((candidate.get('wallet_flow') or {}).get('wallet_behavior') or {}).get('creator_sell_status', '未知')}，数量 {((candidate.get('wallet_flow') or {}).get('wallet_behavior') or {}).get('creator_sell_token_amount', '未知')}",
+            f"- 钱包卖压风险：{(candidate.get('wallet_risk') or {}).get('level', '未知')}；早期买家卖出比例={(candidate.get('wallet_risk') or {}).get('early_buyer_sell_ratio_pct', '未知')}%；近5分钟净卖压={(candidate.get('wallet_risk') or {}).get('net_sell_pressure_5m', '未知')}；信号={'；'.join((candidate.get('wallet_risk') or {}).get('signals') or []) or '暂无已验证风险信号'}",
+            f"- 资金来源关联：{(candidate.get('wallet_flow') or {}).get('wallet_behavior', {}).get('funding_link_status', '未知')}；创建者注资后又卖出的早期买家={(candidate.get('wallet_risk') or {}).get('creator_funded_early_buyers_that_sold', 0)}个；共同资金来源卖出簇={len((candidate.get('wallet_risk') or {}).get('shared_funder_early_seller_clusters') or {})}个",
             f"- 短线买盘：{candidate.get('short_window_signal', {}).get('window', '暂无')}；买入占比：{candidate.get('short_window_signal', {}).get('buy_pressure_pct', '暂无')}%；独立买家：{candidate.get('short_window_signal', {}).get('buyers', '暂无')}",
             f"- 入选理由：{'；'.join(candidate.get('reasons') or [])}",
             f"- 风险/反对理由：{'；'.join(candidate.get('objections') or [])}",
-            f"- 安全状态：{candidate.get('security_status')}",
+            f"- 安全来源：{candidate.get('security_provider') or '未知'}；状态：{candidate.get('security_status')}；完整检查={candidate.get('security_complete', False)}",
+            f"- 创建者持仓：{candidate.get('ave_creator_percent', '未知')}%；前10持有人集中度：{candidate.get('ave_top10_holder_percent', '未知')}%；持有人记录：{candidate.get('ave_holder_rows_checked', 0)}条",
+            f"- 合约权限检查：{candidate.get('ave_permissions') or '未知'}；缺失字段：{'、'.join(candidate.get('ave_security_missing_fields') or []) or '无'}",
             f"- 社交资料：{candidate.get('social_status')}；X：{candidate.get('x_url') or '未提供'}；Telegram：{candidate.get('telegram_url') or '未提供'}；官网：{candidate.get('website_url') or '未提供'}",
-            f"- X粉丝数：{candidate.get('x_followers_status')}；创建者历史：{candidate.get('creator_history_status')}",
+            f"- X粉丝数：{candidate.get('x_followers_status')}；创建者历史：{candidate.get('creator_history_status')}；历史摘要：{candidate.get('creator_history') or '未知'}",
             f"- 推广/社区：Boost={candidate.get('dexscreener_boosted', False)}；社区接管={candidate.get('community_takeover', False)}；备注：{'；'.join(candidate.get('research_notes') or []) or '暂无'}",
+            f"- GMGN 5分钟热度：上榜={candidate.get('gmgn_trending', False)}；排名={candidate.get('gmgn_rank', '未知')}；Smart Degen={candidate.get('gmgn_smart_degen_count', '未知')}；KOL={candidate.get('gmgn_renowned_count', '未知')}",
+            f"- GMGN 安全复核：{candidate.get('gmgn_diligence_status', '未查询')}；Honeypot={candidate.get('gmgn_is_honeypot', '未知')}；Rug比例={candidate.get('gmgn_rug_ratio', '未知')}；Top10={candidate.get('gmgn_top10_holder_rate', '未知')}；Dev团队持仓={candidate.get('gmgn_dev_team_hold_rate', '未知')}；内幕占比={candidate.get('gmgn_insider_rate', '未知')}；Bundler占比={candidate.get('gmgn_bundler_rate', '未知')}",
+            f"- GMGN 创建者：{candidate.get('gmgn_creator_address', '未知')}；持仓状态={candidate.get('gmgn_creator_token_status', '未知')}；缺失字段={'、'.join(candidate.get('gmgn_diligence_missing_fields') or []) or '无'}",
         ])
     for item in report["results"][:25]:
         flags = "；".join(item["risk_flags"]) or "未触发规则标记"
@@ -398,6 +951,14 @@ def render_markdown(report: dict[str, Any]) -> str:
                   f"- 团队结论：{team.get('team_conclusion', '暂无')}", ""])
     for role in team.get("roles_run", []):
         lines.append(f"- 已执行：{role}")
+    for review_item in team.get("candidate_reviews", []):
+        lines.extend(["", f"### 岗位复核：[{review_item.get('chain', 'unknown')}] {review_item.get('token_symbol') or 'Unknown'}",
+                      f"- 合约：{review_item.get('token_address') or '未知'}",
+                      f"- 当前结论：{review_item.get('decision') or '暂不推荐'}"])
+        for note in review_item.get("role_reviews", []):
+            lines.append(f"- **{note.get('role')}｜{note.get('status')}**：{note.get('evidence')}")
+        for blocker in review_item.get("blockers", []):
+            lines.append(f"- 阻断项：{blocker}")
     for limitation in team.get("limitations", []):
         lines.append(f"- 限制：{limitation}")
     lines.extend(["", "## Important limitations", "",
@@ -418,6 +979,8 @@ def main() -> int:
     output.mkdir(parents=True, exist_ok=True)
     report = run_research(limit)
     history_path = output.parent / "data" / "snapshots.jsonl"
+    report["creator_history_review"] = analyze_creator_history(report.get("results", []), history_path)
+    report["candidate_rechecks"] = compare_candidate_rechecks(history_path, report.get("results", []))
     append_snapshot(history_path, report)
     report["historical_review"] = review_history(history_path)
     report["golden_tracker"] = update_golden_tracker(history_path.parent / "golden_tracker.json", report.get("results", []), report.get("generated_at"))
@@ -443,12 +1006,19 @@ def main() -> int:
         report['golden_telegram'] = send_golden_leaderboard(tracker, history_path.parent / 'golden_telegram_state.json')
         report['growth_alerts'] = send_growth_alerts(tracker, history_path.parent / 'growth_alert_state.json')
         report['radar_activity_alerts'] = send_radar_activity_alerts(report.get('results', []), history_path.parent / 'radar_activity_alert_state.json')
+    no_recommendation_digest = (
+        {"status": "test_mode", "sent": 0}
+        if os.getenv('TELEGRAM_TEST_MESSAGE', '').strip().lower() == 'true'
+        else send_no_recommendation_digest(report, history_path.parent / "no_recommendation_digest_state.json", cooldown_hours=6)
+    )
+    report["no_recommendation_digest"] = no_recommendation_digest
     report["telegram_notification"] = notification
     report["notification_audit"] = {
         "candidate_alerts": notification,
         "golden_leaderboard": report.get("golden_telegram", {"status": "not_run"}),
         "growth_alerts": report.get("growth_alerts", {"status": "not_run"}),
         "radar_activity_alerts": report.get("radar_activity_alerts", {"status": "not_run"}),
+        "no_recommendation_digest": report.get("no_recommendation_digest", {"status": "not_run"}),
         "checked_at": datetime.now(timezone.utc).isoformat(),
     }
     (output / "latest.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -459,6 +1029,7 @@ def main() -> int:
     print(f"Discovery by chain: {json.dumps(report.get('discovered_profiles_by_chain', {}), ensure_ascii=False, sort_keys=True)}")
     print(f"Gecko new pools by chain: {json.dumps(report.get('gecko_new_pools_by_chain', {}), ensure_ascii=False, sort_keys=True)}")
     print(f"AVE enrichment: {report.get('ave_status')} (contract risk checks={report.get('ave_contract_risk_checks', 0)})")
+    print(f"GMGN read-only radar: {(report.get('gmgn') or {}).get('status')} (matched={(report.get('gmgn') or {}).get('matched_tokens', 0)}, diligence={(report.get('gmgn') or {}).get('diligence_checked', 0)}/{(report.get('gmgn') or {}).get('diligence_attempted', 0)})")
     for chain, decision in (report.get("decision_summary", {}).get("by_chain") or {}).items():
         print(f"Decision {chain}: status={decision.get('status')}; shortlist={decision.get('shortlist_count', 0)}; strong_watch={decision.get('strong_watch_count', 0)}")
     print(f"Telegram candidate alerts: {notification.get('status')} (tokens={notification.get('sent', 0)}, messages={notification.get('messages_sent', 0)})")

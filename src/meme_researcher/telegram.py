@@ -151,6 +151,104 @@ def send_candidate_alerts(report: dict[str, Any], state_path: Path) -> dict[str,
             "message": "Telegram candidate detail and copyable address delivered"}
 
 
+def send_no_recommendation_digest(report: dict[str, Any], state_path: Path, cooldown_hours: int = 6) -> dict[str, Any]:
+    """Send a rate-limited explanation when strict recommendation gates produce no picks."""
+    token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+    chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
+    if not token or not chat_id:
+        return {"status": "not_configured", "sent": 0}
+    summary = report.get("decision_summary") or {}
+    if summary.get("top_candidates"):
+        return {"status": "not_needed", "sent": 0}
+    try:
+        state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
+        if not isinstance(state, dict):
+            state = {}
+    except (OSError, ValueError):
+        state = {}
+    now = datetime.now(timezone.utc)
+    last_sent = state.get("last_sent_at")
+    if last_sent:
+        try:
+            previous = datetime.fromisoformat(str(last_sent).replace("Z", "+00:00"))
+            if previous.tzinfo is None:
+                previous = previous.replace(tzinfo=timezone.utc)
+            if (now - previous).total_seconds() < max(1, cooldown_hours) * 3600:
+                return {"status": "cooldown", "sent": 0, "last_sent_at": last_sent}
+        except (TypeError, ValueError, OverflowError):
+            pass
+
+    by_chain = summary.get("by_chain") or {}
+    diagnostics = summary.get("diagnostics") or {}
+    near = list(summary.get("near_misses") or [])
+    if not diagnostics and by_chain:
+        totals = {
+            "analyzed_count": 0, "security_checked_count": 0,
+            "security_incomplete_count": 0, "security_not_checked_count": 0,
+            "short_window_data_count": 0, "short_window_positive_count": 0,
+        }
+        blocker_totals: dict[str, int] = {}
+        for chain_data in by_chain.values():
+            if not isinstance(chain_data, dict):
+                continue
+            chain_diag = chain_data.get("diagnostics") or {}
+            for key in totals:
+                totals[key] += int(chain_diag.get(key) or 0)
+            for blocker in chain_diag.get("top_blockers") or []:
+                reason = str(blocker.get("reason") or "未知原因")
+                blocker_totals[reason] = blocker_totals.get(reason, 0) + int(blocker.get("count") or 0)
+            near.extend(chain_data.get("near_misses") or [])
+        diagnostics = {
+            **totals,
+            "security_complete_count": max(0, totals["security_checked_count"] - totals["security_incomplete_count"]),
+            "top_blockers": [
+                {"reason": reason, "count": count}
+                for reason, count in sorted(blocker_totals.items(), key=lambda item: item[1], reverse=True)
+            ],
+        }
+    if "security_complete_count" not in diagnostics:
+        diagnostics["security_complete_count"] = max(
+            0, int(diagnostics.get("security_checked_count") or 0)
+            - int(diagnostics.get("security_incomplete_count") or 0)
+        )
+    near.sort(key=lambda item: (item.get("gem_score") or 0, item.get("research_score") or 0), reverse=True)
+    lines = [
+        "🧭 扫描诊断｜本轮暂无严格推荐",
+        f"扫描时间：{report.get('generated_at') or now.isoformat()}",
+        f"本轮分析：{diagnostics.get('analyzed_count', report.get('analyzed_tokens', 0))} 个代币",
+        f"安全检查：已检查 {diagnostics.get('security_checked_count', 0)}｜完整 {diagnostics.get('security_complete_count', 0)}｜未检查 {diagnostics.get('security_not_checked_count', 0)}",
+        f"短线买盘数据：{diagnostics.get('short_window_data_count', 0)} 个有数据，{diagnostics.get('short_window_positive_count', 0)} 个达到观察阈值",
+        "",
+        "主要拦截原因：",
+    ]
+    blockers = diagnostics.get("top_blockers") or []
+    if blockers:
+        lines.extend(f"• {item.get('reason', '未知原因')} ×{item.get('count', 0)}" for item in blockers[:5])
+    else:
+        lines.append("• 暂无可用拦截统计")
+    if near:
+        lines.extend(["", "接近观察门槛（仅雷达，不是推荐）："])
+        for item in near[:3]:
+            lines.append(
+                f"• {item.get('chain', '?')} ${item.get('token_symbol', 'N/A')}｜分数 {item.get('gem_score', '?')}｜"
+                f"流动性 {_money(item.get('liquidity_usd'))}｜拦截：{'；'.join(item.get('blockers') or [])[:180]}"
+            )
+            if item.get("token_address"):
+                lines.append(f"  合约：{item['token_address']}")
+    errors = report.get("errors") or []
+    if errors:
+        lines.extend(["", "数据源异常："] + [f"• {str(error)[:180]}" for error in errors[:3]])
+    lines.extend(["", "说明：未通过完整安全与买盘验证的币不会冒充金狗推荐；观察名单不代表安全或买入建议。"])
+    result = _send_text(token, chat_id, "\n".join(lines)[:3900])
+    if result.get("status") != "sent":
+        return {"status": "send_failed", "sent": 0, "message": result.get("message", "Telegram send failed")}
+    state["last_sent_at"] = now.isoformat()
+    state["last_status"] = "no_strict_candidates"
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    return {"status": "sent", "sent": 1}
+
+
 def _money(value: Any) -> str:
     try:
         number = float(value)
@@ -395,7 +493,12 @@ def send_golden_leaderboard(tracker: dict[str, Any], state_path: Path | None = N
             "sent": sent, "tokens_sent": completed, "completed_tokens": completed}
 
 def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) -> dict[str, Any]:
-    """Alert once when a newly discovered pool first shows measurable short-window activity."""
+    """Alert once when a genuinely young pool first shows measurable short-window buy activity.
+
+    Use GeckoTerminal aggregate windows when present, otherwise use the already
+    decoded provider-classified wallet-flow swaps. This avoids limiting alerts
+    to tokens that happened to appear in GeckoTerminal's new-pool feed.
+    """
     token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
     if not token or not chat_id:
@@ -409,15 +512,51 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
 
     sent = 0
     for row in results:
-        if not row.get("gecko_new_pool"):
-            continue
         age = row.get("pool_age_hours")
         try:
             age = float(age)
         except (TypeError, ValueError):
             continue
-        if age < 0.25 or age > 2:
+        if age < 0.03 or age > 2:
             continue
+
+        # Prefer explicit GeckoTerminal short-window fields; fall back only to
+        # already-normalized, provider-classified pool swaps (never transfers).
+        flow = row.get("wallet_flow") if isinstance(row.get("wallet_flow"), dict) else {}
+        windows = flow.get("windows") if isinstance(flow.get("windows"), dict) else {}
+        five = windows.get("5m") if isinstance(windows.get("5m"), dict) else {}
+        fifteen = windows.get("15m") if isinstance(windows.get("15m"), dict) else {}
+
+        def metric(primary: str, window: dict[str, Any], fallback: str) -> int | None:
+            value = row.get(primary)
+            if value is None:
+                value = window.get(fallback)
+            try:
+                return max(0, int(value)) if value is not None else None
+            except (TypeError, ValueError, OverflowError):
+                return None
+
+        try:
+            liquidity = float(row.get("liquidity_usd") or 0)
+        except (TypeError, ValueError, OverflowError):
+            liquidity = 0.0
+        buyers5 = metric("buyers_5m", five, "independent_buyers")
+        buys5 = metric("buys_5m", five, "buy_transactions")
+        sells5 = metric("sells_5m", five, "sell_transactions")
+        buyers15 = metric("buyers_15m", fifteen, "independent_buyers")
+        buys15 = metric("buys_15m", fifteen, "buy_transactions")
+        sells15 = metric("sells_15m", fifteen, "sell_transactions")
+
+        def buy_ratio(buys: int | None, sells: int | None) -> float | None:
+            if buys is None or sells is None or buys + sells <= 0:
+                return None
+            return buys / (buys + sells)
+
+        ratio5 = buy_ratio(buys5, sells5)
+        ratio15 = buy_ratio(buys15, sells15)
+        trades5 = buys5 + sells5 if buys5 is not None and sells5 is not None else None
+        trades15 = buys15 + sells15 if buys15 is not None and sells15 is not None else None
+
         chain = str(row.get("chain") or "").lower()
         address = str(row.get("token_address") or "").strip()
         if not chain or not address:
@@ -425,23 +564,20 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
         key = f"{chain}:{address.lower()}"
         if key in state:
             continue
-        liquidity = float(row.get("liquidity_usd") or 0)
-        buyers5 = int(row.get("buyers_5m") or 0)
-        trades5 = int(row.get("buys_5m") or 0) + int(row.get("sells_5m") or 0)
-        buyers15 = int(row.get("buyers_15m") or 0)
-        trades15 = int(row.get("buys_15m") or 0) + int(row.get("sells_15m") or 0)
-        buys5 = int(row.get("buys_5m") or 0)
-        sells5 = int(row.get("sells_5m") or 0)
-        buys15 = int(row.get("buys_15m") or 0)
-        sells15 = int(row.get("sells_15m") or 0)
-        ratio5 = buys5 / (buys5 + sells5) if buys5 + sells5 else 0
-        ratio15 = buys15 / (buys15 + sells15) if buys15 + sells15 else 0
-        if liquidity >= 3000 and buyers5 >= 2 and trades5 >= 3 and ratio5 >= 0.60:
+
+        if age < 0.25:
+            # For pools younger than 15 minutes, require a stronger first-5m signal.
+            if liquidity >= 5000 and buyers5 is not None and buyers5 >= 5 and trades5 is not None and trades5 >= 8 and ratio5 is not None and ratio5 >= 0.65:
+                window, buyers, trades = "近5分钟·新池早期", buyers5, trades5
+            else:
+                continue
+        elif liquidity >= 3000 and buyers5 is not None and buyers5 >= 2 and trades5 is not None and trades5 >= 3 and ratio5 is not None and ratio5 >= 0.60:
             window, buyers, trades = "近5分钟", buyers5, trades5
-        elif liquidity >= 5000 and buyers15 >= 4 and trades15 >= 8 and ratio15 >= 0.55:
+        elif liquidity >= 5000 and buyers15 is not None and buyers15 >= 4 and trades15 is not None and trades15 >= 8 and ratio15 is not None and ratio15 >= 0.55:
             window, buyers, trades = "近15分钟", buyers15, trades15
         else:
             continue
+
         symbol = escape(str(row.get("token_symbol") or "未知"))
         name = escape(str(row.get("token_name") or "未知"))
         chart, explorer = _token_links(chain, address)
@@ -449,6 +585,7 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
             f"🟠 新币活跃雷达｜{window}首次达到早期观察门槛",
             f"${symbol}（{name}）｜{chain.upper()}",
             f"流动性：{_money(liquidity)}",
+            f"池龄：{age * 60:.1f} 分钟",
             f"{window}独立买家：{buyers}｜买卖笔数：{trades}",
             f"近5分钟涨跌：{row.get('price_change_5m_pct', '暂无')}%",
             f"近15分钟涨跌：{row.get('price_change_15m_pct', '暂无')}%",

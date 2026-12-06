@@ -1,0 +1,45 @@
+name: Four.Meme direct BNB launch radar
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: launchpad-radar-persistence
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    name: Scan TokenManager2 TokenCreate events
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install project
+        run: python -m pip install -e .
+      - name: Scan recent Four.Meme creation events
+        env:
+          FOUR_MEME_STATE_PATH: data/fourmeme_launch_events.json
+          BSC_RPC_HTTP: https://bsc-rpc.publicnode.com
+        run: python -m meme_researcher.fourmeme_launch_stream
+      - name: Persist Four.Meme event ledger
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ -f data/fourmeme_launch_events.json ]; then
+            git add data/fourmeme_launch_events.json
+          fi
+          if ! git diff --cached --quiet; then
+            git commit -m "data: persist Four.Meme launch events"
+            git push origin HEAD:main
+          fi

@@ -6,9 +6,12 @@
 - 角色流程无需付费模型 API Key；它是可复现的规则型协作，不是独立常驻 LLM 智能体。
 
 - 每次向 main 或 bootstrap 分支推送时运行单元测试。
-- 主研究扫描每 10 分钟自动运行一次；Flap/four.meme 监听工作流每 5 分钟启动一次、单次最多监听 210 秒。GitHub Actions 可能延迟，两个工作流都不是 24 小时常驻进程。
+- 主研究扫描每 5 分钟自动运行一次；Flap/four.meme 监听工作流每 5 分钟启动一次、单次最多监听 210 秒。GitHub Actions 可能延迟，两个工作流都不是 24 小时常驻进程。
 - 也可在 Actions 页面手动运行 Project checks and research。
 - 运行完成后，在该次任务的 Artifacts 下载 JSON 和 Markdown 报告。Telegram 观察榜按北京时间日期记录每条详情和合约地址的发送状态；失败重试时只补发未成功部分。
+- 功能分支推送会执行一次真实行情采集烟测，但关闭 Telegram 外发，避免开发验证期间重复打扰；只有 main 的正式扫描才发送通知。
+- 连续没有严格候选时，Telegram 每 6 小时最多发送一次“扫描诊断”，列出安全检查缺口、主要拦截原因和少量待验证观察对象；这些对象明确标为雷达观察，不会冒充推荐。
+- 新池活跃雷达从约 2 分钟池龄开始观察；15 分钟以内采用更高的买家数、成交笔数、买入占比和流动性门槛，达到后只发早期观察提醒，不等同于严格推荐。
 
 ## Telegram 手机提醒配置
 
@@ -46,11 +49,33 @@ Bot Token 相当于机器人密码，只放在 GitHub Secret 中，不要提交�
 
 1. 打开 https://developers.pump.fun/ 并申请只读 API Key；官方说明获批团队可免费使用，默认额度与权限以控制台为准。
 2. 在仓库 Settings → Secrets and variables → Actions 添加 `PUMP_API_KEY`。
-3. 工作流每 30 分钟尝试读取周度 PnL 排行榜，记录公开钱包地址、排名、榜单 PnL 字段和可用的热门持仓。
+3. 主研究扫描每 10 分钟尝试读取周度 PnL 排行榜，记录公开钱包地址、排名、榜单 PnL 字段和可用的热门持仓。
 4. 若候选代币地址出现在榜单钱包的热门持仓中，会在报告与 Telegram 提醒中显示重合钱包数量和地址。
 5. 当前仅覆盖 Pump.fun API 可识别的 Solana 生态公开账户；不是 Solana 全链所有钱包的完整监控，也不代表独立审计过的盈利记录。后续再扩展 BNB Chain 钱包标签和自定义钱包观察名单。
 
 官方 API 为只读；默认速率限制、可用字段和授权范围可能调整。API Key 只存 GitHub Secret，绝不写入代码或报告。
+
+## GMGN 只读数据源（可选）
+
+GMGN 官方 CLI 支持代币行情、5分钟/1小时热度榜、合约安全、Top持有人、交易者、聪明钱与K线等只读查询。本项目已接入5分钟成交热度榜，并对每条链每轮最多1个匹配候选调用 token info + token security，读取蜜罐、Rug比例、权限放弃状态、Top10/Dev持仓、内幕交易和Bundler等可用字段。
+
+启用方法：
+1. 在 GMGN 官方页面 https://gmgn.ai/ai 生成 API Key，并按官方说明绑定公钥；查询权限只需要 API Key，不需要钱包交易私钥。
+2. 在 GitHub 仓库 Settings → Secrets and variables → Actions 添加 Secret：`GMGN_API_KEY`。
+3. 不要提交 API Key、密钥对或钱包私钥，也不要启用交易权限。
+4. 主扫描会按 Solana、BNB Chain、Base、Ethereum 各查询一次 5 分钟热度榜；每条链最多再对一个匹配候选查询 token info 与 token security。未配置 Key 时自动跳过，不影响其他数据源。
+5. Free 档有速率限制；遇到 429/权限错误会记录状态，不会反复重试或升级付费。
+
+当前限制：GMGN 的 token info/security 字段已加入风险阻断（例如 Honeypot、Rug比例过高、Top10/Dev集中度、内幕和Bundler异常），但 GMGN 返回缺字段仍记为未知，不能代替 AVE 完整审查。为了遵守免费档限频，暂不自动调用权重较高的 token holders / token traders（单次权重5）；聪明钱/KOL计数仅使用热度榜公开字段。
+
+## 严格金狗推荐门槛
+
+- 只有真实池龄、流动性、成交活跃、短线独立买家和至少两个公开来源交叉验证均通过的代币，才可能进入重点候选。
+- 即使市场指标通过，也必须成功取得完整合约风险字段：蜜罐/买卖限制、关键权限方法、创建者持仓比例和持有人列表。字段缺失或接口失败时，一律不进入推荐榜。
+- AVE 是可选数据源。未配置 AVE 时，BNB Chain、Base、Ethereum 使用 GoPlus 免费只读 Token Security API 作为独立检查；GoPlus 任一必要字段或前10持有人比例缺失，仍然拦截。
+- Solana 在未配置 AVE 时使用 RugCheck 单币报告补充权限、持仓、流动性和风险标记。RugCheck 报告本身不覆盖本项目全部买卖行为/honeypot 检查，因此目前只能标记为“已检查但不完整”，不能单独通过严格推荐门槛。
+- 报告按链显示已检查、检查不完整、未检查数量，以及最常见拦截原因。完整字段通过也不等于绝对安全，仍需人工复核。
+- 普通 WATCH 只留在雷达，不发推荐通知；没有符合条件的代币时就不推送。
 
 ## 下一阶段能力
 
@@ -65,3 +90,48 @@ Bot Token 相当于机器人密码，只放在 GitHub Secret 中，不要提交�
 - 当前项目不连接钱包、不签名、不下单。
 - 研究评分是透明的启发式筛选，不是收益预测或买卖指令。
 - 任何自动合并、部署或资金相关操作，都需要单独明确授权。
+
+
+## 发射平台源头发现（新增）
+
+主研究扫描不再只依赖 AVE/GMGN 榜单。现已增加以下第一方发行入口：
+
+- **Raydium LaunchLab（Solana）**：读取官方公开 LaunchLab Mint API 的最新发行列表（`/get/list?sort=new`），无需钱包签名或 API Key。
+- **Clanker（Base、Ethereum）**：读取 Clanker 官方公开 `/api/tokens` 发行账本，按部署时间倒序；无需 API Key。
+- **Flap / four.meme（BNB Chain）**：独立 WebSocket 监听新发行和毕业事件，工作流每 5 分钟启动一次，单次监听约 210 秒；不是全天候常驻连接。
+
+这些入口负责“第一时间发现发行”，不是自动推荐。发现的合约仍要补充真实交易池、买卖活跃度、流动性、合约风险和来源交叉数据；只有通过既有严格门槛才可能进入重点候选。未上市或市场数据尚未形成的币会保留在雷达并标记待验证，不会伪造价格或安全结果。
+
+**Pump.fun 链上监听已加入开发分支**：由于 Pump.fun 官方开发 API 不提供官方新币发行行情流，新增 Solana 公共 RPC WebSocket 监听 Pump Program 的 Create/CreateV2 日志，并按官方创建指令账户定义提取 mint；同时监听 Raydium LaunchLab 创建日志。每 5 分钟启动一次、单次约 210 秒，记录事件到 data/solana_launch_events.json，再由主扫描补市场数据和安全检查。公共 RPC 可能限流、断连或漏掉时间窗口，报告必须保留错误状态；这不是零延迟、无间断的专业索引服务。
+
+**免费边界**：本次新增的 Raydium 与 Clanker 读取接口为公开只读入口；仍需遵守服务商限频。不会为此自动开通付费套餐。
+
+
+### Additional direct launchpad coverage
+
+- **Moonshot (Solana)**: added the documented public `/tokens/v1/new/solana` view as a direct new-token discovery source. It does not require a wallet or signing.
+- **Meteora DBC (Solana)**: the public Solana RPC event listener now also watches the DBC program and recognizes both SPL and Token-2022 pool initialization instructions. New token mints are extracted only from transaction token-balance changes; if no mint can be established, no token is fabricated. DBC is also used by launch partners such as Jupiter Studio and Believe, so this source is a launch-protocol feed rather than a reliable attribution to one front-end brand.
+- The Bitquery launchpad documentation identifies additional launch ecosystems including Heaven, Bags, Jupiter Studio, Moonit and LetsBonk migration markers. Bitquery currently documents API-key based access and a limited free trial, so it is not silently added as a dependency or paid service.
+
+
+### BNB Chain: direct Four.Meme TokenCreate events
+
+A separate public BSC JSON-RPC scanner reads logs from the official TokenManager2 V2 contract (0x5c952063c7fc8610ffdb798152d69f0b9550762b). It decodes the documented all-non-indexed TokenCreate event, records token/creator/name/symbol/block/transaction, persists a block cursor, and resumes from the next block on the next run. The first run scans only a bounded recent window. No wallet, private key, signing, or paid RPC key is used. Public RPC limits and outages are recorded as workflow failures; this is not a guaranteed gapless stream.
+
+
+## Free-first security fallback details
+
+- GoPlus EVM endpoint: `GET https://api.gopluslabs.io/api/v1/token_security/{chain_id}?contract_addresses={address}` (chain IDs used here: BNB Chain 56, Base 8453, Ethereum 1). Official docs: https://docs.gopluslabs.io/reference/tokensecurityusingget_1
+- GoPlus support currently documents the Security API as free with a 30 calls/minute limit: https://docs.gopluslabs.io/reference/support. The scanner caps this pass at five candidates per chain per run.
+- RugCheck single-token report: `GET https://api.rugcheck.xyz/v1/tokens/{mint}/report`. The scanner does not request paid forced refresh or bulk endpoints.
+- RugCheck's summary/score and authority fields are supplementary risk evidence, not proof that a token can be sold. Missing buy/sell behavior checks remain unknown and block STRONG_WATCH.
+- Provider errors, rate limits and partial payloads are reported. No payment credentials, wallet keys or signing are used.
+
+
+## Genius.fun BNB Chain 发行事件雷达（新增）
+
+- 只读扫描 Genius.fun 4.1 与 4.2 两个生产 Factory 的 `TokenLaunched` 事件；记录 token、curve、deployer、计价资产、launch config、毕业阈值、区块和交易哈希。
+- 每个 Factory 独立保存区块游标；首次只回看最近约 1,000 个区块，后续每轮最多扫描 1,000 个区块，避免首次历史回扫过大。
+- 排除以 GENIUS 生态币作为计价资产的发行；其他计价资产保留原始地址，不能把它们都当作 BNB 计价。
+- 新事件进入 BNB 共用行情与风险检查流程；事件本身不是安全证明或买入推荐。
+- 使用公开 BSC RPC，不需要私钥或付费 API。首次生产运行仍需验证公共 RPC 是否稳定返回日志。

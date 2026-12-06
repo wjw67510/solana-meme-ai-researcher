@@ -1,0 +1,309 @@
+import unittest
+
+from meme_researcher.wallet_flow import analyze_early_wallet_flow
+
+
+class EarlyWalletFlowTests(unittest.TestCase):
+    def test_counts_unique_buyers_and_time_windows(self):
+        rows = [
+            {"timestamp": 1001, "slot": 501, "buyer_wallet": "A", "token_delta": 10},
+            {"timestamp": 1002, "slot": 502, "buyer_wallet": "A", "token_delta": 5},
+            {"timestamp": 1061, "slot": 502, "buyer_wallet": "B", "token_delta": 7},
+            {"timestamp": 1299, "slot": 504, "buyer_wallet": "C", "token_delta": 9},
+        ]
+        result = analyze_early_wallet_flow(rows, 1000, launch_slot=500)
+        self.assertEqual(result["windows"]["1m"]["independent_buyers"], 1)
+        self.assertEqual(result["windows"]["3m"]["independent_buyers"], 2)
+        self.assertEqual(result["windows"]["5m"]["independent_buyers"], 3)
+        self.assertEqual(result["sniper_wallets_first_3_slots"], ["A", "B"])
+
+    def test_first_observed_buyer_slots_are_not_claimed_as_verified_snipers(self):
+        rows = [
+            {"timestamp": 1001, "slot": 701, "buyer_wallet": "A", "token_delta": 1},
+            {"timestamp": 1002, "slot": 702, "buyer_wallet": "B", "token_delta": 1},
+            {"timestamp": 1003, "slot": 703, "buyer_wallet": "C", "token_delta": 1},
+        ]
+        result = analyze_early_wallet_flow(rows, 1000, launch_slot=None)
+        self.assertEqual(result["early_buyers_first_3_observed_slots"], ["A", "B", "C"])
+        self.assertIsNone(result["sniper_wallets_first_3_slots"])
+        self.assertEqual(result["first_three_slot_basis"], "first_observed_buy_slot")
+
+    def test_unique_buyers_five_minutes_excludes_later_buys(self):
+        rows = [
+            {"timestamp": 1001, "slot": 1, "buyer_wallet": "A", "token_delta": 1},
+            {"timestamp": 1002, "slot": 2, "buyer_wallet": "B", "token_delta": 1},
+            {"timestamp": 1400, "slot": 20, "buyer_wallet": "C", "token_delta": 1},
+        ]
+        result = analyze_early_wallet_flow(rows, 1000)
+        self.assertEqual(result["unique_buyers_5m"], 2)
+
+    def test_missing_actual_launch_slot_remains_missing_when_buy_slots_exist(self):
+        rows = [
+            {"timestamp": 1001, "slot": 701, "buyer_wallet": "A", "token_delta": 1},
+        ]
+        result = analyze_early_wallet_flow(rows, 1000, launch_slot=None)
+        self.assertIn("launch_slot", result["missing"])
+        self.assertIsNone(result["sniper_wallets_first_3_slots"])
+
+    def test_creator_funding_and_shared_funder_are_explicit_edges_only(self):
+        rows = [
+            {"timestamp": 1001, "slot": 11, "buyer_wallet": "A", "token_delta": 1,
+             "native_transfers": [{"source": "CREATOR", "destination": "A", "amount": 0.2}]},
+            {"timestamp": 1002, "slot": 12, "buyer_wallet": "B", "token_delta": 1,
+             "native_transfers": [{"source": "CREATOR", "destination": "B", "amount": 0.2}]},
+            {"timestamp": 1003, "slot": 13, "buyer_wallet": "C", "token_delta": 1,
+             "native_transfers": [{"source": "FUNDER", "destination": "C", "amount": 0.1}]},
+            {"timestamp": 1004, "slot": 14, "buyer_wallet": "D", "token_delta": 1,
+             "native_transfers": [{"source": "FUNDER", "destination": "D", "amount": 0.1}]},
+        ]
+        result = analyze_early_wallet_flow(rows, 1000, launch_slot=10, creator_wallet="CREATOR")
+        self.assertEqual(result["creator_funded_wallets"], ["A", "B"])
+        self.assertEqual(result["shared_funder_clusters"], {"CREATOR": ["A", "B"], "FUNDER": ["C", "D"]})
+
+    def test_creator_funded_early_buyers_who_later_sell_are_identified_by_direct_transfer(self):
+        rows = [
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 100,
+             "native_transfers": [{"source": "CREATOR", "destination": "A", "amount": 0.5}]},
+            {"timestamp": 1002, "wallet_address": "B", "side": "buy", "token_delta": 100,
+             "native_transfers": [{"source": "CREATOR", "destination": "B", "amount": 0.5}]},
+            {"timestamp": 1003, "wallet_address": "C", "side": "buy", "token_delta": 100,
+             "native_transfers": [{"source": "FUNDER", "destination": "C", "amount": 0.2}]},
+            {"timestamp": 1300, "wallet_address": "A", "side": "sell", "token_delta": 30},
+            {"timestamp": 1301, "wallet_address": "B", "side": "sell", "token_delta": 40},
+        ]
+        result = analyze_early_wallet_flow(rows, 1000, creator_wallet="CREATOR")
+        behavior = result["wallet_behavior"]
+        self.assertEqual(behavior["creator_funded_early_buyers"], ["A", "B"])
+        self.assertEqual(behavior["creator_funded_early_buyers_that_sold"], ["A", "B"])
+        self.assertEqual(behavior["shared_funder_early_seller_clusters"], {"CREATOR": ["A", "B"]})
+        self.assertEqual(behavior["funding_link_status"], "observed")
+        self.assertEqual(behavior["decoded_native_transfer_rows"], 3)
+
+    def test_funding_relationships_are_unknown_without_decoded_transfer_evidence(self):
+        result = analyze_early_wallet_flow(
+            [{"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 1}],
+            1000,
+        )
+        behavior = result["wallet_behavior"]
+        self.assertEqual(behavior["funding_link_status"], "unknown_no_decoded_native_transfers")
+        self.assertEqual(behavior["creator_funded_early_buyers"], [])
+        self.assertEqual(behavior["shared_funder_early_seller_clusters"], {})
+
+    def test_repeat_buyers_are_counted_per_wallet_inside_each_window(self):
+        rows = [
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 10},
+            {"timestamp": 1002, "wallet_address": "A", "side": "buy", "token_delta": 5},
+            {"timestamp": 1065, "wallet_address": "B", "side": "buy", "token_delta": 7},
+            {"timestamp": 1070, "wallet_address": "B", "side": "buy", "token_delta": 3},
+            {"timestamp": 1299, "wallet_address": "C", "side": "buy", "token_delta": 2},
+        ]
+        result = analyze_early_wallet_flow(rows, 1000)
+        one_minute = result["windows"]["1m"]
+        five_minutes = result["windows"]["5m"]
+        self.assertEqual(one_minute["repeat_buyers"], 1)
+        self.assertEqual(one_minute["repeat_buy_transactions"], 1)
+        self.assertEqual(five_minutes["repeat_buyers"], 2)
+        self.assertEqual(five_minutes["repeat_buy_transactions"], 2)
+        self.assertEqual(five_minutes["repeat_buyer_rate_pct"], 66.67)
+
+    def test_early_buyer_repeat_buy_and_rebuy_after_sell_are_reported_without_claiming_holding(self):
+        rows = [
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 10},
+            {"timestamp": 1002, "wallet_address": "B", "side": "buy", "token_delta": 10},
+            {"timestamp": 1100, "wallet_address": "A", "side": "sell", "token_delta": 3},
+            {"timestamp": 1200, "wallet_address": "A", "side": "buy", "token_delta": 2},
+        ]
+        behavior = analyze_early_wallet_flow(rows, 1000)["wallet_behavior"]
+        self.assertEqual(behavior["early_buyer_repeat_buyer_count"], 1)
+        self.assertEqual(behavior["early_buyer_repeat_buy_transactions"], 1)
+        self.assertEqual(behavior["early_buyer_rebuy_after_sell_wallets"], ["A"])
+        self.assertEqual(behavior["early_buyer_observed_sell_rate_pct"], 50.0)
+        self.assertIn("不等于仍持有", behavior["early_buyer_quality_note"])
+
+    def test_repeated_funding_edges_are_deduplicated_across_trade_rows(self):
+        edge = {
+            "signature": "funding-signature",
+            "source": "FUNDER",
+            "destination": "A",
+            "amount": 0.25,
+            "lamports": 250000000,
+            "timestamp": 999,
+        }
+        rows = [
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 10, "native_transfers": [edge]},
+            {"timestamp": 1002, "wallet_address": "A", "side": "buy", "token_delta": 5, "native_transfers": [edge]},
+        ]
+        behavior = analyze_early_wallet_flow(rows, 1000)["wallet_behavior"]
+        self.assertEqual(behavior["decoded_native_transfer_rows"], 1)
+        self.assertEqual(behavior["funding_link_status"], "observed")
+        self.assertEqual(behavior["creator_funded_early_buyers"], [])
+
+    def test_liquidity_delta_requires_two_valid_observations(self):
+        result = analyze_early_wallet_flow(
+            [], 1000, liquidity_observations=[
+                {"timestamp": 1001, "liquidity_usd": 1000},
+                {"timestamp": 1010, "liquidity_usd": 1250},
+            ],
+        )
+        self.assertEqual(result["liquidity_change_pct"], 25.0)
+        self.assertEqual(result["status"], "no_verified_pool_swaps")
+
+    def test_invalid_or_failed_transactions_are_ignored(self):
+        rows = [
+            {"timestamp": 1001, "slot": 1, "buyer_wallet": "A", "token_delta": 2, "error": "failed"},
+            {"timestamp": 999, "slot": 2, "buyer_wallet": "B", "token_delta": 3},
+            {"timestamp": 1002, "slot": 3, "buyer_wallet": "C", "token_delta": -1},
+        ]
+        result = analyze_early_wallet_flow(rows, 1000)
+        self.assertEqual(result["unique_buyers_5m"], 0)
+        self.assertEqual(result["status"], "no_verified_pool_swaps")
+
+    def test_early_buyer_concentration_reports_transaction_and_token_amount_shares(self):
+        rows = [
+            {"timestamp": 1001, "slot": 1, "buyer_wallet": "A", "token_delta": 90},
+            {"timestamp": 1002, "slot": 2, "buyer_wallet": "A", "token_delta": 10},
+            {"timestamp": 1003, "slot": 3, "buyer_wallet": "B", "token_delta": 50},
+            {"timestamp": 1004, "slot": 4, "buyer_wallet": "C", "token_delta": 50},
+        ]
+        result = analyze_early_wallet_flow(rows, 1000)
+        concentration = result["windows"]["5m"]["buy_transaction_concentration"]
+        amount_concentration = result["windows"]["5m"]["token_amount_concentration"]
+        self.assertEqual(concentration["top1_share_pct"], 50.0)
+        self.assertEqual(concentration["top3_share_pct"], 100.0)
+        self.assertEqual(amount_concentration["top1_share_pct"], 50.0)
+        self.assertAlmostEqual(concentration["hhi"], 0.375)
+        self.assertIn("不代表钱包属于同一人", result["windows"]["5m"]["concentration_note"])
+
+    def test_explicit_sell_swaps_are_counted_separately_and_net_flow_is_correct(self):
+        rows = [
+            {"timestamp": 1001, "slot": 1, "wallet_address": "A", "side": "buy", "token_delta": 100},
+            {"timestamp": 1002, "slot": 2, "wallet_address": "B", "side": "buy", "token_delta": 50},
+            {"timestamp": 1003, "slot": 3, "wallet_address": "A", "side": "sell", "token_delta": 40},
+            {"timestamp": 1004, "slot": 4, "wallet_address": "C", "side": "sell", "token_delta": 10},
+        ]
+        result = analyze_early_wallet_flow(rows, 1000)
+        flow = result["windows"]["5m"]
+        self.assertEqual(flow["buy_transactions"], 2)
+        self.assertEqual(flow["sell_transactions"], 2)
+        self.assertEqual(flow["independent_buyers"], 2)
+        self.assertEqual(flow["independent_sellers"], 2)
+        self.assertEqual(flow["buy_token_amount"], 150)
+        self.assertEqual(flow["sell_token_amount"], 50)
+        self.assertEqual(flow["net_buy_token_amount"], 100)
+        self.assertEqual(flow["buy_sell_amount_ratio"], 3.0)
+        self.assertEqual(result["unique_sellers_5m"], 2)
+
+    def test_later_sells_are_linked_only_to_exact_early_buyer_wallets(self):
+        rows = [
+            {"timestamp": 1001, "wallet_address": "EARLY", "side": "buy", "token_delta": 100},
+            {"timestamp": 1002, "wallet_address": "OTHER", "side": "buy", "token_delta": 50},
+            {"timestamp": 1301, "wallet_address": "EARLY", "side": "sell", "token_delta": 30},
+            {"timestamp": 1302, "wallet_address": "LATE_ONLY", "side": "sell", "token_delta": 20},
+            {"timestamp": 1400, "wallet_address": "EARLY", "side": "sell", "token_delta": 10},
+        ]
+        result = analyze_early_wallet_flow(rows, 1000)
+        behavior = result["wallet_behavior"]
+        self.assertEqual(behavior["early_buyer_wallets_in_first_5m"], 2)
+        self.assertEqual(behavior["early_buyers_with_later_observed_sells"], 1)
+        self.assertEqual(behavior["early_buyer_later_sells"][0]["wallet_address"], "EARLY")
+        self.assertEqual(behavior["early_buyer_later_sells"][0]["later_sell_transactions"], 2)
+        self.assertEqual(behavior["early_buyer_later_sells"][0]["later_sell_token_amount"], 40)
+
+    def test_creator_sells_require_exact_explicit_creator_address(self):
+        rows = [
+            {"timestamp": 1001, "wallet_address": "CREATOR", "side": "sell", "token_delta": 25},
+            {"timestamp": 1002, "wallet_address": "NOT_CREATOR", "side": "sell", "token_delta": 99},
+        ]
+        result = analyze_early_wallet_flow(rows, 1000, creator_wallet="CREATOR")
+        behavior = result["wallet_behavior"]
+        self.assertEqual(behavior["creator_sell_status"], "observed")
+        self.assertEqual(behavior["creator_sell_transactions"], 1)
+        self.assertEqual(behavior["creator_sell_token_amount"], 25)
+
+    def test_missing_creator_wallet_keeps_creator_sell_status_unknown(self):
+        result = analyze_early_wallet_flow(
+            [{"timestamp": 1001, "wallet_address": "A", "side": "sell", "token_delta": 1}],
+            1000,
+        )
+        self.assertEqual(result["wallet_behavior"]["creator_sell_status"], "unknown_no_creator_wallet")
+        self.assertIsNone(result["wallet_behavior"]["creator_sell_token_amount"])
+
+    def test_unknown_swap_kinds_and_failed_rows_are_not_counted_as_sells(self):
+        rows = [
+            {"timestamp": 1001, "wallet_address": "A", "side": "transfer", "token_delta": 20},
+            {"timestamp": 1002, "wallet_address": "B", "side": "sell", "token_delta": 20, "error": "failed"},
+            {"timestamp": 1003, "wallet_address": "C", "side": "buy", "token_delta": 10},
+        ]
+        result = analyze_early_wallet_flow(rows, 1000)
+        self.assertEqual(result["windows"]["5m"]["sell_transactions"], 0)
+        self.assertEqual(result["windows"]["5m"]["buy_transactions"], 1)
+        self.assertIn("verified_sell_swaps", result["missing"])
+
+    def test_sell_only_window_does_not_count_sellers_as_buyers(self):
+        rows = [{"timestamp": 1001, "wallet_address": "S", "side": "sell", "token_delta": 12}]
+        result = analyze_early_wallet_flow(rows, 1000)
+        self.assertEqual(result["unique_buyers_5m"], 0)
+        self.assertEqual(result["unique_sellers_5m"], 1)
+        self.assertEqual(result["status"], "sell_only")
+        self.assertEqual(result["windows"]["5m"]["buy_sell_amount_ratio"], 0.0)
+
+    def test_flow_quality_flags_sell_pressure_when_verified_sell_volume_dominates(self):
+        rows = [
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 10},
+            {"timestamp": 1002, "wallet_address": "B", "side": "buy", "token_delta": 10},
+            {"timestamp": 1003, "wallet_address": "C", "side": "buy", "token_delta": 5},
+            {"timestamp": 1004, "wallet_address": "D", "side": "sell", "token_delta": 40},
+            {"timestamp": 1005, "wallet_address": "E", "side": "sell", "token_delta": 10},
+        ]
+        quality = analyze_early_wallet_flow(rows, 1000)["flow_quality"]
+        self.assertEqual(quality["status"], "SELL_PRESSURE")
+        self.assertEqual(quality["buy_sell_amount_ratio_5m"], 0.5)
+        self.assertTrue(quality["evidence_complete"])
+        self.assertTrue(any("卖出代币数量超过买入" in flag for flag in quality["flags"]))
+
+    def test_flow_quality_does_not_treat_missing_sells_as_zero_risk(self):
+        rows = [
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 10},
+            {"timestamp": 1002, "wallet_address": "B", "side": "buy", "token_delta": 10},
+            {"timestamp": 1003, "wallet_address": "C", "side": "buy", "token_delta": 10},
+        ]
+        quality = analyze_early_wallet_flow(rows, 1000)["flow_quality"]
+        self.assertEqual(quality["status"], "INSUFFICIENT_EVIDENCE")
+        self.assertFalse(quality["evidence_complete"])
+        self.assertEqual(quality["buy_sell_amount_ratio_5m"], "no_observed_sells")
+        self.assertTrue(any("卖压未知" in flag for flag in quality["flags"]))
+
+    def test_flow_quality_marks_concentrated_buys_instead_of_calling_them_strong(self):
+        rows = [
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 90},
+            {"timestamp": 1002, "wallet_address": "B", "side": "buy", "token_delta": 10},
+            {"timestamp": 1003, "wallet_address": "C", "side": "buy", "token_delta": 10},
+            {"timestamp": 1004, "wallet_address": "D", "side": "sell", "token_delta": 5},
+        ]
+        quality = analyze_early_wallet_flow(rows, 1000)["flow_quality"]
+        self.assertEqual(quality["status"], "CONCENTRATED_BUYS")
+        self.assertEqual(quality["top_buyer_token_share_5m_pct"], 81.82)
+
+    def test_flow_quality_reports_buyer_growth_only_from_observed_unique_addresses(self):
+        rows = [
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 1},
+            {"timestamp": 1002, "wallet_address": "B", "side": "buy", "token_delta": 1},
+            {"timestamp": 1061, "wallet_address": "C", "side": "buy", "token_delta": 1},
+            {"timestamp": 1181, "wallet_address": "D", "side": "buy", "token_delta": 1},
+            {"timestamp": 1182, "wallet_address": "E", "side": "sell", "token_delta": 1},
+        ]
+        quality = analyze_early_wallet_flow(rows, 1000)["flow_quality"]
+        self.assertEqual(quality["unique_buyers_1m"], 2)
+        self.assertEqual(quality["unique_buyers_5m"], 4)
+        self.assertEqual(quality["unique_buyer_growth_1m_to_5m_pct"], 100.0)
+
+
+    def test_empty_window_concentration_is_unknown_not_zero(self):
+        result = analyze_early_wallet_flow([], 1000)
+        concentration = result["windows"]["1m"]["buy_transaction_concentration"]
+        self.assertIsNone(concentration["top1_share_pct"])
+        self.assertIsNone(concentration["hhi"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -208,12 +208,162 @@ class TelegramTests(unittest.TestCase):
                 self.assertEqual(mocked_again.call_count, 0)
 
 
+class NoRecommendationDigestTests(unittest.TestCase):
+    def test_sends_diagnostic_once_then_obeys_six_hour_cooldown(self):
+        import json
+        from meme_researcher.telegram import send_no_recommendation_digest
+        report = {
+            "generated_at": "2026-12-06T14:00:00+00:00",
+            "analyzed_tokens": 12,
+            "decision_summary": {
+                "top_candidates": [],
+                "diagnostics": {
+                    "analyzed_count": 12, "security_checked_count": 0,
+                    "security_complete_count": 0, "security_not_checked_count": 12,
+                    "short_window_data_count": 8, "short_window_positive_count": 2,
+                    "top_blockers": [{"reason": "未完成独立合约风险检查", "count": 12}],
+                },
+                "near_misses": [{
+                    "chain": "solana", "token_symbol": "AAA", "gem_score": 68,
+                    "liquidity_usd": 12000, "blockers": ["缺少合约安全数据"],
+                    "token_address": "MintAAA",
+                }],
+            },
+            "errors": ["AVE 未连接：缺少 AVE_API_KEY"],
+        }
+        calls = []
+        def fake_send(token, chat_id, message):
+            calls.append(message)
+            return {"status": "sent", "sent": 1}
+        env = {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
+            state = Path(folder) / "digest.json"
+            with patch("meme_researcher.telegram._send_text", side_effect=fake_send):
+                first = send_no_recommendation_digest(report, state)
+                second = send_no_recommendation_digest(report, state)
+            self.assertEqual(first["status"], "sent")
+            self.assertEqual(second["status"], "cooldown")
+            saved = json.loads(state.read_text(encoding="utf-8"))
+            self.assertIn("last_sent_at", saved)
+        self.assertEqual(len(calls), 1)
+        self.assertIn("未完成独立合约风险检查", calls[0])
+        self.assertIn("MintAAA", calls[0])
+        self.assertIn("仅雷达，不是推荐", calls[0])
+
+    def test_digest_aggregates_per_chain_diagnostics_and_near_misses(self):
+        from meme_researcher.telegram import send_no_recommendation_digest
+        report = {
+            "analyzed_tokens": 10,
+            "decision_summary": {
+                "top_candidates": [],
+                "by_chain": {
+                    "solana": {
+                        "diagnostics": {
+                            "analyzed_count": 7, "security_checked_count": 2,
+                            "security_incomplete_count": 1, "security_not_checked_count": 5,
+                            "short_window_data_count": 4, "short_window_positive_count": 1,
+                            "top_blockers": [{"reason": "缺少安全审查", "count": 5}],
+                        },
+                        "near_misses": [{
+                            "chain": "solana", "token_symbol": "AAA", "gem_score": 66,
+                            "liquidity_usd": 12000, "blockers": ["安全字段不完整"],
+                            "token_address": "MintAAA",
+                        }],
+                    },
+                    "bsc": {
+                        "diagnostics": {
+                            "analyzed_count": 3, "security_checked_count": 1,
+                            "security_incomplete_count": 0, "security_not_checked_count": 2,
+                            "short_window_data_count": 2, "short_window_positive_count": 1,
+                            "top_blockers": [{"reason": "缺少安全审查", "count": 2}],
+                        },
+                        "near_misses": [{
+                            "chain": "bsc", "token_symbol": "BBB", "gem_score": 70,
+                            "liquidity_usd": 15000, "blockers": ["池龄待核实"],
+                            "token_address": "0xBBB",
+                        }],
+                    },
+                },
+            },
+        }
+        messages = []
+        def fake_send(token, chat_id, message):
+            messages.append(message)
+            return {"status": "sent", "sent": 1}
+        env = {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
+            with patch("meme_researcher.telegram._send_text", side_effect=fake_send):
+                result = send_no_recommendation_digest(report, Path(folder) / "digest.json")
+        self.assertEqual(result["status"], "sent")
+        self.assertIn("本轮分析：10 个代币", messages[0])
+        self.assertIn("已检查 3｜完整 2｜未检查 7", messages[0])
+        self.assertIn("缺少安全审查 ×7", messages[0])
+        self.assertIn("BBB", messages[0])
+        self.assertIn("0xBBB", messages[0])
+
+
+    def test_digest_is_skipped_when_strong_candidates_exist(self):
+        from meme_researcher.telegram import send_no_recommendation_digest
+        env = {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
+            result = send_no_recommendation_digest(
+                {"decision_summary": {"top_candidates": [{"token_address": "Mint"}]}},
+                Path(folder) / "digest.json",
+            )
+        self.assertEqual(result["status"], "not_needed")
+
+
 if __name__ == "__main__":
     unittest.main()
 
 
 
 class RadarActivityAlertTests(unittest.TestCase):
+    def test_first_minutes_radar_uses_stronger_buy_side_threshold(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from meme_researcher.telegram import send_radar_activity_alerts
+
+        row = {
+            "gecko_new_pool": True, "chain": "base", "token_address": "0xearly",
+            "token_symbol": "EARLY", "token_name": "Early pool",
+            "pool_age_hours": 0.08, "liquidity_usd": 12000,
+            "buyers_5m": 8, "buys_5m": 9, "sells_5m": 3,
+            "price_change_5m_pct": 8.5, "price_change_15m_pct": 12,
+        }
+        calls = []
+        def fake_send(token, chat_id, message, parse_mode=None):
+            calls.append(message)
+            return {"status": "sent", "sent": 1}
+        env = {"TELEGRAM_BOT_TOKEN": "test", "TELEGRAM_CHAT_ID": "chat"}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
+            with patch("meme_researcher.telegram._send_text", side_effect=fake_send):
+                result = send_radar_activity_alerts([row], Path(folder) / "radar.json")
+        self.assertEqual(result["status"], "sent")
+        self.assertIn("新池早期", calls[0])
+        self.assertIn("池龄：4.8 分钟", calls[0])
+        self.assertEqual(calls[1], "0xearly")
+
+    def test_first_minutes_radar_rejects_weak_buy_side(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from meme_researcher.telegram import send_radar_activity_alerts
+
+        row = {
+            "gecko_new_pool": True, "chain": "solana", "token_address": "MintWeak",
+            "token_symbol": "WEAK", "pool_age_hours": 0.08, "liquidity_usd": 12000,
+            "buyers_5m": 4, "buys_5m": 5, "sells_5m": 4,
+        }
+        env = {"TELEGRAM_BOT_TOKEN": "test", "TELEGRAM_CHAT_ID": "chat"}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
+            with patch("meme_researcher.telegram._send_text") as mocked:
+                result = send_radar_activity_alerts([row], Path(folder) / "radar.json")
+        self.assertEqual(result["status"], "no_new_signal")
+        mocked.assert_not_called()
+
+
     def test_early_activity_alert_sends_detail_and_separate_contract(self):
         import tempfile
         from pathlib import Path
@@ -241,3 +391,57 @@ class RadarActivityAlertTests(unittest.TestCase):
             again = send_radar_activity_alerts([row], Path(folder) / "radar.json")
             self.assertEqual(again["status"], "no_new_signal")
             self.assertEqual(len(calls), 2)
+
+
+
+class RadarWalletFlowFallbackTests(unittest.TestCase):
+    def test_non_gecko_candidate_can_alert_from_verified_wallet_flow_windows(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from meme_researcher.telegram import send_radar_activity_alerts
+
+        row = {
+            "chain": "solana", "token_address": "MintFromLaunchpad",
+            "token_symbol": "FLOW", "token_name": "Launchpad pool",
+            "pool_age_hours": 0.8, "liquidity_usd": 12000,
+            "wallet_flow": {"windows": {
+                "5m": {"independent_buyers": 3, "buy_transactions": 4, "sell_transactions": 1},
+                "15m": {"independent_buyers": 5, "buy_transactions": 8, "sell_transactions": 3},
+            }},
+        }
+        calls = []
+        def fake_send(token, chat_id, message, parse_mode=None):
+            calls.append(message)
+            return {"status": "sent", "sent": 1}
+
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "test", "TELEGRAM_CHAT_ID": "chat"
+        }), patch("meme_researcher.telegram._send_text", side_effect=fake_send):
+            result = send_radar_activity_alerts([row], Path(folder) / "radar.json")
+
+        self.assertEqual(result["status"], "sent")
+        self.assertIn("新币活跃雷达", calls[0])
+        self.assertIn("$FLOW", calls[0])
+        self.assertEqual(calls[1], "MintFromLaunchpad")
+
+    def test_wallet_flow_missing_sell_counts_do_not_create_positive_alert(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from meme_researcher.telegram import send_radar_activity_alerts
+
+        row = {
+            "chain": "base", "token_address": "0xunknown-sells",
+            "pool_age_hours": 1.0, "liquidity_usd": 12000,
+            "wallet_flow": {"windows": {
+                "5m": {"independent_buyers": 5, "buy_transactions": 9},
+            }},
+        }
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "test", "TELEGRAM_CHAT_ID": "chat"
+        }), patch("meme_researcher.telegram._send_text") as mocked:
+            result = send_radar_activity_alerts([row], Path(folder) / "radar.json")
+
+        self.assertEqual(result["status"], "no_new_signal")
+        mocked.assert_not_called()

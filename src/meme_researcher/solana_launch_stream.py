@@ -1,0 +1,443 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import time
+from pathlib import Path
+from typing import Any
+from urllib.request import Request, urlopen
+
+import websockets
+
+
+SOLANA_RPC_HTTP = os.getenv("SOLANA_RPC_HTTP", "https://api.mainnet-beta.solana.com")
+SOLANA_RPC_WS = os.getenv("SOLANA_RPC_WS", "wss://api.mainnet-beta.solana.com")
+PUMP_PROGRAM = "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P"
+RAYDIUM_LAUNCHLAB_PROGRAM = "LanMV9sAd7wArD4vJFi2qDdfnVhFxYSUg6eADduJ3uj"
+METEORA_DBC_PROGRAM = "dbcij3LWUppWqq96dh6gJWwBifmcGfLSB5D4DuSMaqN"
+HEAVEN_PROGRAM = "HEAVENoP2qxoeuF8Dj2oT1GHEnu49U5mJYkdeC8BAX2o"
+
+
+def _rpc(method: str, params: list[Any], timeout: int = 12) -> Any:
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode()
+    request = Request(SOLANA_RPC_HTTP, data=body, headers={"Content-Type": "application/json", "User-Agent": "meme-researcher/1.0"})
+    with urlopen(request, timeout=timeout) as response:
+        payload = json.loads(response.read().decode("utf-8"))
+    if payload.get("error"):
+        raise RuntimeError(str(payload["error"])[:180])
+    return payload.get("result")
+
+
+def extract_native_transfers(tx: dict[str, Any]) -> list[dict[str, Any]]:
+    """Decode explicit System Program SOL transfers from a jsonParsed transaction."""
+    meta = tx.get("meta") or {}
+    message = ((tx.get("transaction") or {}).get("message") or {})
+    instructions = list(message.get("instructions") or [])
+    for group in meta.get("innerInstructions") or []:
+        if isinstance(group, dict):
+            instructions.extend(group.get("instructions") or [])
+    transfers = []
+    for instruction in instructions:
+        if not isinstance(instruction, dict):
+            continue
+        parsed = instruction.get("parsed")
+        if not isinstance(parsed, dict) or parsed.get("type") != "transfer":
+            continue
+        info = parsed.get("info") or {}
+        source = str(info.get("source") or "").strip()
+        destination = str(info.get("destination") or "").strip()
+        try:
+            lamports = int(info.get("lamports"))
+        except (TypeError, ValueError):
+            continue
+        if not source or not destination or lamports <= 0:
+            continue
+        transfers.append({
+            "source": source,
+            "destination": destination,
+            "lamports": lamports,
+            "amount": lamports / 1_000_000_000,
+            "asset": "SOL",
+            "instruction_source": "solana_system_program",
+        })
+    return transfers
+
+
+def fetch_direct_funding_edges(
+    wallet_addresses: list[str],
+    before_timestamp: int | float,
+    rpc_call=_rpc,
+    max_wallets: int = 5,
+    max_signatures_per_wallet: int = 12,
+    lookback_seconds: int = 86400,
+) -> dict[str, list[dict[str, Any]]]:
+    """Find explicit inbound SOL transfers shortly before launch; bounded public-RPC lookups."""
+    try:
+        cutoff = float(before_timestamp)
+    except (TypeError, ValueError):
+        return {}
+    if not (cutoff > 0):
+        return {}
+    result: dict[str, list[dict[str, Any]]] = {}
+    for wallet in list(dict.fromkeys(str(x).strip() for x in wallet_addresses if str(x).strip()))[:max_wallets]:
+        try:
+            signatures = rpc_call("getSignaturesForAddress", [
+                wallet, {"limit": max_signatures_per_wallet, "before": None, "until": None, "commitment": "confirmed"},
+            ]) or []
+        except Exception:
+            continue
+        edges = []
+        for signature_row in signatures:
+            if not isinstance(signature_row, dict) or signature_row.get("err") is not None:
+                continue
+            block_time = signature_row.get("blockTime")
+            if not isinstance(block_time, (int, float)) or not (cutoff - lookback_seconds <= block_time < cutoff):
+                continue
+            signature = signature_row.get("signature")
+            if not signature:
+                continue
+            try:
+                tx = rpc_call("getTransaction", [
+                    signature,
+                    {"encoding": "jsonParsed", "commitment": "confirmed", "maxSupportedTransactionVersion": 0},
+                ])
+            except Exception:
+                continue
+            if not isinstance(tx, dict) or (tx.get("meta") or {}).get("err") is not None:
+                continue
+            for transfer in extract_native_transfers(tx):
+                if transfer["destination"] == wallet:
+                    edges.append({
+                        **transfer,
+                        "timestamp": block_time,
+                        "signature": signature,
+                    })
+        if edges:
+            result[wallet] = edges
+    return result
+
+
+def backfill_recent_signatures(
+    program: str,
+    last_signature: str | None,
+    rpc_call=_rpc,
+    limit: int = 100,
+    before_signature: str | None = None,
+) -> dict[str, Any]:
+    """Fetch one bounded page of confirmed signatures for a resumable gap fill.
+
+    Solana returns signatures newest-first. before_signature lets the caller
+    page backward across runs; the saved cursor is never advanced until the
+    old cursor is actually reached.
+    """
+    cap = max(1, min(int(limit), 1000))
+    config = {"limit": cap, "commitment": "confirmed"}
+    if before_signature:
+        config["before"] = before_signature
+    try:
+        rows = rpc_call("getSignaturesForAddress", [program, config]) or []
+    except Exception as exc:
+        return {"signatures": [], "status": "rpc_error",
+                "error": f"{type(exc).__name__}: {str(exc)[:140]}"}
+    if not isinstance(rows, list):
+        return {"signatures": [], "status": "invalid_response"}
+    found_cursor = not last_signature
+    collected = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        signature = row.get("signature")
+        if not signature:
+            continue
+        if last_signature and signature == last_signature:
+            found_cursor = True
+            break
+        if row.get("err") is None:
+            collected.append(row)
+    collected.reverse()
+    latest = rows[0].get("signature") if rows and isinstance(rows[0], dict) else None
+    oldest = rows[-1].get("signature") if rows and isinstance(rows[-1], dict) else None
+    if found_cursor:
+        status = "complete"
+    elif len(rows) >= cap:
+        status = "truncated"
+    else:
+        status = "cursor_unavailable"
+    return {
+        "signatures": collected, "status": status, "checked": len(rows),
+        "cursor_found": found_cursor, "latest_signature": latest,
+        "oldest_signature": oldest,
+    }
+
+
+def _launch_kind(program: str, logs: list[str]) -> str | None:
+    joined = " ".join(str(line) for line in logs).lower()
+    if program == PUMP_PROGRAM and ("instruction: create" in joined or "instruction: create_v2" in joined):
+        return "Pump.fun"
+    if program == METEORA_DBC_PROGRAM and any(marker in joined for marker in ("initialize_virtual_pool_with_spl_token", "initialize_virtual_pool_with_token2022", "initializevirtualpoolwithspltoken", "initializevirtualpoolwithtoken2022")):
+        return "Meteora DBC"
+    if program == HEAVEN_PROGRAM and any(marker in joined for marker in ("create_standard_liquidity_pool", "createstandardliquiditypool")):
+        return "Heaven"
+    if program == RAYDIUM_LAUNCHLAB_PROGRAM and (
+        "initialize" in joined or "create" in joined or "poolcreateevent" in joined
+    ):
+        return "Raydium LaunchLab"
+    return None
+
+
+def _token_mints(tx: dict[str, Any], program: str | None = None) -> list[str]:
+    meta = tx.get("meta") or {}
+    before = {
+        str(row.get("mint"))
+        for row in (meta.get("preTokenBalances") or [])
+        if isinstance(row, dict) and row.get("mint")
+    }
+    after = {
+        str(row.get("mint"))
+        for row in (meta.get("postTokenBalances") or [])
+        if isinstance(row, dict) and row.get("mint")
+    }
+    found = set(after - before)
+
+    # Pump's published create instruction defines account 0 as the new mint.
+    # Use only that documented account position as a fallback when no initial
+    # token balance exists yet; never infer from unrelated transaction accounts.
+    if program == PUMP_PROGRAM:
+        message = ((tx.get("transaction") or {}).get("message") or {})
+        keys = []
+        for key in message.get("accountKeys") or []:
+            keys.append(str(key.get("pubkey")) if isinstance(key, dict) else str(key))
+        for instruction in message.get("instructions") or []:
+            if not isinstance(instruction, dict):
+                continue
+            program_id = instruction.get("programId")
+            if not program_id and instruction.get("programIdIndex") is not None:
+                index = int(instruction["programIdIndex"])
+                program_id = keys[index] if 0 <= index < len(keys) else None
+            if program_id != PUMP_PROGRAM:
+                continue
+            accounts = instruction.get("accounts") or []
+            if not accounts:
+                continue
+            first = accounts[0]
+            if isinstance(first, int):
+                first = keys[first] if 0 <= first < len(keys) else None
+            if isinstance(first, str) and first:
+                found.add(first)
+    return sorted(mint for mint in found if mint)
+
+
+def extract_launches(signature: str, program: str, rpc_call=_rpc) -> list[dict[str, Any]]:
+    tx = rpc_call("getTransaction", [
+        signature,
+        {"encoding": "json", "commitment": "confirmed", "maxSupportedTransactionVersion": 0},
+    ])
+    if not isinstance(tx, dict) or (tx.get("meta") or {}).get("err") is not None:
+        return []
+    launchpad = _launch_kind(program, (tx.get("meta") or {}).get("logMessages") or [])
+    if not launchpad:
+        return []
+    slot = tx.get("slot")
+    block_time = tx.get("blockTime")
+    return [{
+        "chain": "solana",
+        "launchpad": "Jupiter Studio" if launchpad == "Meteora DBC" and mint.lower().endswith("jups") else launchpad,
+        "token_address": mint,
+        "signature": signature,
+        "slot": slot,
+        "timestamp": block_time,
+        "discovered_at": int(time.time()),
+        "verification_status": "awaiting_market_and_security_checks",
+    } for mint in _token_mints(tx, program)]
+
+
+def _load(path: Path) -> dict[str, Any]:
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        return payload if isinstance(payload, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save(path: Path, state: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(path)
+
+
+def record_launches(state: dict[str, Any], launches: list[dict[str, Any]], max_rows: int = 5000) -> int:
+    events = state.setdefault("events", {})
+    added = 0
+    for item in launches:
+        key = f"{item.get('launchpad')}:{item.get('token_address')}"
+        if not item.get("token_address") or key in events:
+            continue
+        events[key] = item
+        added += 1
+    if len(events) > max_rows:
+        ordered = sorted(events.items(), key=lambda pair: int(pair[1].get("discovered_at") or 0), reverse=True)
+        state["events"] = dict(ordered[:max_rows])
+    state["updated_at"] = int(time.time())
+    return added
+
+
+def replay_program_gaps(state: dict[str, Any], programs: tuple[str, ...], rpc_call=_rpc, limit: int = 100) -> dict[str, Any]:
+    """Page backward across runs; replay only after the saved cursor is reached."""
+    cursors = state.setdefault("program_cursors", {})
+    pending = state.setdefault("gap_backfill", {})
+    summaries = {}
+    added_total = 0
+    for program in programs:
+        previous = cursors.get(program) if isinstance(cursors, dict) else None
+        progress = pending.get(program) if isinstance(pending, dict) else None
+        progress = progress if isinstance(progress, dict) else {}
+        before = progress.get("before_signature")
+        prior_rows = progress.get("signatures") or []
+        gap = backfill_recent_signatures(
+            program, previous, rpc_call=rpc_call, limit=limit,
+            before_signature=before,
+        )
+        page_rows = gap.get("signatures") or []
+        combined = page_rows + prior_rows
+        added = 0
+        if gap.get("status") == "complete":
+            for row in combined:
+                signature = row.get("signature") if isinstance(row, dict) else None
+                if not signature:
+                    continue
+                try:
+                    launches = extract_launches(signature, program, rpc_call=rpc_call)
+                    added += record_launches(state, launches)
+                except Exception:
+                    continue
+            latest = progress.get("latest_signature") or gap.get("latest_signature")
+            if latest and isinstance(cursors, dict):
+                cursors[program] = latest
+            pending.pop(program, None)
+        elif gap.get("status") in {"truncated", "cursor_unavailable"}:
+            oldest = gap.get("oldest_signature")
+            if oldest and isinstance(pending, dict):
+                pending[program] = {
+                    "before_signature": oldest,
+                    "latest_signature": progress.get("latest_signature") or gap.get("latest_signature"),
+                    "signatures": combined,
+                    "pages": int(progress.get("pages") or 0) + 1,
+                }
+        active = pending.get(program) if isinstance(pending, dict) else None
+        summaries[program] = {
+            "status": gap.get("status", "unknown"),
+            "checked": gap.get("checked", 0),
+            "replayed": len(combined) if gap.get("status") == "complete" else 0,
+            "buffered": len(combined) if gap.get("status") != "complete" else 0,
+            "pages": int(active.get("pages") or 0) if isinstance(active, dict) else 0,
+            "new_launch_tokens": added,
+            "cursor_found": gap.get("cursor_found"),
+        }
+        added_total += added
+    state["last_gap_replay_at"] = int(time.time())
+    state["gap_replay"] = summaries
+    return {"programs": summaries, "new_launch_tokens": added_total}
+
+
+async def run_listener(state_path: Path, seconds: int = 210) -> dict[str, Any]:
+    state = _load(state_path)
+    subscriptions = {}
+    received = 0
+    added = 0
+    errors: list[str] = []
+    deadline = time.monotonic() + max(20, seconds)
+    programs = (PUMP_PROGRAM, RAYDIUM_LAUNCHLAB_PROGRAM, METEORA_DBC_PROGRAM, HEAVEN_PROGRAM)
+    gap_replay = await asyncio.to_thread(replay_program_gaps, state, programs)
+    added += int(gap_replay.get("new_launch_tokens") or 0)
+    _save(state_path, state)
+
+    while time.monotonic() < deadline:
+        try:
+            async with websockets.connect(
+                SOLANA_RPC_WS, open_timeout=12, close_timeout=4,
+                ping_interval=20, ping_timeout=20, max_size=2**20,
+            ) as socket:
+                for index, program_id in enumerate(programs, 1):
+                    await socket.send(json.dumps({
+                        "jsonrpc": "2.0",
+                        "id": index,
+                        "method": "logsSubscribe",
+                        "params": [{"mentions": [program_id]}, {"commitment": "confirmed"}],
+                    }))
+                subscriptions.clear()
+                while time.monotonic() < deadline:
+                    try:
+                        raw = await asyncio.wait_for(socket.recv(), timeout=max(1, deadline - time.monotonic()))
+                    except asyncio.TimeoutError:
+                        break
+                    try:
+                        message = json.loads(raw)
+                    except (TypeError, ValueError):
+                        continue
+                    if "id" in message and "result" in message:
+                        try:
+                            index = int(message["id"])
+                        except (TypeError, ValueError):
+                            continue
+                        program_id = programs[index - 1] if 1 <= index <= len(programs) else None
+                        if program_id:
+                            subscriptions[program_id] = message["result"]
+                        continue
+                    params = message.get("params") or {}
+                    result = params.get("result") or {}
+                    value = result.get("value") or {}
+                    signature = value.get("signature")
+                    if not signature or value.get("err") is not None:
+                        continue
+                    sub_id = params.get("subscription")
+                    program_id = next((p for p, sid in subscriptions.items() if sid == sub_id), None)
+                    if program_id is None:
+                        continue
+                    received += 1
+                    launchpad = _launch_kind(program_id, value.get("logs") or [])
+                    if not launchpad:
+                        state.setdefault("program_cursors", {})[program_id] = signature
+                        _save(state_path, state)
+                        continue
+                    try:
+                        launches = await asyncio.to_thread(extract_launches, signature, program_id)
+                        for item in launches:
+                            item["launchpad"] = launchpad
+                        added += record_launches(state, launches)
+                        # Advance only after transaction lookup and ledger write complete.
+                        state.setdefault("program_cursors", {})[program_id] = signature
+                        _save(state_path, state)
+                    except Exception as exc:
+                        errors.append(f"{launchpad} transaction lookup: {type(exc).__name__}: {str(exc)[:140]}")
+                        # Keep the previous cursor so the next bounded gap replay retries it.
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            errors.append(f"Solana websocket: {type(exc).__name__}: {str(exc)[:140]}")
+            await asyncio.sleep(min(5, max(1, deadline - time.monotonic())))
+
+    _save(state_path, state)
+    return {
+        "status": "completed_with_warnings" if errors else "completed",
+        "subscriptions": len(subscriptions),
+        "log_notifications": received,
+        "new_launch_tokens": added,
+        "stored_launch_tokens": len(state.get("events") or {}),
+        "gap_replay": gap_replay.get("programs", {}),
+        "gap_replay_new_launch_tokens": gap_replay.get("new_launch_tokens", 0),
+        "errors": errors[:20],
+    }
+
+
+def main() -> int:
+    seconds = int(os.getenv("SOLANA_LAUNCH_STREAM_SECONDS", "210"))
+    path = Path(os.getenv("SOLANA_LAUNCH_STATE", "data/solana_launch_events.json"))
+    result = asyncio.run(run_listener(path, seconds))
+    print(json.dumps(result, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

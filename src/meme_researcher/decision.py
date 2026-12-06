@@ -8,6 +8,16 @@ def _num(value: Any) -> float:
         return 0.0
 
 
+def _truthy(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value != 0
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "y"}
+    return False
+
+
 def _short_window_signal(x: dict[str, Any]) -> dict[str, Any]:
     """Prefer the strongest observed 5m/15m signal; never infer missing values."""
     observations = []
@@ -138,6 +148,90 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     else:
         objections.append("缺少5分钟/15分钟独立买家数据，短线买盘未确认")
 
+    # Wallet risk is based only on provider-classified swaps and persisted liquidity snapshots.
+    # Thresholds are explicit heuristics, not proof of coordinated selling.
+    flow = x.get("wallet_flow") if isinstance(x.get("wallet_flow"), dict) else {}
+    behavior = flow.get("wallet_behavior") if isinstance(flow.get("wallet_behavior"), dict) else {}
+    five_minute = (flow.get("windows") or {}).get("5m") or {}
+    early_sell_rows = behavior.get("early_buyer_later_sells") or []
+    early_buy_amount = sum(_num(row.get("early_buy_token_amount")) for row in early_sell_rows if isinstance(row, dict))
+    early_sell_amount = sum(_num(row.get("later_sell_token_amount")) for row in early_sell_rows if isinstance(row, dict))
+    early_seller_count = len(early_sell_rows)
+    early_sell_ratio_pct = round(early_sell_amount / early_buy_amount * 100, 2) if early_buy_amount > 0 else None
+    creator_sell_status = behavior.get("creator_sell_status", "unknown_no_creator_wallet")
+    creator_funded_sellers = behavior.get("creator_funded_early_buyers_that_sold") or []
+    shared_funder_seller_clusters = behavior.get("shared_funder_early_seller_clusters") or {}
+    creator_sell_amount = _num(behavior.get("creator_sell_token_amount")) if creator_sell_status == "observed" else None
+    rapid_liquidity_drop = flow.get("rapid_liquidity_drop") is True
+    sell_amount_5m = _num(five_minute.get("sell_token_amount"))
+    buy_amount_5m = _num(five_minute.get("buy_token_amount"))
+    buyers_5m = five_minute.get("independent_buyers")
+    sellers_5m = five_minute.get("independent_sellers")
+    net_sell_pressure = (
+        five_minute.get("sell_token_amount") is not None
+        and five_minute.get("buy_token_amount") is not None
+        and sell_amount_5m > buy_amount_5m
+        and sellers_5m is not None and buyers_5m is not None
+        and int(sellers_5m) >= int(buyers_5m)
+    )
+    wallet_risk = {
+        "early_buyer_sell_wallets": early_seller_count,
+        "early_buyer_sell_amount": round(early_sell_amount, 12),
+        "early_buyer_initial_buy_amount_for_sellers": round(early_buy_amount, 12),
+        "early_buyer_sell_ratio_pct": early_sell_ratio_pct,
+        "creator_sell_status": creator_sell_status,
+        "creator_sell_token_amount": creator_sell_amount,
+        "creator_funded_early_buyers_that_sold": len(creator_funded_sellers),
+        "shared_funder_early_seller_clusters": {
+            funder: list(wallets) for funder, wallets in shared_funder_seller_clusters.items()
+        },
+        "net_sell_pressure_5m": net_sell_pressure,
+        "rapid_liquidity_drop": rapid_liquidity_drop,
+        "level": "LOW",
+        "signals": [],
+        "thresholds": {
+            "early_buyer_sell_ratio_pct": 25,
+            "rapid_liquidity_drop_pct": -30,
+            "rapid_liquidity_drop_window_minutes": 15,
+        },
+        "note": "只使用已分类池内 swap 和连续流动性快照；阈值是风险筛查规则，不代表钱包协同或确定性跑路。",
+    }
+    if early_sell_ratio_pct is not None and early_sell_ratio_pct >= 25:
+        wallet_risk["signals"].append("早期买家卖出量达到其已观察买入量的25%以上")
+        objections.append(f"早期买家出现后续卖出：{early_seller_count}个钱包，观察卖出量约为对应早期买入量的{early_sell_ratio_pct:.1f}%")
+        points -= 12
+    if creator_sell_status == "observed" and creator_sell_amount is not None and creator_sell_amount > 0:
+        wallet_risk["signals"].append("明确创建者地址出现池内卖出")
+        objections.append(f"观察到创建者地址卖出，卖出代币量约{creator_sell_amount:.8g}")
+        points -= 15
+    if creator_funded_sellers:
+        wallet_risk["signals"].append(
+            f"有{len(creator_funded_sellers)}个前5分钟买家存在创建者直接注资证据，且同地址后续出现卖出"
+        )
+        objections.append(
+            f"创建者直接注资的早期买家出现后续卖出：{len(creator_funded_sellers)}个钱包；需核查资金用途，不能据此断定同一控制人"
+        )
+        points -= 10
+    if shared_funder_seller_clusters:
+        cluster_wallet_count = sum(len(wallets) for wallets in shared_funder_seller_clusters.values())
+        wallet_risk["signals"].append(
+            f"{len(shared_funder_seller_clusters)}个共同资金来源簇中，至少两个早期买家均出现后续卖出"
+        )
+        objections.append(
+            f"发现共同资金来源簇内早期买家后续卖出：涉及{cluster_wallet_count}个钱包；仅为直接转账关联证据"
+        )
+        points -= 10
+    if net_sell_pressure:
+        wallet_risk["signals"].append("近5分钟卖出量高于买入量，且独立卖家不少于买家")
+        objections.append("近5分钟出现净卖压：卖出代币量高于买入量，且独立卖家不少于买家")
+        points -= 10
+    if rapid_liquidity_drop:
+        wallet_risk["signals"].append("最近一次流动性快照在15分钟内下降至少30%")
+        objections.append("流动性快速下降：最近一次观测区间15分钟内下降至少30%")
+        points -= 20
+    if wallet_risk["signals"]:
+        wallet_risk["level"] = "HIGH" if rapid_liquidity_drop or creator_sell_status == "observed" or (early_sell_ratio_pct is not None and early_sell_ratio_pct >= 50) else "ELEVATED"
+
     volume_5m = _num(x.get("volume_5m_usd"))
     volume_15m = _num(x.get("volume_15m_usd"))
     volume_acceleration = volume_5m / volume_15m if volume_15m > 0 else None
@@ -165,6 +259,28 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     objections.extend(flag for flag in flags if flag in severe)
     ave_flags = list(x.get("ave_risk_flags") or [])
     objections.extend(ave_flags)
+
+    # GMGN is an independent warning source, not a replacement for the AVE hard gate.
+    if x.get("gmgn_is_honeypot") is not None and str(x.get("chain") or "").lower() in ("bsc", "base", "ethereum") and _truthy(x.get("gmgn_is_honeypot")):
+        objections.append("GMGN 检测到 Honeypot/无法正常卖出风险")
+    gmgn_rug_ratio = x.get("gmgn_rug_ratio")
+    if gmgn_rug_ratio is not None and _num(gmgn_rug_ratio) > 0.3:
+        objections.append(f"GMGN Rug 风险比例偏高（{_num(gmgn_rug_ratio):.2f}）")
+    gmgn_top10 = x.get("gmgn_top10_holder_rate")
+    if gmgn_top10 is not None and _num(gmgn_top10) > 0.60:
+        objections.append(f"GMGN 前10持有人集中度偏高（{_num(gmgn_top10):.1%}）")
+    gmgn_dev = x.get("gmgn_dev_team_hold_rate")
+    if gmgn_dev is not None and _num(gmgn_dev) > 0.30:
+        objections.append(f"GMGN 开发团队持仓比例偏高（{_num(gmgn_dev):.1%}）")
+    gmgn_insider = x.get("gmgn_insider_rate")
+    if gmgn_insider is not None and _num(gmgn_insider) > 0.30:
+        objections.append(f"GMGN 内幕/老鼠仓交易占比偏高（{_num(gmgn_insider):.1%}）")
+    gmgn_bundler = x.get("gmgn_bundler_rate")
+    if gmgn_bundler is not None and _num(gmgn_bundler) > 0.30:
+        objections.append(f"GMGN Bundler 打包交易占比偏高（{_num(gmgn_bundler):.1%}）")
+    if _truthy(x.get("gmgn_wash_trading")):
+        objections.append("GMGN 标记存在疑似刷量交易")
+
     if x.get("dexscreener_boosted"):
         objections.append("检测到付费推广/Boost标记，不计入自然热度")
         points -= 5
@@ -172,12 +288,21 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         objections.append("检测到社区接管标记，接管方身份尚需核实")
         points -= 3
 
+    # A strong candidate must have a successful contract-risk response.
+    # Unknown security is a hard blocker; missing data is never interpreted as safe.
+    security_checked = bool(x.get("ave_risk_checked"))
+    security_complete = bool(x.get("ave_security_complete"))
+    if not security_checked:
+        objections.append("未完成独立合约风险检查（权限、蜜罐与持仓风险未知）")
+    elif not security_complete:
+        missing = list(x.get("ave_security_missing_fields") or [])
+        objections.append("合约风险数据不完整，关键权限/持仓字段未知" + (f"：{','.join(missing)}" if missing else ""))
     allowed_missing = (
         "缺少5分钟/15分钟独立买家数据，短线买盘未确认",
     )
     passed = not [item for item in objections if item not in allowed_missing and not item.startswith("当前仅由")]
     gem_score = max(0, min(100, points))
-    strong = passed and gem_score >= 70 and short["positive"] and source_count >= 2
+    strong = passed and security_checked and security_complete and gem_score >= 70 and short["positive"] and source_count >= 2
     if strong:
         grade, label = "STRONG_WATCH", "重点关注候选（多源买盘共振，非买入指令）"
     elif passed:
@@ -191,6 +316,7 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         "gem_score": gem_score,
         "gem_grade": grade,
         "short_window_signal": short,
+        "wallet_risk": wallet_risk,
         "source_count": source_count,
         "volume_5m_usd": volume_5m if x.get("volume_5m_usd") is not None else None,
         "volume_15m_usd": volume_15m if x.get("volume_15m_usd") is not None else None,
@@ -199,6 +325,8 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         "reasons": reasons,
         "objections": objections + (["合约安全尚未验证"] if passed else []),
         "security_status": x.get("ave_security_status") or "未验证：未完成权限、持仓集中度及 honeypot 审查",
+        "security_checked": security_checked,
+        "security_complete": security_complete,
         "invalidation_conditions": ["流动性快速下降", "买盘转弱或卖压增加", "发现权限、持仓集中或 honeypot 风险"],
     }
 
@@ -206,20 +334,40 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
 def build_decisions(results: list[dict[str, Any]]) -> dict[str, Any]:
     for item in results:
         item.update(assess_token(item))
-    picks = [item for item in results if item["decision"] == "SHORTLIST"]
+    eligible = [item for item in results if item["decision"] == "SHORTLIST"]
+    # Strict mode: only STRONG_WATCH may enter the Telegram candidate shortlist.
+    # WATCH remains visible in scan data but is never presented as a recommendation.
+    picks = [item for item in eligible if item.get("gem_grade") == "STRONG_WATCH"]
     picks.sort(key=lambda item: (item.get("gem_score", 0), item.get("research_score", 0), item.get("volume_24h_usd", 0)), reverse=True)
     fields = (
-        "chain", "token_name", "token_symbol", "token_address", "price_usd", "pool_age_hours",
+        "chain", "token_name", "token_symbol", "token_address", "price_usd", "pool_age_hours", "security_provider",
         "liquidity_usd", "volume_24h_usd", "decision", "gem_score", "gem_grade", "short_window_signal",
-        "source_count", "reasons", "objections", "security_status", "sources",
+        "source_count", "reasons", "objections", "wallet_risk", "security_status", "security_checked", "security_complete", "ave_creator_percent",
+        "ave_top10_holder_percent", "ave_holder_rows_checked", "ave_permissions", "sources",
         "buys_5m", "sells_5m", "buyers_5m", "sellers_5m", "buys_15m", "sells_15m",
         "volume_5m_usd", "volume_15m_usd", "volume_acceleration_ratio", "volume_liquidity_turnover_24h",
         "buyers_15m", "sellers_15m", "price_change_5m_pct", "price_change_15m_pct",
         "url", "social_presence", "social_status", "x_url", "telegram_url", "discord_url",
         "website_url", "x_followers", "x_followers_status", "creator_launch_history",
         "creator_history_status", "dexscreener_boosted", "community_takeover", "research_notes",
-        "smart_wallet_overlap_count", "smart_wallets",
+        "smart_wallet_overlap_count", "smart_wallets", "gmgn_trending", "gmgn_rank", "gmgn_smart_degen_count",
+        "gmgn_renowned_count", "gmgn_top10_holder_rate", "gmgn_insider_rate", "gmgn_bundler_rate",
+        "gmgn_is_honeypot", "gmgn_rug_ratio", "gmgn_owner_renounced", "gmgn_renounced_mint",
+        "gmgn_renounced_freeze", "gmgn_dev_team_hold_rate", "gmgn_creator_hold_rate",
+        "gmgn_wash_trading", "gmgn_creator_address", "gmgn_creator_token_status",
+        "gmgn_diligence_status", "gmgn_diligence_missing_fields", "early_flow", "wallet_flow", "wallet_flow_source", "wallet_flow_trade_rows",
     )
+    # Explain every empty recommendation cycle with counts, not a vague zero.
+    from collections import Counter
+    blocker_counts = Counter(
+        str(reason)
+        for item in results
+        for reason in (item.get("objections") or [])
+    )
+    security_checked_count = sum(1 for item in results if item.get("security_checked"))
+    security_complete_count = sum(1 for item in results if item.get("security_complete"))
+    short_signal_count = sum(1 for item in results if (item.get("short_window_signal") or {}).get("available"))
+    short_positive_count = sum(1 for item in results if (item.get("short_window_signal") or {}).get("positive"))
     candidates = []
     for item in picks[:5]:
         candidate = {field: item.get(field) for field in fields}
@@ -228,12 +376,62 @@ def build_decisions(results: list[dict[str, Any]]) -> dict[str, Any]:
         candidate["smart_wallet_overlap_count"] = item.get("smart_wallet_overlap_count", 0)
         candidate["smart_wallets"] = item.get("smart_wallets", [])
         candidates.append(candidate)
+
+    # Near-misses are diagnostic only. They are never included in the recommendation
+    # shortlist or Telegram candidate alerts; every blocker remains visible.
+    near_misses = []
+    for item in sorted(
+        results,
+        key=lambda row: (row.get("gem_score", 0), row.get("research_score", 0)),
+        reverse=True,
+    ):
+        if item.get("gem_grade") == "STRONG_WATCH":
+            continue
+        near_misses.append({
+            "chain": item.get("chain"),
+            "token_name": item.get("token_name"),
+            "token_symbol": item.get("token_symbol"),
+            "token_address": item.get("token_address"),
+            "gem_score": item.get("gem_score"),
+            "gem_grade": item.get("gem_grade"),
+            "pool_age_hours": item.get("pool_age_hours"),
+            "liquidity_usd": item.get("liquidity_usd"),
+            "volume_24h_usd": item.get("volume_24h_usd"),
+            "short_window_signal": item.get("short_window_signal"),
+            "source_count": item.get("source_count"),
+            "security_provider": item.get("security_provider"),
+            "security_checked": item.get("security_checked"),
+            "security_complete": item.get("security_complete"),
+            "wallet_flow": item.get("wallet_flow"),
+            "wallet_flow_source": item.get("wallet_flow_source"),
+            "wallet_flow_trade_rows": item.get("wallet_flow_trade_rows"),
+            "blockers": list(item.get("objections") or [])[:8],
+            "diagnostic_only": True,
+        })
+        if len(near_misses) >= 5:
+            break
     return {
-        "status": "SHORTLIST_AVAILABLE" if picks else "NO_RECOMMENDATION",
-        "summary": "候选已按真实池龄、流动性、短线买家广度和多源交叉证据排序；不是收益保证或买入指令。" if picks else "本轮没有通过15分钟至2小时早期筛选的代币，暂不推荐。",
+        "status": "STRONG_CANDIDATES_AVAILABLE" if picks else "NO_STRONG_CANDIDATES" if eligible else "NO_RECOMMENDATION",
+        "summary": "仅展示通过严格多源与短线买盘共振门槛的重点候选；普通观察币不会进入推荐榜。研究筛选不是收益保证或买入指令。" if picks else "本轮没有通过严格金狗候选门槛的代币；普通观察币仅留在雷达，不推送推荐。",
         "shortlist_count": len(picks),
-        "strong_watch_count": sum(1 for item in picks if item.get("gem_grade") == "STRONG_WATCH"),
+        "strong_watch_count": len(picks),
+        "watch_only_count": sum(1 for item in eligible if item.get("gem_grade") == "WATCH"),
+        "eligible_before_strict_gate_count": len(eligible),
+        "diagnostics": {
+            "analyzed_count": len(results),
+            "security_checked_count": security_checked_count,
+            "security_incomplete_count": max(0, security_checked_count - security_complete_count),
+            "security_not_checked_count": max(0, len(results) - security_checked_count),
+            "short_window_data_count": short_signal_count,
+            "short_window_positive_count": short_positive_count,
+            "multi_source_count": sum(1 for item in results if int(item.get("source_count") or 0) >= 2),
+            "unknown_pool_age_count": sum(1 for item in results if item.get("pool_age_hours") is None),
+            "watch_count": sum(1 for item in results if item.get("gem_grade") == "WATCH"),
+            "no_recommendation_count": sum(1 for item in results if item.get("gem_grade") == "NO_RECOMMENDATION"),
+            "top_blockers": [{"reason": reason, "count": count} for reason, count in blocker_counts.most_common(12)],
+        },
         "top_candidates": candidates,
+        "near_misses": near_misses,
     }
 
 

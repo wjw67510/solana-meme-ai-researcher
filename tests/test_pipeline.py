@@ -4,6 +4,31 @@ from meme_researcher.pipeline import analyze_pair, render_markdown
 
 
 class PipelineTests(unittest.TestCase):
+    def test_launch_metadata_preserves_creator_and_multiple_source_attribution(self):
+        from meme_researcher.pipeline import merge_launch_metadata
+        candidate = {"chain": "solana", "token_address": "MINT",
+                     "launchpad": "Raydium LaunchLab", "sources": ["DexScreener"]}
+        launch = {"launchpad": "LetsBonk", "launchpad_created_at": 1790000000,
+                  "creator_address": "CREATOR", "launch_wallet": "LAUNCH_WALLET",
+                  "launch_signature": "SIGNATURE", "launch_slot": 12345,
+                  "launch_protocol": "LetsBonk"}
+        merged = merge_launch_metadata(candidate, launch)
+        self.assertEqual(merged["creator_address"], "CREATOR")
+        self.assertEqual(merged["launch_wallet"], "LAUNCH_WALLET")
+        self.assertEqual(merged["launch_signature"], "SIGNATURE")
+        self.assertEqual(merged["launch_slot"], 12345)
+        self.assertEqual(merged["launchpad"], "Raydium LaunchLab")
+        self.assertEqual(set(merged["launchpads"]), {"Raydium LaunchLab", "LetsBonk"})
+        self.assertEqual(set(merged["sources"]), {"DexScreener", "LetsBonk"})
+
+    def test_missing_launch_provenance_is_not_fabricated(self):
+        from meme_researcher.pipeline import merge_launch_metadata
+        merged = merge_launch_metadata({"sources": ["DexScreener"]},
+                                       {"launchpad": "Bags", "creator_address": None})
+        self.assertNotIn("creator_address", merged)
+        self.assertEqual(merged["launchpad"], "Bags")
+        self.assertEqual(merged["sources"], ["Bags", "DexScreener"])
+
     def test_liquidity_and_volume_raise_observation_score(self):
         pair = {
             "baseToken": {"address": "So111", "name": "Example", "symbol": "EX"},
@@ -97,19 +122,79 @@ class HistoryTests(unittest.TestCase):
             self.assertEqual(result["sample_count"], 0)
 
 
+    def test_candidate_recheck_detects_large_liquidity_drop_and_high_wallet_risk(self):
+        import tempfile
+        from pathlib import Path
+        from meme_researcher.history import append_snapshot, compare_candidate_rechecks
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "snapshots.jsonl"
+            append_snapshot(path, {"generated_at": "2026-12-06T10:00:00+00:00", "results": [{
+                "chain": "solana", "token_address": "MINT", "liquidity_usd": 100000,
+                "buys_1h": 100, "sells_1h": 50,
+                "wallet_risk": {"level": "LOW"},
+            }]})
+            current = [{
+                "chain": "solana", "token_address": "MINT", "liquidity_usd": 65000,
+                "buys_1h": 40, "sells_1h": 80,
+                "wallet_risk": {"level": "HIGH"},
+            }]
+            result = compare_candidate_rechecks(path, current)
+            self.assertEqual(result["risk_escalation_count"], 1)
+            review = result["risk_escalations"][0]
+            self.assertEqual(review["liquidity_delta_pct"], -35.0)
+            self.assertEqual(review["buy_pressure_delta_pct"], -75.0)
+            self.assertIn("钱包卖压风险升至HIGH", review["signals"])
+            self.assertIn("流动性较上次观察下降至少30%", review["signals"])
+
+    def test_candidate_recheck_uses_exact_chain_and_contract_identity(self):
+        import tempfile
+        from pathlib import Path
+        from meme_researcher.history import append_snapshot, compare_candidate_rechecks
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "snapshots.jsonl"
+            append_snapshot(path, {"generated_at": "2026-12-06T10:00:00+00:00", "results": [{
+                "chain": "solana", "token_address": "SAME", "liquidity_usd": 100000,
+            }]})
+            result = compare_candidate_rechecks(path, [{
+                "chain": "bsc", "token_address": "SAME", "liquidity_usd": 100,
+            }])
+            self.assertEqual(result["first_observation_count"], 1)
+            self.assertEqual(result["risk_escalation_count"], 0)
+            self.assertEqual(result["observations"][0]["status"], "FIRST_OBSERVATION")
+
+    def test_candidate_recheck_missing_metrics_do_not_become_zero_or_risk(self):
+        import tempfile
+        from pathlib import Path
+        from meme_researcher.history import append_snapshot, compare_candidate_rechecks
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "snapshots.jsonl"
+            append_snapshot(path, {"generated_at": "2026-12-06T10:00:00+00:00", "results": [{
+                "chain": "solana", "token_address": "MINT", "liquidity_usd": 100000,
+            }]})
+            result = compare_candidate_rechecks(path, [{
+                "chain": "solana", "token_address": "MINT", "wallet_risk": {},
+            }])
+            review = result["observations"][0]
+            self.assertIsNone(review["liquidity_delta_pct"])
+            self.assertEqual(review["status"], "STABLE_OR_INSUFFICIENT_CHANGE")
+            self.assertEqual(result["risk_escalation_count"], 0)
+
+
 class EarlyTokenDecisionTests(unittest.TestCase):
     def candidate(self, age):
         return {"pool_age_hours": age, "liquidity_usd": 50000, "volume_24h_usd": 50000,
                 "buys_24h": 300, "sells_24h": 250, "price_change_24h_pct": 12, "risk_flags": [],
                 "sources": ["DexScreener", "GeckoTerminal"], "buys_5m": 6, "sells_5m": 2,
-                "buyers_5m": 5, "sellers_5m": 2}
+                "buyers_5m": 5, "sellers_5m": 2,
+                "ave_risk_checked": True, "ave_security_complete": True,
+                "ave_security_missing_fields": [], "ave_security_status": "关键风险字段齐全"}
 
     def test_fresh_active_token_can_be_recommended_for_research(self):
         from meme_researcher.decision import assess_token
         result = assess_token(self.candidate(1.0))
         self.assertEqual(result["decision"], "SHORTLIST")
         self.assertIn("非买入指令", result["decision_label"])
-        self.assertIn("未验证", result["security_status"])
+        self.assertIn("关键风险字段齐全", result["security_status"])
         self.assertEqual(result["gem_grade"], "STRONG_WATCH")
         self.assertGreaterEqual(result["gem_score"], 70)
 
@@ -186,6 +271,31 @@ class EarlyTokenDecisionTests(unittest.TestCase):
     def test_empty_results_means_no_recommendation(self):
         from meme_researcher.decision import build_decisions
         self.assertEqual(build_decisions([])["status"], "NO_RECOMMENDATION")
+
+    def test_only_strong_watch_candidates_enter_recommendation_shortlist(self):
+        from meme_researcher.decision import build_decisions
+        strong = self.candidate(1.0)
+        strong["token_address"] = "STRONG"
+        weak = self.candidate(1.0)
+        weak["token_address"] = "WATCH"
+        for key in ("buys_5m", "sells_5m", "buyers_5m", "sellers_5m"):
+            weak.pop(key)
+        summary = build_decisions([weak, strong])
+        self.assertEqual(summary["status"], "STRONG_CANDIDATES_AVAILABLE")
+        self.assertEqual(summary["shortlist_count"], 1)
+        self.assertEqual(summary["watch_only_count"], 1)
+        self.assertEqual([item["token_address"] for item in summary["top_candidates"]], ["STRONG"])
+
+    def test_watch_only_results_never_trigger_recommendation(self):
+        from meme_researcher.decision import build_decisions
+        weak = self.candidate(1.0)
+        weak["token_address"] = "WATCH"
+        for key in ("buys_5m", "sells_5m", "buyers_5m", "sellers_5m"):
+            weak.pop(key)
+        summary = build_decisions([weak])
+        self.assertEqual(summary["status"], "NO_STRONG_CANDIDATES")
+        self.assertEqual(summary["top_candidates"], [])
+        self.assertEqual(summary["watch_only_count"], 1)
 
 
 class EarlyRadarTests(unittest.TestCase):

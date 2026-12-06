@@ -1,0 +1,367 @@
+from __future__ import annotations
+
+from collections import defaultdict
+from typing import Any
+
+
+def _number(value: Any) -> float | None:
+    try:
+        number = float(value)
+        return number if number == number and abs(number) != float("inf") else None
+    except (TypeError, ValueError):
+        return None
+
+
+def analyze_early_wallet_flow(
+    transactions: list[dict[str, Any]],
+    launch_timestamp: int | float,
+    launch_slot: int | None = None,
+    creator_wallet: str | None = None,
+    liquidity_observations: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Analyze normalized, explicitly classified pool swaps; never infer sells from transfers.
+
+    Each transaction may contain timestamp, slot, wallet_address, side ("buy"/"sell"),
+    token_delta (positive token quantity), and optional decoded native_transfers.
+    Legacy buyer_wallet + positive token_delta rows without side remain buy observations.
+    """
+    launch_ts = _number(launch_timestamp)
+    if launch_ts is None:
+        raise ValueError("launch_timestamp must be a finite Unix timestamp")
+
+    valid: list[dict[str, Any]] = []
+    for tx in transactions:
+        if not isinstance(tx, dict) or tx.get("error"):
+            continue
+        timestamp = _number(tx.get("timestamp"))
+        slot = _number(tx.get("slot"))
+        wallet = str(tx.get("wallet_address") or tx.get("buyer_wallet") or tx.get("seller_wallet") or "").strip()
+        delta = _number(tx.get("token_delta"))
+        side = str(tx.get("side") or "buy").strip().lower()
+        if side not in {"buy", "sell"}:
+            continue
+        if timestamp is None or timestamp < launch_ts or not wallet or delta is None or delta <= 0:
+            continue
+        valid.append({**tx, "_ts": timestamp, "_slot": int(slot) if slot is not None else None,
+                      "_wallet": wallet, "_delta": delta, "_side": side})
+    valid.sort(key=lambda row: (row["_ts"], row["_slot"] or 0))
+
+    def window(seconds: int) -> dict[str, Any]:
+        rows = [row for row in valid if row["_ts"] - launch_ts <= seconds]
+        buy_rows = [row for row in rows if row["_side"] == "buy"]
+        sell_rows = [row for row in rows if row["_side"] == "sell"]
+
+        def by_wallet(source: list[dict[str, Any]]) -> dict[str, float]:
+            values: dict[str, float] = defaultdict(float)
+            for row in source:
+                values[row["_wallet"]] += row["_delta"]
+            return values
+
+        buy_wallet_amounts = by_wallet(buy_rows)
+        sell_wallet_amounts = by_wallet(sell_rows)
+        buy_wallet_tx_counts: dict[str, int] = defaultdict(int)
+        for row in buy_rows:
+            buy_wallet_tx_counts[row["_wallet"]] += 1
+        repeat_buyers = sum(1 for count in buy_wallet_tx_counts.values() if count > 1)
+        repeat_buy_transactions = sum(max(0, count - 1) for count in buy_wallet_tx_counts.values())
+
+        def concentration(values: dict[str, float]) -> dict[str, Any]:
+            total = sum(values.values())
+            if total <= 0:
+                return {"top1_share_pct": None, "top3_share_pct": None, "hhi": None,
+                        "largest_wallet_share_pct": None}
+            shares = [value / total for value in values.values()]
+            return {
+                "top1_share_pct": round(max(shares) * 100, 2),
+                "top3_share_pct": round(sum(sorted(shares, reverse=True)[:3]) * 100, 2),
+                "hhi": round(sum(share * share for share in shares), 4),
+                "largest_wallet_share_pct": round(max(shares) * 100, 2),
+            }
+
+        buy_amount = sum(row["_delta"] for row in buy_rows)
+        sell_amount = sum(row["_delta"] for row in sell_rows)
+        buyers = set(buy_wallet_amounts)
+        sellers = set(sell_wallet_amounts)
+        return {
+            "transactions": len(rows),
+            "buy_transactions": len(buy_rows),
+            "sell_transactions": len(sell_rows),
+            "independent_buyers": len(buyers),
+            "independent_sellers": len(sellers),
+            "repeat_buyers": repeat_buyers,
+            "repeat_buy_transactions": repeat_buy_transactions,
+            "repeat_buyer_rate_pct": round(repeat_buyers / len(buyers) * 100, 2) if buyers else None,
+            "wallets": sorted(buyers | sellers),
+            "buy_token_amount": round(buy_amount, 12),
+            "sell_token_amount": round(sell_amount, 12),
+            "net_buy_token_amount": round(buy_amount - sell_amount, 12),
+            "buy_sell_amount_ratio": round(buy_amount / sell_amount, 4) if sell_amount > 0 else (None if buy_amount <= 0 else "no_observed_sells"),
+            "buy_transaction_concentration": concentration({wallet: float(count) for wallet, count in buy_wallet_tx_counts.items()}),
+            "token_amount_concentration": concentration(buy_wallet_amounts),
+            "seller_token_amount_concentration": concentration(sell_wallet_amounts),
+            "concentration_note": "集中度只描述可见买入笔数/代币数量分布，不代表钱包属于同一人，也不等于持仓集中度。",
+            "flow_note": "买卖数量按数据源明确标记的池内 swap 方向统计；不把普通转账推断为卖出。",
+        }
+
+    all_buyers = {row["_wallet"] for row in valid if row["_side"] == "buy"}
+    earliest_slot = launch_slot
+    if earliest_slot is None:
+        slots = [row["_slot"] for row in valid if row["_slot"] is not None]
+        earliest_slot = min(slots) if slots else None
+    early_observed_slots = []
+    if earliest_slot is not None:
+        early_observed_slots = sorted({
+            row["_wallet"] for row in valid
+            if row["_side"] == "buy" and row["_slot"] is not None
+            and 0 <= row["_slot"] - earliest_slot <= 2
+        })
+    sniper_slots = early_observed_slots if launch_slot is not None else None
+
+    creator_funded: set[str] = set()
+    funder_to_buyers: dict[str, set[str]] = defaultdict(set)
+    seen_native_transfer_edges: set[tuple[Any, ...]] = set()
+    for row in valid:
+        if row["_side"] != "buy":
+            continue
+        for transfer in row.get("native_transfers") or []:
+            if not isinstance(transfer, dict):
+                continue
+            source = str(transfer.get("source") or "").strip()
+            destination = str(transfer.get("destination") or "").strip()
+            amount = _number(transfer.get("amount"))
+            if not source or destination != row["_wallet"] or amount is None or amount <= 0:
+                continue
+            signature = str(transfer.get("signature") or "").strip()
+            edge_key = (
+                signature, source, destination,
+                str(transfer.get("lamports") or ""),
+                round(amount, 12),
+                _number(transfer.get("timestamp")),
+            )
+            if edge_key in seen_native_transfer_edges:
+                continue
+            seen_native_transfer_edges.add(edge_key)
+            funder_to_buyers[source].add(destination)
+            if creator_wallet and source == creator_wallet:
+                creator_funded.add(destination)
+
+    shared_funders = {
+        funder: sorted(wallets) for funder, wallets in funder_to_buyers.items()
+        if len(wallets) >= 2
+    }
+
+    # Link later sells to the exact wallets observed buying in the first five minutes.
+    # This is address-level continuity, not proof of common ownership or intent.
+    first_five_minute_buys: dict[str, dict[str, float]] = {}
+    for row in valid:
+        if row["_side"] != "buy" or row["_ts"] - launch_ts > 300:
+            continue
+        entry = first_five_minute_buys.setdefault(
+            row["_wallet"], {"first_buy_timestamp": row["_ts"], "buy_token_amount": 0.0}
+        )
+        entry["first_buy_timestamp"] = min(entry["first_buy_timestamp"], row["_ts"])
+        entry["buy_token_amount"] += row["_delta"]
+
+    early_buyer_repeat_buyers = []
+    early_buyer_rebuy_after_sell = []
+    for wallet, buy_data in first_five_minute_buys.items():
+        wallet_rows = [row for row in valid if row["_wallet"] == wallet]
+        wallet_buys = [row for row in wallet_rows if row["_side"] == "buy"]
+        wallet_sells = [row for row in wallet_rows if row["_side"] == "sell"]
+        if len(wallet_buys) > 1:
+            early_buyer_repeat_buyers.append({
+                "wallet_address": wallet,
+                "buy_transactions": len(wallet_buys),
+                "repeat_buy_transactions": len(wallet_buys) - 1,
+                "first_buy_timestamp": min(row["_ts"] for row in wallet_buys),
+                "last_buy_timestamp": max(row["_ts"] for row in wallet_buys),
+            })
+        if wallet_sells and any(
+            buy["_ts"] > min(sell["_ts"] for sell in wallet_sells)
+            for buy in wallet_buys
+        ):
+            early_buyer_rebuy_after_sell.append(wallet)
+
+    early_buyer_later_sells = []
+    for wallet, buy_data in first_five_minute_buys.items():
+        sells = [
+            row for row in valid
+            if row["_side"] == "sell" and row["_wallet"] == wallet
+            and row["_ts"] >= buy_data["first_buy_timestamp"]
+        ]
+        if sells:
+            early_buyer_later_sells.append({
+                "wallet_address": wallet,
+                "first_buy_timestamp": buy_data["first_buy_timestamp"],
+                "early_buy_token_amount": round(buy_data["buy_token_amount"], 12),
+                "later_sell_transactions": len(sells),
+                "later_sell_token_amount": round(sum(row["_delta"] for row in sells), 12),
+                "first_sell_timestamp": min(row["_ts"] for row in sells),
+                "last_sell_timestamp": max(row["_ts"] for row in sells),
+            })
+    creator_sells = [
+        row for row in valid
+        if creator_wallet and row["_wallet"] == creator_wallet and row["_side"] == "sell"
+    ]
+
+    early_buyer_addresses = set(first_five_minute_buys)
+    creator_funded_early_buyers = sorted(creator_funded & early_buyer_addresses)
+    early_buyer_seller_addresses = {
+        item["wallet_address"] for item in early_buyer_later_sells
+    }
+    creator_funded_early_buyers_that_sold = sorted(
+        set(creator_funded_early_buyers) & early_buyer_seller_addresses
+    )
+    shared_funder_early_buyer_clusters = {
+        funder: sorted(set(wallets) & early_buyer_addresses)
+        for funder, wallets in shared_funders.items()
+        if len(set(wallets) & early_buyer_addresses) >= 2
+    }
+    shared_funder_early_seller_clusters = {
+        funder: sorted(set(wallets) & early_buyer_seller_addresses)
+        for funder, wallets in shared_funder_early_buyer_clusters.items()
+        if len(set(wallets) & early_buyer_seller_addresses) >= 2
+    }
+    native_transfer_rows = len(seen_native_transfer_edges)
+    early_buyer_count = len(first_five_minute_buys)
+    early_buyer_seller_count = len(early_buyer_later_sells)
+    wallet_behavior = {
+        "early_buyer_wallets_in_first_5m": early_buyer_count,
+        "early_buyers_with_later_observed_sells": early_buyer_seller_count,
+        "early_buyer_observed_sell_rate_pct": round(early_buyer_seller_count / early_buyer_count * 100, 2) if early_buyer_count else None,
+        "early_buyer_repeat_buyers": sorted(early_buyer_repeat_buyers, key=lambda item: item["repeat_buy_transactions"], reverse=True),
+        "early_buyer_repeat_buyer_count": len(early_buyer_repeat_buyers),
+        "early_buyer_repeat_buy_transactions": sum(item["repeat_buy_transactions"] for item in early_buyer_repeat_buyers),
+        "early_buyer_rebuy_after_sell_wallets": sorted(early_buyer_rebuy_after_sell),
+        "early_buyer_quality_note": "重复买入是可见成交行为，不代表盈利或聪明钱；未观察到卖出不等于仍持有，卖出比例只覆盖数据源返回的成交记录。",
+        "early_buyer_later_sells": sorted(
+            early_buyer_later_sells, key=lambda item: item["later_sell_token_amount"], reverse=True
+        ),
+        "creator_wallet": creator_wallet or None,
+        "creator_sell_transactions": len(creator_sells) if creator_wallet else None,
+        "creator_sell_token_amount": round(sum(row["_delta"] for row in creator_sells), 12) if creator_wallet else None,
+        "creator_sell_first_timestamp": min((row["_ts"] for row in creator_sells), default=None) if creator_wallet else None,
+        "creator_sell_last_timestamp": max((row["_ts"] for row in creator_sells), default=None) if creator_wallet else None,
+        "creator_sell_status": "observed" if creator_sells else "no_creator_sell_in_observed_feed" if creator_wallet else "unknown_no_creator_wallet",
+        "creator_funded_early_buyers": creator_funded_early_buyers,
+        "creator_funded_early_buyers_that_sold": creator_funded_early_buyers_that_sold,
+        "shared_funder_early_buyer_clusters": shared_funder_early_buyer_clusters,
+        "shared_funder_early_seller_clusters": shared_funder_early_seller_clusters,
+        "decoded_native_transfer_rows": native_transfer_rows,
+        "funding_link_status": "observed" if native_transfer_rows else "unknown_no_decoded_native_transfers",
+        "note": "只将前5分钟实际买入的钱包与后续同地址卖出匹配；统计范围受数据源返回的近期成交记录限制。创建者卖出仅在明确创建者地址与卖家地址完全一致时计入。",
+    }
+    liquidity = []
+    for observation in sorted(
+        (x for x in (liquidity_observations or []) if isinstance(x, dict)),
+        key=lambda x: _number(x.get("timestamp")) or 0,
+    ):
+        timestamp = _number(observation.get("timestamp"))
+        amount = _number(observation.get("liquidity_usd"))
+        if timestamp is None or amount is None or timestamp < launch_ts:
+            continue
+        liquidity.append({"timestamp": timestamp, "liquidity_usd": round(amount, 2)})
+    liquidity_change = None
+    liquidity_interval_change = None
+    liquidity_interval_minutes = None
+    rapid_liquidity_drop = False
+    if len(liquidity) >= 2:
+        first, last = liquidity[0]["liquidity_usd"], liquidity[-1]["liquidity_usd"]
+        if first > 0:
+            liquidity_change = round((last - first) / first * 100, 2)
+        previous, current = liquidity[-2], liquidity[-1]
+        previous_amount = previous["liquidity_usd"]
+        if previous_amount > 0:
+            liquidity_interval_change = round((current["liquidity_usd"] - previous_amount) / previous_amount * 100, 2)
+            liquidity_interval_minutes = round((current["timestamp"] - previous["timestamp"]) / 60, 2)
+            rapid_liquidity_drop = (
+                liquidity_interval_change <= -30
+                and 0 <= liquidity_interval_minutes <= 15
+            )
+
+    windows = {"1m": window(60), "3m": window(180), "5m": window(300)}
+    one, three, five = windows["1m"], windows["3m"], windows["5m"]
+    def _share(value: Any) -> float | None:
+        parsed = _number(value)
+        return parsed if parsed is not None else None
+
+    buyer_growth = None
+    if one["independent_buyers"] > 0:
+        buyer_growth = round((five["independent_buyers"] - one["independent_buyers"]) / one["independent_buyers"] * 100, 2)
+    buy_sell_ratio = five["buy_sell_amount_ratio"]
+    top_buyer_share = five["token_amount_concentration"]["top1_share_pct"]
+    evidence_complete = (
+        five["buy_transactions"] > 0
+        and five["independent_buyers"] > 0
+        and five["sell_transactions"] > 0
+        and five["independent_sellers"] > 0
+    )
+    flow_flags = []
+    if five["sell_transactions"] == 0:
+        flow_flags.append("5分钟未观察到可验证卖出：卖压未知，不能视为零风险")
+    if five["buy_transactions"] == 0:
+        flow_flags.append("5分钟没有可验证买入")
+    if top_buyer_share is not None and top_buyer_share >= 50:
+        flow_flags.append("买入代币数量高度集中于单一钱包")
+    if buy_sell_ratio == "no_observed_sells":
+        flow_flags.append("买卖数量比不可计算：当前成交源未提供卖出")
+    elif isinstance(buy_sell_ratio, (int, float)) and buy_sell_ratio < 1:
+        flow_flags.append("5分钟卖出代币数量超过买入")
+    if five["independent_sellers"] >= five["independent_buyers"] > 0 and isinstance(buy_sell_ratio, (int, float)) and buy_sell_ratio < 1:
+        flow_flags.append("独立卖家不少于独立买家，且卖出数量占优")
+    if five["repeat_buyer_rate_pct"] is not None and five["repeat_buyer_rate_pct"] >= 40:
+        flow_flags.append("存在较多重复买入地址；不代表净流入或盈利")
+    if not evidence_complete:
+        flow_status = "INSUFFICIENT_EVIDENCE"
+    elif isinstance(buy_sell_ratio, (int, float)) and buy_sell_ratio < 1:
+        flow_status = "SELL_PRESSURE"
+    elif top_buyer_share is not None and top_buyer_share >= 50:
+        flow_status = "CONCENTRATED_BUYS"
+    elif five["net_buy_token_amount"] > 0 and five["independent_buyers"] >= 3:
+        flow_status = "BUY_SIDE_BUILDING"
+    else:
+        flow_status = "MIXED"
+    flow_quality = {
+        "status": flow_status,
+        "unique_buyer_growth_1m_to_5m_pct": buyer_growth,
+        "unique_buyers_1m": one["independent_buyers"],
+        "unique_buyers_3m": three["independent_buyers"],
+        "unique_buyers_5m": five["independent_buyers"],
+        "net_buy_token_amount_5m": five["net_buy_token_amount"],
+        "buy_sell_amount_ratio_5m": buy_sell_ratio,
+        "top_buyer_token_share_5m_pct": top_buyer_share,
+        "repeat_buyer_rate_5m_pct": five["repeat_buyer_rate_pct"],
+        "independent_sellers_5m": five["independent_sellers"],
+        "evidence_complete": evidence_complete,
+        "flags": flow_flags,
+        "note": "只对数据源明确分类的池内买卖成交做判断；无卖出记录代表卖压未知，不代表没有卖压。钱包集中和重复买入均不证明同一控制人或真实持仓。",
+    }
+
+    return {
+        "status": "observed" if any(row["_side"] == "buy" for row in valid) else "sell_only" if valid else "no_verified_pool_swaps",
+        "flow_quality": flow_quality,
+        "windows": windows,
+        "unique_buyers_5m": window(300)["independent_buyers"],
+        "unique_sellers_5m": window(300)["independent_sellers"],
+        "sniper_wallets_first_3_slots": sniper_slots,
+        "early_buyers_first_3_observed_slots": early_observed_slots,
+        "first_three_slot_basis": "actual_launch_slot" if launch_slot is not None else "first_observed_buy_slot",
+        "creator_funded_wallets": sorted(creator_funded),
+        "shared_funder_clusters": shared_funders,
+        "wallet_behavior": wallet_behavior,
+        "wallet_linkage_note": "仅依据已解码的直接原生币转账建立关联；同区块出现或相似行为不等于同一控制人",
+        "liquidity_observations": liquidity,
+        "liquidity_change_pct": liquidity_change,
+        "liquidity_last_interval_change_pct": liquidity_interval_change,
+        "liquidity_last_interval_minutes": liquidity_interval_minutes,
+        "rapid_liquidity_drop": rapid_liquidity_drop,
+        "missing": [
+            name for name, present in (
+                ("decoded_native_transfers", any(row.get("native_transfers") for row in valid)),
+                ("creator_wallet", bool(creator_wallet)),
+                ("two_or_more_liquidity_snapshots", len(liquidity) >= 2),
+                ("launch_slot", launch_slot is not None),
+                ("verified_sell_swaps", any(row["_side"] == "sell" for row in valid)),
+            ) if not present
+        ],
+    }

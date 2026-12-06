@@ -15,7 +15,7 @@ on:
         type: boolean
         default: false
   schedule:
-    - cron: "*/10 * * * *"
+    - cron: "*/5 * * * *"
 
 permissions:
   contents: write
@@ -41,27 +41,54 @@ jobs:
   research:
     name: Solana and BNB Chain research snapshot
     runs-on: ubuntu-latest
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/strict-golden-only-alerts'))
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
+          # A manual dispatch from a feature branch must test that branch's code.
+          # Scheduled production scans still resolve to main automatically.
+          ref: ${{ github.sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - name: Install project
         run: python -m pip install -e .
+      - name: Live smoke-test Genius.fun BNB factory scanner
+        if: github.ref == 'refs/heads/feature/strict-golden-only-alerts'
+        env:
+          GENIUS_STATE_PATH: data/genius_launch_events.json
+          BSC_RPC_HTTP: https://bsc-rpc.publicnode.com
+        run: python -m meme_researcher.genius_launch_stream
+      - name: Live smoke-test Zora Base factory scanner
+        if: github.ref == 'refs/heads/feature/strict-golden-only-alerts'
+        env:
+          ZORA_STATE_PATH: data/zora_launch_events.json
+          BASE_RPC_HTTP: https://base-rpc.publicnode.com
+        run: python -m meme_researcher.zora_launch_stream
+      - name: Live smoke-test Four.Meme BNB event scanner
+        if: github.ref == 'refs/heads/feature/strict-golden-only-alerts'
+        env:
+          FOUR_MEME_STATE_PATH: data/fourmeme_launch_events.json
+          BSC_RPC_HTTP: https://bsc-rpc.publicnode.com
+        run: python -m meme_researcher.fourmeme_launch_stream
+      - name: Live smoke-test Solana launchpad stream
+        if: github.ref == 'refs/heads/feature/strict-golden-only-alerts'
+        env:
+          SOLANA_LAUNCH_STREAM_SECONDS: "30"
+          SOLANA_LAUNCH_STATE: data/solana_launch_events.json
+        run: python -m meme_researcher.solana_launch_stream
       - name: Collect public multi-chain market snapshot
         env:
           TOKEN_LIMIT: "30"
           AVE_API_KEY: ${{ secrets.AVE_API_KEY }}
+          GMGN_API_KEY: ${{ secrets.GMGN_API_KEY }}
           PUMP_API_KEY: ${{ secrets.PUMP_API_KEY }}
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_BOT_TOKEN: ${{ github.ref == 'refs/heads/main' && secrets.TELEGRAM_BOT_TOKEN || '' }}
+          TELEGRAM_CHAT_ID: ${{ github.ref == 'refs/heads/main' && secrets.TELEGRAM_CHAT_ID || '' }}
           TELEGRAM_TEST_MESSAGE: ${{ inputs.telegram_test }}
         run: python -m meme_researcher.pipeline
       - name: Save long-term history
-        if: success()
+        if: success() && github.ref == 'refs/heads/main'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -71,6 +98,7 @@ jobs:
           if [ -f data/growth_alert_state.json ]; then git add data/growth_alert_state.json; fi
           if [ -f data/golden_telegram_state.json ]; then git add data/golden_telegram_state.json; fi
           if [ -f data/radar_activity_alert_state.json ]; then git add data/radar_activity_alert_state.json; fi
+          if [ -f data/no_recommendation_digest_state.json ]; then git add data/no_recommendation_digest_state.json; fi
           if [ -f data/flap_launch_seen.json ]; then git add data/flap_launch_seen.json; fi
           if [ -f data/wallets.jsonl ]; then git add data/wallets.jsonl; fi
           if [ -f data/public_wallets_history.jsonl ]; then git add data/public_wallets_history.jsonl; fi

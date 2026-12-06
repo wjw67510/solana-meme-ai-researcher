@@ -1,0 +1,294 @@
+from __future__ import annotations
+
+from typing import Any
+from urllib.parse import quote
+
+
+GOPLUS_BASE = "https://api.gopluslabs.io"
+RUGCHECK_BASE = "https://api.rugcheck.xyz"
+EVM_CHAIN_IDS = {"bsc": "56", "base": "8453", "ethereum": "1"}
+
+
+def _truthy(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value != 0
+    return str(value or "").strip().lower() in {"1", "true", "yes", "y"}
+
+
+def _first(mapping: dict[str, Any], *keys: str) -> Any:
+    for key in keys:
+        if key in mapping and mapping[key] not in (None, ""):
+            return mapping[key]
+    return None
+
+
+def fetch_goplus_security(chain: str, address: str, get_json) -> dict[str, Any]:
+    """Read-only, keyless GoPlus token-security lookup for EVM chains."""
+    chain_id = EVM_CHAIN_IDS.get(str(chain).lower())
+    if not chain_id:
+        return {"provider": "GoPlus", "status": "unsupported_chain", "checked": False}
+    url = f"{GOPLUS_BASE}/api/v1/token_security/{chain_id}?contract_addresses={quote(address, safe='')}"
+    payload = get_json(url, timeout=15)
+    if not isinstance(payload, dict) or str(payload.get("code")) not in {"1", "200"}:
+        raise RuntimeError("GoPlus returned an unsuccessful or unrecognized response")
+    result = payload.get("result")
+    if not isinstance(result, dict):
+        raise RuntimeError("GoPlus response has no result object")
+    row = result.get(address) or result.get(address.lower()) or result.get(address.upper())
+    if not isinstance(row, dict) and len(result) == 1:
+        row = next(iter(result.values()))
+    if not isinstance(row, dict):
+        raise RuntimeError("GoPlus response did not contain this contract address")
+
+    holders = _first(row, "holders", "token_holders_rank")
+    normalized_holders = None
+    if isinstance(holders, list):
+        normalized_holders = []
+        for holder in holders:
+            if not isinstance(holder, dict):
+                normalized_holders.append({})
+                continue
+            percent = _first(holder, "percent", "percentage")
+            normalized_holders.append({
+                "percent": percent,
+                "is_lp": _truthy(holder.get("is_lp")),
+            })
+
+    creator_percent = _first(row, "creator_percent", "creator_percentage")
+    if creator_percent is not None:
+        try:
+            creator_percent = float(creator_percent)
+            # GoPlus EVM percentages are ratios (0..1); AVE's normalized field
+            # is expressed in percentage points (0..100).
+            if 0 <= creator_percent <= 1:
+                creator_percent *= 100
+        except (TypeError, ValueError):
+            pass
+
+    def percentage_points(value: Any) -> Any:
+        if value in (None, ""):
+            return None
+        try:
+            return float(value) * 100
+        except (TypeError, ValueError):
+            return value
+
+    normalized = {
+        "is_honeypot": _first(row, "is_honeypot", "honeypot"),
+        "cannot_buy": _first(row, "cannot_buy"),
+        "cannot_sell_all": _first(row, "cannot_sell_all"),
+        "has_black_method": _first(row, "is_blacklisted", "has_black_method"),
+        "has_mint_method": _first(row, "is_mintable", "has_mint_method"),
+        "hidden_owner": _first(row, "hidden_owner"),
+        "can_take_back_ownership": _first(row, "can_take_back_ownership"),
+        "is_open_source": _first(row, "is_open_source"),
+        "creator_percent": creator_percent,
+        "token_holders_rank": normalized_holders,
+        "buy_tax": percentage_points(_first(row, "buy_tax")),
+        "sell_tax": percentage_points(_first(row, "sell_tax")),
+        "external_call": _first(row, "external_call"),
+        "selfdestruct": _first(row, "selfdestruct"),
+        "err_code": 0,
+    }
+    required = (
+        "is_honeypot", "cannot_buy", "cannot_sell_all", "has_black_method",
+        "has_mint_method", "hidden_owner", "can_take_back_ownership",
+        "is_open_source", "creator_percent", "token_holders_rank",
+    )
+    missing = [key for key in required if normalized.get(key) is None]
+    if not isinstance(normalized_holders, list) or len(normalized_holders) < 10:
+        missing.append("token_holders_rank（不足10条持有人记录）")
+    elif any(not isinstance(item, dict) or item.get("percent") is None for item in normalized_holders[:10]):
+        missing.append("token_holders_rank.percent（前10持有人比例不完整）")
+    return {
+        "provider": "GoPlus",
+        "status": "complete" if not missing else "partial",
+        "checked": True,
+        "complete": not missing,
+        "missing_fields": missing,
+        "normalized": normalized,
+        "raw_risk_flags": [
+            f"GoPlus 标记 {key}={row.get(key)}"
+            for key in ("is_honeypot", "cannot_buy", "cannot_sell_all", "is_blacklisted", "is_mintable",
+                        "hidden_owner", "can_take_back_ownership", "owner_change_balance",
+                        "transfer_pausable", "slippage_modifiable", "personal_slippage_modifiable",
+                        "trading_cooldown", "is_proxy")
+            if key in row and _truthy(row.get(key))
+        ] + (["GoPlus 未验证合约源码（is_open_source=0）"] if row.get("is_open_source") == "0" else []),
+    }
+
+
+def fetch_rugcheck_security(address: str, get_json) -> dict[str, Any]:
+    """Free, single-token Solana report. Missing fields remain unknown; summary scores never mean safe."""
+    url = f"{RUGCHECK_BASE}/v1/tokens/{quote(address, safe='')}/report"
+    payload = get_json(url, timeout=20)
+    if not isinstance(payload, dict) or not payload:
+        raise RuntimeError("RugCheck returned an empty or unrecognized report")
+    token = payload.get("token") if isinstance(payload.get("token"), dict) else {}
+    meta = payload.get("tokenMeta") if isinstance(payload.get("tokenMeta"), dict) else {}
+    holders = payload.get("topHolders")
+    if not isinstance(holders, list):
+        holders = payload.get("top_holders")
+    normalized_holders = None
+    if isinstance(holders, list):
+        normalized_holders = []
+        for holder in holders:
+            if not isinstance(holder, dict):
+                normalized_holders.append({})
+                continue
+            percent = _first(holder, "pct", "percent", "percentage")
+            normalized_holders.append({"percent": percent, "is_lp": _truthy(holder.get("isLp"))})
+
+    # Solana report fields are intentionally not coerced into EVM honeypot flags.
+    # A revoked mint authority is useful evidence, but does not prove sellability.
+    missing = []
+    if "mintAuthority" not in token:
+        missing.append("token.mintAuthority")
+    if "freezeAuthority" not in token:
+        missing.append("token.freezeAuthority")
+    if not isinstance(normalized_holders, list) or len(normalized_holders) < 10:
+        missing.append("topHolders（不足10条持有人记录）")
+    elif any(item.get("percent") is None for item in normalized_holders[:10]):
+        missing.append("topHolders.percent（前10持有人比例不完整）")
+    if not any(key in payload for key in ("creatorBalance", "creator_balance", "creator")):
+        missing.append("creatorBalance/creator")
+    # RugCheck's report is useful for Solana authority, holder and liquidity
+    # risk, but it does not establish EVM-style buy/sell honeypot checks.
+    # Keep these as explicit unknowns so this provider alone cannot pass the
+    # project's full security gate.
+    missing.extend([
+        "Solana 买入限制/无法买入行为检查",
+        "Solana 卖出限制/无法卖出行为检查",
+        "Solana honeypot 行为检查",
+    ])
+    risks = payload.get("risks") if isinstance(payload.get("risks"), list) else []
+    risk_flags = []
+    for risk in risks:
+        if not isinstance(risk, dict):
+            continue
+        level = str(risk.get("level") or "").lower()
+        if level in {"danger", "high", "critical"}:
+            risk_flags.append(f"RugCheck 高风险：{risk.get('name') or '未命名风险'}")
+        elif level in {"warn", "warning", "medium"}:
+            risk_flags.append(f"RugCheck 警告：{risk.get('name') or '未命名风险'}")
+    return {
+        "provider": "RugCheck",
+        "status": "complete" if not missing else "partial",
+        "checked": True,
+        "complete": not missing,
+        "missing_fields": missing,
+        "risk_score_normalised": payload.get("score_normalised"),
+        "risk_flags": risk_flags,
+        "mint_authority": token.get("mintAuthority"),
+        "freeze_authority": token.get("freezeAuthority"),
+        "metadata_mutable": meta.get("mutable"),
+        "lp_locked_pct": payload.get("lpLockedPct"),
+        "holder_rows": len(normalized_holders) if isinstance(normalized_holders, list) else 0,
+        "note": "RugCheck 风险报告是独立风险信号；不把未提供的蜜罐/买卖权限字段推断为安全。",
+    }
+
+
+
+def fetch_goplus_solana_security(address: str, get_json) -> dict[str, Any]:
+    """Read-only GoPlus Solana Beta report; supplemental evidence, never a sellability verdict."""
+    url = (
+        f"{GOPLUS_BASE}/api/v1/solana/token_security"
+        f"?contract_addresses={quote(address, safe='')}"
+    )
+    payload = get_json(url, timeout=20)
+    if not isinstance(payload, dict) or str(payload.get("code")) not in {"1", "200"}:
+        raise RuntimeError("GoPlus Solana returned an unsuccessful or unrecognized response")
+    result = payload.get("result")
+    if not isinstance(result, dict):
+        raise RuntimeError("GoPlus Solana response has no result object")
+    row = result.get(address) or result.get(address.lower()) or result.get(address.upper())
+    if not isinstance(row, dict) and len(result) == 1:
+        row = next(iter(result.values()))
+    if not isinstance(row, dict):
+        raise RuntimeError("GoPlus Solana response did not contain this mint")
+
+    def status_value(key: str) -> Any:
+        value = row.get(key)
+        if isinstance(value, dict):
+            return _first(value, "status", "value")
+        return value
+
+    holders = row.get("holders")
+    holder_rows = []
+    if isinstance(holders, list):
+        for holder in holders[:10]:
+            if not isinstance(holder, dict):
+                holder_rows.append({})
+                continue
+            raw_percent = _first(holder, "percent", "percentage")
+            try:
+                percent = float(raw_percent) * 100 if raw_percent is not None else None
+            except (TypeError, ValueError):
+                percent = None
+            holder_rows.append({
+                "percent": percent,
+                "address": holder.get("account") or holder.get("address"),
+                "is_locked": _truthy(holder.get("is_locked")),
+            })
+
+    fields = {
+        "metadata_mutable": status_value("metadata_mutable"),
+        "mintable": status_value("mintable"),
+        "freezable": status_value("freezable"),
+        "closable": status_value("closable"),
+        "non_transferable": row.get("non_transferable"),
+        "default_account_state": row.get("default_account_state"),
+        "transfer_fee": row.get("transfer_fee"),
+        "transfer_hook": row.get("transfer_hook"),
+        "transfer_fee_upgradable": status_value("transfer_fee_upgradable"),
+        "default_account_state_upgradable": status_value("default_account_state_upgradable"),
+        "balance_mutable_authority": status_value("balance_mutable_authority"),
+        "transfer_hook_upgradable": status_value("transfer_hook_upgradable"),
+        "blacklist": status_value("blacklist"),
+        "selfdestruct": status_value("selfdestruct"),
+        "approval_abuse": status_value("approval_abuse"),
+        "is_proxy": row.get("is_proxy"),
+        "is_open_source": row.get("is_open_source"),
+        "creator": row.get("creator"),
+        "owner": row.get("owner"),
+        "privilege_withdraw": row.get("privilege_withdraw"),
+        "withdraw_missing": row.get("withdraw_missing"),
+    }
+    missing = [key for key, value in fields.items() if value is None]
+    if not isinstance(holders, list) or len(holders) < 10:
+        missing.append("holders（不足10条持有人记录）")
+    elif any(item.get("percent") is None for item in holder_rows):
+        missing.append("holders.percent（前10持有人比例不完整）")
+
+    risks = []
+    for key in ("mintable", "freezable", "closable", "blacklist", "selfdestruct",
+                "approval_abuse", "is_proxy", "metadata_mutable",
+                "transfer_fee_upgradable", "default_account_state_upgradable",
+                "balance_mutable_authority", "transfer_hook_upgradable",
+                "privilege_withdraw"):
+        value = fields.get(key)
+        if _truthy(value):
+            risks.append(f"GoPlus Solana 风险信号：{key}={value}")
+    if _truthy(fields.get("non_transferable")):
+        risks.append("GoPlus Solana 标记代币不可转让")
+    if fields.get("is_open_source") in (0, "0", False):
+        risks.append("GoPlus Solana 未验证源码开放状态")
+
+    # GoPlus Solana Beta does not establish actual buy/sell execution or honeypot behavior.
+    missing.extend([
+        "Solana 实际买入/卖出模拟检查",
+        "Solana honeypot 行为检查",
+    ])
+    return {
+        "provider": "GoPlusSolanaBeta",
+        "status": "partial",
+        "checked": True,
+        "complete": False,
+        "missing_fields": missing,
+        "fields": fields,
+        "top_holders": holder_rows,
+        "risk_flags": risks,
+        "note": "GoPlus Solana Beta 仅作为补充风险证据；不等同于买卖模拟或蜜罐检测。",
+    }

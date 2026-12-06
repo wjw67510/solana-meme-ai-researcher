@@ -1,0 +1,111 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from meme_researcher.genius_launch_stream import (
+    GENIUS_ECOSYSTEM_TOKEN, GENIUS_FACTORIES, TOKEN_LAUNCHED_TOPIC,
+    decode_token_launched_log, load_recent_genius_launches, scan_genius_launches,
+)
+
+
+def word(value: int) -> bytes:
+    return value.to_bytes(32, "big")
+
+
+def address_word(value: str) -> bytes:
+    return bytes.fromhex(value.removeprefix("0x").rjust(64, "0"))
+
+
+def topic(value: str) -> str:
+    return "0x" + value.removeprefix("0x").rjust(64, "0")
+
+
+def launch_log(factory=None, pair_token="0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"):
+    return {
+        "address": factory or next(iter(GENIUS_FACTORIES)),
+        "topics": [TOKEN_LAUNCHED_TOPIC, topic("0x1111111111111111111111111111111111111111"),
+                   topic("0x2222222222222222222222222222222222222222"),
+                   topic("0x3333333333333333333333333333333333333333")],
+        "data": "0x" + b"".join([address_word(pair_token), word(7), word(15_000_000_000_000_000_000)]).hex(),
+        "blockNumber": "0x12345", "transactionHash": "0xabc", "logIndex": "0x2",
+    }
+
+
+class GeniusLaunchStreamTests(unittest.TestCase):
+    def test_decodes_launch_event_with_factory_provenance(self):
+        row = decode_token_launched_log(launch_log())
+        self.assertEqual(row["chain"], "bsc")
+        self.assertEqual(row["launchpad"], "Genius.fun")
+        self.assertEqual(row["token_address"], "0x" + "1" * 40)
+        self.assertEqual(row["curve_address"], "0x" + "2" * 40)
+        self.assertEqual(row["creator_address"], "0x" + "3" * 40)
+        self.assertEqual(row["launch_config_id"], "7")
+        self.assertEqual(row["block_number"], 0x12345)
+
+    def test_rejects_wrong_factory_topic_and_genius_quote_asset(self):
+        log = launch_log(factory="0x" + "9" * 40)
+        self.assertIsNone(decode_token_launched_log(log))
+        log = launch_log()
+        log["topics"][0] = "0x" + "0" * 64
+        self.assertIsNone(decode_token_launched_log(log))
+        self.assertIsNone(decode_token_launched_log(launch_log(pair_token=GENIUS_ECOSYSTEM_TOKEN)))
+
+    def test_scans_both_factories_with_independent_cursors_and_deduplicates(self):
+        calls = []
+        def fake_rpc(method, params):
+            calls.append((method, params))
+            if method == "eth_blockNumber":
+                return hex(130000000)
+            if method == "eth_getLogs":
+                return [launch_log(factory=params[0]["address"][0])]
+            raise AssertionError(method)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "genius.json"
+            result = scan_genius_launches(path, rpc_call=fake_rpc, max_block_span=1000)
+            state = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(result["factories_scanned"], 2)
+            self.assertEqual(result["new_tokens"], 2)
+            self.assertEqual(len(state["next_block_by_factory"]), 2)
+            self.assertEqual(len(state["events"]), 2)
+            second = scan_genius_launches(path, rpc_call=fake_rpc, max_block_span=1000)
+            self.assertEqual(second["new_tokens"], 0)
+            self.assertEqual(len(json.loads(path.read_text(encoding="utf-8"))["events"]), 2)
+
+    def test_splits_public_rpc_ranges_when_provider_limit_is_exceeded(self):
+        calls = []
+        def fake_rpc(method, params):
+            if method == "eth_blockNumber":
+                return hex(130000000)
+            query = params[0]
+            start = int(query["fromBlock"], 16)
+            end = int(query["toBlock"], 16)
+            calls.append((start, end))
+            if end - start + 1 > 50:
+                raise RuntimeError("{'code': -32005, 'message': 'limit exceeded'}")
+            return []
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "genius.json"
+            result = scan_genius_launches(
+                path, rpc_call=fake_rpc, max_block_span=200, initial_lookback_blocks=200
+            )
+        self.assertEqual(result["status"], "completed")
+        self.assertGreater(len(calls), 4)
+        self.assertEqual(result["scanned"][next(iter(GENIUS_FACTORIES))]["to_block"], 130000000)
+
+
+    def test_recent_launches_keep_creator_and_block_provenance(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "genius.json"
+            row = decode_token_launched_log(launch_log())
+            row["discovered_at"] = 200
+            path.write_text(json.dumps({"events": {"x": row}}), encoding="utf-8")
+            recent = load_recent_genius_launches(path, 100)
+        self.assertEqual(len(recent), 1)
+        self.assertEqual(recent[0]["chain"], "bsc")
+        self.assertEqual(recent[0]["creator_address"], "0x" + "3" * 40)
+        self.assertEqual(recent[0]["launch_slot"], 0x12345)
+
+
+if __name__ == "__main__":
+    unittest.main()

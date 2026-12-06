@@ -1,0 +1,158 @@
+import unittest
+
+from meme_researcher.decision import assess_token, build_decisions
+
+
+def strong_candidate(security_checked=True):
+    return {
+        "chain": "solana",
+        "token_name": "Example",
+        "token_symbol": "EX",
+        "token_address": "ExampleMint111",
+        "pool_age_hours": 0.5,
+        "liquidity_usd": 120000,
+        "volume_24h_usd": 150000,
+        "buys_24h": 220,
+        "sells_24h": 130,
+        "price_change_24h_pct": 12,
+        "price_change_1h_pct": 8,
+        "buys_5m": 12,
+        "sells_5m": 4,
+        "buyers_5m": 10,
+        "sellers_5m": 3,
+        "price_change_5m_pct": 4,
+        "volume_5m_usd": 8000,
+        "volume_15m_usd": 12000,
+        "sources": ["DexScreener", "GeckoTerminal"],
+        "risk_flags": [],
+        "ave_risk_checked": security_checked,
+        "ave_security_complete": security_checked,
+        "ave_security_missing_fields": [] if security_checked else ["is_honeypot"],
+        "ave_security_status": "已取得 AVE 合约风险报告；仍需人工复核" if security_checked else None,
+        "ave_risk_flags": [],
+        "research_score": 80,
+    }
+
+
+class StrictGoldenGateTests(unittest.TestCase):
+    def test_contract_risk_unknown_blocks_strong_candidate(self):
+        result = assess_token(strong_candidate(security_checked=False))
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+        self.assertFalse(result["security_checked"])
+        self.assertTrue(any("未完成独立合约风险检查" in x for x in result["objections"]))
+
+    def test_verified_clean_contract_can_pass_market_gates(self):
+        result = assess_token(strong_candidate(security_checked=True))
+        self.assertEqual(result["gem_grade"], "STRONG_WATCH")
+        self.assertTrue(result["security_checked"])
+
+    def test_partial_contract_audit_blocks_strong_candidate(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["ave_security_complete"] = False
+        candidate["ave_security_missing_fields"] = ["token_holders_rank"]
+        result = assess_token(candidate)
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+        self.assertFalse(result["security_complete"])
+        self.assertTrue(any("关键权限/持仓字段未知" in x for x in result["objections"]))
+
+    def test_gmgn_honeypot_warning_blocks_even_with_complete_ave(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["chain"] = "base"
+        candidate["gmgn_is_honeypot"] = "true"
+        result = assess_token(candidate)
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+        self.assertTrue(any("GMGN 检测到 Honeypot" in x for x in result["objections"]))
+
+    def test_gmgn_false_string_is_not_treated_as_honeypot(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["chain"] = "base"
+        candidate["gmgn_is_honeypot"] = "false"
+        result = assess_token(candidate)
+        self.assertEqual(result["gem_grade"], "STRONG_WATCH")
+
+    def test_high_gmgn_rug_ratio_blocks_candidate(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["gmgn_rug_ratio"] = 0.45
+        result = assess_token(candidate)
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+        self.assertTrue(any("Rug 风险比例偏高" in x for x in result["objections"]))
+
+    def test_early_buyer_sell_pressure_is_a_candidate_blocker(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["wallet_flow"] = {
+            "wallet_behavior": {
+                "early_buyer_later_sells": [
+                    {"early_buy_token_amount": 100, "later_sell_token_amount": 35},
+                ],
+                "creator_sell_status": "unknown_no_creator_wallet",
+            },
+            "windows": {"5m": {"buy_token_amount": 100, "sell_token_amount": 20,
+                                "independent_buyers": 5, "independent_sellers": 2}},
+            "rapid_liquidity_drop": False,
+        }
+        result = assess_token(candidate)
+        self.assertEqual(result["wallet_risk"]["level"], "ELEVATED")
+        self.assertEqual(result["wallet_risk"]["early_buyer_sell_ratio_pct"], 35)
+        self.assertTrue(any("早期买家出现后续卖出" in item for item in result["objections"]))
+
+    def test_creator_sell_and_rapid_liquidity_drop_raise_high_wallet_risk(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["wallet_flow"] = {
+            "wallet_behavior": {
+                "early_buyer_later_sells": [],
+                "creator_sell_status": "observed",
+                "creator_sell_token_amount": 12.5,
+            },
+            "windows": {"5m": {"buy_token_amount": 100, "sell_token_amount": 150,
+                                "independent_buyers": 3, "independent_sellers": 4}},
+            "rapid_liquidity_drop": True,
+        }
+        result = assess_token(candidate)
+        self.assertEqual(result["wallet_risk"]["level"], "HIGH")
+        self.assertTrue(result["wallet_risk"]["net_sell_pressure_5m"])
+        self.assertTrue(result["wallet_risk"]["rapid_liquidity_drop"])
+        self.assertTrue(any("创建者地址卖出" in item for item in result["objections"]))
+        self.assertTrue(any("流动性快速下降" in item for item in result["objections"]))
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+
+    def test_creator_funded_early_buyers_who_sell_raise_elevated_risk(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["wallet_flow"] = {
+            "wallet_behavior": {
+                "early_buyer_later_sells": [],
+                "creator_sell_status": "no_creator_sell_in_observed_feed",
+                "creator_funded_early_buyers_that_sold": ["A", "B"],
+                "shared_funder_early_seller_clusters": {"CREATOR": ["A", "B"]},
+            },
+            "windows": {"5m": {"buy_token_amount": 100, "sell_token_amount": 10,
+                                "independent_buyers": 5, "independent_sellers": 1}},
+            "rapid_liquidity_drop": False,
+        }
+        result = assess_token(candidate)
+        self.assertEqual(result["wallet_risk"]["level"], "ELEVATED")
+        self.assertEqual(result["wallet_risk"]["creator_funded_early_buyers_that_sold"], 2)
+        self.assertIn("CREATOR", result["wallet_risk"]["shared_funder_early_seller_clusters"])
+        self.assertTrue(any("创建者直接注资的早期买家" in item for item in result["objections"]))
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+
+    def test_missing_wallet_evidence_does_not_create_false_risk(self):
+        result = assess_token(strong_candidate(security_checked=True))
+        self.assertEqual(result["wallet_risk"]["level"], "LOW")
+        self.assertFalse(result["wallet_risk"]["signals"])
+        self.assertIsNone(result["wallet_risk"]["early_buyer_sell_ratio_pct"])
+
+    def test_unverified_candidate_never_enters_recommendation_shortlist(self):
+        summary = build_decisions([strong_candidate(security_checked=False)])
+        self.assertEqual(summary["status"], "NO_RECOMMENDATION")
+        self.assertEqual(summary["shortlist_count"], 0)
+        self.assertEqual(summary["top_candidates"], [])
+        self.assertEqual(summary["diagnostics"]["security_not_checked_count"], 1)
+        self.assertEqual(len(summary["near_misses"]), 1)
+        self.assertTrue(summary["near_misses"][0]["diagnostic_only"])
+        self.assertTrue(summary["near_misses"][0]["blockers"])
+        self.assertEqual(summary["diagnostics"]["short_window_positive_count"], 1)
+        self.assertTrue(summary["diagnostics"]["top_blockers"])
+
+
+if __name__ == "__main__":
+    unittest.main()

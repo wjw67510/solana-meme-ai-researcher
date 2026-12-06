@@ -1,0 +1,299 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+
+def record_cross_token_early_buyers(
+    path: Path,
+    observations: list[dict[str, Any]],
+    *,
+    history_limit: int = 20000,
+    repeat_threshold: int = 2,
+) -> dict[str, Any]:
+    """Persist exact early-buyer wallet appearances across distinct chain/token launches.
+
+    Only explicit wallet addresses from provider-classified buy swaps within the
+    first five minutes are accepted. This is recurrence tracking, not a PnL or
+    smart-money label.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    prior: list[dict[str, Any]] = []
+    if path.exists():
+        try:
+            prior = [
+                row for line in path.read_text(encoding="utf-8").splitlines()[-history_limit:]
+                for row in [json.loads(line)]
+                if isinstance(row, dict)
+            ]
+        except (OSError, json.JSONDecodeError):
+            prior = []
+
+    valid: list[dict[str, Any]] = []
+    seen_current: set[tuple[str, str, str]] = set()
+    def _ts(row: dict[str, Any]) -> float:
+        try:
+            return float(row.get("first_buy_timestamp"))
+        except (TypeError, ValueError):
+            return float("inf")
+
+    for row in sorted(observations, key=_ts):
+        chain = str(row.get("chain") or "").strip().lower()
+        token = str(row.get("token_address") or "").strip().lower()
+        wallet = str(row.get("wallet_address") or "").strip()
+        scan = str(row.get("scan_id") or "").strip()
+        try:
+            timestamp = float(row.get("first_buy_timestamp"))
+        except (TypeError, ValueError):
+            continue
+        if not chain or not token or not wallet or not scan or timestamp <= 0:
+            continue
+        key = (chain, token, wallet)
+        if key in seen_current:
+            continue
+        seen_current.add(key)
+        valid.append({
+            "scan_id": scan, "chain": chain, "token_address": token,
+            "wallet_address": wallet, "first_buy_timestamp": timestamp,
+            "launchpad": str(row.get("launchpad") or "") or None,
+            "price_observed_at": _finite_positive(row.get("price_observed_at")),
+            "entry_price_usd": _finite_positive(row.get("entry_price_usd")),
+            "direct_funders": sorted({str(x).strip() for x in (row.get("direct_funders") or []) if str(x).strip()}),
+        })
+
+    # Deduplicate re-runs of the same scan/token/wallet; preserve prior observations.
+    known = {
+        (str(row.get("chain")), str(row.get("token_address")),
+         str(row.get("wallet_address")))
+        for row in prior
+    }
+    new_rows = [
+        row for row in valid
+        if (row["chain"], row["token_address"], row["wallet_address"]) not in known
+    ]
+    if new_rows:
+        prior.extend(new_rows)
+        prior = prior[-history_limit:]
+        with path.open("w", encoding="utf-8") as stream:
+            for row in prior:
+                stream.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+    by_wallet: dict[str, set[tuple[str, str]]] = {}
+    for row in prior:
+        wallet = str(row.get("wallet_address") or "")
+        chain = str(row.get("chain") or "").lower()
+        token = str(row.get("token_address") or "").lower()
+        if wallet and chain and token:
+            by_wallet.setdefault(wallet, set()).add((chain, token))
+
+    current_wallets = {row["wallet_address"] for row in valid}
+    profiles = []
+    for wallet in current_wallets:
+        launches = sorted(by_wallet.get(wallet, set()))
+        if len(launches) >= repeat_threshold:
+            profiles.append({
+                "wallet_address": wallet,
+                "distinct_launch_count": len(launches),
+                "launches": [{"chain": chain, "token_address": token} for chain, token in launches[-10:]],
+            })
+    profiles.sort(key=lambda item: (-item["distinct_launch_count"], item["wallet_address"]))
+    return {
+        "status": "observed" if valid else "no_early_buyer_observations",
+        "current_early_buyer_wallets": len(current_wallets),
+        "new_wallet_observations": len(new_rows),
+        "repeat_wallet_count": len(profiles),
+        "repeat_wallets": profiles[:50],
+        "history_rows_retained": len(prior),
+        "history_limit": history_limit,
+        "note": "跨币重复出现仅代表同一公开地址在多个新币前5分钟买入记录中出现；不代表盈利、共同控制或未来表现。没有完整成交/持仓与固定期限价格数据，不计算胜率或收益率。",
+    }
+
+
+
+def _finite_positive(value: Any) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if number <= 0 or number != number or number in (float("inf"), float("-inf")):
+        return None
+    return number
+
+
+def update_wallet_forward_performance(
+    path: Path,
+    current_results: list[dict[str, Any]],
+    *,
+    observed_at: float,
+    horizons: dict[str, int] | None = None,
+    grace_seconds: dict[str, int] | None = None,
+) -> dict[str, Any]:
+    """Attach fixed-horizon token-price observations to early-buyer appearances.
+
+    Entry is the scanner's first available pool price, NOT the wallet's execution
+    price. Outcomes are therefore token-price proxies, not wallet PnL.
+    """
+    horizons = horizons or {"15m": 900, "1h": 3600, "6h": 21600}
+    grace_seconds = grace_seconds or {"15m": 900, "1h": 1800, "6h": 7200}
+    if not path.exists():
+        return {"status": "no_wallet_history", "wallet_samples": {}, "matched_updates": 0}
+    try:
+        rows = [
+            parsed for line in path.read_text(encoding="utf-8").splitlines()
+            if line.strip() for parsed in [json.loads(line)] if isinstance(parsed, dict)
+        ]
+    except (OSError, json.JSONDecodeError):
+        return {"status": "history_unavailable", "wallet_samples": {}, "matched_updates": 0}
+
+    prices: dict[tuple[str, str], float] = {}
+    for item in current_results:
+        chain = str(item.get("chain") or "").lower()
+        token = str(item.get("token_address") or "").lower()
+        price = _finite_positive(item.get("price_usd"))
+        if chain and token and price is not None:
+            prices[(chain, token)] = price
+
+    updated = 0
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        chain = str(row.get("chain") or "").lower()
+        token = str(row.get("token_address") or "").lower()
+        entry_at = _finite_positive(row.get("price_observed_at"))
+        entry_price = _finite_positive(row.get("entry_price_usd"))
+        if not chain or not token or entry_at is None or entry_price is None:
+            continue
+        current_price = prices.get((chain, token))
+        if current_price is None:
+            continue
+        for label, seconds in horizons.items():
+            forward = row.get("forward_returns")
+            if isinstance(forward, dict) and forward.get(label) is not None:
+                continue
+            grace = int(grace_seconds.get(label, seconds))
+            elapsed = float(observed_at) - entry_at
+            if elapsed < seconds or elapsed > seconds + grace:
+                continue
+            value = round((current_price / entry_price - 1.0) * 100.0, 4)
+            row.setdefault("forward_returns", {})[label] = {
+                "return_pct": value,
+                "elapsed_seconds": round(elapsed, 1),
+                "observed_at": float(observed_at),
+                "status": "observed",
+            }
+            updated += 1
+
+    # Persist only when a horizon observation was actually matched.
+    if updated:
+        path.write_text(
+            "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows),
+            encoding="utf-8",
+        )
+
+    by_wallet: dict[str, dict[str, list[float]]] = {}
+    seen_performance: set[tuple[str, str, str, str]] = set()
+    for row in rows:
+        wallet = str(row.get("wallet_address") or "")
+        if not wallet:
+            continue
+        chain = str(row.get("chain") or "").lower()
+        token = str(row.get("token_address") or "").lower()
+        for label in horizons:
+            sample_key = (wallet, chain, token, label)
+            result = (row.get("forward_returns") or {}).get(label)
+            if isinstance(result, dict) and result.get("status") == "observed" and sample_key not in seen_performance:
+                seen_performance.add(sample_key)
+                try:
+                    value = float(result.get("return_pct"))
+                except (TypeError, ValueError):
+                    continue
+                if value == value and value not in (float("inf"), float("-inf")):
+                    by_wallet.setdefault(wallet, {}).setdefault(label, []).append(value)
+
+    profiles: dict[str, Any] = {}
+    for wallet, horizon_data in by_wallet.items():
+        profiles[wallet] = {}
+        for label, values in horizon_data.items():
+            profiles[wallet][label] = {
+                "sample_count": len(values),
+                "average_token_return_pct": round(sum(values) / len(values), 3),
+                "positive_rate_pct": round(sum(v > 0 for v in values) / len(values) * 100, 1),
+                "evidence_grade": "PRELIMINARY" if len(values) < 5 else "OBSERVED_5_PLUS",
+            }
+    return {
+        "status": "observed" if profiles else "awaiting_horizon_data",
+        "wallets_with_horizon_data": len(profiles),
+        "matched_updates": updated,
+        "wallet_samples": profiles,
+        "note": "收益以扫描器首次可用池价为基准，不是钱包真实成交价或扣除费用后的收益；只有在固定期限窗口内取得实际价格才记样本。缺失价格不补零；不足5个样本标记为初步观察。",
+    }
+
+
+
+def build_cross_token_association_graph(
+    observations: list[dict[str, Any]],
+    *,
+    minimum_wallets_per_funder: int = 2,
+    maximum_clusters: int = 50,
+) -> dict[str, Any]:
+    """Build conservative wallet links from explicit direct pre-buy funding edges.
+
+    A funder-to-wallet edge is evidence of a transfer, not proof of common control.
+    Clusters are scoped by exact chain and token to avoid cross-chain/address mixing.
+    """
+    by_funder: dict[tuple[str, str], set[str]] = {}
+    by_token: dict[tuple[str, str], set[str]] = {}
+    for row in observations:
+        chain = str(row.get("chain") or "").strip().lower()
+        token = str(row.get("token_address") or "").strip().lower()
+        wallet = str(row.get("wallet_address") or "").strip()
+        if not chain or not token or not wallet:
+            continue
+        by_token.setdefault((chain, token), set()).add(wallet)
+        for funder in row.get("direct_funders") or []:
+            funder = str(funder or "").strip()
+            if funder and funder != wallet:
+                by_funder.setdefault((chain, funder), set()).add(wallet)
+
+    clusters = []
+    for (chain, funder), wallets in by_funder.items():
+        if len(wallets) < minimum_wallets_per_funder:
+            continue
+        clusters.append({
+            "chain": chain,
+            "funder_wallet": funder,
+            "recipient_wallet_count": len(wallets),
+            "recipient_wallets": sorted(wallets)[:25],
+            "evidence": "explicit_direct_native_transfer_to_early_buyer",
+            "interpretation": "共同直接资金来源；不证明钱包由同一人控制，也不证明存在操纵",
+        })
+    clusters.sort(key=lambda x: (-x["recipient_wallet_count"], x["chain"], x["funder_wallet"]))
+    repeated_co_buy_groups = []
+    for (chain, token), wallets in by_token.items():
+        # Shared funders must be present in the observed launch records for this token.
+        funders_for_token: dict[str, set[str]] = {}
+        for row in observations:
+            if str(row.get("chain") or "").lower() != chain or str(row.get("token_address") or "").lower() != token:
+                continue
+            wallet = str(row.get("wallet_address") or "").strip()
+            for funder in row.get("direct_funders") or []:
+                funders_for_token.setdefault(str(funder), set()).add(wallet)
+        for funder, recipients in funders_for_token.items():
+            if len(recipients) >= minimum_wallets_per_funder:
+                repeated_co_buy_groups.append({
+                    "chain": chain, "token_address": token,
+                    "funder_wallet": funder,
+                    "wallets": sorted(recipients)[:25],
+                    "wallet_count": len(recipients),
+                    "evidence": "same_explicit_funder_and_same_token_early_buyer_cohort",
+                })
+    repeated_co_buy_groups.sort(key=lambda x: (-x["wallet_count"], x["chain"], x["token_address"]))
+    return {
+        "status": "observed" if clusters or repeated_co_buy_groups else "no_verified_shared_funding_links",
+        "direct_funder_clusters": clusters[:maximum_clusters],
+        "same_token_early_buyer_groups": repeated_co_buy_groups[:maximum_clusters],
+        "cluster_count": len(clusters),
+        "same_token_group_count": len(repeated_co_buy_groups),
+        "note": "只使用明确解码的直接原生币转账作为资金边；未追踪多跳资金路径。共同资金来源仅是链上关联线索，不等于共同控制、团队身份或恶意协同行为。时间相近、金额相似不会自动建立关系。",
+    }
