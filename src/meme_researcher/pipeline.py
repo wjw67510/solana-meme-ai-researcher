@@ -867,6 +867,9 @@ def render_markdown(report: dict[str, Any]) -> str:
                   f"- 监控状态：{x_watch.get('status', 'unknown')}；已检查账号源：{x_watch.get('feeds_checked', 0)}；精确合约匹配：{x_watch.get('matched_mentions', 0)}",
                   f"- 后续表现记录：{x_perf.get('tracked_posts_total', 0)} 条；本轮新增价格观察：{x_perf.get('new_price_observations', 0)}",
                   f"- 口径：{x_perf.get('baseline_note', '以首次观察价格为基准，不冒充发帖时价格。')}"])
+    for account in (x_perf.get("account_performance") or [])[:10]:
+        one_hour = (account.get("horizons") or {}).get("60m") or {}
+        lines.append(f"- @{account.get('handle')}：历史匹配推文 {account.get('tracked_post_count')} 条；+1h 样本 {one_hour.get('sample_count')}；平均变化 {one_hour.get('average_return_pct')}%；正收益比例 {one_hour.get('positive_rate_pct')}%；{account.get('status')}")
     for item in report.get("results", []):
         for post in (item.get("x_post_performance") or [])[:3]:
             forward = post.get("forward_returns") or {}
