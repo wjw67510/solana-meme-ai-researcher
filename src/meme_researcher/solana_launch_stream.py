@@ -16,6 +16,7 @@ SOLANA_RPC_WS = os.getenv("SOLANA_RPC_WS", "wss://api.mainnet-beta.solana.com")
 PUMP_PROGRAM = "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P"
 RAYDIUM_LAUNCHLAB_PROGRAM = "LanMV9sAd7wArD4vJFi2qDdfnVhFxYSUg6eADduJ3uj"
 METEORA_DBC_PROGRAM = "dbcij3LWUppWqq96dh6gJWwBifmcGfLSB5D4DuSMaqN"
+HEAVEN_PROGRAM = "HEAVENoP2qxoeuF8Dj2oT1GHEnu49U5mJYkdeC8BAX2o"
 
 
 def _rpc(method: str, params: list[Any], timeout: int = 12) -> Any:
@@ -34,6 +35,8 @@ def _launch_kind(program: str, logs: list[str]) -> str | None:
         return "Pump.fun"
     if program == METEORA_DBC_PROGRAM and any(marker in joined for marker in ("initialize_virtual_pool_with_spl_token", "initialize_virtual_pool_with_token2022", "initializevirtualpoolwithspltoken", "initializevirtualpoolwithtoken2022")):
         return "Meteora DBC"
+    if program == HEAVEN_PROGRAM and "create_standard_liquidity_pool" in joined:
+        return "Heaven"
     if program == RAYDIUM_LAUNCHLAB_PROGRAM and (
         "initialize" in joined or "create" in joined or "poolcreateevent" in joined
     ):
@@ -97,7 +100,7 @@ def extract_launches(signature: str, program: str, rpc_call=_rpc) -> list[dict[s
     block_time = tx.get("blockTime")
     return [{
         "chain": "solana",
-        "launchpad": launchpad,
+        "launchpad": "Jupiter Studio" if launchpad == "Meteora DBC" and mint.lower().endswith("jups") else launchpad,
         "token_address": mint,
         "signature": signature,
         "slot": slot,
@@ -145,7 +148,7 @@ async def run_listener(state_path: Path, seconds: int = 210) -> dict[str, Any]:
     added = 0
     errors: list[str] = []
     deadline = time.monotonic() + max(20, seconds)
-    programs = (PUMP_PROGRAM, RAYDIUM_LAUNCHLAB_PROGRAM, METEORA_DBC_PROGRAM)
+    programs = (PUMP_PROGRAM, RAYDIUM_LAUNCHLAB_PROGRAM, METEORA_DBC_PROGRAM, HEAVEN_PROGRAM)
 
     while time.monotonic() < deadline:
         try:
