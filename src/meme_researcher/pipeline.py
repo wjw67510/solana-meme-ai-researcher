@@ -144,6 +144,7 @@ def analyze_pair(pair: dict[str, Any], chain: str | None = None, profile: dict[s
         "fdv_usd": round(fdv, 2),
         "market_cap_usd": round(_number(pair.get("marketCap") or pair.get("marketCapUsd") or fdv), 2),
         "pool_age_hours": round(age_hours, 2) if age_hours is not None else None,
+        "pool_created_at_unix": pool_created_at_unix,
         "research_score": score,
         "risk_flags": flags,
         "score_explanation": "启发式观察分，不是预测概率或买卖信号",
