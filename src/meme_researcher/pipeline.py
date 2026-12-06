@@ -564,7 +564,7 @@ def render_markdown(report: dict[str, Any]) -> str:
             f"- 短线买盘：{candidate.get('short_window_signal', {}).get('window', '暂无')}；买入占比：{candidate.get('short_window_signal', {}).get('buy_pressure_pct', '暂无')}%；独立买家：{candidate.get('short_window_signal', {}).get('buyers', '暂无')}",
             f"- 入选理由：{'；'.join(candidate.get('reasons') or [])}",
             f"- 风险/反对理由：{'；'.join(candidate.get('objections') or [])}",
-            f"- 安全状态：{candidate.get('security_status')}；完整检查={candidate.get('security_complete', False)}",
+            f"- 安全来源：{candidate.get('security_provider') or '未知'}；状态：{candidate.get('security_status')}；完整检查={candidate.get('security_complete', False)}",
             f"- 创建者持仓：{candidate.get('ave_creator_percent', '未知')}%；前10持有人集中度：{candidate.get('ave_top10_holder_percent', '未知')}%；持有人记录：{candidate.get('ave_holder_rows_checked', 0)}条",
             f"- 合约权限检查：{candidate.get('ave_permissions') or '未知'}；缺失字段：{'、'.join(candidate.get('ave_security_missing_fields') or []) or '无'}",
             f"- 社交资料：{candidate.get('social_status')}；X：{candidate.get('x_url') or '未提供'}；Telegram：{candidate.get('telegram_url') or '未提供'}；官网：{candidate.get('website_url') or '未提供'}",
