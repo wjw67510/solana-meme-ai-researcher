@@ -10,7 +10,7 @@ from typing import Any
 from meme_researcher.history import append_snapshot, review_history
 from meme_researcher.golden import update_golden_tracker
 from meme_researcher.ave import discover_market_tokens, fetch_contract_risk, summarize_contract_risk
-from meme_researcher.decision import build_decisions
+from meme_researcher.decision import build_decisions, classify_radar, build_radar_summary
 from meme_researcher.telegram import send_candidate_alerts, send_test_message
 from meme_researcher.socials import summarize_social_presence
 from meme_researcher.wallets import monitor_smart_wallets, append_wallet_snapshot, compare_wallet_history
@@ -228,6 +228,9 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             candidate['ave_security_status'] = 'AVE 合约风险检查失败或不可用'
             errors.append('AVE contract risk lookup failed: ' + type(exc).__name__ + ': ' + str(exc))
     results.sort(key=lambda x: (x['research_score'], x['liquidity_usd'], x['volume_24h_usd']), reverse=True)
+    for candidate in results:
+        candidate.update(classify_radar(candidate))
+    radar_summary = build_radar_summary(results)
     wallet_report = monitor_smart_wallets(results)
     return {
         "wallet_watch": wallet_report,
@@ -242,6 +245,8 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "chains": ["solana", "bsc"],
         "discovered_profiles_by_chain": discovered_by_chain,
         "analyzed_tokens": len(results),
+        "radar_summary": radar_summary,
+        "scan_audit": {"profiles_discovered": sum(discovered_by_chain.values()), "tokens_analyzed": len(results), "provider_errors": len(errors), "provider_error_details": errors[:20], "recommendation_count": sum(int((part or {}).get("shortlist_count") or 0) for part in ({chain: build_decisions([x for x in results if x.get("chain") == chain]) for chain in ("solana", "bsc")}).values())},
         "errors": errors,
         "methodology": "Separate Solana and BNB screening. DexScreener market data plus optional AVE new-token discovery and contract risk reports. Not an investment recommendation.",
         "results": results,
@@ -270,6 +275,24 @@ def render_markdown(report: dict[str, Any]) -> str:
         "| Chain | Token | Score | Liquidity USD | 24h volume USD | 24h change | Risk flags |",
         "|---|---|---:|---:|---:|---:|---|",
     ]
+    radar = report.get("radar_summary") or {}
+    stage_counts = radar.get("by_stage") or {}
+    lines.extend(["", "## 新币雷达分层（收录不等于推荐）", "",
+                  f"- 本轮发现并分析：{radar.get('discovered_total', report.get('analyzed_tokens', 0))} 个",
+                  f"- 刚发现（0–1小时）：{stage_counts.get('NEW_TOKEN_RADAR', 0)} 个",
+                  f"- 早期活跃（1–6小时）：{stage_counts.get('EARLY_ACTIVE', 0)} 个",
+                  f"- 早期观察、数据不足：{stage_counts.get('WATCH_NEEDS_DATA', 0)} 个",
+                  f"- 等待补齐数据：{stage_counts.get('DATA_PENDING', 0)} 个",
+                  f"- 常规筛选（6–24小时）：{stage_counts.get('STANDARD_REVIEW', 0)} 个",
+                  f"- 超出早期窗口：{stage_counts.get('OUT_OF_WINDOW', 0)} 个",
+                  f"- 说明：{radar.get('note', '新币先观察，风险筛选通过后才进入重点研究。')}", ""])
+    audit = report.get("scan_audit") or {}
+    lines.extend(["", "## 本轮扫描诊断", "",
+                  f"- 数据源发现资料数：{audit.get('profiles_discovered', 0)}",
+                  f"- 实际分析代币数：{audit.get('tokens_analyzed', 0)}",
+                  f"- 本轮重点研究候选：{audit.get('recommendation_count', 0)}",
+                  f"- 数据源错误数：{audit.get('provider_errors', 0)}",
+                  "- 若候选为0，请先看上面的分层数量和下方数据源错误，不代表扫描没有运行。", ""])
     wallet_watch = report.get("wallet_watch") or {}
     lines.extend(["", "## 智能钱包观察", "",
                   f"- 状态：{wallet_watch.get('status', 'unknown')}",
