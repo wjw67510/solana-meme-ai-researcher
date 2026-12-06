@@ -168,7 +168,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "methodology": "Separate rule-based screening for Solana and BNB Chain. Not an investment recommendation.",
         "results": results,
         "decision_summary": {
-            "status": "SHORTLIST_AVAILABLE" if any(build_decisions([x for x in results if x.get("chain") == chain])["status"] == "SHORTLIST_AVAILABLE" for chain in ("solana", "bsc")) else "NO_RECOMMENDATION",
+            "summary": "Solana 与 BNB Chain 分开筛选；以下候选仅供研究观察，不是买入指令。",
             "by_chain": {chain: build_decisions([x for x in results if x.get("chain") == chain]) for chain in ("solana", "bsc")},
             "top_candidates": [dict(candidate, chain=chain) for chain in ("solana", "bsc") for candidate in build_decisions([x for x in results if x.get("chain") == chain])["top_candidates"]],
         },
@@ -188,14 +188,14 @@ def render_markdown(report: dict[str, Any]) -> str:
         "",
         "> Research observations only. Scores are heuristic, not probabilities or buy/sell signals. Data may be delayed, incomplete or manipulated.",
         "",
-        "| Token | Score | Liquidity USD | 24h volume USD | 24h change | Risk flags |",
+        "| Chain | Token | Score | Liquidity USD | 24h volume USD | 24h change | Risk flags |",
         "|---|---:|---:|---:|---:|---|",
     ]
     decisions = report.get("decision_summary", {})
     lines.extend(["", "## 本轮早期新币筛选结论", "", decisions.get("summary", "暂无结论"), ""])
     for candidate in decisions.get("top_candidates", []):
         lines.extend([
-            f"### {candidate.get('token_symbol')}（{candidate.get('token_name')}）",
+            f"### [{candidate.get('chain', 'solana')}] {candidate.get('token_symbol')}（{candidate.get('token_name')}）",
             f"- 合约地址：{candidate.get('token_address')}",
             f"- 池龄：{candidate.get('pool_age_hours')} 小时；流动性：{candidate.get('liquidity_usd')} 美元；24小时成交量：{candidate.get('volume_24h_usd')} 美元",
             f"- 结论：{candidate.get('decision')}",
@@ -206,7 +206,7 @@ def render_markdown(report: dict[str, Any]) -> str:
     for item in report["results"][:25]:
         flags = "；".join(item["risk_flags"]) or "未触发规则标记"
         lines.append(
-            f"| {item['token_symbol']} ({item['token_name']}) | {item['research_score']} | "
+            f"| {item['chain']} | {item['token_symbol']} ({item['token_name']}) | {item['research_score']} | "
             f"{item['liquidity_usd']:,.0f} | {item['volume_24h_usd']:,.0f} | "
             f"{item['price_change_24h_pct']:.1f}% | {flags} |"
         )
