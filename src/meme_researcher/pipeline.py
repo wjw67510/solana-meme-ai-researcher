@@ -206,6 +206,40 @@ def run_research(limit: int = 30) -> dict[str, Any]:
     # A launch event is only an early radar lead; market and security gates still decide eligibility.
     launchpad_rows, launchpad_counts, launchpad_errors = discover_launchpad_tokens(get_json, limit=limit)
     errors.extend(launchpad_errors)
+    # Merge the independently persisted Solana on-chain launch ledger (Pump.fun + LaunchLab).
+    # Only recent events are replayed into the radar; security and market gates remain unchanged.
+    solana_launch_state_path = Path("data/solana_launch_events.json")
+    if solana_launch_state_path.exists():
+        try:
+            launch_state = json.loads(solana_launch_state_path.read_text(encoding="utf-8"))
+            launch_events = (launch_state.get("events") or {}).values() if isinstance(launch_state, dict) else []
+            cutoff = datetime.now(timezone.utc).timestamp() - 48 * 3600
+            pump_count = 0
+            for event in launch_events:
+                if not isinstance(event, dict):
+                    continue
+                if float(event.get("discovered_at") or 0) < cutoff:
+                    continue
+                address = str(event.get("token_address") or "").strip()
+                if not address:
+                    continue
+                launchpad_rows.append({
+                    "chain": "solana",
+                    "token_address": address,
+                    "token_name": "Unknown",
+                    "token_symbol": "N/A",
+                    "launchpad": str(event.get("launchpad") or "Solana launchpad"),
+                    "launchpad_created_at": event.get("timestamp"),
+                    "launchpad_discovered": True,
+                    "sources": [str(event.get("launchpad") or "Solana launchpad")],
+                })
+                pump_count += 1
+            launchpad_counts["solana_onchain_recent"] = pump_count
+        except (OSError, ValueError, TypeError, AttributeError) as exc:
+            errors.append(f"Solana launch event ledger unavailable: {type(exc).__name__}: {str(exc)[:160]}")
+            launchpad_counts["solana_onchain_recent"] = 0
+    else:
+        launchpad_counts["solana_onchain_recent"] = 0
     launchpad_discovered_by_source = launchpad_counts
     by_identity_launchpad = {
         (str(x.get("chain") or "").lower(), str(x.get("token_address") or "").lower()): x
@@ -361,7 +395,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "chains": ["solana", "bsc", "base", "ethereum"],
         "discovered_profiles_by_chain": discovered_by_chain,
         "gecko_new_pools_by_chain": gecko_discovered_by_chain,
-        "discovery_sources": ["Raydium LaunchLab newest mints", "Clanker deployed-token ledger (Base/Ethereum)", "Flap/four.meme live launch stream", "DexScreener latest token profiles", "GeckoTerminal new pools", "AVE (when configured)", "GMGN trending (when configured)"],
+        "discovery_sources": ["Raydium LaunchLab newest mints", "Clanker deployed-token ledger (Base/Ethereum)", "Pump.fun + Raydium LaunchLab on-chain events", "Flap/four.meme live launch stream", "DexScreener latest token profiles", "GeckoTerminal new pools", "AVE (when configured)", "GMGN trending (when configured)"],
         "launchpad_discovered_by_source": launchpad_discovered_by_source,
         "analyzed_tokens": len(results),
         "radar_summary": radar_summary,
