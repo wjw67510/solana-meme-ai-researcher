@@ -29,6 +29,16 @@ Bot Token 相当于机器人密码，只放在 GitHub Secret 中，不要提交�
 - Pump.fun 官方 API 当前提供经授权的公开社交资料、关注关系、callout 与钱包持仓数据；它不是通用的代币发行事件 API。官方 API 免费但需申请组织 key。不要将第三方不明 API 当成官方来源。
 - Four.meme 官方开发文档公开的是创建/交易集成流程，不能据此假定存在可直接查询所有新币的公开 REST 列表。
 
+## 智能钱包观察配置
+
+1. 打开 https://developers.pump.fun/ 并申请只读 API Key；官方说明获批团队可免费使用，默认额度与权限以控制台为准。
+2. 在仓库 Settings → Secrets and variables → Actions 添加 `PUMP_API_KEY`。
+3. 工作流每 30 分钟尝试读取周度 PnL 排行榜，记录公开钱包地址、排名、榜单 PnL 字段和可用的热门持仓。
+4. 若候选代币地址出现在榜单钱包的热门持仓中，会在报告与 Telegram 提醒中显示重合钱包数量和地址。
+5. 当前仅覆盖 Pump.fun API 可识别的 Solana 生态公开账户；不是 Solana 全链所有钱包的完整监控，也不代表独立审计过的盈利记录。后续再扩展 BNB Chain 钱包标签和自定义钱包观察名单。
+
+官方 API 为只读；默认速率限制、可用字段和授权范围可能调整。API Key 只存 GitHub Secret，绝不写入代码或报告。
+
 ## 下一阶段能力
 
 1. 保存连续历史快照，建立可复现回测。
