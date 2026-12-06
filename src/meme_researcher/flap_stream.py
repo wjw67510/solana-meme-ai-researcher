@@ -87,6 +87,7 @@ def record_trade_event(state: dict[str, Any], event: dict[str, Any], now: float 
     token_state["seen"].append(event_id)
     token_state["seen"] = token_state["seen"][-500:]
     token_state["events"].append({"time": event_time, "type": kind, "trader": trader})
+    token_state["last_activity"] = current
     token_state["events"] = [item for item in token_state["events"] if current - float(item["time"]) <= 300]
     token_state["symbol"] = str(event.get("symbol") or token_state["symbol"])
     token_state["name"] = str(event.get("name") or token_state["name"])
@@ -107,6 +108,40 @@ def record_trade_event(state: dict[str, Any], event: dict[str, Any], now: float 
         "说明：按公开交易流统计，不代表钱包是聪明钱，也不代表安全或建议买入。",
     ])
     return detail, address
+
+
+def prune_state(state: dict[str, Any], now: float | None = None) -> None:
+    """Bound persisted stream state while retaining recent deduplication and 5m windows."""
+    current = float(now if now is not None else time.time())
+    windows = state.get("_trade_windows", {})
+    if isinstance(windows, dict):
+        for key, item in list(windows.items()):
+            if not isinstance(item, dict):
+                windows.pop(key, None)
+                continue
+            events = item.get("events", [])
+            item["events"] = [
+                event for event in events
+                if current - float(event.get("time", 0)) <= 300
+            ][-200:]
+            seen = item.get("seen", [])
+            item["seen"] = seen[-500:] if isinstance(seen, list) else []
+            last_activity = max(
+                [float(event.get("time", 0)) for event in item["events"]] +
+                [float(item.get("last_activity") or 0)]
+            )
+            if not last_activity or current - last_activity > 86400:
+                windows.pop(key, None)
+    for key, value in list(state.items()):
+        if key == "_trade_windows" or not isinstance(value, dict):
+            continue
+        recorded = value.get("recorded_at")
+        try:
+            expired = recorded is not None and current - float(recorded) > 7 * 86400
+        except (TypeError, ValueError):
+            expired = True
+        if expired:
+            state.pop(key, None)
 
 
 def _load_state(path: Path) -> dict[str, Any]:
@@ -160,6 +195,8 @@ async def run_stream(state_path: Path, duration_seconds: int = 480) -> dict[str,
                             continue
                     else:
                         formatted = record_trade_event(state, event)
+                        prune_state(state)
+                        _save_state(state_path, state)
                         if not formatted:
                             continue
                         detail, address = formatted
@@ -170,10 +207,16 @@ async def run_stream(state_path: Path, duration_seconds: int = 480) -> dict[str,
                     first = _send_text(token, chat_id, detail)
                     if first.get("status") != "sent":
                         last_error = first.get("message", "Telegram detail message failed")
+                        if key.startswith("activity:"):
+                            state.get("_trade_windows", {}).get(address.lower(), {})["last_alert"] = 0
+                            _save_state(state_path, state)
                         continue
                     second = _send_text(token, chat_id, address)
                     if second.get("status") != "sent":
                         last_error = second.get("message", "Telegram contract message failed")
+                        if key.startswith("activity:"):
+                            state.get("_trade_windows", {}).get(address.lower(), {})["last_alert"] = 0
+                            _save_state(state_path, state)
                         continue
                     state[key] = {
                         "protocol": protocol,
@@ -181,6 +224,7 @@ async def run_stream(state_path: Path, duration_seconds: int = 480) -> dict[str,
                         "timestamp": event.get("timestamp"),
                         "recorded_at": time.time(),
                     }
+                    prune_state(state)
                     _save_state(state_path, state)
                     alerts += 2
         except asyncio.CancelledError:
@@ -188,6 +232,8 @@ async def run_stream(state_path: Path, duration_seconds: int = 480) -> dict[str,
         except Exception as exc:
             last_error = f"{type(exc).__name__}: {str(exc)[:180]}"
             await asyncio.sleep(min(8, max(1, deadline - time.monotonic())))
+    prune_state(state)
+    _save_state(state_path, state)
     return {"status": "completed" if not last_error else "completed_with_warnings", "events": events, "alerts": alerts, "error": last_error}
 
 
