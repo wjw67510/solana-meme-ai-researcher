@@ -63,7 +63,7 @@ jobs:
         if: github.ref == 'refs/heads/feature/strict-golden-only-alerts'
         env:
           ZORA_STATE_PATH: data/zora_launch_events.json
-          BASE_RPC_HTTP: https://mainnet.base.org
+          BASE_RPC_HTTP: https://base-rpc.publicnode.com
         run: python -m meme_researcher.zora_launch_stream
       - name: Live smoke-test Four.Meme BNB event scanner
         if: github.ref == 'refs/heads/feature/strict-golden-only-alerts'
