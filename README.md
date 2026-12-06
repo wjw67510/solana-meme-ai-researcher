@@ -1,22 +1,22 @@
 # Solana Meme AI Researcher
 
-免费优先的 Solana Meme 代币公开数据研究项目。
+免费优先的 Solana 与 BNB Smart Chain（币安智能链）Meme 代币公开数据研究项目。
 
-## 已实现（v0.4.0）
+## 已实现（v0.5.0）
 
-- 自动发现 DexScreener 最新公开 Solana token profiles，优先筛查最近24小时创建且有真实买卖活跃度的交易池。\n- 新增早期新币决策名单：显示候选币名、合约地址、池龄、流动性、成交量、入选理由、反对理由和安全验证状态；无合格候选时明确显示暂不推荐。\n- 候选仅供优先研究，不是买入指令；合约权限、持仓集中度和 honeypot 未验证时明确标注。
+- 自动发现 DexScreener 最新公开 Solana 与 BNB Chain token profiles，两条链分别筛查、分别评分和分别保存历史。\n- 新增早期新币决策名单：显示候选币名、合约地址、池龄、流动性、成交量、入选理由、反对理由和安全验证状态；无合格候选时明确显示暂不推荐。\n- 候选仅供优先研究，不是买入指令；合约权限、持仓集中度和 honeypot 未验证时明确标注。
 - 拉取交易池公开指标：流动性、24 小时成交量、买卖笔数、价格波动、FDV、交易池年龄。
 - 透明规则评分与风险提示；多角色报告说明数据、研究、风险、回测和工程检查职责。
 - 输出 JSON 与 Markdown 报告。
-- GitHub Actions：推送/PR 自动单元测试；每 6 小时定时采集；也支持手动运行。
+- GitHub Actions：推送/PR 自动单元测试；每 30 分钟定时采集；也支持手动运行。
 - 每次成功采集后，将代币价格与当时评分追加保存到仓库历史记录，供后续连续时点复核。\n- 自动比较相邻快照中相同代币的价格变化，显示样本数、平均变化和正向样本比例；样本不足时明确显示不足，不伪造回测成绩。\n- Actions 自动保存历史记录，避免每次运行后历史数据丢失；数据文件变更不会触发重复采集。\n- 研究报告以 GitHub Actions Artifact 保存 14 天。
 
 ## 手机管理
 
 1. 打开仓库的 Actions 页面。
-2. 选择 **Project checks and research**。
+2. 选择 **Project checks and multi-chain research**。
 3. 点击 **Run workflow** 可立即启动一次研究。
-4. 运行完成后打开任务记录，在 **Artifacts** 下载 `solana-research-<运行编号>`。
+4. 运行完成后打开任务记录，在 **Artifacts** 下载 `multi-chain-research-<运行编号>`。
 
 仓库地址：https://github.com/wjw67510/solana-meme-ai-researcher/actions
 
