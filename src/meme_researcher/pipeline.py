@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from meme_researcher.history import append_snapshot, review_history
+from meme_researcher.decision import build_decisions
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -162,6 +163,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "errors": errors,
         "methodology": "Rule-based screening of liquidity, 24h volume, transactions, volatility and pool age. Not an investment recommendation.",
         "results": results,
+        "decision_summary": build_decisions(results),
         "historical_review": {"sample_count": 0, "average_forward_return_pct": None, "positive_rate_pct": None, "note": "尚无足够连续快照"},
     }
 
@@ -181,6 +183,18 @@ def render_markdown(report: dict[str, Any]) -> str:
         "| Token | Score | Liquidity USD | 24h volume USD | 24h change | Risk flags |",
         "|---|---:|---:|---:|---:|---|",
     ]
+    decisions = report.get("decision_summary", {})
+    lines.extend(["", "## 本轮早期新币筛选结论", "", decisions.get("summary", "暂无结论"), ""])
+    for candidate in decisions.get("top_candidates", []):
+        lines.extend([
+            f"### {candidate.get('token_symbol')}（{candidate.get('token_name')}）",
+            f"- 合约地址：{candidate.get('token_address')}",
+            f"- 池龄：{candidate.get('pool_age_hours')} 小时；流动性：{candidate.get('liquidity_usd')} 美元；24小时成交量：{candidate.get('volume_24h_usd')} 美元",
+            f"- 结论：{candidate.get('decision')}",
+            f"- 入选理由：{'；'.join(candidate.get('reasons') or [])}",
+            f"- 风险/反对理由：{'；'.join(candidate.get('objections') or [])}",
+            f"- 安全状态：{candidate.get('security_status')}",
+        ])
     for item in report["results"][:25]:
         flags = "；".join(item["risk_flags"]) or "未触发规则标记"
         lines.append(
