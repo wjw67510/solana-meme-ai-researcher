@@ -25,6 +25,9 @@ def _message(report: dict[str, Any], candidates: list[dict[str, Any]]) -> str:
             f"24h成交量：{item.get('volume_24h_usd', '未知')} USD",
             f"买/卖笔数：{item.get('buys_24h', '?')}/{item.get('sells_24h', '?')}",
             f"观察结论：{item.get('decision', '待复核')}",
+            f"社交：{item.get('social_status') or '未知'}；X：{item.get('x_url') or '未提供'}；TG：{item.get('telegram_url') or '未提供'}",
+            f"X粉丝：{item.get('x_followers_status') or '未查询'}；创建者历史：{item.get('creator_history_status') or '未知'}",
+            f"推广标记：Boost={item.get('dexscreener_boosted', False)}；社区接管={item.get('community_takeover', False)}",
             f"风险：{'；'.join(item.get('objections') or item.get('risk_flags') or []) or '仍需独立核查'}",
             "",
         ])
