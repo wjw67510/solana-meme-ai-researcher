@@ -43,6 +43,10 @@ class TelegramTests(unittest.TestCase):
                 "chain": "solana", "token_address": "So111", "token_name": "Test",
                 "token_symbol": "TST", "decision": "重点观察", "liquidity_usd": 50000,
                 "volume_24h_usd": 80000, "buys_24h": 20, "sells_24h": 10,
+                "gem_score": 82, "gem_grade": "STRONG_WATCH",
+                "short_window_signal": {"window": "5分钟", "buys": 8, "sells": 2, "buyers": 6, "buy_pressure_pct": 80},
+                "source_count": 2, "sources": ["DexScreener", "GeckoTerminal"],
+                "reasons": ["5分钟买盘较强"], "objections": ["合约安全尚未验证"],
             }]},
         }
         class Response:
@@ -57,10 +61,16 @@ class TelegramTests(unittest.TestCase):
                     result = send_candidate_alerts(report, state)
                 self.assertEqual(result["status"], "sent")
                 self.assertEqual(result["sent"], 1)
+                self.assertEqual(result["messages_sent"], 2)
                 self.assertTrue(state.exists())
+                detail = parse_qs(mocked.call_args_list[0].args[0].data.decode())["text"][0]
+                address = parse_qs(mocked.call_args_list[1].args[0].data.decode())["text"][0]
+                self.assertIn("信号分：82/100", detail)
+                self.assertIn("5分钟买盘较强", detail)
+                self.assertEqual(address, "So111")
                 second = send_candidate_alerts(report, state)
                 self.assertEqual(second["status"], "already_sent")
-        self.assertEqual(mocked.call_count, 1)
+        self.assertEqual(mocked.call_count, 2)
 
     def test_golden_message_sends_token_and_address_as_separate_messages(self):
         self.assertEqual(_money(42629), "$42.6K")
