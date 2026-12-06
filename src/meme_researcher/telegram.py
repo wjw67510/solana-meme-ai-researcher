@@ -151,6 +151,73 @@ def send_candidate_alerts(report: dict[str, Any], state_path: Path) -> dict[str,
             "message": "Telegram candidate detail and copyable address delivered"}
 
 
+def send_no_recommendation_digest(report: dict[str, Any], state_path: Path, cooldown_hours: int = 6) -> dict[str, Any]:
+    """Send a rate-limited explanation when strict recommendation gates produce no picks."""
+    token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+    chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
+    if not token or not chat_id:
+        return {"status": "not_configured", "sent": 0}
+    summary = report.get("decision_summary") or {}
+    if summary.get("top_candidates"):
+        return {"status": "not_needed", "sent": 0}
+    try:
+        state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
+        if not isinstance(state, dict):
+            state = {}
+    except (OSError, ValueError):
+        state = {}
+    now = datetime.now(timezone.utc)
+    last_sent = state.get("last_sent_at")
+    if last_sent:
+        try:
+            previous = datetime.fromisoformat(str(last_sent).replace("Z", "+00:00"))
+            if previous.tzinfo is None:
+                previous = previous.replace(tzinfo=timezone.utc)
+            if (now - previous).total_seconds() < max(1, cooldown_hours) * 3600:
+                return {"status": "cooldown", "sent": 0, "last_sent_at": last_sent}
+        except (TypeError, ValueError, OverflowError):
+            pass
+
+    diagnostics = summary.get("diagnostics") or {}
+    by_chain = summary.get("by_chain") or {}
+    lines = [
+        "🧭 扫描诊断｜本轮暂无严格推荐",
+        f"扫描时间：{report.get('generated_at') or now.isoformat()}",
+        f"本轮分析：{diagnostics.get('analyzed_count', report.get('analyzed_tokens', 0))} 个代币",
+        f"安全检查：已检查 {diagnostics.get('security_checked_count', 0)}｜完整 {diagnostics.get('security_complete_count', 0)}｜未检查 {diagnostics.get('security_not_checked_count', 0)}",
+        f"短线买盘数据：{diagnostics.get('short_window_data_count', 0)} 个有数据，{diagnostics.get('short_window_positive_count', 0)} 个达到观察阈值",
+        "",
+        "主要拦截原因：",
+    ]
+    blockers = diagnostics.get("top_blockers") or []
+    if blockers:
+        lines.extend(f"• {item.get('reason', '未知原因')} ×{item.get('count', 0)}" for item in blockers[:5])
+    else:
+        lines.append("• 暂无可用拦截统计")
+    near = summary.get("near_misses") or []
+    if near:
+        lines.extend(["", "接近观察门槛（仅雷达，不是推荐）："])
+        for item in near[:3]:
+            lines.append(
+                f"• {item.get('chain', '?')} ${item.get('token_symbol', 'N/A')}｜分数 {item.get('gem_score', '?')}｜"
+                f"流动性 {_money(item.get('liquidity_usd'))}｜拦截：{'；'.join(item.get('blockers') or [])[:180]}"
+            )
+            if item.get("token_address"):
+                lines.append(f"  合约：{item['token_address']}")
+    errors = report.get("errors") or []
+    if errors:
+        lines.extend(["", "数据源异常："] + [f"• {str(error)[:180]}" for error in errors[:3]])
+    lines.extend(["", "说明：未通过完整安全与买盘验证的币不会冒充金狗推荐；观察名单不代表安全或买入建议。"])
+    result = _send_text(token, chat_id, "\n".join(lines)[:3900])
+    if result.get("status") != "sent":
+        return {"status": "send_failed", "sent": 0, "message": result.get("message", "Telegram send failed")}
+    state["last_sent_at"] = now.isoformat()
+    state["last_status"] = "no_strict_candidates"
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    return {"status": "sent", "sent": 1}
+
+
 def _money(value: Any) -> str:
     try:
         number = float(value)
