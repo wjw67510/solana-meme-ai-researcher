@@ -88,5 +88,20 @@ class CrossTokenWalletTests(unittest.TestCase):
             self.assertEqual(len(path.read_text().splitlines()), 2)
 
 
+    def test_solana_base58_case_variants_remain_distinct_tokens(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "wallets.jsonl"
+            record_cross_token_early_buyers(path, [{
+                "scan_id": "scan-1", "chain": "solana", "token_address": "A" * 32,
+                "wallet_address": "WALLET", "first_buy_timestamp": 100,
+            }])
+            result = record_cross_token_early_buyers(path, [{
+                "scan_id": "scan-2", "chain": "solana", "token_address": "a" * 32,
+                "wallet_address": "WALLET", "first_buy_timestamp": 200,
+            }])
+            self.assertEqual(result["repeat_wallet_count"], 1)
+            self.assertEqual(result["repeat_wallets"][0]["distinct_launch_count"], 2)
+
+
 if __name__ == "__main__":
     unittest.main()
