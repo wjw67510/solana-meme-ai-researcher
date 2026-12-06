@@ -111,7 +111,7 @@ class EarlyTokenDecisionTests(unittest.TestCase):
         result = assess_token(self.candidate(1.0))
         self.assertEqual(result["decision"], "SHORTLIST")
         self.assertIn("非买入指令", result["decision_label"])
-        self.assertIn("未验证", result["security_status"])
+        self.assertIn("关键风险字段齐全", result["security_status"])
         self.assertEqual(result["gem_grade"], "STRONG_WATCH")
         self.assertGreaterEqual(result["gem_score"], 70)
 
