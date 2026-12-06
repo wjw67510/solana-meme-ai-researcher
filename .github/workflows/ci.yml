@@ -55,6 +55,7 @@ jobs:
         env:
           TOKEN_LIMIT: "30"
           AVE_API_KEY: ${{ secrets.AVE_API_KEY }}
+          GMGN_API_KEY: ${{ secrets.GMGN_API_KEY }}
           PUMP_API_KEY: ${{ secrets.PUMP_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
