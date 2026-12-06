@@ -42,8 +42,11 @@ def _is_http_429(exc: Exception) -> bool:
     return isinstance(exc, HTTPError) and exc.code == 429
 
 
-def get_json(url: str, timeout: int = 20) -> Any:
-    request = Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
+def get_json(url: str, timeout: int = 20, headers: dict[str, str] | None = None) -> Any:
+    request_headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+    if headers:
+        request_headers.update(headers)
+    request = Request(url, headers=request_headers)
     with urlopen(request, timeout=timeout) as response:
         if response.status != 200:
             raise RuntimeError(f"HTTP {response.status} from data provider")
