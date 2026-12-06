@@ -6,7 +6,7 @@ from meme_researcher.flap_stream import format_launch_event, record_trade_event
 class FlapStreamEventTests(unittest.TestCase):
     def test_formats_new_launch_with_tax_and_full_contract(self):
         event = {
-            "type": "new_launch", "protocol": "FLAP",
+            "type": "create", "protocol": "FLAP",
             "token": "0x1234567890abcdef", "name": "Example", "symbol": "EX",
             "timestamp": 1796550000, "tokenType": "tax_v3",
             "quoteToken": "BNB", "buyTaxBps": 500, "sellTaxBps": 1200,
@@ -25,7 +25,7 @@ class FlapStreamEventTests(unittest.TestCase):
 
     def test_formats_graduation(self):
         detail, address = format_launch_event({
-            "type": "graduated", "protocol": "PANCAKESWAP",
+            "type": "migrate", "protocol": "PANCAKESWAP",
             "launchpad": "FOURMEME", "token": "0xdef", "symbol": "MIG",
             "pool": "0xpool"
         })
