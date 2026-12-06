@@ -72,6 +72,28 @@ class GeniusLaunchStreamTests(unittest.TestCase):
             self.assertEqual(second["new_tokens"], 0)
             self.assertEqual(len(json.loads(path.read_text(encoding="utf-8"))["events"]), 2)
 
+    def test_splits_public_rpc_ranges_when_provider_limit_is_exceeded(self):
+        calls = []
+        def fake_rpc(method, params):
+            if method == "eth_blockNumber":
+                return hex(130000000)
+            query = params[0]
+            start = int(query["fromBlock"], 16)
+            end = int(query["toBlock"], 16)
+            calls.append((start, end))
+            if end - start + 1 > 50:
+                raise RuntimeError("{'code': -32005, 'message': 'limit exceeded'}")
+            return []
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "genius.json"
+            result = scan_genius_launches(
+                path, rpc_call=fake_rpc, max_block_span=200, initial_lookback_blocks=200
+            )
+        self.assertEqual(result["status"], "completed")
+        self.assertGreater(len(calls), 4)
+        self.assertEqual(result["scanned"][next(iter(GENIUS_FACTORIES))]["to_block"], 130000000)
+
+
     def test_recent_launches_keep_creator_and_block_provenance(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "genius.json"
