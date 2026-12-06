@@ -185,7 +185,7 @@ def send_golden_leaderboard(tracker: dict[str, Any]) -> dict[str, Any]:
         "重要：这是发现后的表现记录，不代表现在还能买到同样价格，也不是买入建议。",
         "合约地址请核对链别；不要只凭倍数追高。",
     ])
-    message = "\\n".join(lines)
+    message = "\n".join(lines)
     if len(message) > 3900:
-        message = message[:3850] + "\\n…内容较长，已缩短；请查看系统报告。"
+        message = message[:3850] + "\n…内容较长，已缩短；请查看系统报告。"
     return _send_text(token, chat_id, message)
