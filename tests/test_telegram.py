@@ -208,6 +208,59 @@ class TelegramTests(unittest.TestCase):
                 self.assertEqual(mocked_again.call_count, 0)
 
 
+class NoRecommendationDigestTests(unittest.TestCase):
+    def test_sends_diagnostic_once_then_obeys_six_hour_cooldown(self):
+        import json
+        from meme_researcher.telegram import send_no_recommendation_digest
+        report = {
+            "generated_at": "2026-12-06T14:00:00+00:00",
+            "analyzed_tokens": 12,
+            "decision_summary": {
+                "top_candidates": [],
+                "diagnostics": {
+                    "analyzed_count": 12, "security_checked_count": 0,
+                    "security_complete_count": 0, "security_not_checked_count": 12,
+                    "short_window_data_count": 8, "short_window_positive_count": 2,
+                    "top_blockers": [{"reason": "未完成独立合约风险检查", "count": 12}],
+                },
+                "near_misses": [{
+                    "chain": "solana", "token_symbol": "AAA", "gem_score": 68,
+                    "liquidity_usd": 12000, "blockers": ["缺少合约安全数据"],
+                    "token_address": "MintAAA",
+                }],
+            },
+            "errors": ["AVE 未连接：缺少 AVE_API_KEY"],
+        }
+        calls = []
+        def fake_send(token, chat_id, message):
+            calls.append(message)
+            return {"status": "sent", "sent": 1}
+        env = {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
+            state = Path(folder) / "digest.json"
+            with patch("meme_researcher.telegram._send_text", side_effect=fake_send):
+                first = send_no_recommendation_digest(report, state)
+                second = send_no_recommendation_digest(report, state)
+            self.assertEqual(first["status"], "sent")
+            self.assertEqual(second["status"], "cooldown")
+            saved = json.loads(state.read_text(encoding="utf-8"))
+            self.assertIn("last_sent_at", saved)
+        self.assertEqual(len(calls), 1)
+        self.assertIn("未完成独立合约风险检查", calls[0])
+        self.assertIn("MintAAA", calls[0])
+        self.assertIn("仅雷达，不是推荐", calls[0])
+
+    def test_digest_is_skipped_when_strong_candidates_exist(self):
+        from meme_researcher.telegram import send_no_recommendation_digest
+        env = {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
+            result = send_no_recommendation_digest(
+                {"decision_summary": {"top_candidates": [{"token_address": "Mint"}]}},
+                Path(folder) / "digest.json",
+            )
+        self.assertEqual(result["status"], "not_needed")
+
+
 if __name__ == "__main__":
     unittest.main()
 
