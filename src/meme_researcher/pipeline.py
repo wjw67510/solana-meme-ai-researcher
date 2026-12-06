@@ -483,6 +483,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             )
             target["wallet_flow_source"] = "GeckoTerminal public recent-pool-trades"
             target["wallet_flow_trade_rows"] = len(trades)
+            target["_wallet_flow_trades"] = trades
             wallet_flow_checked += 1
             wallet_flow_observed += int(target["wallet_flow"].get("status") == "observed")
         except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError, KeyError, TypeError) as exc:
@@ -528,6 +529,9 @@ def run_research(limit: int = 30) -> dict[str, Any]:
                     "first_buy_timestamp": trade_ts,
                     "launchpad": item.get("launchpad"),
                 })
+    # Do not leak raw trade rows into the report or persisted snapshots.
+    for item in results:
+        item.pop("_wallet_flow_trades", None)
     cross_token_wallet_watch = record_cross_token_early_buyers(
         Path("data/cross_token_early_buyers.jsonl"),
         cross_token_observations,
