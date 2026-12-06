@@ -16,6 +16,7 @@ from meme_researcher.gmgn import enrich_with_gmgn
 from meme_researcher.gecko import discover_gecko_new_pools, fetch_gecko_pool_trades
 from meme_researcher.wallet_flow import analyze_early_wallet_flow
 from meme_researcher.solana_launch_stream import fetch_direct_funding_edges
+from meme_researcher.zora_launch_stream import load_recent_zora_launches
 from meme_researcher.early_flow import track_early_flow
 from meme_researcher.launchpad_sources import discover_launchpad_tokens
 from meme_researcher.decision import build_decisions, classify_radar, build_radar_summary
@@ -307,6 +308,18 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             launchpad_counts["fourmeme_bsc_onchain_recent"] = 0
     else:
         launchpad_counts["fourmeme_bsc_onchain_recent"] = 0
+
+    # Merge recent Zora Base factory events captured by the scheduled read-only radar.
+    zora_state_path = Path("data/zora_launch_events.json")
+    try:
+        zora_rows = load_recent_zora_launches(
+            zora_state_path, datetime.now(timezone.utc).timestamp() - 48 * 3600
+        )
+        launchpad_rows.extend(zora_rows)
+        launchpad_counts["zora_base_onchain_recent"] = len(zora_rows)
+    except (OSError, ValueError, TypeError, AttributeError) as exc:
+        errors.append(f"Zora launch event ledger unavailable: {type(exc).__name__}: {str(exc)[:160]}")
+        launchpad_counts["zora_base_onchain_recent"] = 0
 
     by_identity_launchpad = {
         (str(x.get("chain") or "").lower(), str(x.get("token_address") or "").lower()): x
