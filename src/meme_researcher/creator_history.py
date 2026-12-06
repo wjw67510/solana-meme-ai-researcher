@@ -5,6 +5,8 @@ import math
 from pathlib import Path
 from typing import Any
 
+from meme_researcher.identity import normalize_chain_address
+
 
 def _positive(value: Any) -> float | None:
     try:
@@ -27,9 +29,9 @@ def analyze_creator_history(results: list[dict[str, Any]], snapshot_path: Path) 
             for token in tokens:
                 if not isinstance(token, dict):
                     continue
-                creator = str(token.get("creator_address") or "").strip().lower()
                 chain = str(token.get("chain") or "").strip().lower()
-                address = str(token.get("token_address") or "").strip().lower()
+                creator = normalize_chain_address(chain, token.get("creator_address"))
+                address = normalize_chain_address(chain, token.get("token_address"))
                 price = _positive(token.get("price_usd"))
                 if not creator or not chain or not address or price is None:
                     continue
@@ -42,7 +44,7 @@ def analyze_creator_history(results: list[dict[str, Any]], snapshot_path: Path) 
     for item in results:
         creator = str(item.get("creator_address") or "").strip()
         chain = str(item.get("chain") or "").strip().lower()
-        address = str(item.get("token_address") or "").strip().lower()
+        address = normalize_chain_address(chain, item.get("token_address"))
         if not creator:
             item["creator_history_status"] = "unknown_no_creator_address"
             item["creator_history"] = None
@@ -51,13 +53,14 @@ def analyze_creator_history(results: list[dict[str, Any]], snapshot_path: Path) 
             item["creator_history_status"] = "unknown_no_chain"
             item["creator_history"] = None
             continue
-        creator_key = (chain, creator.lower())
+        creator = normalize_chain_address(chain, creator)
+        creator_key = (chain, creator)
         prior = {token: data for token, data in history.get(creator_key, {}).items() if token != address}
         returns = [(data["last_price"] / data["first_price"] - 1) * 100 for data in prior.values() if data["observations"] >= 2 and data["first_price"] > 0]
         summary = {
             "status": "observed" if prior else "no_prior_observed_tokens",
             "chain": chain,
-            "creator_address": creator.lower(),
+            "creator_address": creator,
             "prior_observed_token_count": len(prior),
             "prior_tokens_with_multiple_price_observations": len(returns),
             "observed_return_avg_pct": round(sum(returns) / len(returns), 2) if returns else None,
@@ -66,7 +69,7 @@ def analyze_creator_history(results: list[dict[str, Any]], snapshot_path: Path) 
         }
         item["creator_history"] = summary
         item["creator_history_status"] = summary["status"]
-        by_creator[f"{chain}:{creator.lower()}"] = summary
+        by_creator[f"{chain}:{creator}"] = summary
 
     return {
         "creators_checked": len(by_creator),

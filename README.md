@@ -13,7 +13,7 @@ Each scheduled research pass now stores a per-token observation and compares it 
 
 The first observation is a baseline, not a trend. Missing creator, sniper, or wallet-linkage data stays unknown. Aggregate buyer counts are not treated as proof of independent wallet identities, and no wallet is copied or traded automatically.
 
-Current launchpad coverage is not complete: Bags public launch-feed discovery is integrated; Raydium LaunchLab is present but LetsBonk attribution is not independently separated; Flaunch, Moonshot and Clanker are present. Jupiter Studio may share Meteora DBC infrastructure, but a DBC event alone cannot reliably label the launch brand. Heaven, Zora and Genius.fun still need verified public read endpoints or reliable on-chain attribution before they can be enabled.
+Launchpad coverage is broader but not uniformly live-verified: Pump.fun, Raydium LaunchLab, Meteora DBC and Heaven have Solana on-chain event listeners; LetsBonk, Moonshot, Bags, Clanker and Flaunch have public discovery adapters; Flap, Four.Meme, Genius.fun and Zora have separate event/listener workflows. A Meteora DBC event alone cannot identify whether a launch came from Bags, Jupiter Studio or another DBC partner, so brand attribution stays unknown until its launch configuration is decoded. Provider schemas and uptime still require ongoing live validation.
 
 ## 当前版本（v0.9.0 多角色研究团队开发中）
 
@@ -21,7 +21,7 @@ Current launchpad coverage is not complete: Bags public launch-feed discovery is
 - 拉取交易池公开指标：流动性、24 小时成交量、买卖笔数、价格波动、FDV、交易池年龄。
 - 透明规则评分与风险提示；多角色报告说明数据、研究、风险、回测和工程检查职责。
 - 输出 JSON 与 Markdown 报告。
-- GitHub Actions：推送/PR 自动单元测试；每 10 分钟定时采集（GitHub 调度可能延迟）；配置 AVE_API_KEY 后增加 AVE 新币榜与合约风险报告交叉检查；也支持手动运行。
+- GitHub Actions：推送/PR 自动单元测试；每 5 分钟定时采集（GitHub 调度可能延迟）；配置 AVE_API_KEY 后增加 AVE 新币榜与合约风险报告交叉检查；也支持手动运行。
 - 每次成功采集后，将代币价格与当时评分追加保存到仓库历史记录，供后续连续时点复核。\n- 自动比较相邻快照中相同代币的价格变化，显示样本数、平均变化和正向样本比例；样本不足时明确显示不足，不伪造回测成绩。\n- Actions 自动保存历史记录，避免每次运行后历史数据丢失；数据文件变更不会触发重复采集。\n- 研究报告以 GitHub Actions Artifact 保存 14 天。
 
 ## 社交与推广线索（v0.7 开发中）
@@ -44,6 +44,11 @@ Current launchpad coverage is not complete: Bags public launch-feed discovery is
 - 支持 Solana、BNB Chain（bsc）、Base、Ethereum；每轮最多查询前 20 个地址的原生币余额和近期活动。
 - 这是只读公开 RPC 观察，不会自动发现聪明钱，也不读取代币持仓明细；余额和活动不能证明钱包盈利或持有某个候选币。
 - 没有名单时报告显示“未配置”，不影响其他扫描。
+
+## GoPlus Solana Beta（可选）
+
+- 当前 GoPlus Solana Token Security Beta 接口要求 Bearer Authorization。若你已有获批的 GoPlus API Key，可在 GitHub Actions Secrets 中添加 `GOPLUS_API_KEY`；未配置时程序会明确标记未启用，不再把必然失败的匿名请求计作一次安全检查。
+- 即使配置成功，该接口仍不等于真实买入/卖出模拟或完整蜜罐检测，Solana 严格安全门槛不会因此自动放开。
 
 ## AVE 多榜发现与合约风险（推荐配置）
 
@@ -97,7 +102,7 @@ python -m unittest discover -s tests -v
 python -m meme_researcher.pipeline
 ```
 
-完整操作说明见 [docs/OPERATIONS.md](docs/OPERATIONS.md)，团队角色见 [docs/TEAM_ROLES.md](docs/TEAM_ROLES.md)。
+完整操作说明见 [docs/OPERATIONS.md](docs/OPERATIONS.md)，团队角色见 [docs/TEAM_ROLES.md](docs/TEAM_ROLES.md)。 全项目覆盖与待办风险见 [docs/FULL_PROJECT_AUDIT.md](docs/FULL_PROJECT_AUDIT.md)。
 
 
 ## 四链早期雷达修复（开发分支）
@@ -175,9 +180,9 @@ The scanner can observe public posts through administrator-configured RSS mirror
 
 Use only feeds for accounts you have independently verified. A public RSS mirror is not an official X API and may be delayed, incomplete, unavailable, or subject to its operator's terms. Do not assume that a verified badge proves a post is genuine or that a mention is an endorsement.
 
-When `X_WATCH_FEEDS_JSON` is empty, the scanner tries a small default public RSSHub watchlist: Elon Musk, CZ, Vitalik Buterin, Lookonchain, ZachXBT, Jupiter, Pump.fun and Solana. You can override it with your own verified feed list. The shared RSSHub instance is a third-party mirror, not the official X API; it can be delayed, rate-limited or incomplete, and fast-posting accounts may have missed posts.
+When `X_WATCH_FEEDS_JSON` is empty, the scanner tries a small default public RSSHub watchlist: Elon Musk, CZ, Vitalik Buterin, Lookonchain, ZachXBT, Jupiter, Pump.fun and Solana. It tries a primary public mirror and two fallback mirrors in order; each mirror is a third party, not the official X API, and may be delayed, rate-limited, unavailable or incomplete. A fallback success is reported separately. You can override the list with your own verified feed configuration.
 
-The watcher matches complete token contract addresses only; ticker/name-only mentions are ignored. It records the source handle, post link, timestamp and basic promotion-disclosure flags. A post-performance ledger records the first scanner-observed price and later +5m/+15m/+1h/+6h/+24h observations when available. **The first observed price is not the historical price at the post timestamp**; the report records the delay and never invents an at-post price. It also aggregates observed returns by source account, including sample count, average change and positive-return rate; fewer than five +1h samples are marked insufficient and are not ranked. X mentions do **not** add recommendation points and never override security, liquidity, wallet-flow or creator-risk blockers. No X login cookie, private key, wallet permission or trading permission is used.
+The watcher matches complete token contract addresses only; ticker/name-only mentions are ignored. It records the source handle, post link, timestamp and basic promotion-disclosure flags. A post-performance ledger records the first scanner-observed price and later +5m/+15m/+1h/+6h/+24h observations when available. It also rechecks up to eight previously mentioned tokens per scan through the public token-pairs endpoint, even after they leave the latest-token discovery feeds, until the 24-hour follow-up window is complete. **The first observed price is not the historical price at the post timestamp**; the report records the delay and never invents an at-post price. It also aggregates observed returns by source account, including sample count, average change and positive-return rate; fewer than five +1h samples are marked insufficient and are not ranked. X mentions do **not** add recommendation points and never override security, liquidity, wallet-flow or creator-risk blockers. No X login cookie, private key, wallet permission or trading permission is used.
 
 
 ### Public exchange / fund / market-maker wallet watch (read-only)

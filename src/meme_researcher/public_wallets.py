@@ -4,6 +4,8 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+from meme_researcher.identity import normalize_chain_address, token_identity
 from urllib.request import Request, urlopen
 
 DEFAULT_RPCS = {
@@ -121,7 +123,7 @@ def monitor_public_wallets(path: Path, results: list[dict[str, Any]] | None = No
             errors.append(f"{chain}:{address[:10]}: {type(exc).__name__}: {str(exc)[:180]}")
             observations.append({**item, "status": "unavailable", "error": f"{type(exc).__name__}: {str(exc)[:180]}"})
     candidate_by_identity = {
-        (str(row.get("chain") or "").lower(), str(row.get("token_address") or "").lower()): row
+        token_identity(row.get("chain"), row.get("token_address")): row
         for row in (results or [])
         if row.get("chain") and row.get("token_address")
     }
@@ -129,7 +131,7 @@ def monitor_public_wallets(path: Path, results: list[dict[str, Any]] | None = No
     for observation in observations:
         if observation.get("chain") != "solana" or observation.get("status") != "ok":
             continue
-        held_mints = {str(x.get("mint") or "").lower() for x in (observation.get("token_holdings") or [])}
+        held_mints = {normalize_chain_address("solana", x.get("mint")) for x in (observation.get("token_holdings") or [])}
         for (chain, mint), candidate in candidate_by_identity.items():
             if chain == "solana" and mint in held_mints:
                 match = {

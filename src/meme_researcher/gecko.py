@@ -3,6 +3,8 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Callable
 
+from meme_researcher.identity import normalize_chain_address
+
 GECKO_NETWORKS = {
     "solana": "solana",
     "bsc": "bsc",
@@ -118,7 +120,7 @@ def discover_gecko_new_pools(
             "risk_flags": ["由 GeckoTerminal 新池列表发现；尚待 DexScreener 或其他市场数据交叉验证"],
             "score_explanation": "新池雷达记录，不是推荐",
         }
-        key = address.lower()
+        key = normalize_chain_address(chain, address)
         previous = rows.get(key)
         if previous is None or row["liquidity_usd"] > previous["liquidity_usd"]:
             rows[key] = row

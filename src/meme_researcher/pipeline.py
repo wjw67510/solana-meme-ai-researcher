@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import sys
 from datetime import datetime, timezone
@@ -23,11 +24,12 @@ from meme_researcher.launchpad_sources import discover_launchpad_tokens
 from meme_researcher.decision import build_decisions, classify_radar, build_radar_summary
 from meme_researcher.telegram import send_candidate_alerts, send_test_message, send_growth_alerts, send_radar_activity_alerts, send_golden_leaderboard, send_no_recommendation_digest
 from meme_researcher.socials import summarize_social_presence
-from meme_researcher.x_social import collect_x_mentions, update_x_post_performance
+from meme_researcher.x_social import collect_x_mentions, update_x_post_performance, load_x_followup_targets
 from meme_researcher.wallets import monitor_smart_wallets, append_wallet_snapshot, compare_wallet_history
 from meme_researcher.team import run_team_review
 from meme_researcher.public_wallets import monitor_public_wallets, append_public_wallet_snapshot
 from meme_researcher.cross_token_wallets import record_cross_token_early_buyers, update_wallet_forward_performance, build_cross_token_association_graph
+from meme_researcher.identity import normalize_chain_address, token_identity
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -40,8 +42,11 @@ def _is_http_429(exc: Exception) -> bool:
     return isinstance(exc, HTTPError) and exc.code == 429
 
 
-def get_json(url: str, timeout: int = 20) -> Any:
-    request = Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
+def get_json(url: str, timeout: int = 20, headers: dict[str, str] | None = None) -> Any:
+    request_headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+    if headers:
+        request_headers.update(headers)
+    request = Request(url, headers=request_headers)
     with urlopen(request, timeout=timeout) as response:
         if response.status != 200:
             raise RuntimeError(f"HTTP {response.status} from data provider")
@@ -116,20 +121,27 @@ def fetch_token_pairs(address: str, chain: str = "solana") -> list[dict[str, Any
 
 def _number(value: Any) -> float:
     try:
-        return float(value or 0)
-    except (TypeError, ValueError):
+        number = float(value or 0)
+    except (TypeError, ValueError, OverflowError):
         return 0.0
+    return number if math.isfinite(number) else 0.0
+
+
+def _mapping(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
 
 
 def analyze_pair(pair: dict[str, Any], chain: str | None = None, profile: dict[str, Any] | None = None) -> dict[str, Any]:
-    liquidity = _number((pair.get("liquidity") or {}).get("usd"))
-    volume = _number((pair.get("volume") or {}).get("h24"))
-    txns = pair.get("txns") or {}
-    h1 = txns.get("h1") or {}
-    h24 = txns.get("h24") or {}
+    pair = _mapping(pair)
+    base_token = _mapping(pair.get("baseToken"))
+    liquidity = _number(_mapping(pair.get("liquidity")).get("usd"))
+    volume = _number(_mapping(pair.get("volume")).get("h24"))
+    txns = _mapping(pair.get("txns"))
+    h1 = _mapping(txns.get("h1"))
+    h24 = _mapping(txns.get("h24"))
     buys_1h, sells_1h = _number(h1.get("buys")), _number(h1.get("sells"))
     buys_24h, sells_24h = _number(h24.get("buys")), _number(h24.get("sells"))
-    price_change = pair.get("priceChange") or {}
+    price_change = _mapping(pair.get("priceChange"))
     change_1h, change_24h = _number(price_change.get("h1")), _number(price_change.get("h24"))
     fdv = _number(pair.get("fdv"))
     pair_created = _number(pair.get("pairCreatedAt"))
@@ -162,7 +174,7 @@ def analyze_pair(pair: dict[str, Any], chain: str | None = None, profile: dict[s
         flags.append("交易池创建不足2小时，数据极不稳定")
     if fdv and liquidity and fdv / liquidity > 100:
         flags.append("FDV与流动性比值过高")
-    if not pair.get("baseToken", {}).get("address"):
+    if not base_token.get("address"):
         flags.append("缺少代币地址")
 
     score = min(100, score)
@@ -171,17 +183,17 @@ def analyze_pair(pair: dict[str, Any], chain: str | None = None, profile: dict[s
     elif flags:
         score = min(score, 70)
 
-    social = summarize_social_presence((profile or {}).get("links"), pair.get("info") or {})
+    social = summarize_social_presence(_mapping(profile).get("links"), _mapping(pair.get("info")))
     return {
         **social,
         "chain": str(chain or pair.get("chainId") or "solana").lower(),
-        "token_address": (pair.get("baseToken") or {}).get("address", ""),
-        "token_name": (pair.get("baseToken") or {}).get("name", "Unknown"),
-        "token_symbol": (pair.get("baseToken") or {}).get("symbol", "N/A"),
+        "token_address": base_token.get("address", ""),
+        "token_name": base_token.get("name", "Unknown"),
+        "token_symbol": base_token.get("symbol", "N/A"),
         "dex": pair.get("dexId", "unknown"),
         "pair_address": pair.get("pairAddress", ""),
         "url": pair.get("url", ""),
-        "price_usd": pair.get("priceUsd"),
+        "price_usd": pair.get("priceUsd") if _number(pair.get("priceUsd")) > 0 else None,
         "liquidity_usd": round(liquidity, 2),
         "volume_24h_usd": round(volume, 2),
         "buys_24h": int(buys_24h),
@@ -229,13 +241,13 @@ def run_research(limit: int = 30) -> dict[str, Any]:
     # Independent early-pool discovery: retain new pools even when no DexScreener profile exists.
     gecko_discovered_by_chain: dict[str, int] = {}
     gecko_errors: list[str] = []
-    by_identity_gecko = {(str(x.get("chain") or "").lower(), str(x.get("token_address") or "").lower()): x for x in results}
+    by_identity_gecko = {token_identity(x.get("chain"), x.get("token_address")): x for x in results}
     for chain in ("solana", "bsc", "base", "ethereum"):
         try:
             gecko_rows = discover_gecko_new_pools(get_json, chain, limit=limit)
             gecko_discovered_by_chain[chain] = len(gecko_rows)
             for candidate in gecko_rows:
-                key = (chain, str(candidate.get("token_address") or "").lower())
+                key = token_identity(chain, candidate.get("token_address"))
                 existing = by_identity_gecko.get(key)
                 if existing:
                     existing["sources"] = sorted(set(existing.get("sources", ["DexScreener"]) + ["GeckoTerminal"]))
@@ -354,7 +366,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         launchpad_counts["genius_fun_bsc_onchain_recent"] = 0
 
     by_identity_launchpad = {
-        (str(x.get("chain") or "").lower(), str(x.get("token_address") or "").lower()): x
+        token_identity(x.get("chain"), x.get("token_address")): x
         for x in results
     }
     for launch in launchpad_rows:
@@ -362,7 +374,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         address = str(launch.get("token_address") or "").strip()
         if not chain or not address:
             continue
-        key = (chain, address.lower())
+        key = token_identity(chain, address)
         existing = by_identity_launchpad.get(key)
         if existing:
             merge_launch_metadata(existing, launch)
@@ -420,7 +432,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
     except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError) as exc:
         errors.append(f"DexScreener community takeover metadata unavailable: {type(exc).__name__}: {exc}")
     for candidate in results:
-        identity = (str(candidate.get("chain") or "").lower(), str(candidate.get("token_address") or "").lower())
+        identity = token_identity(candidate.get("chain"), candidate.get("token_address"))
         candidate["dexscreener_boosted"] = identity in boost_map
         candidate["community_takeover"] = identity in takeover_map
         if candidate["dexscreener_boosted"]:
@@ -429,9 +441,9 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             candidate.setdefault("research_notes", []).append("DexScreener 标记为社区接管；需核实接管团队与历史背景")
     ave_tokens, ave_errors = discover_market_tokens(limit_per_chain=limit)
     errors.extend(ave_errors)
-    by_identity = {(x.get('chain'), str(x.get('token_address', '')).lower()): x for x in results}
+    by_identity = {token_identity(x.get('chain'), x.get('token_address')): x for x in results}
     for candidate in ave_tokens:
-        key = (candidate['chain'], candidate['token_address'].lower())
+        key = token_identity(candidate['chain'], candidate['token_address'])
         if key in by_identity:
             existing = by_identity[key]
             existing['sources'] = sorted(set(existing.get('sources', ['DexScreener']) + ['AVE']))
@@ -626,7 +638,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
                 row for row in cross_token_wallet_watch.get("repeat_wallets", [])
                 if any(
                     launch["chain"] == str(item.get("chain") or "").lower()
-                    and launch["token_address"] == str(item.get("token_address") or "").lower()
+                    and token_identity(launch.get("chain"), launch.get("token_address")) == token_identity(item.get("chain"), item.get("token_address"))
                     for launch in row.get("launches", [])
                 )
             ]
@@ -680,8 +692,10 @@ def run_research(limit: int = 30) -> dict[str, Any]:
                 ("Honeypot.is", lambda: fetch_honeypot_is_security(chain, address, get_json, candidate.get("pair_address"))),
             ):
                 try:
-                    provider_results.append((provider_name, fetcher()))
-                    security_checks_by_provider[provider_name] += 1
+                    provider_value = fetcher()
+                    provider_results.append((provider_name, provider_value))
+                    if provider_value.get("checked"):
+                        security_checks_by_provider[provider_name] += 1
                 except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError, KeyError, TypeError) as exc:
                     provider_errors.append(f"{provider_name}: {type(exc).__name__}: {str(exc)[:140]}")
             ave = next((value for name, value in provider_results if name == "AVE"), {})
@@ -795,8 +809,37 @@ def run_research(limit: int = 30) -> dict[str, Any]:
     gmgn_summary = enrich_with_gmgn(results)
     errors.extend(gmgn_summary.get('errors', []))
     x_social_summary = collect_x_mentions(results)
-    x_post_performance_summary = update_x_post_performance(results, Path("data/x_post_performance.json"))
+    x_performance_path = Path("data/x_post_performance.json")
+    current_token_ids = {
+        token_identity(item.get("chain"), item.get("token_address"))
+        for item in results if item.get("chain") and item.get("token_address")
+    }
+    x_followup_targets = [
+        item for item in load_x_followup_targets(x_performance_path, limit=8)
+        if token_identity(item["chain"], item["token_address"]) not in current_token_ids
+    ]
+    x_followup_price_updates = []
+    x_followup_errors = []
+    for tracked in x_followup_targets:
+        try:
+            pairs = fetch_token_pairs(tracked["token_address"], tracked["chain"])
+            analyzed_pairs = [analyze_pair(pair, tracked["chain"]) for pair in pairs]
+            if analyzed_pairs:
+                best_pair = max(analyzed_pairs, key=lambda row: (_number(row.get("liquidity_usd")), _number(row.get("volume_24h_usd"))))
+                x_followup_price_updates.append({
+                    "chain": tracked["chain"],
+                    "token_address": tracked["token_address"],
+                    "price_usd": best_pair.get("price_usd"),
+                })
+        except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError, KeyError, TypeError) as exc:
+            x_followup_errors.append(f"{tracked['chain']}:{tracked['token_address'][:8]}… X follow-up price: {type(exc).__name__}: {str(exc)[:120]}")
+    x_social_summary["followup_tokens_checked"] = len(x_followup_targets)
+    x_social_summary["followup_price_lookup_errors"] = len(x_followup_errors)
+    x_post_performance_summary = update_x_post_performance(
+        results, x_performance_path, price_updates=x_followup_price_updates,
+    )
     errors.extend([f"X RSS: {item}" for item in x_social_summary.get('errors', [])])
+    errors.extend(x_followup_errors)
     results.sort(key=lambda x: (x['research_score'], x['liquidity_usd'], x['volume_24h_usd']), reverse=True)
     for candidate in results:
         candidate.update(classify_radar(candidate))
@@ -820,11 +863,11 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "security_checks_total": total_security_checks,
         "security_checks_by_provider": security_checks_by_provider,
         "ave_status": "已配置 API Key" if os.getenv("AVE_API_KEY", "").strip() else "未配置（已尝试 GoPlus、Honeypot.is、RugCheck 等免费只读安全源）",
-        "security_provider_status": {"AVE": "optional_enrichment_when_configured", "GoPlus": "always_attempted_free_public_evm_security", "Honeypot.is": "always_attempted_free_public_evm_simulation", "RugCheck": "free_single_token_report_for_solana", "GoPlusSolanaBeta": "free_beta_supplemental_solana_security"},
+        "security_provider_status": {"AVE": "optional_enrichment_when_configured", "GoPlus": "always_attempted_free_public_evm_security", "Honeypot.is": "always_attempted_free_public_evm_simulation", "RugCheck": "free_single_token_report_for_solana", "GoPlusSolanaBeta": "requires_optional_GOPLUS_API_KEY_bearer_token"},
         "chains": ["solana", "bsc", "base", "ethereum"],
         "discovered_profiles_by_chain": discovered_by_chain,
         "gecko_new_pools_by_chain": gecko_discovered_by_chain,
-        "discovery_sources": ["Bags public launch feed", "Raydium LaunchLab newest mints (LetsBonk attribution not yet separated)", "Solana on-chain listener: Pump.fun, Raydium LaunchLab, Meteora DBC (Jupiter Studio suffix attribution), Heaven", "Moonshot new-token view", "Pump.fun + Raydium LaunchLab + Meteora DBC/Jupiter Studio + Heaven on-chain creation events", "Clanker deployed-token ledger (Base/Ethereum)", "Flap live launch stream", "Four.Meme TokenCreate on-chain events", "DexScreener latest token profiles", "GeckoTerminal new pools", "AVE (when configured)", "GMGN trending (when configured)"],
+        "discovery_sources": ["Bags public launch feed", "Raydium LaunchLab newest mints + dedicated LetsBonk public index", "Solana on-chain listener: Pump.fun, Raydium LaunchLab, Meteora DBC (brand unconfirmed), Heaven", "Moonshot new-token view", "Pump.fun + Raydium LaunchLab + Meteora DBC (brand unconfirmed) + Heaven on-chain creation events", "Clanker deployed-token ledger (Base/Ethereum)", "Flap live launch stream", "Four.Meme TokenCreate on-chain events", "DexScreener latest token profiles", "GeckoTerminal new pools", "AVE (when configured)", "GMGN trending (when configured)"],
         "launchpad_discovered_by_source": launchpad_discovered_by_source,
         "analyzed_tokens": len(results),
         "radar_summary": radar_summary,
@@ -866,6 +909,7 @@ def render_markdown(report: dict[str, Any]) -> str:
     lines.extend(["", "## X / KOL 公开推文观察", "",
                   f"- 监控状态：{x_watch.get('status', 'unknown')}；已检查账号源：{x_watch.get('feeds_checked', 0)}；精确合约匹配：{x_watch.get('matched_mentions', 0)}",
                   f"- 后续表现记录：{x_perf.get('tracked_posts_total', 0)} 条；本轮新增价格观察：{x_perf.get('new_price_observations', 0)}",
+                  f"- 历史推文代币补查：本轮检查 {x_watch.get('followup_tokens_checked', 0)} 个已离开新币列表的代币；补到价格 {x_perf.get('followup_price_updates_applied', 0)} 个",
                   f"- 口径：{x_perf.get('baseline_note', '以首次观察价格为基准，不冒充发帖时价格。')}"])
     for account in (x_perf.get("account_performance") or [])[:10]:
         one_hour = (account.get("horizons") or {}).get("60m") or {}

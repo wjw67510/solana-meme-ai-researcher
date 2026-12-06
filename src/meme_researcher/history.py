@@ -4,6 +4,9 @@ import json
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+import math
+
+from meme_researcher.identity import token_identity
 
 
 def append_snapshot(path: Path, report: dict[str, Any]) -> None:
@@ -45,7 +48,7 @@ def load_liquidity_observations(
     if not path.exists() or not chain or not token_address or limit <= 0:
         return []
     observations: list[dict[str, Any]] = []
-    target = (chain.lower(), token_address.lower())
+    target = token_identity(chain, token_address)
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
     except OSError:
@@ -65,8 +68,7 @@ def load_liquidity_observations(
         for item in snapshot.get("results", []):
             if not isinstance(item, dict):
                 continue
-            identity = (str(item.get("chain") or "solana").lower(),
-                        str(item.get("token_address") or "").lower())
+            identity = token_identity(item.get("chain") or "solana", item.get("token_address"))
             if identity != target:
                 continue
             try:
@@ -89,7 +91,8 @@ def load_liquidity_observations(
 
 def _positive(value: Any) -> bool:
     try:
-        return float(value) > 0
+        number = float(value)
+        return math.isfinite(number) and number > 0
     except (TypeError, ValueError):
         return False
 
@@ -118,7 +121,7 @@ def compare_candidate_rechecks(
                     continue
                 key = (
                     str(item.get("chain") or "solana").lower(),
-                    str(item.get("token_address") or "").lower(),
+                    token_identity(item.get("chain") or "solana", item.get("token_address"))[1],
                 )
                 previous_by_identity[key] = item
 
@@ -128,7 +131,7 @@ def compare_candidate_rechecks(
         address = str(item.get("token_address") or "").strip()
         if not address:
             continue
-        previous = previous_by_identity.get((chain, address.lower()))
+        previous = previous_by_identity.get(token_identity(chain, address))
         if not previous:
             checked.append({
                 "chain": chain, "token_address": address,
@@ -213,15 +216,15 @@ def review_history(path: Path) -> dict[str, Any]:
     returns: list[float] = []
     for previous, current in zip(rows, rows[1:]):
         current_prices = {
-            (item.get("chain", "solana"), item.get("token_address")): float(item["price_usd"])
+            token_identity(item.get("chain") or "solana", item.get("token_address")): float(item["price_usd"])
             for item in current.get("results", [])
             if item.get("token_address") and _positive(item.get("price_usd"))
         }
         for item in previous.get("results", []):
-            address = (item.get("chain", "solana"), item.get("token_address"))
+            identity = token_identity(item.get("chain") or "solana", item.get("token_address"))
             old_price = item.get("price_usd")
-            if address in current_prices and _positive(old_price):
-                returns.append((current_prices[address] / float(old_price) - 1.0) * 100.0)
+            if identity in current_prices and _positive(old_price):
+                returns.append((current_prices[identity] / float(old_price) - 1.0) * 100.0)
     if not returns:
         return {"sample_count": 0, "average_forward_return_pct": None, "positive_rate_pct": None, "note": "连续快照尚未匹配到相同代币；继续积累数据"}
     return {

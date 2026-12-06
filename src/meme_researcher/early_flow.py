@@ -5,6 +5,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from meme_researcher.identity import normalize_chain_address
+
 
 def _number(value: Any) -> float | None:
     if value in (None, ""):
@@ -16,7 +18,8 @@ def _number(value: Any) -> float | None:
 
 
 def _identity(item: dict[str, Any]) -> str:
-    return f"{str(item.get('chain') or '').lower()}:{str(item.get('token_address') or '').lower()}"
+    chain = str(item.get("chain") or "").lower()
+    return f"{chain}:{normalize_chain_address(chain, item.get('token_address'))}"
 
 
 def track_early_flow(results: list[dict[str, Any]], path: Path) -> dict[str, Any]:

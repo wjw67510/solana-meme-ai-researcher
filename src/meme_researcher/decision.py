@@ -1,18 +1,20 @@
 from typing import Any
+import math
 
 
 def _num(value: Any) -> float:
     try:
-        return float(value) if value not in (None, "") else 0.0
-    except (TypeError, ValueError):
+        number = float(value) if value not in (None, "") else 0.0
+    except (TypeError, ValueError, OverflowError):
         return 0.0
+    return number if math.isfinite(number) else 0.0
 
 
 def _truthy(value: Any) -> bool:
     if isinstance(value, bool):
         return value
     if isinstance(value, (int, float)):
-        return value != 0
+        return math.isfinite(float(value)) and value != 0
     if isinstance(value, str):
         return value.strip().lower() in {"1", "true", "yes", "y"}
     return False

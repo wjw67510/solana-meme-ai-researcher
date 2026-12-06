@@ -10,6 +10,8 @@ from pathlib import Path
 import math
 import statistics
 from typing import Any, Callable
+
+from meme_researcher.identity import normalize_chain_address, token_identity
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
@@ -43,13 +45,20 @@ def _safe_feed_url(value: Any) -> str | None:
         return None
 
 
-def load_x_watch_feeds(raw: str | None = None) -> list[dict[str, str]]:
+def load_x_watch_feeds(raw: str | None = None) -> list[dict[str, Any]]:
     """Load a small, explicit allowlist of public RSS mirror feeds; no X credentials."""
     if raw is None or not str(raw).strip():
         raw = os.getenv("X_WATCH_FEEDS_JSON")
         if not raw:
             rows = [
-                {"handle": handle, "feed_url": f"https://rsshub.app/twitter/user/{handle}/exclude_rts_replies"}
+                {
+                    "handle": handle,
+                    "feed_url": f"https://hub.slarker.me/twitter/user/{handle}",
+                    "fallback_urls": [
+                        f"https://rsshub.stsecurity.moe/twitter/user/{handle}",
+                        f"https://rsshub.rssforever.com/twitter/user/{handle}",
+                    ],
+                }
                 for handle in DEFAULT_X_WATCH_HANDLES
             ]
         else:
@@ -64,7 +73,7 @@ def load_x_watch_feeds(raw: str | None = None) -> list[dict[str, str]]:
             return []
     if not isinstance(rows, list):
         return []
-    feeds: list[dict[str, str]] = []
+    feeds: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
     for row in rows[:30]:
         if not isinstance(row, dict):
@@ -77,7 +86,15 @@ def load_x_watch_feeds(raw: str | None = None) -> list[dict[str, str]]:
         if key in seen:
             continue
         seen.add(key)
-        feeds.append({"handle": handle, "feed_url": feed_url})
+        fallback_urls = []
+        for fallback in row.get("fallback_urls") or []:
+            safe_fallback = _safe_feed_url(fallback)
+            if safe_fallback and safe_fallback != feed_url and safe_fallback not in fallback_urls:
+                fallback_urls.append(safe_fallback)
+        feed_row = {"handle": handle, "feed_url": feed_url}
+        if fallback_urls:
+            feed_row["fallback_urls"] = fallback_urls
+        feeds.append(feed_row)
     return feeds
 
 
@@ -168,23 +185,43 @@ def collect_x_mentions(
     errors: list[str] = []
     posts_seen = 0
     checked = 0
+    feeds_successful = 0
+    feed_requests_attempted = 0
+    fallbacks_used = 0
     for feed in feeds[:30]:
         handle = str(feed.get("handle") or "").lstrip("@").lower()
-        url = _safe_feed_url(feed.get("feed_url"))
-        if not handle or not url:
+        primary = _safe_feed_url(feed.get("feed_url"))
+        urls = [primary] if primary else []
+        for fallback in feed.get("fallback_urls") or []:
+            safe_fallback = _safe_feed_url(fallback)
+            if safe_fallback and safe_fallback not in urls:
+                urls.append(safe_fallback)
+        if not handle or not urls:
             continue
         checked += 1
-        try:
-            posts = parse_x_rss_feed(fetcher(url), handle, now=now)
-            posts_seen += len(posts)
-            for post in posts:
-                for address in post["contract_addresses"]:
-                    by_address.setdefault(address.lower(), []).append(post)
-        except Exception as exc:
-            errors.append(f"{handle}: {type(exc).__name__}: {str(exc)[:120]}")
+        feed_success = False
+        feed_errors = []
+        for index, url in enumerate(urls):
+            feed_requests_attempted += 1
+            try:
+                posts = parse_x_rss_feed(fetcher(url), handle, now=now)
+                posts_seen += len(posts)
+                for post in posts:
+                    for address in post["contract_addresses"]:
+                        address_key = address.lower() if address.lower().startswith("0x") else address
+                        by_address.setdefault(address_key, []).append(post)
+                feed_success = True
+                feeds_successful += 1
+                if index > 0:
+                    fallbacks_used += 1
+                break
+            except Exception as exc:
+                feed_errors.append(f"{url}: {type(exc).__name__}: {str(exc)[:100]}")
+        if not feed_success:
+            errors.append(f"{handle}: all RSS mirrors failed: {' | '.join(feed_errors[:3])[:240]}")
     matched = 0
     for candidate in candidates:
-        address = str(candidate.get("token_address") or "").lower()
+        address = normalize_chain_address(candidate.get("chain"), candidate.get("token_address"))
         mentions = by_address.get(address, [])
         # Keep only the newest post per watched account for the same token.
         unique: dict[str, dict[str, Any]] = {}
@@ -198,13 +235,22 @@ def collect_x_mentions(
         candidate["x_mention_latest_at"] = ordered[0]["published_at"] if ordered else None
         candidate["x_mention_status"] = "发现精确合约地址提及，需核验账号与资金行为" if ordered else "未发现可匹配的监控账号合约地址提及"
     return {
-        "status": "configured" if feeds else "not_configured",
+        "status": (
+            "not_configured" if not feeds else
+            "unavailable" if checked and feeds_successful == 0 else
+            "partial" if errors else
+            "connected_with_fallbacks" if fallbacks_used else
+            "configured"
+        ),
         "feeds_configured": len(feeds),
         "feeds_checked": checked,
+        "feeds_successful": feeds_successful,
+        "feed_requests_attempted": feed_requests_attempted,
+        "fallbacks_used": fallbacks_used,
         "posts_with_contract_addresses": posts_seen,
         "matched_mentions": matched,
         "errors": errors[:20],
-        "note": "读取默认或显式配置的公开 RSS 镜像；只按完整合约地址匹配，不按币名/代号猜测；不增加推荐分、不构成买入信号。RSSHub 是第三方镜像，可能延迟或漏报。" if feeds else "没有可用 X RSS 监控源；未连接 X 官方 API。",
+        "note": "按主源与备用公开 RSSHub 镜像顺序尝试；只按完整合约地址匹配，不按币名/代号猜测；不增加推荐分、不构成买入信号。公开镜像可能延迟、限流或漏报；未连接 X 官方 API。" if feeds else "没有可用 X RSS 监控源；未连接 X 官方 API。",
     }
 
 
@@ -264,10 +310,52 @@ def summarize_x_account_performance(posts: dict[str, Any]) -> list[dict[str, Any
     ), reverse=True)
 
 
+def load_x_followup_targets(
+    path: Path,
+    limit: int = 8,
+    now: datetime | None = None,
+) -> list[dict[str, str]]:
+    """Return unique tracked token identities still inside the 24h post window."""
+    now = now or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    now = now.astimezone(timezone.utc)
+    try:
+        state = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except (OSError, ValueError, TypeError):
+        return []
+    posts = state.get("posts") if isinstance(state, dict) else {}
+    if not isinstance(posts, dict):
+        return []
+    targets: dict[tuple[str, str], dict[str, str]] = {}
+    for record in posts.values():
+        if not isinstance(record, dict):
+            continue
+        chain = str(record.get("chain") or "").lower()
+        address = str(record.get("token_address") or "").strip()
+        published = _parse_published(str(record.get("post_published_at") or ""))
+        forward = record.get("forward_returns") or {}
+        if not chain or not address or published is None:
+            continue
+        try:
+            baseline_started = datetime.fromisoformat(str(record.get("first_observed_at") or "").replace("Z", "+00:00"))
+            if baseline_started.tzinfo is None:
+                baseline_started = baseline_started.replace(tzinfo=timezone.utc)
+            baseline_started = baseline_started.astimezone(timezone.utc)
+        except (TypeError, ValueError):
+            baseline_started = published
+        if now - baseline_started > timedelta(hours=24) or "1440m" in forward:
+            continue
+        key = token_identity(chain, address)
+        targets.setdefault(key, {"chain": chain, "token_address": address})
+    return list(targets.values())[:max(0, min(int(limit), 50))]
+
+
 def update_x_post_performance(
     candidates: list[dict[str, Any]],
     path: Path,
     now: datetime | None = None,
+    price_updates: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Track returns from the first scanner observation after an X post.
 
@@ -288,18 +376,54 @@ def update_x_post_performance(
         posts = {}
     matched_records = 0
     observations_added = 0
+    followup_updates_applied = 0
+
+    def add_price_observation(record: dict[str, Any], price: float | None, published: datetime | None) -> None:
+        nonlocal observations_added
+        if price is None:
+            return
+        if _valid_price(record.get("first_observed_price_usd")) is None:
+            record["first_observed_at"] = now.isoformat()
+            record["first_observed_price_usd"] = price
+            if published is not None:
+                record["observation_delay_minutes"] = round(max(0.0, (now - published).total_seconds() / 60), 2)
+        observations = record.setdefault("observations", [])
+        if not observations or observations[-1].get("observed_at") != now.isoformat():
+            observations.append({"observed_at": now.isoformat(), "price_usd": price})
+            observations[:] = observations[-120:]
+            observations_added += 1
+        baseline = _valid_price(record.get("first_observed_price_usd"))
+        if baseline is not None:
+            try:
+                first_seen = datetime.fromisoformat(record["first_observed_at"])
+                if first_seen.tzinfo is None:
+                    first_seen = first_seen.replace(tzinfo=timezone.utc)
+                elapsed = (now - first_seen.astimezone(timezone.utc)).total_seconds() / 60
+            except (KeyError, TypeError, ValueError):
+                return
+            forward = record.setdefault("forward_returns", {})
+            for target in (5, 15, 60, 360, 1440):
+                label = f"{target}m"
+                if elapsed >= target and label not in forward:
+                    forward[label] = {
+                        "observed_at": now.isoformat(),
+                        "observed_after_baseline_minutes": round(elapsed, 2),
+                        "price_usd": price,
+                        "return_pct": round((price / baseline - 1) * 100, 4),
+                    }
+
+    # First register any newly observed exact-contract posts.
     for candidate in candidates:
         address = str(candidate.get("token_address") or "").strip()
         chain = str(candidate.get("chain") or "").lower()
         price = _valid_price(candidate.get("price_usd"))
-        candidate_records: list[dict[str, Any]] = []
         for post in candidate.get("x_mention_posts") or []:
             handle = str(post.get("handle") or "").lower()
             post_url = str(post.get("url") or "").strip()
             published = _parse_published(str(post.get("published_at") or ""))
             if not address or not chain or not handle or not post_url or published is None:
                 continue
-            key = "|".join((chain, address.lower(), handle, post_url))
+            key = "|".join((*token_identity(chain, address), handle, post_url))
             record = posts.get(key)
             if not isinstance(record, dict):
                 record = {
@@ -309,36 +433,49 @@ def update_x_post_performance(
                     "post_url": post_url,
                     "post_published_at": published.isoformat(),
                     "first_observed_at": now.isoformat(),
-                    "first_observed_price_usd": price,
+                    "first_observed_price_usd": None,
                     "observation_delay_minutes": round(max(0.0, (now - published).total_seconds() / 60), 2),
                     "baseline_semantics": "first scanner observation after post; not the price at post time",
                     "observations": [],
                     "forward_returns": {},
                 }
                 posts[key] = record
-            if price is not None:
-                if _valid_price(record.get("first_observed_price_usd")) is None:
-                    record["first_observed_at"] = now.isoformat()
-                    record["first_observed_price_usd"] = price
-                    record["observation_delay_minutes"] = round(max(0.0, (now - published).total_seconds() / 60), 2)
-                observations = record.setdefault("observations", [])
-                if not observations or observations[-1].get("observed_at") != now.isoformat():
-                    observations.append({"observed_at": now.isoformat(), "price_usd": price})
-                    observations[:] = observations[-120:]
-                    observations_added += 1
-                baseline = _valid_price(record.get("first_observed_price_usd"))
-                if baseline is not None:
-                    elapsed = (now - datetime.fromisoformat(record["first_observed_at"])).total_seconds() / 60
-                    forward = record.setdefault("forward_returns", {})
-                    for target in (5, 15, 60, 360, 1440):
-                        label = f"{target}m"
-                        if elapsed >= target and label not in forward:
-                            forward[label] = {
-                                "observed_at": now.isoformat(),
-                                "observed_after_baseline_minutes": round(elapsed, 2),
-                                "price_usd": price,
-                                "return_pct": round((price / baseline - 1) * 100, 4),
-                            }
+            add_price_observation(record, price, published)
+            matched_records += 1
+
+    # Recheck tracked tokens even after they disappear from the current discovery feeds.
+    # This avoids silently dropping forward outcomes when a token leaves a "latest" list.
+    for update in price_updates or []:
+        chain = str(update.get("chain") or "").lower()
+        address = str(update.get("token_address") or "").strip()
+        price = _valid_price(update.get("price_usd"))
+        if not chain or not address or price is None:
+            continue
+        matched = False
+        for record in posts.values():
+            if not isinstance(record, dict):
+                continue
+            if str(record.get("chain") or "").lower() != chain:
+                continue
+            if normalize_chain_address(chain, record.get("token_address")) != normalize_chain_address(chain, address):
+                continue
+            published = _parse_published(str(record.get("post_published_at") or ""))
+            add_price_observation(record, price, published)
+            matched = True
+        if matched:
+            followup_updates_applied += 1
+
+    for candidate in candidates:
+        address = str(candidate.get("token_address") or "").strip()
+        chain = str(candidate.get("chain") or "").lower()
+        candidate_records: list[dict[str, Any]] = []
+        for post in candidate.get("x_mention_posts") or []:
+            handle = str(post.get("handle") or "").lower()
+            post_url = str(post.get("url") or "").strip()
+            key = "|".join((*token_identity(chain, address), handle, post_url))
+            record = posts.get(key)
+            if not isinstance(record, dict):
+                continue
             candidate_records.append({
                 "handle": handle,
                 "post_url": post_url,
@@ -349,7 +486,6 @@ def update_x_post_performance(
                 "forward_returns": record.get("forward_returns", {}),
                 "baseline_semantics": record.get("baseline_semantics"),
             })
-            matched_records += 1
         candidate["x_post_performance"] = candidate_records
     if len(posts) > 1000:
         ordered = sorted(posts.items(), key=lambda item: str((item[1] or {}).get("first_observed_at") or ""))
@@ -362,6 +498,7 @@ def update_x_post_performance(
         "status": "tracking" if matched_records else "no_matched_posts",
         "matched_post_records": matched_records,
         "new_price_observations": observations_added,
+        "followup_price_updates_applied": followup_updates_applied,
         "tracked_posts_total": len(posts),
         "account_performance": summarize_x_account_performance(posts),
         "baseline_note": "收益以首次扫描观察价为基准，不是推文发布时间的历史成交价；缺少价格时不计算。",

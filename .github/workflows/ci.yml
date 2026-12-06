@@ -18,7 +18,7 @@ on:
     - cron: "*/5 * * * *"
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: multi-chain-research-${{ github.ref }}
@@ -40,6 +40,8 @@ jobs:
 
   research:
     name: Solana and BNB Chain research snapshot
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/strict-golden-only-alerts'))
     steps:
@@ -81,6 +83,7 @@ jobs:
         env:
           TOKEN_LIMIT: "30"
           AVE_API_KEY: ${{ secrets.AVE_API_KEY }}
+          GOPLUS_API_KEY: ${{ secrets.GOPLUS_API_KEY }}
           GMGN_API_KEY: ${{ secrets.GMGN_API_KEY }}
           X_WATCH_FEEDS_JSON: ${{ vars.X_WATCH_FEEDS_JSON }}
           PUMP_API_KEY: ${{ secrets.PUMP_API_KEY }}
@@ -93,6 +96,8 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin main
+          git rebase origin/main
           git add data/snapshots.jsonl
           if [ -f data/golden_tracker.json ]; then git add data/golden_tracker.json; fi
           if [ -f data/telegram_sent.json ]; then git add data/telegram_sent.json; fi
@@ -106,7 +111,19 @@ jobs:
           if [ -f data/x_post_performance.json ]; then git add data/x_post_performance.json; fi
           if ! git diff --cached --quiet; then
             git commit -m "data: save automated research snapshot"
-            git push origin HEAD:main
+            pushed=false
+            for attempt in 1 2 3; do
+              if git push origin HEAD:main; then
+                pushed=true
+                break
+              fi
+              git fetch origin main
+              git rebase origin/main
+            done
+            if [ "$pushed" != "true" ]; then
+              echo "Failed to push workflow state after three rebase attempts"
+              exit 1
+            fi
           fi
       - name: Upload research report
         if: always()

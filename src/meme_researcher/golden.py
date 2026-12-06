@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import json
+import math
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from statistics import median
 from typing import Any
+
+from meme_researcher.identity import normalize_chain_address
 
 FORWARD_HORIZONS = (1, 6, 24)
 
@@ -12,7 +15,7 @@ FORWARD_HORIZONS = (1, 6, 24)
 def _num(value: Any) -> float | None:
     try:
         number = float(value)
-        return number if number > 0 else None
+        return number if math.isfinite(number) and number > 0 else None
     except (TypeError, ValueError):
         return None
 
@@ -76,7 +79,7 @@ def update_golden_tracker(
         if metric is None:
             continue
 
-        key = f"{chain}:{address.lower()}"
+        key = f"{chain}:{normalize_chain_address(chain, address)}"
         row = tokens.get(key)
         if row is None:
             row = {

@@ -53,7 +53,7 @@ class GoldenTrackerTests(unittest.TestCase):
                 ],
                 "2026-12-06T01:10:00+00:00",
             )
-            up = result["tokens"]["solana:up"]["forward_checkpoints"]["1h"]
+            up = result["tokens"]["solana:UP"]["forward_checkpoints"]["1h"]
             down = result["tokens"]["base:down"]["forward_checkpoints"]["1h"]
             self.assertEqual(up["multiple"], 1.5)
             self.assertEqual(up["elapsed_hours"], 1.17)
@@ -75,8 +75,20 @@ class GoldenTrackerTests(unittest.TestCase):
                 ],
                 "2026-12-06T02:00:00+00:00",
             )
-            self.assertEqual(later["tokens"]["solana:up"]["forward_checkpoints"]["1h"]["multiple"], 1.5)
+            self.assertEqual(later["tokens"]["solana:UP"]["forward_checkpoints"]["1h"]["multiple"], 1.5)
             self.assertEqual(later["tokens"]["base:down"]["forward_checkpoints"]["1h"]["return_pct"], -50.0)
+
+
+    def test_solana_base58_case_variants_have_separate_golden_records(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "golden.json"
+            result = update_golden_tracker(path, [
+                {"chain": "solana", "token_address": "A" * 32, "token_symbol": "UP", "market_cap_usd": 1000},
+                {"chain": "solana", "token_address": "a" * 32, "token_symbol": "LO", "market_cap_usd": 2000},
+            ], "2026-12-06T00:00:00+00:00")
+            self.assertEqual(result["new_tokens"], 2)
+            stored = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(len(stored["tokens"]), 2)
 
 
 if __name__ == "__main__":

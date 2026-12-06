@@ -4,7 +4,7 @@ import tempfile
 from pathlib import Path
 from datetime import datetime, timezone
 
-from meme_researcher.x_social import collect_x_mentions, load_x_watch_feeds, parse_x_rss_feed, update_x_post_performance, summarize_x_account_performance
+from meme_researcher.x_social import collect_x_mentions, load_x_watch_feeds, parse_x_rss_feed, update_x_post_performance, summarize_x_account_performance, load_x_followup_targets
 
 
 MINT = "So11111111111111111111111111111111111111112"
@@ -107,6 +107,99 @@ class XSocialTests(unittest.TestCase):
         self.assertEqual(rows["goodsource"]["horizons"]["60m"]["median_return_pct"], 5.0)
         self.assertIn("至少5个", rows["goodsource"]["status"])
         self.assertIn("样本不足", rows["newsource"]["status"])
+
+
+    def test_tracked_token_is_rechecked_after_it_leaves_current_candidates(self):
+        post = {
+            "handle": "example",
+            "url": "https://x.com/example/status/5",
+            "published_at": "2026-12-06T15:55:00+00:00",
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "x_post_performance.json"
+            first_now = datetime(2026, 12, 6, 16, 0, tzinfo=timezone.utc)
+            first = [{"chain": "solana", "token_address": MINT, "price_usd": "1.0", "x_mention_posts": [post]}]
+            update_x_post_performance(first, path, now=first_now)
+            targets = load_x_followup_targets(path, now=first_now)
+            self.assertEqual(targets, [{"chain": "solana", "token_address": MINT}])
+
+            later = datetime(2026, 12, 6, 16, 5, tzinfo=timezone.utc)
+            summary = update_x_post_performance(
+                [], path, now=later,
+                price_updates=[{"chain": "solana", "token_address": MINT, "price_usd": "1.2"}],
+            )
+            self.assertEqual(summary["followup_price_updates_applied"], 1)
+            state = json.loads(path.read_text(encoding="utf-8"))
+            record = next(iter(state["posts"].values()))
+            self.assertAlmostEqual(record["forward_returns"]["5m"]["return_pct"], 20.0, places=3)
+
+
+    def test_solana_base58_contract_matching_is_case_sensitive(self):
+        post_mint = "A" * 32
+        candidate_mint = "a" * 32
+        xml = f"""<rss><channel><item><title>Watching {post_mint}</title>
+        <link>https://x.com/example/status/6</link>
+        <pubDate>Sun, 06 Dec 2026 16:00:00 GMT</pubDate>
+        </item></channel></rss>"""
+        candidate = {"chain": "solana", "token_address": candidate_mint}
+        collect_x_mentions(
+            [candidate],
+            feeds=[{"handle": "example", "feed_url": "https://rss.example/feed"}],
+            fetcher=lambda _: xml,
+            now=datetime(2026, 12, 6, 16, 5, tzinfo=timezone.utc),
+        )
+        self.assertEqual(candidate["x_mention_count"], 0)
+
+
+    def test_default_watchlist_has_multiple_public_rss_mirrors(self):
+        feeds = load_x_watch_feeds(None)
+        self.assertEqual(len(feeds), 8)
+        for feed in feeds:
+            self.assertIn("hub.slarker.me", feed["feed_url"])
+            self.assertEqual(len(feed["fallback_urls"]), 2)
+            self.assertTrue(all(url.startswith("https://") for url in feed["fallback_urls"]))
+
+    def test_x_feed_falls_back_when_primary_mirror_returns_404(self):
+        xml = f"""<rss><channel><item><title>New token {MINT}</title>
+        <link>https://x.com/example/status/7</link>
+        <pubDate>Sun, 06 Dec 2026 16:00:00 GMT</pubDate>
+        </item></channel></rss>"""
+        calls = []
+        def fetch(url):
+            calls.append(url)
+            if "primary.example" in url:
+                raise RuntimeError("HTTP 404")
+            return xml
+        candidate = {"chain": "solana", "token_address": MINT}
+        summary = collect_x_mentions(
+            [candidate],
+            feeds=[{
+                "handle": "example",
+                "feed_url": "https://primary.example/twitter/user/example",
+                "fallback_urls": ["https://backup.example/twitter/user/example"],
+            }],
+            fetcher=fetch,
+            now=datetime(2026, 12, 6, 16, 5, tzinfo=timezone.utc),
+        )
+        self.assertEqual(summary["status"], "connected_with_fallbacks")
+        self.assertEqual(summary["feeds_successful"], 1)
+        self.assertEqual(summary["fallbacks_used"], 1)
+        self.assertEqual(candidate["x_mention_count"], 1)
+        self.assertEqual(len(calls), 2)
+
+    def test_all_x_feed_mirrors_failed_is_reported_unavailable(self):
+        summary = collect_x_mentions(
+            [],
+            feeds=[{
+                "handle": "example",
+                "feed_url": "https://primary.example/feed",
+                "fallback_urls": ["https://backup.example/feed"],
+            }],
+            fetcher=lambda _: (_ for _ in ()).throw(RuntimeError("HTTP 404")),
+        )
+        self.assertEqual(summary["status"], "unavailable")
+        self.assertEqual(summary["feeds_successful"], 0)
+        self.assertEqual(len(summary["errors"]), 1)
 
 
 if __name__ == "__main__":

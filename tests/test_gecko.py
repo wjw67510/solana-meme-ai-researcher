@@ -95,5 +95,23 @@ class GeckoNewPoolTests(unittest.TestCase):
         self.assertEqual(discover_gecko_new_pools(lambda url: [], "bsc"), [])
 
 
+    def test_solana_base58_case_variants_are_not_deduplicated(self):
+        payload = {
+            "data": [
+                {"type": "pool", "attributes": {"address": "pool-upper", "reserve_in_usd": "1000"},
+                 "relationships": {"base_token": {"data": {"id": "solana_UPPER"}}}},
+                {"type": "pool", "attributes": {"address": "pool-lower", "reserve_in_usd": "2000"},
+                 "relationships": {"base_token": {"data": {"id": "solana_LOWER"}}}},
+            ],
+            "included": [
+                {"type": "token", "id": "solana_UPPER", "attributes": {"address": "A" * 32, "name": "Upper", "symbol": "UP"}},
+                {"type": "token", "id": "solana_LOWER", "attributes": {"address": "a" * 32, "name": "Lower", "symbol": "LO"}},
+            ],
+        }
+        rows = discover_gecko_new_pools(lambda _: payload, "solana")
+        self.assertEqual(len(rows), 2)
+        self.assertEqual({row["token_address"] for row in rows}, {"A" * 32, "a" * 32})
+
+
 if __name__ == "__main__":
     unittest.main()

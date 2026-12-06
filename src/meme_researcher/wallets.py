@@ -5,6 +5,8 @@ import os
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+from meme_researcher.identity import normalize_chain_address
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -60,7 +62,7 @@ def _position_mints(row: dict[str, Any]) -> list[str]:
                 if isinstance(item, dict):
                     mint = _first(item, "mint", "tokenMint", "token_address", "coinMint", "address")
                     if mint:
-                        values.append(str(mint).lower())
+                        values.append(normalize_chain_address("solana", mint))
     return values
 
 
@@ -113,7 +115,7 @@ def monitor_smart_wallets(results: list[dict[str, Any]], limit: int = 25) -> dic
 
     overlap: dict[str, list[str]] = {}
     for token in results:
-        address = str(token.get("token_address") or "").lower()
+        address = normalize_chain_address("solana", token.get("token_address"))
         matched = token_wallets.get(address, [])
         if matched:
             overlap[address] = matched

@@ -3,6 +3,8 @@ from __future__ import annotations
 from typing import Any
 from urllib.parse import urlencode
 
+from meme_researcher.identity import normalize_chain_address
+
 
 CLANKER_BASE = "https://www.clanker.world"
 RAYDIUM_LAUNCHLAB_BASE = "https://launch-mint-v1.raydium.io"
@@ -104,7 +106,7 @@ def discover_clanker(get_json, chain: str, limit: int = 20) -> list[dict[str, An
         item = _normalize(row, chain, "Clanker")
         if not item:
             continue
-        key = item["token_address"].lower()
+        key = normalize_chain_address(chain, item["token_address"])
         if key in seen:
             continue
         seen.add(key)
@@ -123,7 +125,7 @@ def discover_raydium_launchlab(get_json, limit: int = 30) -> list[dict[str, Any]
         item = _normalize(row, "solana", "Raydium LaunchLab")
         if not item:
             continue
-        key = item["token_address"]
+        key = normalize_chain_address("solana", item["token_address"])
         if key in seen:
             continue
         seen.add(key)
@@ -144,7 +146,7 @@ def discover_letsbonk_launches(get_json, limit: int = 30) -> list[dict[str, Any]
         item = _normalize(row, "solana", "LetsBonk")
         if not item:
             continue
-        key = item["token_address"].lower()
+        key = normalize_chain_address("solana", item["token_address"])
         if key in seen:
             continue
         seen.add(key)
@@ -163,7 +165,7 @@ def discover_moonshot_new(get_json, limit: int = 30) -> list[dict[str, Any]]:
         item = _normalize(row, "solana", "Moonshot")
         if not item:
             continue
-        key = item["token_address"]
+        key = normalize_chain_address("solana", item["token_address"])
         if key in seen:
             continue
         seen.add(key)
@@ -213,7 +215,7 @@ def discover_bags_launches(get_json, limit: int = 200, max_pages: int = 4) -> li
             item = _normalize(row, "solana", "Bags")
             if not item:
                 continue
-            key = item["token_address"].lower()
+            key = normalize_chain_address("base", item["token_address"])
             if key in seen:
                 continue
             seen.add(key)
@@ -241,7 +243,7 @@ def discover_flaunch_new(get_json, limit: int = 30) -> list[dict[str, Any]]:
         item = _normalize(row, "base", "Flaunch")
         if not item:
             continue
-        key = item["token_address"].lower()
+        key = normalize_chain_address("base", item["token_address"])
         if key in seen:
             continue
         seen.add(key)

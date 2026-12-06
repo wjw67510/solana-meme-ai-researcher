@@ -77,5 +77,21 @@ class CreatorHistoryTests(unittest.TestCase):
             self.assertEqual(stored["results"][0]["creator_address"], "WALLET")
 
 
+    def test_solana_creator_base58_case_is_not_collapsed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "snapshots.jsonl"
+            append_snapshot(path, {"results": [
+                {"chain": "solana", "token_address": "OLD", "creator_address": "A" * 32, "price_usd": 1.0}
+            ]})
+            append_snapshot(path, {"results": [
+                {"chain": "solana", "token_address": "OLD", "creator_address": "A" * 32, "price_usd": 2.0}
+            ]})
+            rows = [{
+                "chain": "solana", "token_address": "NEW", "creator_address": "a" * 32,
+            }]
+            analyze_creator_history(rows, path)
+            self.assertEqual(rows[0]["creator_history"]["prior_observed_token_count"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()
