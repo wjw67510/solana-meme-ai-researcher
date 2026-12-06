@@ -1,0 +1,46 @@
+name: Solana first-party launchpad on-chain radar
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: solana-launchpad-radar-main
+  cancel-in-progress: false
+
+jobs:
+  listen:
+    name: Pump.fun and Raydium LaunchLab creation events
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install project
+        run: python -m pip install -e .
+      - name: Listen to Solana launchpad program events
+        timeout-minutes: 4
+        env:
+          SOLANA_LAUNCH_STREAM_SECONDS: "210"
+          SOLANA_LAUNCH_STATE: data/solana_launch_events.json
+        run: python -m meme_researcher.solana_launch_stream
+      - name: Persist launch event ledger
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ -f data/solana_launch_events.json ]; then
+            git add data/solana_launch_events.json
+          fi
+          if ! git diff --cached --quiet; then
+            git commit -m "data: persist Solana launchpad creation events"
+            git push origin HEAD:main
+          fi
