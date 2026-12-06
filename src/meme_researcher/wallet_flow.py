@@ -149,7 +149,7 @@ def analyze_early_wallet_flow(
         liquidity_change = round((last - first) / first * 100, 2)
 
     return {
-        "status": "observed" if valid else "no_verified_pool_swaps",
+        "status": "observed" if any(row["_side"] == "buy" for row in valid) else "sell_only" if valid else "no_verified_pool_swaps",
         "windows": {"1m": window(60), "3m": window(180), "5m": window(300)},
         "unique_buyers_5m": window(300)["independent_buyers"],
         "unique_sellers_5m": window(300)["independent_sellers"],
