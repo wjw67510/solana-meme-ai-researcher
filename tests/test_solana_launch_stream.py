@@ -72,17 +72,20 @@ class SolanaLaunchStreamTests(unittest.TestCase):
     def test_extract_native_transfers_reads_only_explicit_parsed_system_transfers(self):
         tx = {
             "transaction": {"message": {"instructions": [
-                {"program": "system", "parsed": {"type": "transfer", "info": {
-                    "source": "FUNDER", "destination": "BUYER", "lamports": 250000000}},
+                {"program": "system", "parsed": {
+                    "type": "transfer",
+                    "info": {"source": "FUNDER", "destination": "BUYER", "lamports": 250000000},
                 }},
-                {"program": "spl-token", "parsed": {"type": "transfer", "info": {
-                    "source": "TOKEN_A", "destination": "TOKEN_B", "amount": "999"}},
+                {"program": "spl-token", "parsed": {
+                    "type": "transfer",
+                    "info": {"source": "TOKEN_A", "destination": "TOKEN_B", "amount": "999"},
                 }},
             ]}},
             "meta": {"innerInstructions": [{"instructions": [
-                {"program": "system", "parsed": {"type": "transfer", "info": {
-                    "source": "FUNDER2", "destination": "BUYER", "lamports": 500000000}},
-                }}
+                {"program": "system", "parsed": {
+                    "type": "transfer",
+                    "info": {"source": "FUNDER2", "destination": "BUYER", "lamports": 500000000},
+                }},
             ]}]},
         }
         transfers = extract_native_transfers(tx)
