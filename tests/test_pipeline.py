@@ -81,3 +81,22 @@ class HistoryTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EarlyTokenDecisionTests(unittest.TestCase):
+    def test_new_active_token_is_watch_candidate_not_buy(self):
+        from meme_researcher.decision import assess_token
+        x={"pool_age_hours":8,"liquidity_usd":25000,"volume_24h_usd":18000,"buys_24h":80,"sells_24h":65,"price_change_24h_pct":12,"risk_flags":[]}
+        result=assess_token(x)
+        self.assertEqual(result["decision"],"SHORTLIST")
+        self.assertIn("非买入指令",result["decision_label"])
+        self.assertIn("未验证",result["security_status"])
+
+    def test_old_or_risky_token_is_rejected(self):
+        from meme_researcher.decision import assess_token
+        x={"pool_age_hours":72,"liquidity_usd":100,"volume_24h_usd":0,"buys_24h":0,"sells_24h":0,"risk_flags":["流动性极低或缺失"]}
+        self.assertNotEqual(assess_token(x)["decision"],"SHORTLIST")
+
+    def test_empty_results_means_no_recommendation(self):
+        from meme_researcher.decision import build_decisions
+        self.assertEqual(build_decisions([])["status"],"NO_RECOMMENDATION")
