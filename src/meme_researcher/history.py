@@ -121,7 +121,7 @@ def compare_candidate_rechecks(
                     continue
                 key = (
                     str(item.get("chain") or "solana").lower(),
-                    str(item.get("token_address") or "").lower(),
+                    token_identity(item.get("chain") or "solana", item.get("token_address"))[1],
                 )
                 previous_by_identity[key] = item
 
