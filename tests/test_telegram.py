@@ -62,7 +62,7 @@ class TelegramTests(unittest.TestCase):
                 self.assertEqual(second["status"], "already_sent")
         self.assertEqual(mocked.call_count, 1)
 
-    def test_golden_message_has_plain_language_and_contract_links(self):
+    def test_golden_message_sends_token_and_address_as_separate_messages(self):
         self.assertEqual(_money(42629), "$42.6K")
         chart, explorer = _token_links("solana", "So111111")
         self.assertIn("dexscreener.com/solana/So111111", chart)
@@ -86,16 +86,16 @@ class TelegramTests(unittest.TestCase):
             with patch("meme_researcher.telegram.urlopen", return_value=Response()) as mocked:
                 result = send_golden_leaderboard(tracker)
         self.assertEqual(result["status"], "sent")
-        body = parse_qs(mocked.call_args.args[0].data.decode())["text"][0]
-        self.assertIn("So111111", body)
-        self.assertIn("dexscreener.com/solana/So111111", body)
-        self.assertIn("刚发现时市值", body)
-        self.assertIn("首次发现：2026-12-06 16:00:00", body)
-        self.assertIn("最高点时间：2026-12-06 16:20:00", body)
-        self.assertIn("最近更新：2026-12-06 16:30:00", body)
-        self.assertIn("<pre>So111111</pre>", body)
-        self.assertIn("parse_mode=HTML", mocked.call_args.args[0].data.decode())
-
+        self.assertEqual(result["tokens_sent"], 1)
+        self.assertEqual(mocked.call_count, 2)
+        detail = parse_qs(mocked.call_args_list[0].args[0].data.decode())["text"][0]
+        address_only = parse_qs(mocked.call_args_list[1].args[0].data.decode())["text"][0]
+        self.assertIn("刚发现时市值", detail)
+        self.assertIn("首次发现：2026-12-06 16:00:00", detail)
+        self.assertIn("最高点时间：2026-12-06 16:20:00", detail)
+        self.assertIn("最近更新：2026-12-06 16:30:00", detail)
+        self.assertIn("dexscreener.com/solana/So111111", detail)
+        self.assertEqual(address_only, "So111111")
 
     def test_growth_alerts_only_send_new_milestones_and_include_copyable_address(self):
         class Response:
