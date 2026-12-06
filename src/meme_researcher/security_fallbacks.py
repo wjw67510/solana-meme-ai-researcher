@@ -140,6 +140,15 @@ def fetch_rugcheck_security(address: str, get_json) -> dict[str, Any]:
         missing.append("topHolders.percent（前10持有人比例不完整）")
     if not any(key in payload for key in ("creatorBalance", "creator_balance", "creator")):
         missing.append("creatorBalance/creator")
+    # RugCheck's report is useful for Solana authority, holder and liquidity
+    # risk, but it does not establish EVM-style buy/sell honeypot checks.
+    # Keep these as explicit unknowns so this provider alone cannot pass the
+    # project's full security gate.
+    missing.extend([
+        "Solana 买入限制/无法买入行为检查",
+        "Solana 卖出限制/无法卖出行为检查",
+        "Solana honeypot 行为检查",
+    ])
     risks = payload.get("risks") if isinstance(payload.get("risks"), list) else []
     risk_flags = []
     for risk in risks:
