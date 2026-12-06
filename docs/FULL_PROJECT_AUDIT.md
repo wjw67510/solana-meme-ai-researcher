@@ -29,9 +29,10 @@ Audit baseline: main commit `b59f0cf6abd96ba1009dc7ad3ff6913da5edb841` (2026-12-
 ## Remaining priority work
 
 ### P0 — operational proof
+- The repository contains five-minute cron definitions, but the Actions history inspected during this audit had no `schedule`-event runs. A successful push-triggered scan exists, but this does not prove the cloud schedules are firing. Verify Actions are enabled for the repository/default branch and confirm a real scheduled run before calling this autonomous monitoring.
 - Confirm every scheduled workflow's latest successful run, not just unit tests.
 - Add source health timestamps, last successful fetch, last error, records received, and stale-data alarms to each source.
-- Protect `main` with required CI checks and prevent routine automation from pushing unreviewed source-code changes.
+- `main` currently has no branch-protection rule, while automation persists data by committing directly to `main`. Move runtime state to a dedicated data branch/artifact store first; then protect source `main` with required CI checks without breaking state writers.
 - Confirm the Telegram bot receives a test alert and that alert deduplication survives concurrent runs.
 
 ### P1 — early launch coverage
