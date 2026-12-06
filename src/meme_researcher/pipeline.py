@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from meme_researcher.history import append_snapshot, review_history
-from meme_researcher.ave import discover_new_tokens, fetch_contract_risk, summarize_contract_risk
+from meme_researcher.ave import discover_market_tokens, fetch_contract_risk, summarize_contract_risk
 from meme_researcher.decision import build_decisions
 from meme_researcher.telegram import send_candidate_alerts, send_test_message
 from meme_researcher.socials import summarize_social_presence
@@ -185,7 +185,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             candidate.setdefault("research_notes", []).append("DexScreener 检测到推广/Boost记录；可能是付费曝光，不代表真实社区热度")
         if candidate["community_takeover"]:
             candidate.setdefault("research_notes", []).append("DexScreener 标记为社区接管；需核实接管团队与历史背景")
-    ave_tokens, ave_errors = discover_new_tokens(limit_per_chain=limit)
+    ave_tokens, ave_errors = discover_market_tokens(limit_per_chain=limit)
     errors.extend(ave_errors)
     by_identity = {(x.get('chain'), str(x.get('token_address', '')).lower()): x for x in results}
     for candidate in ave_tokens:
@@ -193,6 +193,8 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         if key in by_identity:
             existing = by_identity[key]
             existing['sources'] = sorted(set(existing.get('sources', ['DexScreener']) + ['AVE']))
+            existing['ave_source_topics'] = sorted(set(existing.get('ave_source_topics', []) + candidate.get('ave_source_topics', [])))
+            existing['ave_price_change_24h_pct'] = candidate.get('price_change_24h_pct')
             existing['holders'] = candidate.get('holders')
             existing['ave_url'] = candidate.get('url')
             existing['ave_created_at'] = candidate.get('ave_created_at')
@@ -200,6 +202,8 @@ def run_research(limit: int = 30) -> dict[str, Any]:
                 if not existing.get(field): existing[field] = candidate.get(field)
         else:
             candidate['sources'] = ['AVE']
+            candidate['price_change_24h_pct'] = float(candidate.get('price_change_24h_pct') or 0)
+            candidate['ave_price_change_24h_pct'] = candidate['price_change_24h_pct']
             liq = float(candidate.get('liquidity_usd') or 0)
             vol = float(candidate.get('volume_24h_usd') or 0)
             txs = int(candidate.get('buys_24h') or 0) + int(candidate.get('sells_24h') or 0)
