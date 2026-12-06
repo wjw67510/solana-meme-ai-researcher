@@ -28,6 +28,7 @@ def _message(report: dict[str, Any], candidates: list[dict[str, Any]]) -> str:
             f"社交：{item.get('social_status') or '未知'}；X：{item.get('x_url') or '未提供'}；TG：{item.get('telegram_url') or '未提供'}",
             f"X粉丝：{item.get('x_followers_status') or '未查询'}；创建者历史：{item.get('creator_history_status') or '未知'}",
             f"推广标记：Boost={item.get('dexscreener_boosted', False)}；社区接管={item.get('community_takeover', False)}",
+            f"周榜观察钱包重合：{item.get('smart_wallet_overlap_count', 0)} 个；钱包：{', '.join(item.get('smart_wallets') or []) or '暂无匹配'}",
             f"风险：{'；'.join(item.get('objections') or item.get('risk_flags') or []) or '仍需独立核查'}",
             "",
         ])
