@@ -149,7 +149,7 @@ class RadarActivityAlertTests(unittest.TestCase):
         row = {
             "gecko_new_pool": True, "chain": "bsc", "token_address": "0xabc",
             "token_symbol": "ALM", "token_name": "Example",
-            "liquidity_usd": 12000, "buyers_5m": 2, "buys_5m": 2, "sells_5m": 1,
+            "pool_age_hours": 1.0, "liquidity_usd": 12000, "buyers_5m": 2, "buys_5m": 2, "sells_5m": 1,
             "price_change_5m_pct": 12.5, "price_change_15m_pct": 20
         }
         calls = []
