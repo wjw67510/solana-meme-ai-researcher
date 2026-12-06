@@ -1,0 +1,122 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any, Callable
+
+GECKO_NETWORKS = {
+    "solana": "solana",
+    "bsc": "bsc",
+    "base": "base",
+    "ethereum": "eth",
+}
+
+
+def _num(value: Any) -> float:
+    try:
+        number = float(value)
+        return number if number == number and abs(number) != float("inf") else 0.0
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _token_address(token_id: str, network: str) -> str:
+    prefix = f"{network}_"
+    return token_id[len(prefix):] if token_id.lower().startswith(prefix) else token_id
+
+
+def discover_gecko_new_pools(
+    get_json: Callable[[str], Any],
+    chain: str,
+    limit: int = 30,
+) -> list[dict[str, Any]]:
+    """Read GeckoTerminal's public new-pools feed; no API key required."""
+    network = GECKO_NETWORKS.get(chain)
+    if not network:
+        return []
+    payload = get_json(
+        f"https://api.geckoterminal.com/api/v2/networks/{network}/new_pools"
+        "?include=base_token,quote_token,dex&page=1"
+    )
+    if not isinstance(payload, dict):
+        return []
+    included = payload.get("included") or []
+    tokens = {
+        str(item.get("id") or ""): item.get("attributes") or {}
+        for item in included
+        if isinstance(item, dict) and item.get("type") == "token"
+    }
+    rows: dict[str, dict[str, Any]] = {}
+    for pool in payload.get("data") or []:
+        if not isinstance(pool, dict):
+            continue
+        attrs = pool.get("attributes") or {}
+        relationships = pool.get("relationships") or {}
+        base_ref = ((relationships.get("base_token") or {}).get("data") or {})
+        token_id = str(base_ref.get("id") or "")
+        token = tokens.get(token_id, {})
+        address = str(token.get("address") or _token_address(token_id, network)).strip()
+        if not address:
+            continue
+        txns = attrs.get("transactions") or {}
+        volume = attrs.get("volume_usd") or {}
+        changes = attrs.get("price_change_percentage") or {}
+        m5 = txns.get("m5") or {}
+        m15 = txns.get("m15") or {}
+        h1 = txns.get("h1") or {}
+        h24 = txns.get("h24") or {}
+        created = attrs.get("pool_created_at")
+        age_hours = None
+        if created:
+            try:
+                dt = datetime.fromisoformat(str(created).replace("Z", "+00:00"))
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                age_hours = max(0.0, (datetime.now(timezone.utc) - dt).total_seconds() / 3600)
+            except (TypeError, ValueError, OverflowError):
+                pass
+        row = {
+            "chain": chain,
+            "token_address": address,
+            "token_name": token.get("name") or attrs.get("name") or "Unknown",
+            "token_symbol": token.get("symbol") or "N/A",
+            "price_usd": attrs.get("base_token_price_usd"),
+            "liquidity_usd": round(_num(attrs.get("reserve_in_usd")), 2),
+            "volume_24h_usd": round(_num(volume.get("h24")), 2),
+            "buys_24h": int(_num(h24.get("buys"))),
+            "sells_24h": int(_num(h24.get("sells"))),
+            "buyers_24h": int(_num(h24.get("buyers"))),
+            "sellers_24h": int(_num(h24.get("sellers"))),
+            "buys_5m": int(_num(m5.get("buys"))),
+            "sells_5m": int(_num(m5.get("sells"))),
+            "buyers_5m": int(_num(m5.get("buyers"))),
+            "sellers_5m": int(_num(m5.get("sellers"))),
+            "buys_15m": int(_num(m15.get("buys"))),
+            "sells_15m": int(_num(m15.get("sells"))),
+            "buyers_15m": int(_num(m15.get("buyers"))),
+            "sellers_15m": int(_num(m15.get("sellers"))),
+            "buys_1h": int(_num(h1.get("buys"))),
+            "sells_1h": int(_num(h1.get("sells"))),
+            "price_change_5m_pct": round(_num(changes.get("m5")), 2),
+            "price_change_15m_pct": round(_num(changes.get("m15")), 2),
+            "price_change_30m_pct": round(_num(changes.get("m30")), 2),
+            "price_change_1h_pct": round(_num(changes.get("h1")), 2),
+            "price_change_6h_pct": round(_num(changes.get("h6")), 2),
+            "price_change_24h_pct": round(_num(changes.get("h24")), 2),
+            "fdv_usd": round(_num(attrs.get("fdv_usd")), 2),
+            "market_cap_usd": round(_num(attrs.get("market_cap_usd")), 2),
+            "pool_age_hours": round(age_hours, 3) if age_hours is not None else None,
+            "pair_address": str(attrs.get("address") or ""),
+            "url": f"https://www.geckoterminal.com/{network}/pools/{attrs.get('address') or ''}",
+            "sources": ["GeckoTerminal"],
+            "gecko_new_pool": True,
+            "research_score": 0,
+            "risk_flags": ["由 GeckoTerminal 新池列表发现；尚待 DexScreener 或其他市场数据交叉验证"],
+            "score_explanation": "新池雷达记录，不是推荐",
+        }
+        key = address.lower()
+        previous = rows.get(key)
+        if previous is None or row["liquidity_usd"] > previous["liquidity_usd"]:
+            rows[key] = row
+        if len(rows) >= limit:
+            break
+    return list(rows.values())
