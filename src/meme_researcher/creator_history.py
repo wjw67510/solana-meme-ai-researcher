@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 from typing import Any
 
@@ -8,14 +9,14 @@ from typing import Any
 def _positive(value: Any) -> float | None:
     try:
         number = float(value)
-        return number if number > 0 else None
+        return number if math.isfinite(number) and number > 0 else None
     except (TypeError, ValueError):
         return None
 
 
 def analyze_creator_history(results: list[dict[str, Any]], snapshot_path: Path) -> dict[str, Any]:
     """Summarize only previously persisted observations for each explicit creator wallet."""
-    history: dict[str, dict[str, dict[str, Any]]] = {}
+    history: dict[tuple[str, str], dict[str, dict[str, Any]]] = {}
     if snapshot_path.exists():
         for line in snapshot_path.read_text(encoding="utf-8").splitlines():
             try:
@@ -27,26 +28,36 @@ def analyze_creator_history(results: list[dict[str, Any]], snapshot_path: Path) 
                 if not isinstance(token, dict):
                     continue
                 creator = str(token.get("creator_address") or "").strip().lower()
+                chain = str(token.get("chain") or "").strip().lower()
                 address = str(token.get("token_address") or "").strip().lower()
                 price = _positive(token.get("price_usd"))
-                if not creator or not address or price is None:
+                if not creator or not chain or not address or price is None:
                     continue
-                entry = history.setdefault(creator, {}).setdefault(address, {"first_price": price, "last_price": price, "observations": 0})
+                creator_key = (chain, creator)
+                entry = history.setdefault(creator_key, {}).setdefault(address, {"first_price": price, "last_price": price, "observations": 0})
                 entry["last_price"] = price
                 entry["observations"] += 1
 
     by_creator: dict[str, dict[str, Any]] = {}
     for item in results:
         creator = str(item.get("creator_address") or "").strip()
+        chain = str(item.get("chain") or "").strip().lower()
         address = str(item.get("token_address") or "").strip().lower()
         if not creator:
             item["creator_history_status"] = "unknown_no_creator_address"
             item["creator_history"] = None
             continue
-        prior = {token: data for token, data in history.get(creator.lower(), {}).items() if token != address}
+        if not chain:
+            item["creator_history_status"] = "unknown_no_chain"
+            item["creator_history"] = None
+            continue
+        creator_key = (chain, creator.lower())
+        prior = {token: data for token, data in history.get(creator_key, {}).items() if token != address}
         returns = [(data["last_price"] / data["first_price"] - 1) * 100 for data in prior.values() if data["observations"] >= 2 and data["first_price"] > 0]
         summary = {
             "status": "observed" if prior else "no_prior_observed_tokens",
+            "chain": chain,
+            "creator_address": creator.lower(),
             "prior_observed_token_count": len(prior),
             "prior_tokens_with_multiple_price_observations": len(returns),
             "observed_return_avg_pct": round(sum(returns) / len(returns), 2) if returns else None,
@@ -55,11 +66,11 @@ def analyze_creator_history(results: list[dict[str, Any]], snapshot_path: Path) 
         }
         item["creator_history"] = summary
         item["creator_history_status"] = summary["status"]
-        by_creator[creator.lower()] = summary
+        by_creator[f"{chain}:{creator.lower()}"] = summary
 
     return {
         "creators_checked": len(by_creator),
         "creators_with_prior_observed_tokens": sum(1 for value in by_creator.values() if value["prior_observed_token_count"] > 0),
         "creator_summaries": by_creator,
-        "note": "只使用此前快照；当前扫描不会被算作自己的历史。没有明确创建者地址或历史样本时保持未知。",
+        "note": "只使用此前快照；当前扫描不会被算作自己的历史。没有明确创建者地址、链标识或历史样本时保持未知。",
     }
