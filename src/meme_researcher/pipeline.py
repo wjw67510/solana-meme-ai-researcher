@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import sys
 from datetime import datetime, timezone
@@ -116,20 +117,27 @@ def fetch_token_pairs(address: str, chain: str = "solana") -> list[dict[str, Any
 
 def _number(value: Any) -> float:
     try:
-        return float(value or 0)
-    except (TypeError, ValueError):
+        number = float(value or 0)
+    except (TypeError, ValueError, OverflowError):
         return 0.0
+    return number if math.isfinite(number) else 0.0
+
+
+def _mapping(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
 
 
 def analyze_pair(pair: dict[str, Any], chain: str | None = None, profile: dict[str, Any] | None = None) -> dict[str, Any]:
-    liquidity = _number((pair.get("liquidity") or {}).get("usd"))
-    volume = _number((pair.get("volume") or {}).get("h24"))
-    txns = pair.get("txns") or {}
-    h1 = txns.get("h1") or {}
-    h24 = txns.get("h24") or {}
+    pair = _mapping(pair)
+    base_token = _mapping(pair.get("baseToken"))
+    liquidity = _number(_mapping(pair.get("liquidity")).get("usd"))
+    volume = _number(_mapping(pair.get("volume")).get("h24"))
+    txns = _mapping(pair.get("txns"))
+    h1 = _mapping(txns.get("h1"))
+    h24 = _mapping(txns.get("h24"))
     buys_1h, sells_1h = _number(h1.get("buys")), _number(h1.get("sells"))
     buys_24h, sells_24h = _number(h24.get("buys")), _number(h24.get("sells"))
-    price_change = pair.get("priceChange") or {}
+    price_change = _mapping(pair.get("priceChange"))
     change_1h, change_24h = _number(price_change.get("h1")), _number(price_change.get("h24"))
     fdv = _number(pair.get("fdv"))
     pair_created = _number(pair.get("pairCreatedAt"))
@@ -162,7 +170,7 @@ def analyze_pair(pair: dict[str, Any], chain: str | None = None, profile: dict[s
         flags.append("交易池创建不足2小时，数据极不稳定")
     if fdv and liquidity and fdv / liquidity > 100:
         flags.append("FDV与流动性比值过高")
-    if not pair.get("baseToken", {}).get("address"):
+    if not base_token.get("address"):
         flags.append("缺少代币地址")
 
     score = min(100, score)
@@ -171,17 +179,17 @@ def analyze_pair(pair: dict[str, Any], chain: str | None = None, profile: dict[s
     elif flags:
         score = min(score, 70)
 
-    social = summarize_social_presence((profile or {}).get("links"), pair.get("info") or {})
+    social = summarize_social_presence(_mapping(profile).get("links"), _mapping(pair.get("info")))
     return {
         **social,
         "chain": str(chain or pair.get("chainId") or "solana").lower(),
-        "token_address": (pair.get("baseToken") or {}).get("address", ""),
-        "token_name": (pair.get("baseToken") or {}).get("name", "Unknown"),
-        "token_symbol": (pair.get("baseToken") or {}).get("symbol", "N/A"),
+        "token_address": base_token.get("address", ""),
+        "token_name": base_token.get("name", "Unknown"),
+        "token_symbol": base_token.get("symbol", "N/A"),
         "dex": pair.get("dexId", "unknown"),
         "pair_address": pair.get("pairAddress", ""),
         "url": pair.get("url", ""),
-        "price_usd": pair.get("priceUsd"),
+        "price_usd": pair.get("priceUsd") if _number(pair.get("priceUsd")) > 0 else None,
         "liquidity_usd": round(liquidity, 2),
         "volume_24h_usd": round(volume, 2),
         "buys_24h": int(buys_24h),
