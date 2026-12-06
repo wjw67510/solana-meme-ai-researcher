@@ -17,12 +17,13 @@ class AveTests(unittest.TestCase):
             {"chain": "solana", "token": "So111", "name": "Sol", "symbol": "SOL", "tvl": "30000", "tx_volume_u_24h": "12000", "created_at": 1700000000},
             {"chain": "bsc", "token": "0xabc", "name": "Bee", "symbol": "BEE", "tvl": "20000", "tx_volume_u_24h": "8000", "created_at": 1700000000},
             {"chain": "eth", "token": "0xdef", "name": "Other", "symbol": "OTH"},
+            {"chain": "base", "token": "0xbase", "name": "Base token", "symbol": "BASE"},
         ]
         with patch.dict(os.environ, {"AVE_API_KEY": "test-key"}):
             with patch("meme_researcher.ave._request", side_effect=lambda path, params=None: payload if params and params.get("topic") == "new" else []):
                 rows, errors = discover_new_tokens()
-        self.assertEqual({x["chain"] for x in rows}, {"solana", "bsc"})
-        self.assertEqual({x["token_address"] for x in rows}, {"So111", "0xabc"})
+        self.assertEqual({x["chain"] for x in rows}, {"solana", "bsc", "ethereum", "base"})
+        self.assertEqual({x["token_address"] for x in rows}, {"So111", "0xabc", "0xdef", "0xbase"})
         self.assertEqual(errors, [])
 
     def test_contract_risk_flags_honeypot_and_mint(self):

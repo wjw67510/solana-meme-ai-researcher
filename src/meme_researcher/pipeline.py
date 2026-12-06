@@ -31,7 +31,7 @@ def get_json(url: str, timeout: int = 20) -> Any:
 
 
 def discover_tokens(chain: str, limit: int = 30) -> list[dict[str, Any]]:
-    """Discover recently surfaced Solana token profiles; public endpoint, no key."""
+    """Discover recently surfaced token profiles for one supported chain; public endpoint, no key."""
     payload = get_json(f"{DEX_BASE}/token-profiles/latest/v1")
     if not isinstance(payload, list):
         raise ValueError("Unexpected token profile response")
@@ -144,7 +144,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
     errors: list[str] = []
     results: list[dict[str, Any]] = []
     discovered_by_chain: dict[str, int] = {}
-    for chain in ("solana", "bsc"):
+    for chain in ("solana", "bsc", "base", "ethereum"):
         try:
             tokens = discover_tokens(chain, limit=limit)
             discovered_by_chain[chain] = len(tokens)
@@ -242,19 +242,19 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "ave_discovered_tokens": len(ave_tokens),
         "ave_contract_risk_checks": ave_risk_checks,
         "ave_status": "已配置 API Key" if os.getenv("AVE_API_KEY", "").strip() else "等待配置免费 API Key",
-        "chains": ["solana", "bsc"],
+        "chains": ["solana", "bsc", "base", "ethereum"],
         "discovered_profiles_by_chain": discovered_by_chain,
         "analyzed_tokens": len(results),
         "radar_summary": radar_summary,
-        "scan_audit": {"profiles_discovered": sum(discovered_by_chain.values()), "tokens_analyzed": len(results), "provider_errors": len(errors), "provider_error_details": errors[:20], "recommendation_count": sum(int((part or {}).get("shortlist_count") or 0) for part in ({chain: build_decisions([x for x in results if x.get("chain") == chain]) for chain in ("solana", "bsc")}).values())},
+        "scan_audit": {"profiles_discovered": sum(discovered_by_chain.values()), "tokens_analyzed": len(results), "provider_errors": len(errors), "provider_error_details": errors[:20], "recommendation_count": sum(int((part or {}).get("shortlist_count") or 0) for part in ({chain: build_decisions([x for x in results if x.get("chain") == chain]) for chain in ("solana", "bsc", "base", "ethereum")}).values())},
         "errors": errors,
-        "methodology": "Separate Solana and BNB screening. DexScreener market data plus optional AVE new-token discovery and contract risk reports. Not an investment recommendation.",
+        "methodology": "Separate Solana, BNB Chain, Base and Ethereum screening. DexScreener public market data plus optional AVE discovery and contract risk reports. Not an investment recommendation.",
         "results": results,
         "decision_summary": {
             "summary": "Solana 与 BNB Chain 分开筛选；以下候选仅供研究观察，不是买入指令。",
-            "status": "SHORTLIST_AVAILABLE" if any(build_decisions([x for x in results if x.get("chain") == chain])["status"] == "SHORTLIST_AVAILABLE" for chain in ("solana", "bsc")) else "NO_RECOMMENDATION",
-            "by_chain": {chain: build_decisions([x for x in results if x.get("chain") == chain]) for chain in ("solana", "bsc")},
-            "top_candidates": [dict(candidate, chain=chain) for chain in ("solana", "bsc") for candidate in build_decisions([x for x in results if x.get("chain") == chain])["top_candidates"]],
+            "status": "SHORTLIST_AVAILABLE" if any(build_decisions([x for x in results if x.get("chain") == chain])["status"] == "SHORTLIST_AVAILABLE" for chain in ("solana", "bsc", "base", "ethereum")) else "NO_RECOMMENDATION",
+            "by_chain": {chain: build_decisions([x for x in results if x.get("chain") == chain]) for chain in ("solana", "bsc", "base", "ethereum")},
+            "top_candidates": [dict(candidate, chain=chain) for chain in ("solana", "bsc", "base", "ethereum") for candidate in build_decisions([x for x in results if x.get("chain") == chain])["top_candidates"]],
         },
         "historical_review": {"sample_count": 0, "average_forward_return_pct": None, "positive_rate_pct": None, "note": "尚无足够连续快照"},
     }

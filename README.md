@@ -1,10 +1,10 @@
 # Solana Meme AI Researcher
 
-免费优先的 Solana 与 BNB Smart Chain（币安智能链）Meme 代币公开数据研究项目。
+免费优先的 Solana、BNB Chain、Base 与 EthereumMeme 代币公开数据研究项目。
 
 ## 当前版本（v0.9.0 多角色研究团队开发中）
 
-- 自动发现 DexScreener 与 AVE 最新公开 Solana 与 BNB Chain token profiles，两条链分别筛查、分别评分和分别保存历史。\n- 新增早期新币决策名单：显示候选币名、合约地址、池龄、流动性、成交量、入选理由、反对理由和安全验证状态；无合格候选时明确显示暂不推荐。\n- 候选仅供优先研究，不是买入指令；合约权限、持仓集中度和 honeypot 未验证时明确标注。
+- 自动发现 DexScreener 与 AVE 最新公开 Solana、BNB Chain、Base 与 Ethereum token profiles，两条链分别筛查、分别评分和分别保存历史。\n- 新增早期新币决策名单：显示候选币名、合约地址、池龄、流动性、成交量、入选理由、反对理由和安全验证状态；无合格候选时明确显示暂不推荐。\n- 候选仅供优先研究，不是买入指令；合约权限、持仓集中度和 honeypot 未验证时明确标注。
 - 拉取交易池公开指标：流动性、24 小时成交量、买卖笔数、价格波动、FDV、交易池年龄。
 - 透明规则评分与风险提示；多角色报告说明数据、研究、风险、回测和工程检查职责。
 - 输出 JSON 与 Markdown 报告。
@@ -78,3 +78,11 @@ python -m meme_researcher.pipeline
 ```
 
 完整操作说明见 [docs/OPERATIONS.md](docs/OPERATIONS.md)，团队角色见 [docs/TEAM_ROLES.md](docs/TEAM_ROLES.md)。
+
+
+## 四链早期雷达修复（开发分支）
+
+- DexScreener 最新 token profile 扫描扩展为 Solana、BNB Chain、Base、Ethereum 四条链；每条链独立查询交易池、分析并计数。
+- AVE 已知榜单返回的 Base/Ethereum 代币不再因链名不在白名单而被静默丢弃；只调用已验证的榜单 topic，避免猜测接口参数。
+- 雷达阶段与重点候选继续分开：新币先进入观察，不因尚无完整 24 小时数据而直接消失；风险门槛不会为了追涨而取消。
+- 外部 flap.sh/第三方“聪明钱共振”消息目前尚未接入为实时数据源；报告不会伪称已监控该服务。要接入需有其公开 API/Webhook 规范或合法可用的数据接口。
