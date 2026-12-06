@@ -223,6 +223,28 @@ class EarlyTokenDecisionTests(unittest.TestCase):
         self.assertNotEqual(result["decision"], "SHORTLIST")
         self.assertTrue(any("异常换手" in item for item in result["objections"]))
 
+    def test_15m_sell_pressure_blocks_even_when_5m_buy_signal_is_strong(self):
+        from meme_researcher.decision import assess_token
+        x = self.candidate(1.0)
+        x.update({
+            "buys_5m": 8, "sells_5m": 2, "buyers_5m": 7, "sellers_5m": 2,
+            "buys_15m": 12, "sells_15m": 20, "buyers_15m": 8, "sellers_15m": 11,
+        })
+        result = assess_token(x)
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+        self.assertTrue(any("15分钟买卖方向与独立钱包同时显示卖压" in item for item in result["objections"]))
+
+    def test_5m_sell_pressure_cannot_be_hidden_by_positive_15m_window(self):
+        from meme_researcher.decision import assess_token
+        x = self.candidate(1.0)
+        x.update({
+            "buys_5m": 1, "sells_5m": 9, "buyers_5m": 1, "sellers_5m": 7,
+            "buys_15m": 18, "sells_15m": 10, "buyers_15m": 12, "sellers_15m": 7,
+        })
+        result = assess_token(x)
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+        self.assertTrue(any("5分钟买卖方向与独立钱包同时显示卖压" in item for item in result["objections"]))
+
     def test_five_minute_volume_share_can_confirm_acceleration(self):
         from meme_researcher.decision import assess_token
         x = self.candidate(1.0)
