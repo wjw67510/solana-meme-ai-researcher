@@ -163,7 +163,7 @@ class SolanaSignatureGapBackfillTests(unittest.TestCase):
         self.assertEqual([row["signature"] for row in result["signatures"]], ["middle", "newest"])
         self.assertTrue(result["cursor_found"])
 
-    def test_backfill_marks_cursor_outside_cap_as_truncated(self):
+    def test_backfill_marks_cursor_outside_page_as_truncated(self):
         from meme_researcher.solana_launch_stream import backfill_recent_signatures
 
         def fake_rpc(method, params):
@@ -173,6 +173,7 @@ class SolanaSignatureGapBackfillTests(unittest.TestCase):
         self.assertEqual(result["status"], "truncated")
         self.assertFalse(result["cursor_found"])
         self.assertEqual(len(result["signatures"]), 5)
+        self.assertEqual(result["oldest_signature"], "sig-4")
 
     def test_backfill_excludes_failed_transactions_and_caps_limit(self):
         from meme_researcher.solana_launch_stream import backfill_recent_signatures
@@ -190,19 +191,49 @@ class SolanaSignatureGapBackfillTests(unittest.TestCase):
         self.assertEqual([row["signature"] for row in result["signatures"]], ["good"])
         self.assertEqual(result["status"], "complete")
 
-    def test_replay_updates_per_program_cursor_and_reports_truncation(self):
+    def test_replay_paginates_across_runs_and_advances_cursor_only_when_recovered(self):
         from meme_researcher.solana_launch_stream import replay_program_gaps
+
+        calls = []
+        pages = [
+            [{"signature": "newest", "err": None}, {"signature": "older-1", "err": None}],
+            [{"signature": "older-2", "err": None}, {"signature": "old-cursor", "err": None}],
+        ]
 
         def fake_rpc(method, params):
             if method == "getSignaturesForAddress":
-                return [{"signature": "latest", "err": None}]
+                config = params[1]
+                calls.append(config.copy())
+                return pages.pop(0)
             if method == "getTransaction":
                 return {"meta": {"err": None, "logMessages": ["Program log: Instruction: Buy"],
                                  "preTokenBalances": [], "postTokenBalances": []}}
             raise AssertionError(method)
 
         state = {"program_cursors": {"Program": "old-cursor"}}
-        result = replay_program_gaps(state, ("Program",), rpc_call=fake_rpc, limit=10)
-        self.assertEqual(result["programs"]["Program"]["status"], "truncated")
+        first = replay_program_gaps(state, ("Program",), rpc_call=fake_rpc, limit=2)
+        self.assertEqual(first["programs"]["Program"]["status"], "truncated")
         self.assertEqual(state["program_cursors"]["Program"], "old-cursor")
-        self.assertEqual(state["gap_replay"]["Program"]["replayed"], 1)
+        self.assertEqual(state["gap_backfill"]["Program"]["before_signature"], "older-1")
+        self.assertEqual(first["programs"]["Program"]["buffered"], 2)
+
+        second = replay_program_gaps(state, ("Program",), rpc_call=fake_rpc, limit=2)
+        self.assertEqual(second["programs"]["Program"]["status"], "complete")
+        self.assertEqual(second["programs"]["Program"]["replayed"], 3)
+        self.assertEqual(state["program_cursors"]["Program"], "newest")
+        self.assertNotIn("Program", state["gap_backfill"])
+        self.assertEqual(calls[1]["before"], "older-1")
+
+    def test_replay_does_not_advance_cursor_when_rpc_history_is_short(self):
+        from meme_researcher.solana_launch_stream import replay_program_gaps
+
+        def fake_rpc(method, params):
+            if method == "getSignaturesForAddress":
+                return [{"signature": "only-visible", "err": None}]
+            raise AssertionError(method)
+
+        state = {"program_cursors": {"Program": "pruned-cursor"}}
+        result = replay_program_gaps(state, ("Program",), rpc_call=fake_rpc, limit=10)
+        self.assertEqual(result["programs"]["Program"]["status"], "cursor_unavailable")
+        self.assertEqual(state["program_cursors"]["Program"], "pruned-cursor")
+        self.assertEqual(state["gap_backfill"]["Program"]["buffered"], 1)
