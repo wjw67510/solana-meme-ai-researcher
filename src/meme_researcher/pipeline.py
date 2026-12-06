@@ -558,6 +558,18 @@ def render_markdown(report: dict[str, Any]) -> str:
                   f"- 说明：{wallet_watch.get('note', '暂无')}", ""])
     decisions = report.get("decision_summary", {})
     lines.extend(["", "## 本轮早期新币筛选结论", "", decisions.get("summary", "暂无结论"), ""])
+    near_misses = decisions.get("near_misses") or []
+    if near_misses:
+        lines.extend(["", "## 最接近门槛但未通过的观察对象（不是推荐）", "",
+                      "以下只用于解释本轮为什么没有金狗候选；不会进入推荐榜或候选推送。", ""])
+        for item in near_misses:
+            blockers = "；".join(str(x) for x in (item.get("blockers") or [])[:5]) or "暂无明确阻断项"
+            lines.append(
+                f"- [{item.get('chain')}] {item.get('token_symbol')}：评分 {item.get('gem_score')}；"
+                f"池龄 {item.get('pool_age_hours')} 小时；流动性 USD {item.get('liquidity_usd')}；"
+                f"安全完整={item.get('security_complete')}；未通过原因：{blockers}"
+            )
+        lines.append("")
     for candidate in decisions.get("top_candidates", []):
         lines.extend([
             f"### [{candidate.get('chain', 'solana')}] {candidate.get('token_symbol')}（{candidate.get('token_name')}）",
