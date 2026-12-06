@@ -234,63 +234,78 @@ def send_growth_alerts(tracker: dict[str, Any], state_path: Path) -> dict[str, A
     return {"status": "sent", "sent": sent}
 
 
+def _dt(value: Any) -> datetime | None:
+    """Parse an ISO timestamp; return None rather than inventing a time."""
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 def send_golden_leaderboard(tracker: dict[str, Any]) -> dict[str, Any]:
-    """Send a plain-language 24-hour observation list with contract links."""
+    """Send one token per message, followed by a separate address-only message."""
     token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
     if not token or not chat_id:
         return {"status": "not_configured", "sent": 0}
 
     rows = tracker.get("top_10_24h") or []
-    lines = [
-        "🟡 新币观察榜｜过去24小时",
-        f"统计截止：{_display_time(tracker.get('updated_at'))}（北京时间 UTC+8）",
-        f"已收集 {tracker.get('cohort_count_24h', 0)} 个新币；{tracker.get('observed_count_24h', 0)} 个已复查，{tracker.get('awaiting_followup_count_24h', 0)} 个等待下一轮数据。",
-        "怎么看：1倍=和刚发现时差不多；高于1倍=高于起点；低于1倍=低于起点。",
-        "按发现后曾达到的最高倍数排序，不是买入推荐。",
-        "",
-    ]
     if not rows:
-        lines.extend([
-            "目前还没有足够的复查数据，暂时不排名。",
-            "系统会继续观察，不会把刚发现的币直接算成上涨。",
-        ])
-    else:
-        for i, row in enumerate(rows[:5], 1):
-            chain = str(row.get("chain") or "unknown").lower()
-            symbol = str(row.get("symbol") or "未知")
-            address = str(row.get("address") or "").strip()
-            metric = "完全稀释估值（FDV参考值）" if row.get("metric") == "fdv_proxy" else "市值"
-            initial = row.get("initial_market_cap_usd")
-            peak = row.get("peak_market_cap_usd")
-            current = row.get("current_market_cap_usd")
-            peak_x = float(row.get("peak_multiple") or 0)
-            current_x = float(row.get("current_multiple") or 0)
-            drop = float(row.get("drawdown_from_peak_pct") or 0)
-            lines.append(f"{i}. ${escape(symbol)}（{escape(chain.upper())}）")
-            lines.append(f"   首次发现：{_display_time(row.get('first_seen_at'))}")
-            lines.append(f"   刚发现时{metric}：{_money(initial)}")
-            lines.append(f"   后来最高：{peak_x:.2f}倍（{_money(peak)}）")
-            lines.append(f"   最高点时间：{_display_time(row.get('peak_at'))}")
-            lines.append(f"   最近一次：{current_x:.2f}倍（{_money(current)}）")
-            lines.append(f"   最近更新：{_display_time(row.get('last_seen_at'))}")
-            if drop <= -1:
-                lines.append(f"   从最高点回落：{abs(drop):.1f}%")
-            else:
-                lines.append("   最近数据接近观察到的最高点")
-            if address:
-                chart, explorer = _token_links(chain, address)
-                lines.append("   合约地址（可复制）：")
-                lines.append(f"<pre>{escape(address)}</pre>")
-                lines.append(f"   行情图：{chart}")
-                lines.append(f"   链上合约查询：{explorer}")
-            else:
-                lines.append("   合约地址：数据源未提供，暂时无法核对")
-            lines.append("")
+        message = (
+            "🟡 新币观察榜｜过去24小时\n"
+            f"统计截止：{_display_time(tracker.get('updated_at'))}（北京时间 UTC+8）\n"
+            f"已收集 {tracker.get('cohort_count_24h', 0)} 个；"
+            f"{tracker.get('observed_count_24h', 0)} 个已复查，"
+            f"{tracker.get('awaiting_followup_count_24h', 0)} 个等待复查。\n"
+            "目前没有足够的复查数据，暂不排名。"
+        )
+        return _send_text(token, chat_id, message)
 
-    lines.extend([
-        "⚠️ 这是系统首次发现之后的跟踪记录，不包含发现前的涨幅；最高倍数不代表实际可卖出的收益。",
-        "新币可能快速暴跌或归零。不要只看倍数，还要核对合约、流动性和持有人风险。",
-        "AVE 是可选数据源；未连接不影响免费公开数据源继续工作。",
-    ])
-    return _send_text(token, chat_id, "\n".join(lines), parse_mode="HTML")
+    sent = 0
+    for i, row in enumerate(rows[:10], 1):
+        chain = str(row.get("chain") or "unknown").lower()
+        symbol = escape(str(row.get("symbol") or "未知"))
+        address = str(row.get("address") or "").strip()
+        metric = "完全稀释估值（FDV参考值）" if row.get("metric") == "fdv_proxy" else "市值"
+        initial = row.get("initial_market_cap_usd")
+        peak = row.get("peak_market_cap_usd")
+        current = row.get("current_market_cap_usd")
+        peak_x = float(row.get("peak_multiple") or 0)
+        current_x = float(row.get("current_multiple") or 0)
+        drop = float(row.get("drawdown_from_peak_pct") or 0)
+        chart, explorer = _token_links(chain, address) if address else ("", "")
+        lines = [
+            f"🟡 观察榜 {i}/{min(len(rows), 10)}｜${symbol}（{escape(chain.upper())}）",
+            f"统计截止：{_display_time(tracker.get('updated_at'))}（北京时间 UTC+8）",
+            f"首次发现：{_display_time(row.get('first_seen_at'))}",
+            f"刚发现时{metric}：{_money(initial)}",
+            f"后来最高：{peak_x:.2f}倍（{_money(peak)}）",
+            f"最高点时间：{_display_time(row.get('peak_at'))}",
+            f"最近一次：{current_x:.2f}倍（{_money(current)}）",
+            f"最近更新：{_display_time(row.get('last_seen_at'))}",
+            f"从最高点回落：{abs(drop):.1f}%" if drop <= -1 else "最近数据接近观察到的最高点",
+        ]
+        if address:
+            lines.extend([f"行情图：{chart}", f"链上查询：{explorer}"])
+        else:
+            lines.append("合约地址：数据源未提供，暂时无法核对")
+        lines.extend([
+            "说明：1倍约等于首次观测市值；最高倍数不是可成交收益，也不是买入推荐。",
+            "新币可能快速暴跌或归零，请独立核查合约与流动性。",
+        ])
+        result = _send_text(token, chat_id, "\n".join(lines))
+        if result.get("status") != "sent":
+            return {"status": "partial_or_failed", "sent": sent, "message": result.get("message", "Telegram send failed")}
+        sent += 1
+
+        # Send the contract alone in its own plain-text message for easy long-press copy.
+        if address:
+            result = _send_text(token, chat_id, address)
+            if result.get("status") != "sent":
+                return {"status": "partial_or_failed", "sent": sent, "message": result.get("message", "Telegram address send failed")}
+            sent += 1
+
+    return {"status": "sent", "sent": sent, "tokens_sent": min(len(rows), 10)}
