@@ -1,0 +1,57 @@
+import unittest
+
+from meme_researcher.wallet_flow import analyze_early_wallet_flow
+
+
+class EarlyWalletFlowTests(unittest.TestCase):
+    def test_counts_unique_buyers_and_time_windows(self):
+        rows = [
+            {"timestamp": 1001, "slot": 501, "buyer_wallet": "A", "token_delta": 10},
+            {"timestamp": 1002, "slot": 502, "buyer_wallet": "A", "token_delta": 5},
+            {"timestamp": 1061, "slot": 502, "buyer_wallet": "B", "token_delta": 7},
+            {"timestamp": 1299, "slot": 504, "buyer_wallet": "C", "token_delta": 9},
+        ]
+        result = analyze_early_wallet_flow(rows, 1000, launch_slot=500)
+        self.assertEqual(result["windows"]["1m"]["independent_buyers"], 1)
+        self.assertEqual(result["windows"]["3m"]["independent_buyers"], 2)
+        self.assertEqual(result["windows"]["5m"]["independent_buyers"], 3)
+        self.assertEqual(result["sniper_wallets_first_3_slots"], ["A", "B"])
+
+    def test_creator_funding_and_shared_funder_are_explicit_edges_only(self):
+        rows = [
+            {"timestamp": 1001, "slot": 11, "buyer_wallet": "A", "token_delta": 1,
+             "native_transfers": [{"source": "CREATOR", "destination": "A", "amount": 0.2}]},
+            {"timestamp": 1002, "slot": 12, "buyer_wallet": "B", "token_delta": 1,
+             "native_transfers": [{"source": "CREATOR", "destination": "B", "amount": 0.2}]},
+            {"timestamp": 1003, "slot": 13, "buyer_wallet": "C", "token_delta": 1,
+             "native_transfers": [{"source": "FUNDER", "destination": "C", "amount": 0.1}]},
+            {"timestamp": 1004, "slot": 14, "buyer_wallet": "D", "token_delta": 1,
+             "native_transfers": [{"source": "FUNDER", "destination": "D", "amount": 0.1}]},
+        ]
+        result = analyze_early_wallet_flow(rows, 1000, launch_slot=10, creator_wallet="CREATOR")
+        self.assertEqual(result["creator_funded_wallets"], ["A", "B"])
+        self.assertEqual(result["shared_funder_clusters"], {"CREATOR": ["A", "B"], "FUNDER": ["C", "D"]})
+
+    def test_liquidity_delta_requires_two_valid_observations(self):
+        result = analyze_early_wallet_flow(
+            [], 1000, liquidity_observations=[
+                {"timestamp": 1001, "liquidity_usd": 1000},
+                {"timestamp": 1010, "liquidity_usd": 1250},
+            ],
+        )
+        self.assertEqual(result["liquidity_change_pct"], 25.0)
+        self.assertEqual(result["status"], "no_verified_buy_transactions")
+
+    def test_invalid_or_failed_transactions_are_ignored(self):
+        rows = [
+            {"timestamp": 1001, "slot": 1, "buyer_wallet": "A", "token_delta": 2, "error": "failed"},
+            {"timestamp": 999, "slot": 2, "buyer_wallet": "B", "token_delta": 3},
+            {"timestamp": 1002, "slot": 3, "buyer_wallet": "C", "token_delta": -1},
+        ]
+        result = analyze_early_wallet_flow(rows, 1000)
+        self.assertEqual(result["unique_buyers_5m"], 0)
+        self.assertEqual(result["status"], "no_verified_buy_transactions")
+
+
+if __name__ == "__main__":
+    unittest.main()
