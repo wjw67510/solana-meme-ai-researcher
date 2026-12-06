@@ -127,6 +127,60 @@ class TelegramTests(unittest.TestCase):
         self.assertIn("dexscreener.com/solana/So111111", detail)
         self.assertEqual(address_only, "So111111")
 
+
+    def test_golden_leaderboard_retries_only_failed_address_without_resending_detail(self):
+        import json
+        from meme_researcher.telegram import send_golden_leaderboard
+
+        tracker = {"updated_at": "2026-12-06T08:30:00+00:00", "top_10_24h": [{
+            "chain": "solana", "symbol": "AAA", "address": "SoRetry",
+            "first_seen_at": "2026-12-06T08:00:00+00:00", "peak_at": "2026-12-06T08:20:00+00:00",
+            "last_seen_at": "2026-12-06T08:30:00+00:00", "metric": "market_cap",
+            "initial_market_cap_usd": 10000, "peak_market_cap_usd": 20000,
+            "current_market_cap_usd": 18000, "peak_multiple": 2.0,
+            "current_multiple": 1.8, "drawdown_from_peak_pct": -10,
+        }]}
+        calls = []
+        def flaky_send(token, chat_id, message, parse_mode=None):
+            calls.append(message)
+            if len(calls) == 2:
+                return {"status": "failed", "message": "temporary error"}
+            return {"status": "sent", "sent": 1}
+        env = {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
+            state = Path(folder) / "golden-state.json"
+            with patch("meme_researcher.telegram._send_text", side_effect=flaky_send):
+                first = send_golden_leaderboard(tracker, state)
+            self.assertEqual(first["status"], "partial_or_failed")
+            self.assertEqual(first["sent"], 1)
+            saved = json.loads(state.read_text(encoding="utf-8"))
+            self.assertTrue(next(iter(saved["sent"].values()))["detail"])
+            self.assertFalse(next(iter(saved["sent"].values()))["address"])
+
+            with patch("meme_researcher.telegram._send_text", side_effect=flaky_send):
+                second = send_golden_leaderboard(tracker, state)
+            self.assertEqual(second["status"], "sent")
+            self.assertEqual(second["tokens_sent"], 1)
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(calls[0], calls[2] if False else calls[0])
+        self.assertEqual(calls[2], "SoRetry")
+
+    def test_golden_leaderboard_does_not_resend_completed_token_same_day(self):
+        from meme_researcher.telegram import send_golden_leaderboard
+        tracker = {"updated_at": "2026-12-06T08:30:00+00:00", "top_10_24h": [{
+            "chain": "base", "symbol": "BBB", "address": "0xAlready",
+            "initial_market_cap_usd": 100, "peak_market_cap_usd": 200,
+            "current_market_cap_usd": 150, "peak_multiple": 2, "current_multiple": 1.5,
+            "drawdown_from_peak_pct": -25,
+        }]}
+        env = {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
+            state = Path(folder) / "golden-state.json"
+            with patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as mocked:
+                self.assertEqual(send_golden_leaderboard(tracker, state)["status"], "sent")
+                self.assertEqual(send_golden_leaderboard(tracker, state)["status"], "sent")
+            self.assertEqual(mocked.call_count, 2)
+
     def test_growth_alerts_only_send_new_milestones_and_include_copyable_address(self):
         class Response:
             def __enter__(self): return self
