@@ -8,6 +8,7 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import math
+import statistics
 from typing import Any, Callable
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
@@ -231,7 +232,6 @@ def summarize_x_account_performance(posts: dict[str, Any]) -> list[dict[str, Any
         for horizon, observation in (record.get("forward_returns") or {}).items():
             if not isinstance(observation, dict):
                 continue
-            value = _valid_price(observation.get("return_pct"))
             # Return percentages can be negative, so parse separately from prices.
             try:
                 value = float(observation.get("return_pct"))
@@ -248,7 +248,7 @@ def summarize_x_account_performance(posts: dict[str, Any]) -> list[dict[str, Any
                 "sample_count": len(values),
                 "average_return_pct": round(sum(values) / len(values), 4) if values else None,
                 "positive_rate_pct": round(sum(value > 0 for value in values) / len(values) * 100, 2) if values else None,
-                "median_return_pct": round(sorted(values)[len(values) // 2], 4) if values else None,
+                "median_return_pct": round(statistics.median(values), 4) if values else None,
             }
         sample_1h = metrics["60m"]["sample_count"]
         output.append({
