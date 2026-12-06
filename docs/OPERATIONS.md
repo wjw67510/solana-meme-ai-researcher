@@ -32,6 +32,16 @@ Bot Token 相当于机器人密码，只放在 GitHub Secret 中，不要提交�
 - Pump.fun 官方 API 当前提供经授权的公开社交资料、关注关系、callout 与钱包持仓数据；它不是通用的代币发行事件 API。官方 API 免费但需申请组织 key。不要将第三方不明 API 当成官方来源。
 - Four.meme 官方开发文档公开的是创建/交易集成流程，不能据此假定存在可直接查询所有新币的公开 REST 列表。
 
+## 自定义公开钱包观察（可选，无需 API Key）
+
+在仓库中创建 `data/public_wallets.json`，内容示例：
+
+```json
+{"wallets":[{"chain":"solana","address":"公开钱包地址","label":"观察对象"}]}
+```
+
+支持 `solana`、`bsc`、`base`、`ethereum`，每轮最多查询前 20 个地址的原生币余额与近期活动。它不会自动发现聪明钱，也不会读取完整代币持仓；仅作为公开地址观察，不代表盈利或跟单信号。
+
 ## 智能钱包观察配置
 
 1. 打开 https://developers.pump.fun/ 并申请只读 API Key；官方说明获批团队可免费使用，默认额度与权限以控制台为准。
