@@ -36,6 +36,43 @@ def _message(report: dict[str, Any], candidates: list[dict[str, Any]]) -> str:
     return "\n".join(lines)[:3900]
 
 
+def _send_text(token: str, chat_id: str, text: str) -> dict[str, Any]:
+    payload = urlencode({"chat_id": chat_id, "text": text, "disable_web_page_preview": "true"}).encode()
+    request = Request(
+        f"https://api.telegram.org/bot{token}/sendMessage",
+        data=payload,
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+        method="POST",
+    )
+    try:
+        with urlopen(request, timeout=20) as response:
+            result = json.loads(response.read().decode("utf-8"))
+        if isinstance(result, dict) and result.get("ok"):
+            return {"status": "sent", "sent": 1}
+        description = result.get("description", "Telegram API rejected the message") if isinstance(result, dict) else "Invalid Telegram response"
+        return {"status": "send_failed", "sent": 0, "message": str(description)[:240]}
+    except HTTPError as exc:
+        try:
+            body = json.loads(exc.read().decode("utf-8"))
+            detail = str(body.get("description") or f"Telegram HTTP {exc.code}")
+        except (ValueError, OSError):
+            detail = f"Telegram HTTP {exc.code}"
+        return {"status": "send_failed", "sent": 0, "message": detail[:240]}
+    except (URLError, TimeoutError, ValueError, OSError):
+        return {"status": "send_failed", "sent": 0, "message": "Telegram network or response error"}
+
+
+def send_test_message() -> dict[str, Any]:
+    token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+    chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
+    if not token or not chat_id:
+        return {"status": "not_configured", "sent": 0, "message": "Telegram secrets not configured"}
+    result = _send_text(token, chat_id, "✅ Telegram 通知测试成功。Solana + BNB 新币研究系统已能向此聊天发送消息。")
+    if result["status"] == "sent":
+        result["message"] = "Telegram test message delivered"
+    return result
+
+
 def send_candidate_alerts(report: dict[str, Any], state_path: Path) -> dict[str, Any]:
     token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
@@ -44,7 +81,7 @@ def send_candidate_alerts(report: dict[str, Any], state_path: Path) -> dict[str,
 
     candidates = (report.get("decision_summary") or {}).get("top_candidates") or []
     if not candidates:
-        return {"status": "no_candidates", "sent": 0}
+        return {"status": "no_candidates", "sent": 0, "message": "No shortlisted tokens this scan"}
 
     try:
         state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
@@ -62,25 +99,11 @@ def send_candidate_alerts(report: dict[str, Any], state_path: Path) -> dict[str,
             if key not in state:
                 pending.append((key, item))
     if not pending:
-        return {"status": "already_sent", "sent": 0}
+        return {"status": "already_sent", "sent": 0, "message": "All shortlisted token contracts were already alerted"}
 
-    message_text = _message(report, [item for _, item in pending])
-    payload = urlencode({"chat_id": chat_id, "text": message_text, "disable_web_page_preview": "true"}).encode()
-    request = Request(
-        f"https://api.telegram.org/bot{token}/sendMessage",
-        data=payload,
-        headers={"Content-Type": "application/x-www-form-urlencoded"},
-        method="POST",
-    )
-    try:
-        with urlopen(request, timeout=20) as response:
-            result = json.loads(response.read().decode("utf-8"))
-        if not isinstance(result, dict) or not result.get("ok"):
-            return {"status": "send_failed", "sent": 0, "message": "Telegram API rejected the message"}
-    except HTTPError as exc:
-        return {"status": "send_failed", "sent": 0, "message": f"Telegram HTTP {exc.code}"}
-    except (URLError, TimeoutError, ValueError, OSError):
-        return {"status": "send_failed", "sent": 0, "message": "Telegram network or response error"}
+    result = _send_text(token, chat_id, _message(report, [item for _, item in pending]))
+    if result["status"] != "sent":
+        return result
 
     for key, _ in pending:
         state[key] = report.get("generated_at", "sent")
@@ -88,4 +111,4 @@ def send_candidate_alerts(report: dict[str, Any], state_path: Path) -> dict[str,
         state = dict(list(state.items())[-1500:])
     state_path.parent.mkdir(parents=True, exist_ok=True)
     state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
-    return {"status": "sent", "sent": len(pending)}
+    return {"status": "sent", "sent": len(pending), "message": "Telegram candidate alert delivered"}
