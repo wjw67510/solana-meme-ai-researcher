@@ -19,8 +19,8 @@ class XSocialTests(unittest.TestCase):
         self.assertEqual(posts[0]["handle"], "example")
 
     def test_rejects_stale_or_ticker_only_posts(self):
-        xml = """<rss><channel>
-        <item><title>$MOON looks great</title><pubDate>Sun, 06 Dec 2026 10:00:00 GMT</pubDate></item>
+        xml = f"""<rss><channel>
+        <item><title>{MINT} looks great</title><pubDate>Sat, 05 Dec 2026 10:00:00 GMT</pubDate></item>
         </channel></rss>"""
         posts = parse_x_rss_feed(xml, "example", now=datetime(2026, 12, 6, 16, 5, tzinfo=timezone.utc))
         self.assertEqual(posts, [])
@@ -38,6 +38,7 @@ class XSocialTests(unittest.TestCase):
             [candidate],
             feeds=[{"handle": "example", "feed_url": "https://rss.example/feed"}],
             fetcher=lambda _: xml,
+            now=datetime(2026, 12, 6, 16, 5, tzinfo=timezone.utc),
         )
         self.assertEqual(candidate["x_mention_count"], 1)
         self.assertEqual(candidate["research_score"], 88)
