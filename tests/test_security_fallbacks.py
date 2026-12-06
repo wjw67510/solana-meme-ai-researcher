@@ -91,6 +91,39 @@ class SecurityFallbackTests(unittest.TestCase):
         self.assertTrue(result["risk_flags"])
         self.assertNotIn("is_honeypot", result)
 
+    def test_rugcheck_active_authorities_and_mutable_metadata_are_explicit_risks(self):
+        def fake_get_json(url, timeout=20):
+            return {
+                "token": {"mintAuthority": "MintAuth111", "freezeAuthority": "FreezeAuth222"},
+                "tokenMeta": {"mutable": True},
+                "topHolders": [{"pct": 0.01} for _ in range(10)],
+                "creatorBalance": "100",
+                "risks": [],
+                "lpLockedPct": 65,
+            }
+        result = fetch_rugcheck_security("MintRisk123", fake_get_json)
+        self.assertFalse(result["mint_authority_revoked"])
+        self.assertFalse(result["freeze_authority_revoked"])
+        self.assertTrue(result["metadata_mutable"])
+        self.assertTrue(any("Mint Authority" in flag for flag in result["risk_flags"]))
+        self.assertTrue(any("Freeze Authority" in flag for flag in result["risk_flags"]))
+        self.assertTrue(any("Metadata" in flag for flag in result["risk_flags"]))
+        self.assertEqual(result["lp_locked_pct"], 65)
+
+    def test_rugcheck_revoked_authorities_are_not_flagged(self):
+        def fake_get_json(url, timeout=20):
+            return {
+                "token": {"mintAuthority": None, "freezeAuthority": None},
+                "tokenMeta": {"mutable": False},
+                "topHolders": [{"pct": 0.01} for _ in range(10)],
+                "creatorBalance": "0",
+                "risks": [],
+            }
+        result = fetch_rugcheck_security("MintSafe123", fake_get_json)
+        self.assertTrue(result["mint_authority_revoked"])
+        self.assertTrue(result["freeze_authority_revoked"])
+        self.assertEqual(result["risk_flags"], [])
+
     def test_unsupported_goplus_chain_is_not_checked(self):
         result = fetch_goplus_security("solana", "Mint123", lambda *a, **k: {})
         self.assertFalse(result["checked"])
