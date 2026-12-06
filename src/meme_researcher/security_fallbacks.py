@@ -83,6 +83,7 @@ def fetch_goplus_security(chain: str, address: str, get_json) -> dict[str, Any]:
         "has_mint_method": _first(row, "is_mintable", "has_mint_method"),
         "hidden_owner": _first(row, "hidden_owner"),
         "can_take_back_ownership": _first(row, "can_take_back_ownership"),
+        "is_open_source": _first(row, "is_open_source"),
         "creator_percent": creator_percent,
         "token_holders_rank": normalized_holders,
         "buy_tax": percentage_points(_first(row, "buy_tax")),
@@ -94,7 +95,7 @@ def fetch_goplus_security(chain: str, address: str, get_json) -> dict[str, Any]:
     required = (
         "is_honeypot", "cannot_buy", "cannot_sell_all", "has_black_method",
         "has_mint_method", "hidden_owner", "can_take_back_ownership",
-        "creator_percent", "token_holders_rank",
+        "is_open_source", "creator_percent", "token_holders_rank",
     )
     missing = [key for key in required if normalized.get(key) is None]
     if not isinstance(normalized_holders, list) or len(normalized_holders) < 10:
@@ -110,9 +111,12 @@ def fetch_goplus_security(chain: str, address: str, get_json) -> dict[str, Any]:
         "normalized": normalized,
         "raw_risk_flags": [
             f"GoPlus 标记 {key}={row.get(key)}"
-            for key in ("is_honeypot", "cannot_buy", "cannot_sell_all", "is_blacklisted", "is_mintable")
+            for key in ("is_honeypot", "cannot_buy", "cannot_sell_all", "is_blacklisted", "is_mintable",
+                        "hidden_owner", "can_take_back_ownership", "owner_change_balance",
+                        "transfer_pausable", "slippage_modifiable", "personal_slippage_modifiable",
+                        "trading_cooldown", "is_proxy")
             if key in row and _truthy(row.get(key))
-        ],
+        ] + (["GoPlus 未验证合约源码（is_open_source=0）"] if row.get("is_open_source") == "0" else []),
     }
 
 
