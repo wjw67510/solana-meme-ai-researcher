@@ -6,6 +6,8 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+from meme_researcher.history import append_snapshot, review_history
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -160,6 +162,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "errors": errors,
         "methodology": "Rule-based screening of liquidity, 24h volume, transactions, volatility and pool age. Not an investment recommendation.",
         "results": results,
+        "historical_review": {"sample_count": 0, "average_forward_return_pct": None, "positive_rate_pct": None, "note": "尚无足够连续快照"},
     }
 
 
@@ -185,6 +188,8 @@ def render_markdown(report: dict[str, Any]) -> str:
             f"{item['liquidity_usd']:,.0f} | {item['volume_24h_usd']:,.0f} | "
             f"{item['price_change_24h_pct']:.1f}% | {flags} |"
         )
+    review = report.get("historical_review", {})
+    lines.extend(["", "## Historical forward review", "", f"- Valid forward samples: {review.get('sample_count', 0)}", f"- Average next-snapshot price change: {review.get('average_forward_return_pct')}", f"- Positive sample rate: {review.get('positive_rate_pct')}", f"- Note: {review.get('note', '尚无足够连续快照')}"])
     if not report["results"]:
         lines.append("| 暂无可用数据 | - | - | - | - | 请检查数据源或稍后重试 |")
     if report["errors"]:
@@ -209,6 +214,9 @@ def main() -> int:
     output = Path(os.getenv("REPORT_DIR", "reports"))
     output.mkdir(parents=True, exist_ok=True)
     report = run_research(limit)
+    history_path = output.parent / "data" / "snapshots.jsonl"
+    append_snapshot(history_path, report)
+    report["historical_review"] = review_history(history_path)
     (output / "latest.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     (output / "latest.md").write_text(render_markdown(report), encoding="utf-8")
     print(f"Analyzed {report['analyzed_tokens']} tokens; errors={len(report['errors'])}")

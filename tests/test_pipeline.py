@@ -46,3 +46,38 @@ class PipelineTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HistoryTests(unittest.TestCase):
+    def test_adjacent_snapshots_measure_forward_change(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from meme_researcher.history import append_snapshot, review_history
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "snapshots.jsonl"
+            append_snapshot(path, {"generated_at": "t1", "results": [
+                {"token_address": "A", "price_usd": "2", "research_score": 70}
+            ]})
+            append_snapshot(path, {"generated_at": "t2", "results": [
+                {"token_address": "A", "price_usd": "3", "research_score": 80}
+            ]})
+            result = review_history(path)
+            self.assertEqual(result["sample_count"], 1)
+            self.assertEqual(result["average_forward_return_pct"], 50.0)
+            self.assertEqual(result["positive_rate_pct"], 100.0)
+
+    def test_no_history_is_not_reported_as_zero_return(self):
+        import tempfile
+        from pathlib import Path
+        from meme_researcher.history import review_history
+
+        with tempfile.TemporaryDirectory() as folder:
+            result = review_history(Path(folder) / "missing.jsonl")
+            self.assertIsNone(result["average_forward_return_pct"])
+            self.assertEqual(result["sample_count"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
