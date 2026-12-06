@@ -187,6 +187,31 @@ class EarlyTokenDecisionTests(unittest.TestCase):
         from meme_researcher.decision import build_decisions
         self.assertEqual(build_decisions([])["status"], "NO_RECOMMENDATION")
 
+    def test_only_strong_watch_candidates_enter_recommendation_shortlist(self):
+        from meme_researcher.decision import build_decisions
+        strong = self.candidate(1.0)
+        strong["token_address"] = "STRONG"
+        weak = self.candidate(1.0)
+        weak["token_address"] = "WATCH"
+        for key in ("buys_5m", "sells_5m", "buyers_5m", "sellers_5m"):
+            weak.pop(key)
+        summary = build_decisions([weak, strong])
+        self.assertEqual(summary["status"], "STRONG_CANDIDATES_AVAILABLE")
+        self.assertEqual(summary["shortlist_count"], 1)
+        self.assertEqual(summary["watch_only_count"], 1)
+        self.assertEqual([item["token_address"] for item in summary["top_candidates"]], ["STRONG"])
+
+    def test_watch_only_results_never_trigger_recommendation(self):
+        from meme_researcher.decision import build_decisions
+        weak = self.candidate(1.0)
+        weak["token_address"] = "WATCH"
+        for key in ("buys_5m", "sells_5m", "buyers_5m", "sellers_5m"):
+            weak.pop(key)
+        summary = build_decisions([weak])
+        self.assertEqual(summary["status"], "NO_STRONG_CANDIDATES")
+        self.assertEqual(summary["top_candidates"], [])
+        self.assertEqual(summary["watch_only_count"], 1)
+
 
 class EarlyRadarTests(unittest.TestCase):
     def test_very_new_token_is_kept_on_radar_not_recommended(self):
