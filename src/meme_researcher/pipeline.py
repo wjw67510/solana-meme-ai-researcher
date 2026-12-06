@@ -129,6 +129,9 @@ def analyze_pair(pair: dict[str, Any], chain: str | None = None, profile: dict[s
         "volume_24h_usd": round(volume, 2),
         "buys_24h": int(buys_24h),
         "sells_24h": int(sells_24h),
+        "buys_1h": int(buys_1h),
+        "sells_1h": int(sells_1h),
+        "sources": ["DexScreener"],
         "price_change_1h_pct": round(change_1h, 2),
         "price_change_24h_pct": round(change_24h, 2),
         "fdv_usd": round(fdv, 2),
@@ -181,7 +184,8 @@ def run_research(limit: int = 30) -> dict[str, Any]:
                     existing["gecko_new_pool"] = True
                     for field in ("buyers_5m", "sellers_5m", "buys_5m", "sells_5m", "buyers_15m", "sellers_15m",
                                   "buys_15m", "sells_15m", "price_change_5m_pct", "price_change_15m_pct",
-                                  "price_change_30m_pct", "price_change_6h_pct"):
+                                  "price_change_30m_pct", "price_change_6h_pct", "buyers_1h", "sellers_1h",
+                                  "buys_1h", "sells_1h"):
                         existing[field] = candidate.get(field)
                     if not existing.get("pool_age_hours"):
                         existing["pool_age_hours"] = candidate.get("pool_age_hours")
@@ -231,12 +235,13 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             existing['holders'] = candidate.get('holders')
             existing['ave_url'] = candidate.get('url')
             existing['ave_created_at'] = candidate.get('ave_created_at')
-            for field in ('price_usd', 'liquidity_usd', 'volume_24h_usd', 'buys_24h', 'sells_24h', 'pool_age_hours'):
+            for field in ('price_usd', 'liquidity_usd', 'volume_24h_usd', 'buys_24h', 'sells_24h'):
                 if not existing.get(field): existing[field] = candidate.get(field)
         else:
             candidate['sources'] = ['AVE']
             candidate['price_change_24h_pct'] = float(candidate.get('price_change_24h_pct') or 0)
             candidate['ave_price_change_24h_pct'] = candidate['price_change_24h_pct']
+            candidate['pool_age_hours'] = None
             liq = float(candidate.get('liquidity_usd') or 0)
             vol = float(candidate.get('volume_24h_usd') or 0)
             txs = int(candidate.get('buys_24h') or 0) + int(candidate.get('sells_24h') or 0)
@@ -312,12 +317,13 @@ def render_markdown(report: dict[str, Any]) -> str:
     stage_counts = radar.get("by_stage") or {}
     lines.extend(["", "## 新币雷达分层（收录不等于推荐）", "",
                   f"- 本轮发现并分析：{radar.get('discovered_total', report.get('analyzed_tokens', 0))} 个",
-                  f"- 刚发现（0–1小时）：{stage_counts.get('NEW_TOKEN_RADAR', 0)} 个",
-                  f"- 早期活跃（1–6小时）：{stage_counts.get('EARLY_ACTIVE', 0)} 个",
+                  f"- 刚发现（0–30分钟）：{stage_counts.get('NEW_TOKEN_RADAR', 0)} 个",
+                  f"- 早期活跃（30分钟–2小时）：{stage_counts.get('EARLY_ACTIVE', 0)} 个",
                   f"- 早期观察、数据不足：{stage_counts.get('WATCH_NEEDS_DATA', 0)} 个",
-                  f"- 等待补齐数据：{stage_counts.get('DATA_PENDING', 0)} 个",
-                  f"- 常规筛选（6–24小时）：{stage_counts.get('STANDARD_REVIEW', 0)} 个",
-                  f"- 超出早期窗口：{stage_counts.get('OUT_OF_WINDOW', 0)} 个",
+                  f"- 观察区（2–6小时）：{stage_counts.get('WATCH_ONLY', 0)} 个",
+                  f"- 已过早期推荐时段（6–24小时）：{stage_counts.get('OUT_OF_RECOMMENDATION', 0)} 个",
+                  f"- 超过24小时：{stage_counts.get('OUT_OF_WINDOW', 0)} 个",
+                  f"- 池龄未核实：{stage_counts.get('DATA_PENDING', 0)} 个",
                   f"- 说明：{radar.get('note', '新币先观察，风险筛选通过后才进入重点研究。')}", ""])
     audit = report.get("scan_audit") or {}
     lines.extend(["", "## 本轮扫描诊断", "",
@@ -340,7 +346,8 @@ def render_markdown(report: dict[str, Any]) -> str:
             f"### [{candidate.get('chain', 'solana')}] {candidate.get('token_symbol')}（{candidate.get('token_name')}）",
             f"- 合约地址：{candidate.get('token_address')}",
             f"- 池龄：{candidate.get('pool_age_hours')} 小时；流动性：{candidate.get('liquidity_usd')} 美元；24小时成交量：{candidate.get('volume_24h_usd')} 美元",
-            f"- 结论：{candidate.get('decision')}",
+            f"- 结论：{candidate.get('decision')}；研究信号分：{candidate.get('gem_score', '暂无')}/100",
+            f"- 短线买盘：{candidate.get('short_window_signal', {}).get('window', '暂无')}；买入占比：{candidate.get('short_window_signal', {}).get('buy_pressure_pct', '暂无')}%；独立买家：{candidate.get('short_window_signal', {}).get('buyers', '暂无')}",
             f"- 入选理由：{'；'.join(candidate.get('reasons') or [])}",
             f"- 风险/反对理由：{'；'.join(candidate.get('objections') or [])}",
             f"- 安全状态：{candidate.get('security_status')}",

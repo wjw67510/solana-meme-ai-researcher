@@ -75,7 +75,9 @@ class HistoryTests(unittest.TestCase):
 class EarlyTokenDecisionTests(unittest.TestCase):
     def candidate(self, age):
         return {"pool_age_hours": age, "liquidity_usd": 50000, "volume_24h_usd": 50000,
-                "buys_24h": 300, "sells_24h": 250, "price_change_24h_pct": 12, "risk_flags": []}
+                "buys_24h": 300, "sells_24h": 250, "price_change_24h_pct": 12, "risk_flags": [],
+                "sources": ["DexScreener", "GeckoTerminal"], "buys_5m": 6, "sells_5m": 2,
+                "buyers_5m": 5, "sellers_5m": 2}
 
     def test_fresh_active_token_can_be_recommended_for_research(self):
         from meme_researcher.decision import assess_token
@@ -83,6 +85,34 @@ class EarlyTokenDecisionTests(unittest.TestCase):
         self.assertEqual(result["decision"], "SHORTLIST")
         self.assertIn("非买入指令", result["decision_label"])
         self.assertIn("未验证", result["security_status"])
+        self.assertEqual(result["gem_grade"], "STRONG_WATCH")
+        self.assertGreaterEqual(result["gem_score"], 70)
+
+
+    def test_short_window_sell_pressure_blocks_recommendation(self):
+        from meme_researcher.decision import assess_token
+        x = self.candidate(1.0)
+        x.update({"buys_5m": 1, "sells_5m": 9, "buyers_5m": 1, "sellers_5m": 7})
+        result = assess_token(x)
+        self.assertNotEqual(result["decision"], "SHORTLIST")
+        self.assertTrue(any("买盘尚未形成共振" in item for item in result["objections"]))
+
+    def test_extreme_five_minute_spike_is_not_recommended(self):
+        from meme_researcher.decision import assess_token
+        x = self.candidate(1.0)
+        x["price_change_5m_pct"] = 75
+        result = assess_token(x)
+        self.assertNotEqual(result["decision"], "SHORTLIST")
+        self.assertTrue(any("价格波动过热" in item for item in result["objections"]))
+
+    def test_missing_short_window_data_is_watch_not_strong(self):
+        from meme_researcher.decision import assess_token
+        x = self.candidate(1.0)
+        for key in ("buys_5m", "sells_5m", "buyers_5m", "sellers_5m"):
+            x.pop(key)
+        result = assess_token(x)
+        self.assertEqual(result["decision"], "SHORTLIST")
+        self.assertEqual(result["gem_grade"], "WATCH")
 
     def test_older_than_two_hours_is_never_early_recommended(self):
         from meme_researcher.decision import assess_token
