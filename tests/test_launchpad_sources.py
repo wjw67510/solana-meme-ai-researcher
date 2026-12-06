@@ -111,6 +111,43 @@ class LaunchpadSourceTests(unittest.TestCase):
         rows = discover_bags_launches(fake_get_json, limit=10, max_pages=5)
         self.assertEqual(len(rows), 2)
         self.assertEqual(len(calls), 2)
+    def test_flaunch_official_new_tokens_endpoint_and_response_envelope(self):
+        calls = []
+
+        def fake_get_json(url):
+            calls.append(url)
+            return {"data": [
+                {"tokenAddress": "0xFlaunchA", "name": "Flaunch A", "symbol": "FLA",
+                 "createdAt": 1790000000},
+                {"tokenAddress": "0xFlaunchB", "name": "Flaunch B", "symbol": "FLB"},
+                {"tokenAddress": "0xFlaunchA", "name": "Duplicate", "symbol": "DUP"},
+            ], "pagination": {"limit": 10, "offset": 0}}
+
+        from meme_researcher.launchpad_sources import discover_flaunch_new
+        rows = discover_flaunch_new(fake_get_json, limit=10)
+
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(calls[0].startswith(
+            "https://dev-api.flayerlabs.xyz/v1/base/tokens/new?"
+        ))
+        self.assertIn("limit=10", calls[0])
+        self.assertEqual([row["token_address"] for row in rows],
+                         ["0xFlaunchA", "0xFlaunchB"])
+        self.assertTrue(all(row["chain"] == "base" for row in rows))
+        self.assertTrue(all(row["launchpad"] == "Flaunch" for row in rows))
+        self.assertEqual(rows[0]["launchpad_created_at"], 1790000000)
+
+    def test_flaunch_limits_page_size_to_documented_maximum(self):
+        calls = []
+
+        def fake_get_json(url):
+            calls.append(url)
+            return {"data": []}
+
+        from meme_researcher.launchpad_sources import discover_flaunch_new
+        self.assertEqual(discover_flaunch_new(fake_get_json, limit=500), [])
+        self.assertIn("limit=100", calls[0])
+
     def test_source_failures_are_reported_without_fabricating_rows(self):
         rows, counts, errors = discover_launchpad_tokens(
             lambda url: (_ for _ in ()).throw(RuntimeError("offline")),
