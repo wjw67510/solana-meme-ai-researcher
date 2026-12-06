@@ -122,7 +122,7 @@ def parse_x_rss_feed(xml_text: str, handle: str, now: datetime | None = None, ma
             "published_at": published.isoformat(),
             "contract_addresses": addresses,
             "text_excerpt": re.sub(r"\s+", " ", body)[:500],
-            "disclosure_flag": bool(re.search(r"(?i)\\b(ad|sponsored|paid promotion|partner|affiliate)\\b|广告|赞助|付费推广|合作推广", body)),
+            "disclosure_flag": bool(re.search(r"(?i)\b(ad|sponsored|paid promotion|partner|affiliate)\b|广告|赞助|付费推广|合作推广", body)),
         })
     return posts
 
