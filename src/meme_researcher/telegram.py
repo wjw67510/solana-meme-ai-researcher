@@ -580,7 +580,7 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
         chart, explorer = _token_links(chain, address)
         message = "\n".join([
             f"🟠 新币活跃雷达｜{window}首次达到早期观察门槛",
-            f"\${symbol}（{name}）｜{chain.upper()}",
+            f"${symbol}（{name}）｜{chain.upper()}",
             f"流动性：{_money(liquidity)}",
             f"池龄：{age * 60:.1f} 分钟",
             f"{window}独立买家：{buyers}｜买卖笔数：{trades}",
