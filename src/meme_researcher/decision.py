@@ -8,6 +8,16 @@ def _num(value: Any) -> float:
         return 0.0
 
 
+def _truthy(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value != 0
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "y"}
+    return False
+
+
 def _short_window_signal(x: dict[str, Any]) -> dict[str, Any]:
     """Prefer the strongest observed 5m/15m signal; never infer missing values."""
     observations = []
@@ -165,6 +175,28 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     objections.extend(flag for flag in flags if flag in severe)
     ave_flags = list(x.get("ave_risk_flags") or [])
     objections.extend(ave_flags)
+
+    # GMGN is an independent warning source, not a replacement for the AVE hard gate.
+    if x.get("gmgn_is_honeypot") is not None and str(x.get("chain") or "").lower() in ("bsc", "base", "ethereum") and _truthy(x.get("gmgn_is_honeypot")):
+        objections.append("GMGN 检测到 Honeypot/无法正常卖出风险")
+    gmgn_rug_ratio = x.get("gmgn_rug_ratio")
+    if gmgn_rug_ratio is not None and _num(gmgn_rug_ratio) > 0.3:
+        objections.append(f"GMGN Rug 风险比例偏高（{_num(gmgn_rug_ratio):.2f}）")
+    gmgn_top10 = x.get("gmgn_top10_holder_rate")
+    if gmgn_top10 is not None and _num(gmgn_top10) > 0.60:
+        objections.append(f"GMGN 前10持有人集中度偏高（{_num(gmgn_top10):.1%}）")
+    gmgn_dev = x.get("gmgn_dev_team_hold_rate")
+    if gmgn_dev is not None and _num(gmgn_dev) > 0.30:
+        objections.append(f"GMGN 开发团队持仓比例偏高（{_num(gmgn_dev):.1%}）")
+    gmgn_insider = x.get("gmgn_insider_rate")
+    if gmgn_insider is not None and _num(gmgn_insider) > 0.30:
+        objections.append(f"GMGN 内幕/老鼠仓交易占比偏高（{_num(gmgn_insider):.1%}）")
+    gmgn_bundler = x.get("gmgn_bundler_rate")
+    if gmgn_bundler is not None and _num(gmgn_bundler) > 0.30:
+        objections.append(f"GMGN Bundler 打包交易占比偏高（{_num(gmgn_bundler):.1%}）")
+    if _truthy(x.get("gmgn_wash_trading")):
+        objections.append("GMGN 标记存在疑似刷量交易")
+
     if x.get("dexscreener_boosted"):
         objections.append("检测到付费推广/Boost标记，不计入自然热度")
         points -= 5
@@ -235,6 +267,10 @@ def build_decisions(results: list[dict[str, Any]]) -> dict[str, Any]:
         "creator_history_status", "dexscreener_boosted", "community_takeover", "research_notes",
         "smart_wallet_overlap_count", "smart_wallets", "gmgn_trending", "gmgn_rank", "gmgn_smart_degen_count",
         "gmgn_renowned_count", "gmgn_top10_holder_rate", "gmgn_insider_rate", "gmgn_bundler_rate",
+        "gmgn_is_honeypot", "gmgn_rug_ratio", "gmgn_owner_renounced", "gmgn_renounced_mint",
+        "gmgn_renounced_freeze", "gmgn_dev_team_hold_rate", "gmgn_creator_hold_rate",
+        "gmgn_wash_trading", "gmgn_creator_address", "gmgn_creator_token_status",
+        "gmgn_diligence_status", "gmgn_diligence_missing_fields",
     )
     candidates = []
     for item in picks[:5]:
