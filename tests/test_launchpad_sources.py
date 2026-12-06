@@ -2,6 +2,7 @@ import unittest
 
 from meme_researcher.launchpad_sources import (
     discover_clanker,
+    discover_bags_launches,
     discover_moonshot_new,
     discover_raydium_launchlab,
     discover_launchpad_tokens,
@@ -58,6 +59,15 @@ class LaunchpadSourceTests(unittest.TestCase):
         self.assertTrue(all(x["launchpad"] == "Moonshot" for x in rows))
         self.assertEqual(calls, ["https://api.moonshot.cc/tokens/v1/new/solana"])
 
+    def test_bags_public_launch_feed_normalizes_solana_mints(self):
+        def fake_get_json(url):
+            self.assertTrue(url.startswith('https://data-api.bags.fm/v2/launches?'))
+            return {'launches': [{'mint': 'BagsMint', 'name': 'Bags Coin', 'symbol': 'BAGS'}]}
+
+        rows = discover_bags_launches(fake_get_json, limit=10)
+        self.assertEqual([row['token_address'] for row in rows], ['BagsMint'])
+        self.assertEqual(rows[0]['chain'], 'solana')
+        self.assertEqual(rows[0]['launchpad'], 'Bags')
     def test_source_failures_are_reported_without_fabricating_rows(self):
         rows, counts, errors = discover_launchpad_tokens(
             lambda url: (_ for _ in ()).throw(RuntimeError("offline")),
@@ -69,7 +79,8 @@ class LaunchpadSourceTests(unittest.TestCase):
         self.assertEqual(counts["clanker_ethereum"], 0)
         self.assertEqual(counts["moonshot_solana"], 0)
         self.assertEqual(counts["flaunch_base"], 0)
-        self.assertEqual(len(errors), 5)
+        self.assertEqual(counts["bags_solana"], 0)
+        self.assertEqual(len(errors), 6)
 
 
 if __name__ == "__main__":
