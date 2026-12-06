@@ -282,7 +282,7 @@ def main() -> int:
     sent_path = history_path.parent / "telegram_sent.json"
     notification = send_candidate_alerts(report, sent_path)
     report["telegram_notification"] = notification
-    (output / "latest.json").write(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    (output / "latest.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     (output / "latest.md").write_text(render_markdown(report), encoding="utf-8")
     print(f"Analyzed {report['analyzed_tokens']} tokens; errors={len(report['errors'])}")
     if report["analyzed_tokens"] == 0:
