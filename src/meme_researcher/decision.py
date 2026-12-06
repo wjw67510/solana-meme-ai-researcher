@@ -47,4 +47,5 @@ def build_decisions(results: list[dict[str, Any]]) -> dict[str, Any]:
       "x_followers":x.get("x_followers"),"x_followers_status":x.get("x_followers_status"),
       "creator_launch_history":x.get("creator_launch_history"),"creator_history_status":x.get("creator_history_status"),
       "dexscreener_boosted":x.get("dexscreener_boosted"),"community_takeover":x.get("community_takeover"),
-      "research_notes":x.get("research_notes")} for x in picks[:5]]}
+      "research_notes":x.get("research_notes"),
+      "smart_wallet_overlap_count":x.get("smart_wallet_overlap_count", 0),"smart_wallets":x.get("smart_wallets", [])} for x in picks[:5]]}
