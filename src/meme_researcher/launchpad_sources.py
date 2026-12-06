@@ -6,6 +6,7 @@ from urllib.parse import urlencode
 
 CLANKER_BASE = "https://www.clanker.world"
 RAYDIUM_LAUNCHLAB_BASE = "https://launch-mint-v1.raydium.io"
+MOONSHOT_BASE = "https://api.moonshot.cc"
 
 # Clanker is indexed on Base and Ethereum; Raydium LaunchLab is Solana-only.
 CLANKER_CHAIN_IDS = {"base": 8453, "ethereum": 1}
@@ -118,6 +119,26 @@ def discover_raydium_launchlab(get_json, limit: int = 30) -> list[dict[str, Any]
     return result
 
 
+
+def discover_moonshot_new(get_json, limit: int = 30) -> list[dict[str, Any]]:
+    """Read Moonshot's documented public 'new' token view for Solana."""
+    payload = get_json(f"{MOONSHOT_BASE}/tokens/v1/new/solana")
+    result: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for row in _rows(payload):
+        item = _normalize(row, "solana", "Moonshot")
+        if not item:
+            continue
+        key = item["token_address"]
+        if key in seen:
+            continue
+        seen.add(key)
+        result.append(item)
+        if len(result) >= limit:
+            break
+    return result
+
+
 def discover_launchpad_tokens(get_json, limit: int = 20) -> tuple[list[dict[str, Any]], dict[str, int], list[str]]:
     """Collect first-party launchpad discovery data, isolated by chain and provider."""
     rows: list[dict[str, Any]] = []
@@ -125,6 +146,7 @@ def discover_launchpad_tokens(get_json, limit: int = 20) -> tuple[list[dict[str,
     errors: list[str] = []
     sources = (
         ("raydium_launchlab", lambda: discover_raydium_launchlab(get_json, limit)),
+        ("moonshot_solana", lambda: discover_moonshot_new(get_json, limit)),
         ("clanker_base", lambda: discover_clanker(get_json, "base", limit)),
         ("clanker_ethereum", lambda: discover_clanker(get_json, "ethereum", limit)),
     )
