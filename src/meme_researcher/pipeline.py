@@ -263,6 +263,12 @@ def render_markdown(report: dict[str, Any]) -> str:
         "| Chain | Token | Score | Liquidity USD | 24h volume USD | 24h change | Risk flags |",
         "|---|---|---:|---:|---:|---:|---|",
     ]
+    wallet_watch = report.get("wallet_watch") or {}
+    lines.extend(["", "## 智能钱包观察", "",
+                  f"- 状态：{wallet_watch.get('status', 'unknown')}",
+                  f"- 来源：{wallet_watch.get('source', '未连接')}",
+                  f"- 本轮观察钱包：{wallet_watch.get('wallet_count', 0)}",
+                  f"- 说明：{wallet_watch.get('note', '暂无')}", ""])
     decisions = report.get("decision_summary", {})
     lines.extend(["", "## 本轮早期新币筛选结论", "", decisions.get("summary", "暂无结论"), ""])
     for candidate in decisions.get("top_candidates", []):
