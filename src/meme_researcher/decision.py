@@ -159,6 +159,8 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     early_seller_count = len(early_sell_rows)
     early_sell_ratio_pct = round(early_sell_amount / early_buy_amount * 100, 2) if early_buy_amount > 0 else None
     creator_sell_status = behavior.get("creator_sell_status", "unknown_no_creator_wallet")
+    creator_funded_sellers = behavior.get("creator_funded_early_buyers_that_sold") or []
+    shared_funder_seller_clusters = behavior.get("shared_funder_early_seller_clusters") or {}
     creator_sell_amount = _num(behavior.get("creator_sell_token_amount")) if creator_sell_status == "observed" else None
     rapid_liquidity_drop = flow.get("rapid_liquidity_drop") is True
     sell_amount_5m = _num(five_minute.get("sell_token_amount"))
@@ -179,6 +181,10 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         "early_buyer_sell_ratio_pct": early_sell_ratio_pct,
         "creator_sell_status": creator_sell_status,
         "creator_sell_token_amount": creator_sell_amount,
+        "creator_funded_early_buyers_that_sold": len(creator_funded_sellers),
+        "shared_funder_early_seller_clusters": {
+            funder: list(wallets) for funder, wallets in shared_funder_seller_clusters.items()
+        },
         "net_sell_pressure_5m": net_sell_pressure,
         "rapid_liquidity_drop": rapid_liquidity_drop,
         "level": "LOW",
@@ -198,6 +204,23 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         wallet_risk["signals"].append("明确创建者地址出现池内卖出")
         objections.append(f"观察到创建者地址卖出，卖出代币量约{creator_sell_amount:.8g}")
         points -= 15
+    if creator_funded_sellers:
+        wallet_risk["signals"].append(
+            f"有{len(creator_funded_sellers)}个前5分钟买家存在创建者直接注资证据，且同地址后续出现卖出"
+        )
+        objections.append(
+            f"创建者直接注资的早期买家出现后续卖出：{len(creator_funded_sellers)}个钱包；需核查资金用途，不能据此断定同一控制人"
+        )
+        points -= 10
+    if shared_funder_seller_clusters:
+        cluster_wallet_count = sum(len(wallets) for wallets in shared_funder_seller_clusters.values())
+        wallet_risk["signals"].append(
+            f"{len(shared_funder_seller_clusters)}个共同资金来源簇中，至少两个早期买家均出现后续卖出"
+        )
+        objections.append(
+            f"发现共同资金来源簇内早期买家后续卖出：涉及{cluster_wallet_count}个钱包；仅为直接转账关联证据"
+        )
+        points -= 10
     if net_sell_pressure:
         wallet_risk["signals"].append("近5分钟卖出量高于买入量，且独立卖家不少于买家")
         objections.append("近5分钟出现净卖压：卖出代币量高于买入量，且独立卖家不少于买家")
