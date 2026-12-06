@@ -6,6 +6,8 @@ import shutil
 import subprocess
 from typing import Any
 
+from meme_researcher.identity import token_identity
+
 CHAIN_IDS = {"solana": "sol", "bsc": "bsc", "base": "base", "ethereum": "eth"}
 
 
@@ -178,7 +180,7 @@ def enrich_with_gmgn(results: list[dict[str, Any]], *, fetcher=fetch_trending,
                 "matched_tokens": 0, "diligence_checked": 0, "errors": [],
                 "note": "未配置 GMGN_API_KEY；不影响其他公开数据扫描。"}
     by_identity = {
-        (str(item.get("chain") or "").lower(), str(item.get("token_address") or "").lower()): item
+        token_identity(item.get("chain"), item.get("token_address")): item
         for item in results
     }
     queried: dict[str, int] = {}
@@ -190,7 +192,7 @@ def enrich_with_gmgn(results: list[dict[str, Any]], *, fetcher=fetch_trending,
         if error:
             errors.append(f"{chain} 5分钟热度榜：{error}")
         for row in rows:
-            identity = (chain, str(row.get("token_address") or "").lower())
+            identity = token_identity(chain, row.get("token_address"))
             candidate = by_identity.get(identity)
             if candidate is None:
                 continue
