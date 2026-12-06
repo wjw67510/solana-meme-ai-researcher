@@ -112,3 +112,21 @@ def send_candidate_alerts(report: dict[str, Any], state_path: Path) -> dict[str,
     state_path.parent.mkdir(parents=True, exist_ok=True)
     state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
     return {"status": "sent", "sent": len(pending), "message": "Telegram candidate alert delivered"}
+
+
+def send_golden_leaderboard(tracker: dict[str, Any]) -> dict[str, Any]:
+    """Send the rolling 24-hour first-seen cohort leaderboard on each scheduled scan."""
+    token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+    chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
+    if not token or not chat_id:
+        return {"status": "not_configured", "sent": 0}
+    rows = tracker.get("top_10_24h") or []
+    if not rows:
+        return {"status": "no_samples", "sent": 0}
+    lines = ["🏆 金狗趋势榜｜24H首次发现样本", f"有效样本：{tracker.get('cohort_count_24h', 0)}｜累计追踪：{tracker.get('tracked_tokens', 0)}", ""]
+    for i, row in enumerate(rows[:10], 1):
+        metric = "FDV代理" if row.get("metric") == "fdv_proxy" else "市值"
+        lines.append(f"{i}. [{row.get('chain')}] ${row.get('symbol')}｜{metric}倍数 {row.get('peak_multiple', 0):.2f}x｜当前 {row.get('current_multiple', 0):.2f}x｜回撤 {row.get('drawdown_from_peak_pct', 0):.1f}%")
+        lines.append(f"   首次 ${row.get('initial_market_cap_usd', 0):,.0f} → 峰值 ${row.get('peak_market_cap_usd', 0):,.0f}")
+    lines.extend(["", "仅统计系统首次发现后的观测表现，包含失败样本；不代表可成交收益或买入建议。"])
+    return _send_text(token, chat_id, "\n".join(lines)[:3900])
