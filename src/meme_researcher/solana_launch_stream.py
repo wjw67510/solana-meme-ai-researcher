@@ -341,6 +341,96 @@ def replay_program_gaps(state: dict[str, Any], programs: tuple[str, ...], rpc_ca
     return {"programs": summaries, "new_launch_tokens": added_total}
 
 
+async def run_listener(state_path: Path, seconds: int = 210) -> dict[str, Any]:
+    state = _load(state_path)
+    subscriptions = {}
+    received = 0
+    added = 0
+    errors: list[str] = []
+    deadline = time.monotonic() + max(20, seconds)
+    programs = (PUMP_PROGRAM, RAYDIUM_LAUNCHLAB_PROGRAM, METEORA_DBC_PROGRAM, HEAVEN_PROGRAM)
+    gap_replay = await asyncio.to_thread(replay_program_gaps, state, programs)
+    added += int(gap_replay.get("new_launch_tokens") or 0)
+    _save(state_path, state)
+
+    while time.monotonic() < deadline:
+        try:
+            async with websockets.connect(
+                SOLANA_RPC_WS, open_timeout=12, close_timeout=4,
+                ping_interval=20, ping_timeout=20, max_size=2**20,
+            ) as socket:
+                for index, program_id in enumerate(programs, 1):
+                    await socket.send(json.dumps({
+                        "jsonrpc": "2.0",
+                        "id": index,
+                        "method": "logsSubscribe",
+                        "params": [{"mentions": [program_id]}, {"commitment": "confirmed"}],
+                    }))
+                subscriptions.clear()
+                while time.monotonic() < deadline:
+                    try:
+                        raw = await asyncio.wait_for(socket.recv(), timeout=max(1, deadline - time.monotonic()))
+                    except asyncio.TimeoutError:
+                        break
+                    try:
+                        message = json.loads(raw)
+                    except (TypeError, ValueError):
+                        continue
+                    if "id" in message and "result" in message:
+                        try:
+                            index = int(message["id"])
+                        except (TypeError, ValueError):
+                            continue
+                        program_id = programs[index - 1] if 1 <= index <= len(programs) else None
+                        if program_id:
+                            subscriptions[program_id] = message["result"]
+                        continue
+                    params = message.get("params") or {}
+                    result = params.get("result") or {}
+                    value = result.get("value") or {}
+                    signature = value.get("signature")
+                    if not signature or value.get("err") is not None:
+                        continue
+                    sub_id = params.get("subscription")
+                    program_id = next((p for p, sid in subscriptions.items() if sid == sub_id), None)
+                    if program_id is None:
+                        continue
+                    received += 1
+                    launchpad = _launch_kind(program_id, value.get("logs") or [])
+                    if not launchpad:
+                        state.setdefault("program_cursors", {})[program_id] = signature
+                        _save(state_path, state)
+                        continue
+                    try:
+                        launches = await asyncio.to_thread(extract_launches, signature, program_id)
+                        for item in launches:
+                            item["launchpad"] = launchpad
+                        added += record_launches(state, launches)
+                        # Advance only after transaction lookup and ledger write complete.
+                        state.setdefault("program_cursors", {})[program_id] = signature
+                        _save(state_path, state)
+                    except Exception as exc:
+                        errors.append(f"{launchpad} transaction lookup: {type(exc).__name__}: {str(exc)[:140]}")
+                        # Keep the previous cursor so the next bounded gap replay retries it.
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            errors.append(f"Solana websocket: {type(exc).__name__}: {str(exc)[:140]}")
+            await asyncio.sleep(min(5, max(1, deadline - time.monotonic())))
+
+    _save(state_path, state)
+    return {
+        "status": "completed_with_warnings" if errors else "completed",
+        "subscriptions": len(subscriptions),
+        "log_notifications": received,
+        "new_launch_tokens": added,
+        "stored_launch_tokens": len(state.get("events") or {}),
+        "gap_replay": gap_replay.get("programs", {}),
+        "gap_replay_new_launch_tokens": gap_replay.get("new_launch_tokens", 0),
+        "errors": errors[:20],
+    }
+
+
 def main() -> int:
     seconds = int(os.getenv("SOLANA_LAUNCH_STREAM_SECONDS", "210"))
     path = Path(os.getenv("SOLANA_LAUNCH_STATE", "data/solana_launch_events.json"))
