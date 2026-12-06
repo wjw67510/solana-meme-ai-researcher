@@ -115,3 +115,10 @@ python -m meme_researcher.pipeline
 - The public June 2026 research dataset is a useful feature checklist (holder concentration, creator holdings, wallet funding clusters, buyer/seller breadth, net flow, and time-bucket momentum), but its authors disclose survivorship bias and a negative live expected-value result. Its future-return labels must never be used as features at detection time.
 
 These are transparent screening features, not a trained prediction model or a claim that a token will become a multi-bagger.
+
+
+## 发射平台源头发现
+
+除市场聚合与 AVE/GMGN 复核外，研究扫描现已增加第一方发行入口：Raydium LaunchLab（Solana 最新发行列表）、Clanker（Base/Ethereum 部署账本），以及独立的 Flap/four.meme（BNB Chain）实时发行事件监听。发行源头只负责发现候选，不会自动视为金狗；必须继续通过交易池活跃度、流动性、合约安全和交叉验证门槛。
+
+Pump.fun 官方开发 API 不提供官方新币发行行情流；其链上创建事件监听仍需单独接入。不会把未经官方支持的网页私有接口当作可靠数据源，也不会为了扩展来源启用付费服务。
