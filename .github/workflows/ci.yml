@@ -1,4 +1,4 @@
-name: Project checks and multi-chain research
+name: Project checks and AVE-enhanced multi-chain research
 
 on:
   push:
@@ -48,6 +48,7 @@ jobs:
       - name: Collect public multi-chain market snapshot
         env:
           TOKEN_LIMIT: "30"
+          AVE_API_KEY: ${{ secrets.AVE_API_KEY }}
         run: python -m meme_researcher.pipeline
       - name: Save long-term history
         if: success()
