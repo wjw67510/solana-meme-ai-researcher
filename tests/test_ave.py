@@ -1,0 +1,37 @@
+import os
+import unittest
+from unittest.mock import patch
+
+from meme_researcher.ave import discover_new_tokens, summarize_contract_risk
+
+
+class AveTests(unittest.TestCase):
+    def test_missing_key_skips_ave_without_network_call(self):
+        with patch.dict(os.environ, {}, clear=True):
+            rows, errors = discover_new_tokens()
+        self.assertEqual(rows, [])
+        self.assertTrue(any("AVE_API_KEY" in x or "未连接" in x for x in errors))
+
+    def test_new_rank_rows_are_kept_separate_by_chain(self):
+        payload = [
+            {"chain": "solana", "token": "So111", "name": "Sol", "symbol": "SOL", "tvl": "30000", "tx_volume_u_24h": "12000", "created_at": 1700000000},
+            {"chain": "bsc", "token": "0xabc", "name": "Bee", "symbol": "BEE", "tvl": "20000", "tx_volume_u_24h": "8000", "created_at": 1700000000},
+            {"chain": "eth", "token": "0xdef", "name": "Other", "symbol": "OTH"},
+        ]
+        with patch.dict(os.environ, {"AVE_API_KEY": "test-key"}):
+            with patch("meme_researcher.ave._request", return_value=payload):
+                rows, errors = discover_new_tokens()
+        self.assertEqual({x["chain"] for x in rows}, {"solana", "bsc"})
+        self.assertEqual({x["token_address"] for x in rows}, {"So111", "0xabc"})
+        self.assertEqual(errors, [])
+
+    def test_contract_risk_flags_honeypot_and_mint(self):
+        result = summarize_contract_risk({"is_honeypot": 1, "has_mint_method": True, "buy_tax": 15, "err_code": "0"})
+        self.assertTrue(result["ave_risk_checked"])
+        self.assertTrue(any("honeypot" in x for x in result["ave_risk_flags"]))
+        self.assertTrue(any("增发" in x for x in result["ave_risk_flags"]))
+        self.assertTrue(any("买入税" in x for x in result["ave_risk_flags"]))
+
+
+if __name__ == "__main__":
+    unittest.main()
