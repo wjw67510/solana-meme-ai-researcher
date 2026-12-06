@@ -87,3 +87,11 @@ python -m meme_researcher.pipeline
 - 雷达阶段与重点候选继续分开：新币先进入观察，不因尚无完整 24 小时数据而直接消失；风险门槛不会为了追涨而取消。
 - 外部 flap.sh/第三方“聪明钱共振”消息目前尚未接入为实时数据源；报告不会伪称已监控该服务。要接入需有其公开 API/Webhook 规范或合法可用的数据接口。
 \n\n## 独立新池雷达（免费公开数据）\n\n- 新增 GeckoTerminal 公共 API 的 Solana、BNB Chain、Base、Ethereum 最新新池入口，与 DexScreener token profile 并行发现。\n- 记录 5 分钟、15 分钟、30 分钟、1 小时价格变化，以及买卖笔数和独立买家/卖家字段（上游提供时）。\n- 新池即使没有 DexScreener profile，也会先进入观察数据集；缺少流动性或交易数据时标为待验证，不会伪装成已完成安全审查。\n- 这不是 Flap.sh 接口集成；Flap 的私有/未公开信号仍不在监控范围内。\n
+
+## Flap / four.meme live launch and buy-flow radar
+
+- Uses Shrine's documented public BNB Chain WebSocket stream for Flap and four.meme launch events and curve trades; no API key is required by the provider documentation.
+- During each scheduled run, the workflow listens for up to 8 minutes, sends a launch alert when a new token is created, then sends the full contract address in a separate Telegram message.
+- The advanced stream also counts five-minute buy events and distinct buyer addresses. It sends an early activity alert after at least 3 buys from at least 2 distinct wallets, with a 30-minute per-token cooldown.
+- The system labels these as public trade-flow observations, not smart-money signals. Wallets are not called smart wallets without a separate performance-based classification.
+- GitHub scheduled runs are not an always-on server: they may be delayed, the listener has gaps between runs, and a reconnect only receives the provider's latest replay event rather than a full historical backlog.

@@ -11,13 +11,13 @@ import websockets
 
 from meme_researcher.telegram import _send_text
 
-STREAM_URL = "wss://api.shrine.trade/bnb/api/launches/ws"
+STREAM_URL = "wss://api.shrine.trade/bnb/api/stream/ws?protocols=FLAP,FOURMEME"
 
 
 def format_launch_event(event: dict[str, Any]) -> tuple[str, str] | None:
     kind = str(event.get("type") or "")
     protocol = str(event.get("protocol") or event.get("launchpad") or "").upper()
-    if kind not in {"new_launch", "graduated"} or protocol not in {"FLAP", "FOURMEME", "PANCAKESWAP"}:
+    if kind not in {"create", "migrate"} or protocol not in {"FLAP", "FOURMEME", "PANCAKESWAP"}:
         return None
     address = str(event.get("token") or "").strip()
     if not address:
@@ -26,7 +26,7 @@ def format_launch_event(event: dict[str, Any]) -> tuple[str, str] | None:
     symbol = str(event.get("symbol") or "未知")
     chart_url = f"https://dexscreener.com/bsc/{address}"
     chain_url = f"https://bscscan.com/token/{address}"
-    if kind == "new_launch":
+    if kind == "create":
         tax_buy = event.get("buyTaxBps")
         tax_sell = event.get("sellTaxBps")
         tax_text = "未提供"
@@ -36,12 +36,12 @@ def format_launch_event(event: dict[str, Any]) -> tuple[str, str] | None:
         when = time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(float(timestamp))) if timestamp else "时间未提供"
         details = [
             "🆕 Flap / four.meme 新币刚创建",
-            f"${symbol}（{name}）｜{protocol}",
+            "$" + symbol + f"（{name}）｜{protocol}",
             f"创建时间：{when}",
             f"代币类型：{event.get('tokenType') or '未知'}",
             f"报价资产：{event.get('quoteToken') or '未知'}",
             f"税率：{tax_text}",
-            f"创建者：{event.get('creator') or '未提供'}",
+            f"创建者：{event.get('trader') or event.get('creator') or '未提供'}",
             f"行情图：{chart_url}",
             f"链上查询：{chain_url}",
             "提醒：这是创建事件，不代表已有买盘、流动性或安全性。",
@@ -49,7 +49,7 @@ def format_launch_event(event: dict[str, Any]) -> tuple[str, str] | None:
     else:
         details = [
             "🎓 Flap / four.meme 代币已迁移到 PancakeSwap",
-            f"$\${symbol}（{name}）｜来源 {event.get('launchpad') or protocol}",
+            "$" + symbol + f"（{name}）｜来源 {event.get('launchpad') or protocol}",
             f"新池：{event.get('pool') or '未提供'}",
             f"行情图：{chart_url}",
             f"链上查询：{chain_url}",
@@ -58,12 +58,68 @@ def format_launch_event(event: dict[str, Any]) -> tuple[str, str] | None:
     return "\n".join(details), address
 
 
+def record_trade_event(state: dict[str, Any], event: dict[str, Any], now: float | None = None) -> tuple[str, str] | None:
+    """Track five-minute buy activity and alert after 3 buys from 2 distinct wallets."""
+    kind = str(event.get("type") or "").lower()
+    launchpad = str(event.get("launchpad") or event.get("protocol") or "").upper()
+    if kind not in {"buy", "sell"} or launchpad not in {"FLAP", "FOURMEME"}:
+        return None
+    address = str(event.get("token") or "").strip()
+    trader = str(event.get("trader") or "").lower()
+    if not address or not trader:
+        return None
+    current = float(now if now is not None else time.time())
+    try:
+        event_time = float(event.get("timestamp") or current)
+    except (TypeError, ValueError):
+        event_time = current
+    if event_time < current - 300 or event_time > current + 60:
+        return None
+    windows = state.setdefault("_trade_windows", {})
+    token_state = windows.setdefault(address.lower(), {
+        "address": address, "symbol": str(event.get("symbol") or "未知"),
+        "name": str(event.get("name") or "未知"), "events": [], "seen": [],
+        "last_alert": 0,
+    })
+    event_id = f"{event.get('txHash') or ''}:{event.get('logIndex') or ''}:{kind}"
+    if event_id == "::" or event_id in token_state["seen"]:
+        return None
+    token_state["seen"].append(event_id)
+    token_state["seen"] = token_state["seen"][-500:]
+    token_state["events"].append({"time": event_time, "type": kind, "trader": trader})
+    token_state["events"] = [item for item in token_state["events"] if current - float(item["time"]) <= 300]
+    token_state["symbol"] = str(event.get("symbol") or token_state["symbol"])
+    token_state["name"] = str(event.get("name") or token_state["name"])
+    buys = [item for item in token_state["events"] if item["type"] == "buy"]
+    buyers = {item["trader"] for item in buys}
+    if len(buys) < 3 or len(buyers) < 2 or (float(token_state.get("last_alert") or 0) > 0 and current - float(token_state.get("last_alert") or 0) < 1800):
+        return None
+    token_state["last_alert"] = current
+    chart = f"https://dexscreener.com/bsc/{address}"
+    explorer = f"https://bscscan.com/token/{address}"
+    detail = "\n".join([
+        "🔥 Flap / four.meme 早期买盘异动",
+        "$" + token_state["symbol"] + f"（{token_state['name']}）｜{launchpad}",
+        "最近5分钟：至少3笔买入、至少2个不同买家",
+        f"买入笔数：{len(buys)}｜独立买家：{len(buyers)}",
+        f"行情图：{chart}",
+        f"链上查询：{explorer}",
+        "说明：按公开交易流统计，不代表钱包是聪明钱，也不代表安全或建议买入。",
+    ])
+    return detail, address
+
+
 def _load_state(path: Path) -> dict[str, Any]:
     try:
         value = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
         return value if isinstance(value, dict) else {}
     except (OSError, ValueError):
         return {}
+
+
+def _save_state(path: Path, state: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 async def run_stream(state_path: Path, duration_seconds: int = 480) -> dict[str, Any]:
@@ -95,14 +151,22 @@ async def run_stream(state_path: Path, duration_seconds: int = 480) -> dict[str,
                         continue
                     events += 1
                     formatted = format_launch_event(event)
-                    if not formatted:
-                        continue
-                    detail, address = formatted
-                    protocol = str(event.get("launchpad") or event.get("protocol") or "").upper()
-                    event_id = str(event.get("txHash") or event.get("requestId") or event.get("blockNumber") or "")
-                    key = f"{protocol}:{address.lower()}:{event.get('type')}:{event_id or 'latest'}"
-                    if key in state:
-                        continue
+                    if formatted:
+                        detail, address = formatted
+                        protocol = str(event.get("launchpad") or event.get("protocol") or "").upper()
+                        event_id = str(event.get("txHash") or event.get("requestId") or event.get("blockNumber") or "")
+                        key = f"{protocol}:{address.lower()}:{event.get('type')}:{event_id or 'latest'}"
+                        if key in state:
+                            continue
+                    else:
+                        formatted = record_trade_event(state, event)
+                        if not formatted:
+                            continue
+                        detail, address = formatted
+                        protocol = str(event.get("launchpad") or event.get("protocol") or "").upper()
+                        key = f"activity:{protocol}:{address.lower()}:{int(time.time() // 1800)}"
+                        if key in state:
+                            continue
                     first = _send_text(token, chat_id, detail)
                     if first.get("status") != "sent":
                         last_error = first.get("message", "Telegram detail message failed")
@@ -113,12 +177,11 @@ async def run_stream(state_path: Path, duration_seconds: int = 480) -> dict[str,
                         continue
                     state[key] = {
                         "protocol": protocol,
-                        "type": event.get("type"),
+                        "type": event.get("type", "activity"),
                         "timestamp": event.get("timestamp"),
                         "recorded_at": time.time(),
                     }
-                    state_path.parent.mkdir(parents=True, exist_ok=True)
-                    state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+                    _save_state(state_path, state)
                     alerts += 2
         except asyncio.CancelledError:
             raise
