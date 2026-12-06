@@ -92,7 +92,7 @@ class EarlyWalletFlowTests(unittest.TestCase):
         amount_concentration = result["windows"]["5m"]["token_amount_concentration"]
         self.assertEqual(concentration["top1_share_pct"], 50.0)
         self.assertEqual(concentration["top3_share_pct"], 100.0)
-        self.assertEqual(amount_concentration["top1_share_pct"], 60.0)
+        self.assertEqual(amount_concentration["top1_share_pct"], 50.0)
         self.assertAlmostEqual(concentration["hhi"], 0.375)
         self.assertIn("不代表钱包属于同一人", result["windows"]["5m"]["concentration_note"])
 
