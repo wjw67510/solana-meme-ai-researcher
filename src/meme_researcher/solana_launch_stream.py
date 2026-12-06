@@ -242,7 +242,7 @@ def extract_launches(signature: str, program: str, rpc_call=_rpc) -> list[dict[s
     block_time = tx.get("blockTime")
     return [{
         "chain": "solana",
-        "launchpad": "Jupiter Studio" if launchpad == "Meteora DBC" and mint.lower().endswith("jups") else launchpad,
+        "launchpad": "Meteora DBC（具体发行品牌未确认）" if launchpad == "Meteora DBC" else launchpad,
         "token_address": mint,
         "signature": signature,
         "slot": slot,
