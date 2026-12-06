@@ -4,6 +4,7 @@ from pathlib import Path
 
 from meme_researcher.solana_launch_stream import (
     PUMP_PROGRAM,
+    METEORA_DBC_PROGRAM,
     RAYDIUM_LAUNCHLAB_PROGRAM,
     _launch_kind,
     _token_mints,
@@ -18,6 +19,7 @@ class SolanaLaunchStreamTests(unittest.TestCase):
     def test_detects_pump_create_and_raydium_initialize_logs(self):
         self.assertEqual(_launch_kind(PUMP_PROGRAM, ["Program log: Instruction: CreateV2"]), "Pump.fun")
         self.assertEqual(_launch_kind(RAYDIUM_LAUNCHLAB_PROGRAM, ["Program log: Instruction: Initialize"]), "Raydium LaunchLab")
+        self.assertEqual(_launch_kind(METEORA_DBC_PROGRAM, ["Program log: Instruction: initialize_virtual_pool_with_token2022"]), "Meteora DBC")
         self.assertIsNone(_launch_kind(PUMP_PROGRAM, ["Program log: Instruction: Buy"]))
 
     def test_only_new_token_mints_from_post_balances_are_extracted(self):
