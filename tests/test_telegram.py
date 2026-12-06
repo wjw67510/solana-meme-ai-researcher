@@ -72,9 +72,10 @@ class TelegramTests(unittest.TestCase):
             def __exit__(self, *args): return False
             def read(self): return b'{"ok": true, "result": {"message_id": 9}}'
         tracker = {
-            "cohort_count_24h": 1, "observed_count_24h": 1, "awaiting_followup_count_24h": 0,
+            "cohort_count_24h": 1, "observed_count_24h": 1, "awaiting_followup_count_24h": 0, "updated_at": "2026-12-06T08:30:00+00:00",
             "top_10_24h": [{
                 "chain": "solana", "symbol": "ZEPE", "address": "So111111",
+                "first_seen_at": "2026-12-06T08:00:00+00:00", "peak_at": "2026-12-06T08:20:00+00:00", "last_seen_at": "2026-12-06T08:30:00+00:00",
                 "metric": "market_cap", "initial_market_cap_usd": 42629,
                 "peak_market_cap_usd": 67115, "current_market_cap_usd": 65200,
                 "peak_multiple": 1.57, "current_multiple": 1.53, "drawdown_from_peak_pct": -2.7,
@@ -89,6 +90,11 @@ class TelegramTests(unittest.TestCase):
         self.assertIn("So111111", body)
         self.assertIn("dexscreener.com/solana/So111111", body)
         self.assertIn("刚发现时市值", body)
+        self.assertIn("首次发现：2026-12-06 16:00:00", body)
+        self.assertIn("最高点时间：2026-12-06 16:20:00", body)
+        self.assertIn("最近更新：2026-12-06 16:30:00", body)
+        self.assertIn("<pre>So111111</pre>", body)
+        self.assertIn("parse_mode=HTML", mocked.call_args.args[0].data.decode())
 
 
 if __name__ == "__main__":
