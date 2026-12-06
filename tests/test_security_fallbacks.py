@@ -1,5 +1,7 @@
 import unittest
 import base64
+import os
+from unittest.mock import patch
 
 from meme_researcher.security_fallbacks import fetch_goplus_security, fetch_goplus_solana_security, fetch_rugcheck_security, fetch_honeypot_is_security, fetch_solana_mint_authority_rpc
 
@@ -229,6 +231,13 @@ class SecurityFallbackTests(unittest.TestCase):
         self.assertFalse(result["checked"])
         self.assertEqual(result["status"], "unsupported_chain")
 
+    def test_goplus_solana_beta_stays_unconfigured_without_bearer_key(self):
+        with patch.dict(os.environ, {}, clear=True):
+            result = fetch_goplus_solana_security("MintNoKey", lambda *a, **k: self.fail("must not call without key"))
+        self.assertFalse(result["checked"])
+        self.assertEqual(result["status"], "not_configured")
+        self.assertIn("GOPLUS_API_KEY", result["missing_fields"][0])
+
     def test_goplus_solana_beta_keeps_buy_sell_and_honeypot_unknown(self):
         address = "MintBeta123"
         row = {
@@ -256,12 +265,14 @@ class SecurityFallbackTests(unittest.TestCase):
             "holders": [{"percent": 0.01, "account": f"holder{i}"} for i in range(10)],
         }
 
-        def fake_get_json(url, timeout=20):
+        def fake_get_json(url, timeout=20, headers=None):
             self.assertIn("/api/v1/solana/token_security", url)
             self.assertIn("MintBeta123", url)
+            self.assertEqual(headers, {"Authorization": "Bearer test-goplus-key"})
             return {"code": 1, "result": {address: row}}
 
-        result = fetch_goplus_solana_security(address, fake_get_json)
+        with patch.dict(os.environ, {"GOPLUS_API_KEY": "test-goplus-key"}):
+            result = fetch_goplus_solana_security(address, fake_get_json)
         self.assertTrue(result["checked"])
         self.assertFalse(result["complete"])
         self.assertEqual(result["provider"], "GoPlusSolanaBeta")
