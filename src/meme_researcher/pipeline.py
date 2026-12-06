@@ -423,9 +423,32 @@ def main() -> int:
         report['growth_alerts'] = send_growth_alerts(tracker, history_path.parent / 'growth_alert_state.json')
         report['radar_activity_alerts'] = send_radar_activity_alerts(report.get('results', []), history_path.parent / 'radar_activity_alert_state.json')
     report["telegram_notification"] = notification
+    report["notification_audit"] = {
+        "candidate_alerts": notification,
+        "golden_leaderboard": report.get("golden_telegram", {"status": "not_run"}),
+        "growth_alerts": report.get("growth_alerts", {"status": "not_run"}),
+        "radar_activity_alerts": report.get("radar_activity_alerts", {"status": "not_run"}),
+        "checked_at": datetime.now(timezone.utc).isoformat(),
+    }
     (output / "latest.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     (output / "latest.md").write_text(render_markdown(report), encoding="utf-8")
+
+    # Make every scheduled run auditable from the GitHub Actions log.
     print(f"Analyzed {report['analyzed_tokens']} tokens; errors={len(report['errors'])}")
+    print(f"Discovery by chain: {json.dumps(report.get('discovered_profiles_by_chain', {}), ensure_ascii=False, sort_keys=True)}")
+    print(f"Gecko new pools by chain: {json.dumps(report.get('gecko_new_pools_by_chain', {}), ensure_ascii=False, sort_keys=True)}")
+    print(f"AVE enrichment: {report.get('ave_status')} (contract risk checks={report.get('ave_contract_risk_checks', 0)})")
+    for chain, decision in (report.get("decision_summary", {}).get("by_chain") or {}).items():
+        print(f"Decision {chain}: status={decision.get('status')}; shortlist={decision.get('shortlist_count', 0)}; strong_watch={decision.get('strong_watch_count', 0)}")
+    print(f"Telegram candidate alerts: {notification.get('status')} (tokens={notification.get('sent', 0)}, messages={notification.get('messages_sent', 0)})")
+    for channel in ("golden_telegram", "growth_alerts", "radar_activity_alerts"):
+        outcome = report.get(channel) or {}
+        print(f"Telegram {channel}: {outcome.get('status', 'not_run')} (sent={outcome.get('sent', 0)})")
+    for candidate in (report.get("decision_summary", {}).get("top_candidates") or []):
+        print(f"Shortlist candidate: {candidate.get('chain')} ${candidate.get('token_symbol')} score={candidate.get('gem_score')} grade={candidate.get('gem_grade')} address={candidate.get('token_address')}")
+    if report["errors"]:
+        for error in report["errors"][:10]:
+            print(f"Provider warning: {error}")
     if report["analyzed_tokens"] == 0:
         print("No token data collected. See reports/latest.json for provider errors.", file=sys.stderr)
         return 1
