@@ -161,7 +161,7 @@ def update_wallet_forward_performance(
         if not isinstance(row, dict):
             continue
         chain = str(row.get("chain") or "").lower()
-        token = str(row.get("token_address") or "").lower()
+        token = normalize_chain_address(chain, row.get("token_address"))
         entry_at = _finite_positive(row.get("price_observed_at"))
         entry_price = _finite_positive(row.get("entry_price_usd"))
         if not chain or not token or entry_at is None or entry_price is None:
@@ -200,7 +200,7 @@ def update_wallet_forward_performance(
         if not wallet:
             continue
         chain = str(row.get("chain") or "").lower()
-        token = str(row.get("token_address") or "").lower()
+        token = normalize_chain_address(chain, row.get("token_address"))
         for label in horizons:
             sample_key = (wallet, chain, token, label)
             result = (row.get("forward_returns") or {}).get(label)
@@ -248,7 +248,7 @@ def build_cross_token_association_graph(
     by_token: dict[tuple[str, str], set[str]] = {}
     for row in observations:
         chain = str(row.get("chain") or "").strip().lower()
-        token = str(row.get("token_address") or "").strip().lower()
+        token = normalize_chain_address(chain, row.get("token_address"))
         wallet = str(row.get("wallet_address") or "").strip()
         if not chain or not token or not wallet:
             continue
@@ -276,7 +276,7 @@ def build_cross_token_association_graph(
         # Shared funders must be present in the observed launch records for this token.
         funders_for_token: dict[str, set[str]] = {}
         for row in observations:
-            if str(row.get("chain") or "").lower() != chain or str(row.get("token_address") or "").lower() != token:
+            if str(row.get("chain") or "").lower() != chain or normalize_chain_address(chain, row.get("token_address")) != token:
                 continue
             wallet = str(row.get("wallet_address") or "").strip()
             for funder in row.get("direct_funders") or []:
