@@ -35,7 +35,7 @@
 ## Telegram 新币提醒（可选）
 
 - 配置 GitHub Actions Secrets：`TELEGRAM_BOT_TOKEN` 与 `TELEGRAM_CHAT_ID`。也可直接打开 https://github.com/wjw67510/solana-meme-ai-researcher/settings/secrets/actions 。
-- 每次扫描只对新进入候选名单的代币发送提醒；已提醒过的链+合约地址会去重。
+- 每次扫描只对新进入候选名单的代币发送提醒；已提醒过的链+合约地址会去重。观察榜通知按北京时间日期记录每个代币的详情与地址发送进度，失败后只补发未成功部分。
 - 没有候选时不发送新币推荐。推送失败不会把代币标记为已发送，后续扫描可重试。
 - 机器人只发送消息，不连接钱包、不签名、不交易。
 

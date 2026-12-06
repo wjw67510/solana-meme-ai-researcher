@@ -130,7 +130,7 @@ def send_candidate_alerts(report: dict[str, Any], state_path: Path) -> dict[str,
             f"链上查询：{explorer}",
             "说明：这是研究筛选，不是买入指令或收益保证；Meme币可能快速归零。",
         ]
-        result = _send_text(token, chat_id, "\\n".join(detail_lines))
+        result = _send_text(token, chat_id, "\n".join(detail_lines))
         if result.get("status") != "sent":
             return {"status": "partial_or_failed", "sent": sent_tokens, "messages_sent": sent_messages,
                     "message": result.get("message", "Telegram detail message failed")}
@@ -277,8 +277,12 @@ def _dt(value: Any) -> datetime | None:
         return None
 
 
-def send_golden_leaderboard(tracker: dict[str, Any]) -> dict[str, Any]:
-    """Send one token per message, followed by a separate address-only message."""
+def send_golden_leaderboard(tracker: dict[str, Any], state_path: Path | None = None) -> dict[str, Any]:
+    """Send the daily observation leaderboard with per-message retry state.
+
+    A successful detail message and its address are checkpointed separately, so
+    a failed address delivery does not resend the already delivered detail.
+    """
     token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
     if not token or not chat_id:
@@ -296,11 +300,43 @@ def send_golden_leaderboard(tracker: dict[str, Any]) -> dict[str, Any]:
         )
         return _send_text(token, chat_id, message)
 
+    stamp = tracker.get("updated_at")
+    try:
+        moment = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        moment = datetime.now(timezone.utc)
+    day_key = (moment.astimezone(timezone(timedelta(hours=8)))).date().isoformat()
+
+    state: dict[str, Any] = {"sent": {}}
+    if state_path is not None and state_path.exists():
+        try:
+            loaded = json.loads(state_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict) and isinstance(loaded.get("sent"), dict):
+                state = loaded
+        except (OSError, ValueError):
+            pass
+    sent_state = state.setdefault("sent", {})
+
+    def checkpoint() -> None:
+        if state_path is None:
+            return
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+
     sent = 0
+    completed = 0
     for i, row in enumerate(rows[:10], 1):
         chain = str(row.get("chain") or "unknown").lower()
         symbol = escape(str(row.get("symbol") or "未知"))
         address = str(row.get("address") or "").strip()
+        if not address:
+            # Stable fallback identity for rows whose upstream data lacks an address.
+            address = str(row.get("symbol") or f"rank-{i}").strip()
+        key = f"{day_key}:{chain}:{address.lower()}"
+        progress = sent_state.setdefault(key, {"detail": False, "address": False})
+        raw_address = str(row.get("address") or "").strip()
         metric = "完全稀释估值（FDV参考值）" if row.get("metric") == "fdv_proxy" else "市值"
         initial = row.get("initial_market_cap_usd")
         peak = row.get("peak_market_cap_usd")
@@ -308,7 +344,7 @@ def send_golden_leaderboard(tracker: dict[str, Any]) -> dict[str, Any]:
         peak_x = float(row.get("peak_multiple") or 0)
         current_x = float(row.get("current_multiple") or 0)
         drop = float(row.get("drawdown_from_peak_pct") or 0)
-        chart, explorer = _token_links(chain, address) if address else ("", "")
+        chart, explorer = _token_links(chain, raw_address) if raw_address else ("", "")
         lines = [
             f"🟡 观察榜 {i}/{min(len(rows), 10)}｜${symbol}（{escape(chain.upper())}）",
             f"统计截止：{_display_time(tracker.get('updated_at'))}（北京时间 UTC+8）",
@@ -320,7 +356,7 @@ def send_golden_leaderboard(tracker: dict[str, Any]) -> dict[str, Any]:
             f"最近更新：{_display_time(row.get('last_seen_at'))}",
             f"从最高点回落：{abs(drop):.1f}%" if drop <= -1 else "最近数据接近观察到的最高点",
         ]
-        if address:
+        if raw_address:
             lines.extend([f"行情图：{chart}", f"链上查询：{explorer}"])
         else:
             lines.append("合约地址：数据源未提供，暂时无法核对")
@@ -328,20 +364,35 @@ def send_golden_leaderboard(tracker: dict[str, Any]) -> dict[str, Any]:
             "说明：1倍约等于首次观测市值；最高倍数不是可成交收益，也不是买入推荐。",
             "新币可能快速暴跌或归零，请独立核查合约与流动性。",
         ])
-        result = _send_text(token, chat_id, "\n".join(lines))
-        if result.get("status") != "sent":
-            return {"status": "partial_or_failed", "sent": sent, "message": result.get("message", "Telegram send failed")}
-        sent += 1
 
-        # Send the contract alone in its own plain-text message for easy long-press copy.
-        if address:
-            result = _send_text(token, chat_id, address)
+        if not progress.get("detail"):
+            result = _send_text(token, chat_id, "\n".join(lines))
             if result.get("status") != "sent":
-                return {"status": "partial_or_failed", "sent": sent, "message": result.get("message", "Telegram address send failed")}
+                checkpoint()
+                return {"status": "partial_or_failed", "sent": sent, "completed_tokens": completed,
+                        "message": result.get("message", "Telegram detail send failed")}
+            progress["detail"] = True
             sent += 1
+            checkpoint()
 
-    return {"status": "sent", "sent": sent, "tokens_sent": min(len(rows), 10)}
+        if raw_address and not progress.get("address"):
+            result = _send_text(token, chat_id, raw_address)
+            if result.get("status") != "sent":
+                checkpoint()
+                return {"status": "partial_or_failed", "sent": sent, "completed_tokens": completed,
+                        "message": result.get("message", "Telegram address send failed")}
+            progress["address"] = True
+            sent += 1
+            checkpoint()
+        elif not raw_address:
+            progress["address"] = True
+            checkpoint()
 
+        if progress.get("detail") and progress.get("address"):
+            completed += 1
+
+    return {"status": "sent" if completed == min(len(rows), 10) else "partial_or_failed",
+            "sent": sent, "tokens_sent": completed, "completed_tokens": completed}
 
 def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) -> dict[str, Any]:
     """Alert once when a newly discovered pool first shows measurable short-window activity."""

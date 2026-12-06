@@ -12,7 +12,7 @@ from meme_researcher.golden import update_golden_tracker
 from meme_researcher.ave import discover_market_tokens, fetch_contract_risk, summarize_contract_risk
 from meme_researcher.gecko import discover_gecko_new_pools
 from meme_researcher.decision import build_decisions, classify_radar, build_radar_summary
-from meme_researcher.telegram import send_candidate_alerts, send_test_message, send_growth_alerts, send_radar_activity_alerts
+from meme_researcher.telegram import send_candidate_alerts, send_test_message, send_growth_alerts, send_radar_activity_alerts, send_golden_leaderboard
 from meme_researcher.socials import summarize_social_presence
 from meme_researcher.wallets import monitor_smart_wallets, append_wallet_snapshot, compare_wallet_history
 from meme_researcher.team import run_team_review
@@ -428,9 +428,8 @@ def main() -> int:
     sent_path = history_path.parent / "telegram_sent.json"
     notification = send_test_message() if os.getenv('TELEGRAM_TEST_MESSAGE', '').strip().lower() == 'true' else send_candidate_alerts(report, sent_path)
     if os.getenv('TELEGRAM_TEST_MESSAGE', '').strip().lower() != 'true':
-        from meme_researcher.telegram import send_golden_leaderboard
         tracker = report.get('golden_tracker') or {}
-        report['golden_telegram'] = send_golden_leaderboard(tracker)
+        report['golden_telegram'] = send_golden_leaderboard(tracker, history_path.parent / 'golden_telegram_state.json')
         report['growth_alerts'] = send_growth_alerts(tracker, history_path.parent / 'growth_alert_state.json')
         report['radar_activity_alerts'] = send_radar_activity_alerts(report.get('results', []), history_path.parent / 'radar_activity_alert_state.json')
     report["telegram_notification"] = notification
