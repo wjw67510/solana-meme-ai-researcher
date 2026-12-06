@@ -692,8 +692,10 @@ def run_research(limit: int = 30) -> dict[str, Any]:
                 ("Honeypot.is", lambda: fetch_honeypot_is_security(chain, address, get_json, candidate.get("pair_address"))),
             ):
                 try:
-                    provider_results.append((provider_name, fetcher()))
-                    security_checks_by_provider[provider_name] += 1
+                    provider_value = fetcher()
+                    provider_results.append((provider_name, provider_value))
+                    if provider_value.get("checked"):
+                        security_checks_by_provider[provider_name] += 1
                 except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError, KeyError, TypeError) as exc:
                     provider_errors.append(f"{provider_name}: {type(exc).__name__}: {str(exc)[:140]}")
             ave = next((value for name, value in provider_results if name == "AVE"), {})
@@ -861,7 +863,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "security_checks_total": total_security_checks,
         "security_checks_by_provider": security_checks_by_provider,
         "ave_status": "已配置 API Key" if os.getenv("AVE_API_KEY", "").strip() else "未配置（已尝试 GoPlus、Honeypot.is、RugCheck 等免费只读安全源）",
-        "security_provider_status": {"AVE": "optional_enrichment_when_configured", "GoPlus": "always_attempted_free_public_evm_security", "Honeypot.is": "always_attempted_free_public_evm_simulation", "RugCheck": "free_single_token_report_for_solana", "GoPlusSolanaBeta": "free_beta_supplemental_solana_security"},
+        "security_provider_status": {"AVE": "optional_enrichment_when_configured", "GoPlus": "always_attempted_free_public_evm_security", "Honeypot.is": "always_attempted_free_public_evm_simulation", "RugCheck": "free_single_token_report_for_solana", "GoPlusSolanaBeta": "requires_optional_GOPLUS_API_KEY_bearer_token"},
         "chains": ["solana", "bsc", "base", "ethereum"],
         "discovered_profiles_by_chain": discovered_by_chain,
         "gecko_new_pools_by_chain": gecko_discovered_by_chain,
