@@ -121,6 +121,25 @@ def record_events(state: dict[str, Any], rows: list[dict[str, Any]], max_rows: i
     return added
 
 
+def _get_logs_adaptive(rpc_call, start: int, end: int) -> list[dict[str, Any]]:
+    """Split oversized public BSC log queries while preserving a contiguous scan range."""
+    query = {
+        "address": [FOUR_MEME_TOKEN_MANAGER_V2],
+        "fromBlock": hex(start),
+        "toBlock": hex(end),
+    }
+    try:
+        rows = rpc_call("eth_getLogs", [query]) or []
+        return [row for row in rows if isinstance(row, dict)]
+    except RuntimeError as exc:
+        message = str(exc).lower()
+        retryable_limit = any(term in message for term in ("limit exceeded", "too many results", "query returned more than"))
+        if not retryable_limit or start >= end:
+            raise
+        middle = (start + end) // 2
+        return _get_logs_adaptive(rpc_call, start, middle) + _get_logs_adaptive(rpc_call, middle + 1, end)
+
+
 def scan_recent_events(state_path: Path, rpc_call=_rpc, max_block_span: int = 1200) -> dict[str, Any]:
     state = _load(state_path)
     latest_hex = rpc_call("eth_blockNumber", [])
@@ -130,11 +149,7 @@ def scan_recent_events(state_path: Path, rpc_call=_rpc, max_block_span: int = 12
     to_block = min(latest, from_block + max(1, max_block_span) - 1)
     if from_block > latest:
         return {"status": "up_to_date", "new_tokens": 0, "next_block": from_block, "errors": []}
-    logs = rpc_call("eth_getLogs", [{
-        "address": FOUR_MEME_TOKEN_MANAGER_V2,
-        "fromBlock": hex(from_block),
-        "toBlock": hex(to_block),
-    }]) or []
+    logs = _get_logs_adaptive(rpc_call, from_block, to_block)
     rows = [row for log in logs if isinstance(log, dict) and (row := decode_token_create_log(log))]
     added = record_events(state, rows)
     state["next_block"] = to_block + 1
