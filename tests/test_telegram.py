@@ -319,6 +319,51 @@ if __name__ == "__main__":
 
 
 class RadarActivityAlertTests(unittest.TestCase):
+    def test_first_minutes_radar_uses_stronger_buy_side_threshold(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from meme_researcher.telegram import send_radar_activity_alerts
+
+        row = {
+            "gecko_new_pool": True, "chain": "base", "token_address": "0xearly",
+            "token_symbol": "EARLY", "token_name": "Early pool",
+            "pool_age_hours": 0.08, "liquidity_usd": 12000,
+            "buyers_5m": 8, "buys_5m": 9, "sells_5m": 3,
+            "price_change_5m_pct": 8.5, "price_change_15m_pct": 12,
+        }
+        calls = []
+        def fake_send(token, chat_id, message, parse_mode=None):
+            calls.append(message)
+            return {"status": "sent", "sent": 1}
+        env = {"TELEGRAM_BOT_TOKEN": "test", "TELEGRAM_CHAT_ID": "chat"}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
+            with patch("meme_researcher.telegram._send_text", side_effect=fake_send):
+                result = send_radar_activity_alerts([row], Path(folder) / "radar.json")
+        self.assertEqual(result["status"], "sent")
+        self.assertIn("新池早期", calls[0])
+        self.assertIn("池龄：4.8 分钟", calls[0])
+        self.assertEqual(calls[1], "0xearly")
+
+    def test_first_minutes_radar_rejects_weak_buy_side(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from meme_researcher.telegram import send_radar_activity_alerts
+
+        row = {
+            "gecko_new_pool": True, "chain": "solana", "token_address": "MintWeak",
+            "token_symbol": "WEAK", "pool_age_hours": 0.08, "liquidity_usd": 12000,
+            "buyers_5m": 4, "buys_5m": 5, "sells_5m": 4,
+        }
+        env = {"TELEGRAM_BOT_TOKEN": "test", "TELEGRAM_CHAT_ID": "chat"}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
+            with patch("meme_researcher.telegram._send_text") as mocked:
+                result = send_radar_activity_alerts([row], Path(folder) / "radar.json")
+        self.assertEqual(result["status"], "no_new_signal")
+        mocked.assert_not_called()
+
+
     def test_early_activity_alert_sends_detail_and_separate_contract(self):
         import tempfile
         from pathlib import Path
