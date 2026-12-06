@@ -45,6 +45,11 @@ Launchpad coverage is broader but not uniformly live-verified: Pump.fun, Raydium
 - 这是只读公开 RPC 观察，不会自动发现聪明钱，也不读取代币持仓明细；余额和活动不能证明钱包盈利或持有某个候选币。
 - 没有名单时报告显示“未配置”，不影响其他扫描。
 
+## GoPlus Solana Beta（可选）
+
+- 当前 GoPlus Solana Token Security Beta 接口要求 Bearer Authorization。若你已有获批的 GoPlus API Key，可在 GitHub Actions Secrets 中添加 `GOPLUS_API_KEY`；未配置时程序会明确标记未启用，不再把必然失败的匿名请求计作一次安全检查。
+- 即使配置成功，该接口仍不等于真实买入/卖出模拟或完整蜜罐检测，Solana 严格安全门槛不会因此自动放开。
+
 ## AVE 多榜发现与合约风险（推荐配置）
 
 - 在 AVE Cloud 注册并创建数据 API Key：https://cloud.ave.ai/ （官方文档说明 API Key 通过请求头 `X-API-KEY` 使用；数据 API 与交易 API 不同，本项目只调用只读数据接口）。
@@ -175,7 +180,7 @@ The scanner can observe public posts through administrator-configured RSS mirror
 
 Use only feeds for accounts you have independently verified. A public RSS mirror is not an official X API and may be delayed, incomplete, unavailable, or subject to its operator's terms. Do not assume that a verified badge proves a post is genuine or that a mention is an endorsement.
 
-When `X_WATCH_FEEDS_JSON` is empty, the scanner tries a small default public RSSHub watchlist: Elon Musk, CZ, Vitalik Buterin, Lookonchain, ZachXBT, Jupiter, Pump.fun and Solana. You can override it with your own verified feed list. The shared RSSHub instance is a third-party mirror, not the official X API; it can be delayed, rate-limited or incomplete, and fast-posting accounts may have missed posts.
+When `X_WATCH_FEEDS_JSON` is empty, the scanner tries a small default public RSSHub watchlist: Elon Musk, CZ, Vitalik Buterin, Lookonchain, ZachXBT, Jupiter, Pump.fun and Solana. It tries a primary public mirror and two fallback mirrors in order; each mirror is a third party, not the official X API, and may be delayed, rate-limited, unavailable or incomplete. A fallback success is reported separately. You can override the list with your own verified feed configuration.
 
 The watcher matches complete token contract addresses only; ticker/name-only mentions are ignored. It records the source handle, post link, timestamp and basic promotion-disclosure flags. A post-performance ledger records the first scanner-observed price and later +5m/+15m/+1h/+6h/+24h observations when available. It also rechecks up to eight previously mentioned tokens per scan through the public token-pairs endpoint, even after they leave the latest-token discovery feeds, until the 24-hour follow-up window is complete. **The first observed price is not the historical price at the post timestamp**; the report records the delay and never invents an at-post price. It also aggregates observed returns by source account, including sample count, average change and positive-return rate; fewer than five +1h samples are marked insufficient and are not ranked. X mentions do **not** add recommendation points and never override security, liquidity, wallet-flow or creator-risk blockers. No X login cookie, private key, wallet permission or trading permission is used.
 
