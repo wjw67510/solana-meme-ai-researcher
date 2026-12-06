@@ -12,7 +12,7 @@ class GeckoNewPoolTests(unittest.TestCase):
                     "address": "pool123",
                     "base_token_price_usd": "0.002",
                     "reserve_in_usd": "12000",
-                    "volume_usd": {"h24": "9000"},
+                    "volume_usd": {"m5": "600", "m15": "1000", "h24": "9000"},
                     "transactions": {
                         "m5": {"buys": 8, "sells": 2, "buyers": 7, "sellers": 2},
                         "m15": {"buys": 20, "sells": 5, "buyers": 17, "sellers": 4},
@@ -40,6 +40,8 @@ class GeckoNewPoolTests(unittest.TestCase):
         self.assertEqual(row["buyers_5m"], 7)
         self.assertEqual(row["price_change_5m_pct"], 18.0)
         self.assertEqual(row["volume_24h_usd"], 9000.0)
+        self.assertEqual(row["volume_5m_usd"], 600.0)
+        self.assertEqual(row["volume_15m_usd"], 1000.0)
         self.assertTrue(row["gecko_new_pool"])
         self.assertIn("/networks/solana/new_pools", seen[0])
 

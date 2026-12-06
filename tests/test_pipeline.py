@@ -97,6 +97,29 @@ class EarlyTokenDecisionTests(unittest.TestCase):
         self.assertNotEqual(result["decision"], "SHORTLIST")
         self.assertTrue(any("买盘尚未形成共振" in item for item in result["objections"]))
 
+    def test_more_unique_sellers_than_buyers_blocks_recommendation(self):
+        from meme_researcher.decision import assess_token
+        x = self.candidate(1.0)
+        x.update({"buyers_5m": 2, "sellers_5m": 6})
+        result = assess_token(x)
+        self.assertNotEqual(result["decision"], "SHORTLIST")
+        self.assertTrue(any("独立卖家多于买家" in item for item in result["objections"]))
+
+    def test_extreme_turnover_to_liquidity_is_flagged_for_review(self):
+        from meme_researcher.decision import assess_token
+        x = self.candidate(1.0)
+        x.update({"liquidity_usd": 25000, "volume_24h_usd": 600000})
+        result = assess_token(x)
+        self.assertNotEqual(result["decision"], "SHORTLIST")
+        self.assertTrue(any("异常换手" in item for item in result["objections"]))
+
+    def test_five_minute_volume_share_can_confirm_acceleration(self):
+        from meme_researcher.decision import assess_token
+        x = self.candidate(1.0)
+        x.update({"volume_5m_usd": 700, "volume_15m_usd": 1000})
+        result = assess_token(x)
+        self.assertGreaterEqual(result["volume_acceleration_ratio"], 0.7)
+        self.assertTrue(any("成交正在加速" in item for item in result["reasons"]))
     def test_extreme_five_minute_spike_is_not_recommended(self):
         from meme_researcher.decision import assess_token
         x = self.candidate(1.0)
