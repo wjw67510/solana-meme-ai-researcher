@@ -646,7 +646,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
                     provider_errors.append(f"AVE: {type(exc).__name__}: {str(exc)[:140]}")
             for provider_name, fetcher in (
                 ("GoPlus", lambda: fetch_goplus_security(chain, address, get_json)),
-                ("Honeypot.is", lambda: fetch_honeypot_is_security(chain, address, get_json)),
+                ("Honeypot.is", lambda: fetch_honeypot_is_security(chain, address, get_json, candidate.get("pair_address"))),
             ):
                 try:
                     provider_results.append((provider_name, fetcher()))
