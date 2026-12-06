@@ -969,7 +969,12 @@ def render_markdown(report: dict[str, Any]) -> str:
                   f"- 状态：{public_wallet_watch.get('status', 'unknown')}",
                   f"- 已配置地址：{public_wallet_watch.get('wallet_count', 0)} 个；本轮实际查询：{public_wallet_watch.get('monitored_count', 0)} 个",
                   f"- 成功读取：{public_wallet_watch.get('observed_count', 0)} 个；不可用：{len(public_wallet_watch.get('errors') or [])} 个",
+                  f"- 候选币与名单钱包持仓匹配：{public_wallet_watch.get('candidate_overlap_count', 0)} 条",
+                  f"- 角色归属：名单必须区分交易所热/冷钱包、客户充值地址、基金/风投、做市商、项目方等；未核实身份保持 unknown",
                   f"- 说明：{public_wallet_watch.get('note', '暂无')}", ""])
+    for match in (public_wallet_watch.get("candidate_token_holding_overlaps") or [])[:30]:
+        lines.append(f"- [{match.get('chain')}] {match.get('token_symbol') or match.get('token_address')}: 钱包 {match.get('wallet_label')} / {match.get('wallet_address')} 持有；类别={match.get('entity_type')}；角色={match.get('wallet_role')}；归属置信={match.get('attribution_confidence')}；来源={match.get('source_name') or '未提供'}；仅为持仓快照，不是本轮新买入证据")
+    lines.append("")
     wallet_watch = report.get("wallet_watch") or {}
     lines.extend(["", "## 智能钱包观察", "",
                   f"- 状态：{wallet_watch.get('status', 'unknown')}",
@@ -1102,7 +1107,7 @@ def main() -> int:
         report.get("wallet_watch") or {},
     )
     public_wallet_watch_path = history_path.parent / "public_wallets.json"
-    report["public_wallet_watch"] = monitor_public_wallets(public_wallet_watch_path)
+    report["public_wallet_watch"] = monitor_public_wallets(public_wallet_watch_path, report.get("results", []))
     if report["public_wallet_watch"].get("wallet_count"):
         append_public_wallet_snapshot(history_path.parent / "public_wallets_history.jsonl", report["public_wallet_watch"])
     wallet_history_path = history_path.parent / "wallets.jsonl"

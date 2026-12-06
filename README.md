@@ -176,3 +176,33 @@ The scanner can observe public posts through administrator-configured RSS mirror
 Use only feeds for accounts you have independently verified. A public RSS mirror is not an official X API and may be delayed, incomplete, unavailable, or subject to its operator's terms. Do not assume that a verified badge proves a post is genuine or that a mention is an endorsement.
 
 The watcher only matches complete token contract addresses in recent posts; ticker/name-only mentions are ignored to avoid symbol collisions. It records the source handle, post link, timestamp and basic promotion-disclosure flags. X mentions do **not** add recommendation points and never override security, liquidity, wallet-flow or creator-risk blockers. No X login, private key, paid API or trading permission is required.
+
+
+### Public exchange / fund / market-maker wallet watch (read-only)
+
+The optional `data/public_wallets.json` watchlist accepts public addresses with explicit attribution metadata. Example:
+
+```json
+{
+  "wallets": [
+    {
+      "chain": "solana",
+      "address": "PUBLIC_WALLET_ADDRESS",
+      "label": "Example venture fund",
+      "entity_type": "fund",
+      "wallet_role": "venture_investment",
+      "attribution_confidence": "verified",
+      "source_name": "official portfolio disclosure",
+      "source_url": "https://official.example.org/disclosures",
+      "verified_at": "2026-12-01",
+      "notes": "Only add an address when the public attribution is documented."
+    }
+  ]
+}
+```
+
+Supported role distinctions should include `exchange_hot_wallet`, `exchange_cold_wallet`, `customer_deposit_address`, `venture_investment`, `fund_treasury`, `market_maker`, `project_treasury` and `unknown`. Do not classify an exchange-operated hot wallet as an exchange proprietary investment wallet. Customer deposit addresses are user-specific and must not be treated as the exchange's own position.
+
+For Solana, the read-only RPC watcher can compare current SPL token-account balances for listed wallets against current candidate mints. This is a holdings snapshot only: it does not prove when the token was bought, whether the holder is still accumulating, whether the entity endorsed the token, or whether the position is profitable. The watcher does not yet perform equivalent EVM token-balance overlap checks. Public RPC limits and incomplete attribution can cause missing results.
+
+Attribution must include a source URL and confidence level where possible. Never silently upgrade an unknown label to verified. Wallet overlap is reported as supporting research context only and does not add recommendation points or bypass any token safety gate. No private keys, wallet connection, signing, copy-trading or paid API are used.
