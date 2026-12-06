@@ -383,6 +383,7 @@ def render_markdown(report: dict[str, Any]) -> str:
             f"- 社交资料：{candidate.get('social_status')}；X：{candidate.get('x_url') or '未提供'}；Telegram：{candidate.get('telegram_url') or '未提供'}；官网：{candidate.get('website_url') or '未提供'}",
             f"- X粉丝数：{candidate.get('x_followers_status')}；创建者历史：{candidate.get('creator_history_status')}",
             f"- 推广/社区：Boost={candidate.get('dexscreener_boosted', False)}；社区接管={candidate.get('community_takeover', False)}；备注：{'；'.join(candidate.get('research_notes') or []) or '暂无'}",
+            f"- GMGN 热度榜：上榜={candidate.get('gmgn_trending', False)}；排名={candidate.get('gmgn_rank', '未知')}；Smart Degen数={candidate.get('gmgn_smart_degen_count', '未知')}；Top10持仓比例={candidate.get('gmgn_top10_holder_rate', '未知')}（仅作观察线索）",
         ])
     for item in report["results"][:25]:
         flags = "；".join(item["risk_flags"]) or "未触发规则标记"
@@ -489,6 +490,7 @@ def main() -> int:
     print(f"Discovery by chain: {json.dumps(report.get('discovered_profiles_by_chain', {}), ensure_ascii=False, sort_keys=True)}")
     print(f"Gecko new pools by chain: {json.dumps(report.get('gecko_new_pools_by_chain', {}), ensure_ascii=False, sort_keys=True)}")
     print(f"AVE enrichment: {report.get('ave_status')} (contract risk checks={report.get('ave_contract_risk_checks', 0)})")
+    print(f"GMGN read-only radar: {(report.get('gmgn') or {}).get('status')} (matched={(report.get('gmgn') or {}).get('matched_tokens', 0)})")
     for chain, decision in (report.get("decision_summary", {}).get("by_chain") or {}).items():
         print(f"Decision {chain}: status={decision.get('status')}; shortlist={decision.get('shortlist_count', 0)}; strong_watch={decision.get('strong_watch_count', 0)}")
     print(f"Telegram candidate alerts: {notification.get('status')} (tokens={notification.get('sent', 0)}, messages={notification.get('messages_sent', 0)})")
