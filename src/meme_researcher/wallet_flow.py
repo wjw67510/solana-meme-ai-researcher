@@ -167,6 +167,29 @@ def analyze_early_wallet_flow(
         row for row in valid
         if creator_wallet and row["_wallet"] == creator_wallet and row["_side"] == "sell"
     ]
+
+    early_buyer_addresses = set(first_five_minute_buys)
+    creator_funded_early_buyers = sorted(creator_funded & early_buyer_addresses)
+    early_buyer_seller_addresses = {
+        item["wallet_address"] for item in early_buyer_later_sells
+    }
+    creator_funded_early_buyers_that_sold = sorted(
+        set(creator_funded_early_buyers) & early_buyer_seller_addresses
+    )
+    shared_funder_early_buyer_clusters = {
+        funder: sorted(set(wallets) & early_buyer_addresses)
+        for funder, wallets in shared_funders.items()
+        if len(set(wallets) & early_buyer_addresses) >= 2
+    }
+    shared_funder_early_seller_clusters = {
+        funder: sorted(set(wallets) & early_buyer_seller_addresses)
+        for funder, wallets in shared_funder_early_buyer_clusters.items()
+        if len(set(wallets) & early_buyer_seller_addresses) >= 2
+    }
+    native_transfer_rows = sum(
+        len(row.get("native_transfers") or []) for row in valid
+        if isinstance(row.get("native_transfers"), list)
+    )
     wallet_behavior = {
         "early_buyer_wallets_in_first_5m": len(first_five_minute_buys),
         "early_buyers_with_later_observed_sells": len(early_buyer_later_sells),
@@ -179,6 +202,12 @@ def analyze_early_wallet_flow(
         "creator_sell_first_timestamp": min((row["_ts"] for row in creator_sells), default=None) if creator_wallet else None,
         "creator_sell_last_timestamp": max((row["_ts"] for row in creator_sells), default=None) if creator_wallet else None,
         "creator_sell_status": "observed" if creator_sells else "no_creator_sell_in_observed_feed" if creator_wallet else "unknown_no_creator_wallet",
+        "creator_funded_early_buyers": creator_funded_early_buyers,
+        "creator_funded_early_buyers_that_sold": creator_funded_early_buyers_that_sold,
+        "shared_funder_early_buyer_clusters": shared_funder_early_buyer_clusters,
+        "shared_funder_early_seller_clusters": shared_funder_early_seller_clusters,
+        "decoded_native_transfer_rows": native_transfer_rows,
+        "funding_link_status": "observed" if native_transfer_rows else "unknown_no_decoded_native_transfers",
         "note": "只将前5分钟实际买入的钱包与后续同地址卖出匹配；统计范围受数据源返回的近期成交记录限制。创建者卖出仅在明确创建者地址与卖家地址完全一致时计入。",
     }
     liquidity = []
