@@ -15,6 +15,7 @@ from meme_researcher.security_fallbacks import fetch_goplus_security, fetch_gopl
 from meme_researcher.gmgn import enrich_with_gmgn
 from meme_researcher.gecko import discover_gecko_new_pools, fetch_gecko_pool_trades
 from meme_researcher.wallet_flow import analyze_early_wallet_flow
+from meme_researcher.solana_launch_stream import fetch_direct_funding_edges
 from meme_researcher.early_flow import track_early_flow
 from meme_researcher.launchpad_sources import discover_launchpad_tokens
 from meme_researcher.decision import build_decisions, classify_radar, build_radar_summary
@@ -430,6 +431,29 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         target = max(flow_targets, key=lambda item: float(item.get("liquidity_usd") or 0))
         try:
             trades = fetch_gecko_pool_trades(get_json, chain, str(target.get("pair_address")))
+            funding_lookup_wallets = {}
+            if chain == "solana":
+                first_buys = {}
+                for trade in trades:
+                    if trade.get("side") != "buy" or not trade.get("wallet_address"):
+                        continue
+                    wallet = str(trade["wallet_address"])
+                    try:
+                        trade_ts = float(trade.get("timestamp"))
+                    except (TypeError, ValueError):
+                        continue
+                    if trade_ts < float(target["pool_created_at_unix"]):
+                        continue
+                    first_buys[wallet] = min(first_buys.get(wallet, trade_ts), trade_ts)
+                for wallet, first_buy_ts in sorted(first_buys.items(), key=lambda item: item[1])[:5]:
+                    funding_lookup_wallets.update(fetch_direct_funding_edges(
+                        [wallet], first_buy_ts, max_wallets=1,
+                        max_signatures_per_wallet=12, lookback_seconds=86400,
+                    ))
+                for trade in trades:
+                    wallet = str(trade.get("wallet_address") or "")
+                    if wallet in funding_lookup_wallets:
+                        trade["native_transfers"] = funding_lookup_wallets[wallet]
             liquidity_observations = load_liquidity_observations(
                 Path("data/snapshots.jsonl"),
                 chain,
