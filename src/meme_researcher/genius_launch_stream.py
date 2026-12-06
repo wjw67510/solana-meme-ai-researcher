@@ -12,6 +12,10 @@ GENIUS_FACTORIES = {
     "0x78eae9537c0ef90dfe9b7ae964682fe8138afe31": 122266383,  # Genius.fun factory 4.1
     "0x37ee8aeee29c5efd3c1a7eda6df3f510779928a37": 122874828,  # Genius.fun factory 4.2
 }
+GENIUS_FACTORY_CHECKSUMS = {
+    "0x78eae9537c0ef90dfe9b7ae964682fe8138afe31": "0x78EAE9537C0ef90DFe9B7ae964682Fe8138afe31",
+    "0x37ee8aeee29c5efd3c1a7eda6df3f510779928a37": "0x37eE8AeE29C5efd3C1A7edA6dF3F510779928a37",
+}
 GENIUS_ECOSYSTEM_TOKEN = "0x1f12b85aac097e43aa1555b2881e98a51090e9a6"
 TOKEN_LAUNCHED_TOPIC = "0x8d4aad4953d0ca700d468f3753aa14432d1b35b43ec6409f051fb6aa43a89607"
 
@@ -101,7 +105,7 @@ def _save(path: Path, state: dict[str, Any]) -> None:
 def _get_logs_adaptive(rpc_call, factory: str, start: int, end: int) -> list[dict[str, Any]]:
     """Split oversized public-RPC log queries instead of losing the factory scan."""
     query = {
-        "address": factory,
+        "address": [GENIUS_FACTORY_CHECKSUMS[factory]],
         "fromBlock": hex(start),
         "toBlock": hex(end),
         "topics": [TOKEN_LAUNCHED_TOPIC],
