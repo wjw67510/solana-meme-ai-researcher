@@ -162,7 +162,7 @@ class TelegramTests(unittest.TestCase):
             self.assertEqual(second["status"], "sent")
             self.assertEqual(second["tokens_sent"], 1)
         self.assertEqual(len(calls), 3)
-        self.assertEqual(calls[0], calls[2] if False else calls[0])
+        self.assertIn("观察榜", calls[0])
         self.assertEqual(calls[2], "SoRetry")
 
     def test_golden_leaderboard_does_not_resend_completed_token_same_day(self):
