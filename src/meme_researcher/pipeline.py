@@ -762,7 +762,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
                        "missing_fields": value.get("missing_fields") or []}
                 for name, value in provider_results
             }
-            candidate["ave_risk_checked"] = bool(provider_results)
+            candidate["ave_risk_checked"] = any(bool(value.get("checked")) for _, value in provider_results)
             candidate["ave_security_complete"] = False
             candidate["ave_security_missing_fields"] = sorted(set(
                 list(rug.get("missing_fields") or []) + list(gp.get("missing_fields") or []) + list(rpc.get("missing_fields") or [])
