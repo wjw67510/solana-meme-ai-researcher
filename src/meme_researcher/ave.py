@@ -65,6 +65,8 @@ def discover_market_tokens(limit_per_chain: int = 50) -> tuple[list[dict[str, An
                     chain = topic
                 else:
                     continue
+            if counts[chain] >= limit_per_chain:
+                continue
             address = str(row.get("token") or row.get("address") or row.get("token_address") or "").strip()
             if not address:
                 continue
