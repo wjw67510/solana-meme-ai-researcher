@@ -41,4 +41,10 @@ def build_decisions(results: list[dict[str, Any]]) -> dict[str, Any]:
       "token_address":x.get("token_address"),"price_usd":x.get("price_usd"),"pool_age_hours":x.get("pool_age_hours"),
       "liquidity_usd":x.get("liquidity_usd"),"volume_24h_usd":x.get("volume_24h_usd"),
       "decision":x.get("decision_label"),"reasons":x.get("reasons"),"objections":x.get("objections"),
-      "security_status":x.get("security_status"),"url":x.get("url")} for x in picks[:5]]}
+      "security_status":x.get("security_status"),"url":x.get("url"),
+      "social_presence":x.get("social_presence"),"social_status":x.get("social_status"),
+      "x_url":x.get("x_url"),"telegram_url":x.get("telegram_url"),"discord_url":x.get("discord_url"),"website_url":x.get("website_url"),
+      "x_followers":x.get("x_followers"),"x_followers_status":x.get("x_followers_status"),
+      "creator_launch_history":x.get("creator_launch_history"),"creator_history_status":x.get("creator_history_status"),
+      "dexscreener_boosted":x.get("dexscreener_boosted"),"community_takeover":x.get("community_takeover"),
+      "research_notes":x.get("research_notes")} for x in picks[:5]]}

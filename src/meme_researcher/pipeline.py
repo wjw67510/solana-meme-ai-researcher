@@ -11,6 +11,7 @@ from meme_researcher.history import append_snapshot, review_history
 from meme_researcher.ave import discover_new_tokens, fetch_contract_risk, summarize_contract_risk
 from meme_researcher.decision import build_decisions
 from meme_researcher.telegram import send_candidate_alerts
+from meme_researcher.socials import summarize_social_presence
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -60,7 +61,7 @@ def _number(value: Any) -> float:
         return 0.0
 
 
-def analyze_pair(pair: dict[str, Any], chain: str | None = None) -> dict[str, Any]:
+def analyze_pair(pair: dict[str, Any], chain: str | None = None, profile: dict[str, Any] | None = None) -> dict[str, Any]:
     liquidity = _number((pair.get("liquidity") or {}).get("usd"))
     volume = _number((pair.get("volume") or {}).get("h24"))
     txns = pair.get("txns") or {}
@@ -109,7 +110,9 @@ def analyze_pair(pair: dict[str, Any], chain: str | None = None) -> dict[str, An
     elif flags:
         score = min(score, 70)
 
+    social = summarize_social_presence((profile or {}).get("links"), pair.get("info") or {})
     return {
+        **social,
         "chain": str(chain or pair.get("chainId") or "solana").lower(),
         "token_address": (pair.get("baseToken") or {}).get("address", ""),
         "token_name": (pair.get("baseToken") or {}).get("name", "Unknown"),
@@ -149,7 +152,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             address = str(token.get("tokenAddress") or "")
             try:
                 pairs = fetch_token_pairs(address, chain)
-                analyzed = [analyze_pair(p, chain) for p in pairs]
+                analyzed = [analyze_pair(p, chain, token) for p in pairs]
                 if analyzed:
                     best = max(analyzed, key=lambda x: (x["liquidity_usd"], x["volume_24h_usd"]))
                     best["profile_url"] = token.get("url")
@@ -157,6 +160,29 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError) as exc:
                 errors.append(f"{chain}:{address[:8]}…: {type(exc).__name__}: {exc}")
 
+    # Promotion metadata is context only, never a quality signal.
+    boost_map: set[tuple[str, str]] = set()
+    takeover_map: set[tuple[str, str]] = set()
+    try:
+        for item in get_json(f"{DEX_BASE}/token-boosts/latest/v1"):
+            if isinstance(item, dict):
+                boost_map.add((str(item.get("chainId") or "").lower(), str(item.get("tokenAddress") or "").lower()))
+    except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError) as exc:
+        errors.append(f"DexScreener boost metadata unavailable: {type(exc).__name__}: {exc}")
+    try:
+        for item in get_json(f"{DEX_BASE}/community-takeovers/latest/v1"):
+            if isinstance(item, dict):
+                takeover_map.add((str(item.get("chainId") or "").lower(), str(item.get("tokenAddress") or "").lower()))
+    except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError) as exc:
+        errors.append(f"DexScreener community takeover metadata unavailable: {type(exc).__name__}: {exc}")
+    for candidate in results:
+        identity = (str(candidate.get("chain") or "").lower(), str(candidate.get("token_address") or "").lower())
+        candidate["dexscreener_boosted"] = identity in boost_map
+        candidate["community_takeover"] = identity in takeover_map
+        if candidate["dexscreener_boosted"]:
+            candidate.setdefault("research_notes", []).append("DexScreener 检测到推广/Boost记录；可能是付费曝光，不代表真实社区热度")
+        if candidate["community_takeover"]:
+            candidate.setdefault("research_notes", []).append("DexScreener 标记为社区接管；需核实接管团队与历史背景")
     ave_tokens, ave_errors = discover_new_tokens(limit_per_chain=limit)
     errors.extend(ave_errors)
     by_identity = {(x.get('chain'), str(x.get('token_address', '')).lower()): x for x in results}
@@ -177,6 +203,9 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             txs = int(candidate.get('buys_24h') or 0) + int(candidate.get('sells_24h') or 0)
             candidate['research_score'] = min(60, (20 if liq >= 25000 else 10 if liq >= 10000 else 0) + (20 if vol >= 20000 else 10 if vol >= 5000 else 0) + (20 if txs >= 100 else 10 if txs >= 40 else 0))
             candidate['risk_flags'] = ['仅由 AVE 新币榜发现；尚无 DexScreener 交易池交叉数据']
+            candidate.update(summarize_social_presence())
+            candidate['dexscreener_boosted'] = key in boost_map
+            candidate['community_takeover'] = key in takeover_map
             results.append(candidate)
             by_identity[key] = candidate
     risk_targets = sorted(results, key=lambda x: (x.get('volume_24h_usd', 0), x.get('liquidity_usd', 0)), reverse=True)[:20] if os.getenv('AVE_API_KEY', '').strip() else []
@@ -242,6 +271,9 @@ def render_markdown(report: dict[str, Any]) -> str:
             f"- 入选理由：{'；'.join(candidate.get('reasons') or [])}",
             f"- 风险/反对理由：{'；'.join(candidate.get('objections') or [])}",
             f"- 安全状态：{candidate.get('security_status')}",
+            f"- 社交资料：{candidate.get('social_status')}；X：{candidate.get('x_url') or '未提供'}；Telegram：{candidate.get('telegram_url') or '未提供'}；官网：{candidate.get('website_url') or '未提供'}",
+            f"- X粉丝数：{candidate.get('x_followers_status')}；创建者历史：{candidate.get('creator_history_status')}",
+            f"- 推广/社区：Boost={candidate.get('dexscreener_boosted', False)}；社区接管={candidate.get('community_takeover', False)}；备注：{'；'.join(candidate.get('research_notes') or []) or '暂无'}",
         ])
     for item in report["results"][:25]:
         flags = "；".join(item["risk_flags"]) or "未触发规则标记"
@@ -263,6 +295,9 @@ def render_markdown(report: dict[str, Any]) -> str:
                   "- Backtest analyst: not run; historical snapshots are not yet stored.",
                   "- Engineering reviewer: output is generated by a deterministic pipeline; no LLM agent has been connected.",
                   "", "## Important limitations", "",
+                  "- Social links are self-declared metadata; they do not prove account authenticity, active followers or genuine community engagement.",
+                  "- X follower counts and creator prior-launch history are not yet connected; these fields remain explicitly unknown rather than guessed.",
+                  "- DexScreener boosts may represent paid promotion and are never treated as organic demand.",
                   "- This snapshot does not verify token program authorities, mint/freeze permissions, holder concentration, honeypot behavior or social-account authenticity.",
                   "- A high score does not mean a token is safe or likely to rise.",
                   "- No wallet connection, private key, signing or trading is implemented.",
