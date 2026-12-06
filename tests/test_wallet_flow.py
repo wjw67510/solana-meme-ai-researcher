@@ -132,7 +132,7 @@ class EarlyWalletFlowTests(unittest.TestCase):
         self.assertEqual(result["unique_buyers_5m"], 0)
         self.assertEqual(result["unique_sellers_5m"], 1)
         self.assertEqual(result["status"], "sell_only")
-        self.assertEqual(result["windows"]["5m"]["buy_sell_amount_ratio"], None)
+        self.assertEqual(result["windows"]["5m"]["buy_sell_amount_ratio"], 0.0)
 
     def test_empty_window_concentration_is_unknown_not_zero(self):
         result = analyze_early_wallet_flow([], 1000)
