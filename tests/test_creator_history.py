@@ -1,0 +1,44 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from meme_researcher.creator_history import analyze_creator_history
+from meme_researcher.history import append_snapshot
+
+
+class CreatorHistoryTests(unittest.TestCase):
+    def test_only_prior_creator_tokens_are_counted_and_current_token_excluded(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "snapshots.jsonl"
+            append_snapshot(path, {"generated_at": "t1", "results": [
+                {"chain": "solana", "token_address": "OLD", "creator_address": "CREATOR", "price_usd": 1.0}
+            ]})
+            append_snapshot(path, {"generated_at": "t2", "results": [
+                {"chain": "solana", "token_address": "OLD", "creator_address": "CREATOR", "price_usd": 2.0}
+            ]})
+            rows = [
+                {"chain": "solana", "token_address": "NEW", "creator_address": "CREATOR"},
+                {"chain": "solana", "token_address": "OTHER", "creator_address": "NO_HISTORY"},
+                {"chain": "solana", "token_address": "UNKNOWN"},
+            ]
+            summary = analyze_creator_history(rows, path)
+            self.assertEqual(rows[0]["creator_history"]["prior_observed_token_count"], 1)
+            self.assertEqual(rows[0]["creator_history"]["prior_tokens_with_multiple_price_observations"], 1)
+            self.assertEqual(rows[0]["creator_history"]["observed_return_avg_pct"], 100.0)
+            self.assertEqual(rows[1]["creator_history_status"], "no_prior_observed_tokens")
+            self.assertEqual(rows[2]["creator_history_status"], "unknown_no_creator_address")
+            self.assertEqual(summary["creators_checked"], 2)
+
+    def test_snapshot_persists_explicit_creator_address(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "snapshots.jsonl"
+            append_snapshot(path, {"results": [
+                {"chain": "solana", "token_address": "A", "creator_address": "WALLET", "price_usd": 1}
+            ]})
+            stored = json.loads(path.read_text().strip())
+            self.assertEqual(stored["results"][0]["creator_address"], "WALLET")
+
+
+if __name__ == "__main__":
+    unittest.main()
