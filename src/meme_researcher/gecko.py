@@ -147,7 +147,8 @@ def fetch_gecko_pool_trades(
         if not isinstance(item, dict):
             continue
         attrs = item.get("attributes") or {}
-        if str(attrs.get("kind") or "").lower() != "buy":
+        side = str(attrs.get("kind") or "").strip().lower()
+        if side not in {"buy", "sell"}:
             continue
         wallet = str(attrs.get("tx_from_address") or "").strip()
         timestamp_raw = attrs.get("block_timestamp")
@@ -160,9 +161,9 @@ def fetch_gecko_pool_trades(
             timestamp_unix = timestamp.timestamp()
         except (TypeError, ValueError, OverflowError):
             continue
-        amount = _num(attrs.get("to_token_amount"))
-        if amount <= 0:
-            amount = _num(attrs.get("from_token_amount"))
+        # GeckoTerminal kind is the explicit pool-side direction. The token
+        # amount is "to" on buys and "from" on sells.
+        amount = _num(attrs.get("to_token_amount") if side == "buy" else attrs.get("from_token_amount"))
         if amount <= 0:
             continue
         slot = attrs.get("block_number")
@@ -173,7 +174,10 @@ def fetch_gecko_pool_trades(
         rows.append({
             "timestamp": timestamp_unix,
             "slot": slot,
-            "buyer_wallet": wallet,
+            "wallet_address": wallet,
+            "buyer_wallet": wallet if side == "buy" else None,
+            "seller_wallet": wallet if side == "sell" else None,
+            "side": side,
             "token_delta": amount,
             "tx_hash": attrs.get("tx_hash") or item.get("id"),
             "volume_usd": _num(attrs.get("volume_in_usd")),
