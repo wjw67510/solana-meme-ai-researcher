@@ -395,7 +395,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "chains": ["solana", "bsc", "base", "ethereum"],
         "discovered_profiles_by_chain": discovered_by_chain,
         "gecko_new_pools_by_chain": gecko_discovered_by_chain,
-        "discovery_sources": ["Raydium LaunchLab newest mints", "Clanker deployed-token ledger (Base/Ethereum)", "Pump.fun + Raydium LaunchLab on-chain events", "Flap/four.meme live launch stream", "DexScreener latest token profiles", "GeckoTerminal new pools", "AVE (when configured)", "GMGN trending (when configured)"],
+        "discovery_sources": ["Raydium LaunchLab newest mints", "Moonshot new-token view", "Pump.fun + Raydium LaunchLab + Meteora DBC on-chain creation events", "Clanker deployed-token ledger (Base/Ethereum)", "Flap/four.meme live launch stream", "DexScreener latest token profiles", "GeckoTerminal new pools", "AVE (when configured)", "GMGN trending (when configured)"],
         "launchpad_discovered_by_source": launchpad_discovered_by_source,
         "analyzed_tokens": len(results),
         "radar_summary": radar_summary,
