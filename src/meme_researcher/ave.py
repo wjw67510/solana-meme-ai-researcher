@@ -183,6 +183,18 @@ def summarize_contract_risk(data: dict[str, Any]) -> dict[str, Any]:
         "creator_percent", "token_holders_rank",
     )
     missing_fields = [key for key in required_fields if key not in data or data.get(key) is None]
+    holder_rows = data.get("token_holders_rank")
+    if not isinstance(holder_rows, list) or len(holder_rows) < 10:
+        missing_fields.append("token_holders_rank（不足10条持有人记录）")
+    elif any(not isinstance(row, dict) or row.get("percent") is None for row in holder_rows[:10]):
+        missing_fields.append("token_holders_rank.percent（前10持有人比例不完整）")
+    top10_holder_percent = None
+    if isinstance(holder_rows, list):
+        top10_holder_percent = round(sum(
+            _num(row.get("percent")) * 100
+            for row in holder_rows[:10]
+            if isinstance(row, dict) and not row.get("is_lp")
+        ), 2)
     if data.get("err_code") not in (None, 0, "0"):
         status = "AVE 风险接口返回异常，未完成检查"
     elif not data:
@@ -197,6 +209,13 @@ def summarize_contract_risk(data: dict[str, Any]) -> dict[str, Any]:
         "ave_security_missing_fields": missing_fields,
         "ave_risk_score": data.get("risk_score"),
         "ave_honeypot": data.get("is_honeypot"),
+        "ave_creator_percent": creator_pct if "creator_percent" in data else None,
+        "ave_top10_holder_percent": top10_holder_percent,
+        "ave_holder_rows_checked": len(holder_rows) if isinstance(holder_rows, list) else 0,
+        "ave_permissions": {key: data.get(key) for key in (
+            "cannot_buy", "cannot_sell_all", "has_black_method", "has_mint_method",
+            "hidden_owner", "can_take_back_ownership", "external_call", "selfdestruct",
+        ) if key in data},
         "ave_risk_flags": flags,
         "ave_security_status": status,
     }
