@@ -1,10 +1,10 @@
 # Solana Meme AI Researcher
 
-免费优先的 Solana 与 BNB Smart Chain（币安智能链）Meme 代币公开数据研究项目。
+完全免费优先的 Solana、BNB Smart Chain、Base 与 Ethereum Meme 代币公开数据研究项目。
 
 ## 当前版本（v0.9.0 多角色研究团队开发中）
 
-- 自动发现 DexScreener 与 AVE 最新公开 Solana 与 BNB Chain token profiles，两条链分别筛查、分别评分和分别保存历史。\n- 新增早期新币决策名单：显示候选币名、合约地址、池龄、流动性、成交量、入选理由、反对理由和安全验证状态；无合格候选时明确显示暂不推荐。\n- 候选仅供优先研究，不是买入指令；合约权限、持仓集中度和 honeypot 未验证时明确标注。
+- 自动发现 DexScreener 最新公开 Solana、BNB Chain、Base 与 Ethereum token profiles，各链分别筛查、评分和保存历史；AVE 仅作为可选补充源。\n- 新增早期新币决策名单：显示候选币名、合约地址、池龄、流动性、成交量、入选理由、反对理由和安全验证状态；无合格候选时明确显示暂不推荐。\n- 候选仅供优先研究，不是买入指令；合约权限、持仓集中度和 honeypot 未验证时明确标注。
 - 拉取交易池公开指标：流动性、24 小时成交量、买卖笔数、价格波动、FDV、交易池年龄。
 - 透明规则评分与风险提示；多角色报告说明数据、研究、风险、回测和工程检查职责。
 - 输出 JSON 与 Markdown 报告。
@@ -18,7 +18,27 @@
 - 报告明确区分“找到社交链接”和“真实粉丝/互动”。当前 X 粉丝数、账号真实性、创建者历史发币数量仍显示未知，不会猜测或填 0。
 - DexScreener 提供的链接属于项目自填/公开元数据，不能证明账号真实或社区活跃。
 
-## 智能钱包观察（可选）
+## 免费公开 RPC 钱包监控
+
+- 无需 API Key：在 `data/wallet_watchlist.json` 中添加自己希望观察的公开地址，支持 Solana、BNB Chain、Base、Ethereum。
+- 每轮读取原生币余额与可用的最近活动/交易计数；历史写入 `data/wallet_watch_history.jsonl`。
+- 默认使用各链公共 RPC，可能限流、超时或临时不可用；报告逐地址标注状态，不保证完整交易流或实时推送。
+- 只监控公开地址，不需要钱包连接、私钥、助记词或签名。
+
+示例：
+
+```json
+{
+  "wallets": [
+    {"chain": "solana", "address": "填写公开地址", "label": "观察钱包1"},
+    {"chain": "bsc", "address": "0x填写公开地址", "label": "BNB观察钱包"},
+    {"chain": "base", "address": "0x填写公开地址", "label": "Base观察钱包"},
+    {"chain": "ethereum", "address": "0x填写公开地址", "label": "ETH观察钱包"}
+  ]
+}
+```
+
+## 智能钱包观察（可选扩展）
 
 - 配置 GitHub Actions Secret：`PUMP_API_KEY`，从 Pump.fun 官方开发者控制台申请获批的免费只读 API Key。
 - 每轮扫描读取 Pump.fun 周度 PnL 排行榜，建立公开观察钱包列表，并在候选币的公开持仓数据可匹配时标记钱包重合。
