@@ -83,6 +83,7 @@ jobs:
         env:
           TOKEN_LIMIT: "30"
           AVE_API_KEY: ${{ secrets.AVE_API_KEY }}
+          GOPLUS_API_KEY: ${{ secrets.GOPLUS_API_KEY }}
           GMGN_API_KEY: ${{ secrets.GMGN_API_KEY }}
           X_WATCH_FEEDS_JSON: ${{ vars.X_WATCH_FEEDS_JSON }}
           PUMP_API_KEY: ${{ secrets.PUMP_API_KEY }}
