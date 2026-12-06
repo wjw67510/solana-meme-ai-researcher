@@ -14,6 +14,8 @@ def append_snapshot(path: Path, report: dict[str, Any]) -> None:
             {
                 "chain": item.get("chain", "solana"),
                 "token_address": item.get("token_address"),
+                "creator_address": item.get("creator_address"),
+                "launchpad": item.get("launchpad"),
                 "price_usd": item.get("price_usd"),
                 "research_score": item.get("research_score"),
             }
