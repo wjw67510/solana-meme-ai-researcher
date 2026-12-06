@@ -69,7 +69,7 @@ jobs:
         if: github.ref == 'refs/heads/feature/strict-golden-only-alerts'
         env:
           FOUR_MEME_STATE_PATH: data/fourmeme_launch_events.json
-          BSC_RPC_HTTP: https://bsc-dataseed.binance.org
+          BSC_RPC_HTTP: https://bsc-rpc.publicnode.com
         run: python -m meme_researcher.fourmeme_launch_stream
       - name: Live smoke-test Solana launchpad stream
         if: github.ref == 'refs/heads/feature/strict-golden-only-alerts'
