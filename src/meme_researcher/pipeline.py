@@ -762,6 +762,18 @@ def render_markdown(report: dict[str, Any]) -> str:
         launches = ", ".join(f"{x.get('chain')}:{str(x.get('token_address') or '')[:8]}…" for x in wallet.get("launches", []))
         lines.append(f"- 重复钱包 {wallet.get('wallet_address')}：出现于 {wallet.get('distinct_launch_count')} 个新币；{launches}")
     lines.append("")
+    performance = report.get("cross_token_wallet_performance") or {}
+    lines.extend(["", "## 早期买家钱包历史表现（固定期限观察）", "",
+                  f"- 有后续价格数据的钱包：{performance.get('wallets_with_horizon_data', 0)} 个",
+                  f"- 本轮新增固定期限匹配：{performance.get('matched_updates', 0)} 条",
+                  f"- 状态：{performance.get('status', 'unknown')}",
+                  f"- 说明：{performance.get('note', '尚无后续价格数据')}", ""])
+    for wallet, horizons in list((performance.get("wallet_samples") or {}).items())[:20]:
+        details = []
+        for label, stats in horizons.items():
+            details.append(f"{label}:样本{stats.get('sample_count')}、均值{stats.get('average_token_return_pct')}%、正收益占比{stats.get('positive_rate_pct')}%、{stats.get('evidence_grade')}")
+        lines.append(f"- {wallet}：{'；'.join(details)}")
+    lines.append("")
     gmgn = report.get("gmgn") or {}
     lines.extend(["", "## GMGN 独立热度交叉观察（只读）", "",
                   f"- 状态：{gmgn.get('status', 'unknown')}",
