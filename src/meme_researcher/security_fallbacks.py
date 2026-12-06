@@ -207,6 +207,15 @@ def fetch_rugcheck_security(address: str, get_json) -> dict[str, Any]:
     ])
     risks = payload.get("risks") if isinstance(payload.get("risks"), list) else []
     risk_flags = []
+    mint_authority = token.get("mintAuthority")
+    freeze_authority = token.get("freezeAuthority")
+    metadata_mutable = meta.get("mutable")
+    if mint_authority not in (None, ""):
+        risk_flags.append("RugCheck：Mint Authority 仍存在，代币增发权限未撤销")
+    if freeze_authority not in (None, ""):
+        risk_flags.append("RugCheck：Freeze Authority 仍存在，账户冻结权限未撤销")
+    if metadata_mutable is True:
+        risk_flags.append("RugCheck：代币 Metadata 仍可修改")
     for risk in risks:
         if not isinstance(risk, dict):
             continue
@@ -223,9 +232,11 @@ def fetch_rugcheck_security(address: str, get_json) -> dict[str, Any]:
         "missing_fields": missing,
         "risk_score_normalised": payload.get("score_normalised"),
         "risk_flags": risk_flags,
-        "mint_authority": token.get("mintAuthority"),
-        "freeze_authority": token.get("freezeAuthority"),
-        "metadata_mutable": meta.get("mutable"),
+        "mint_authority": mint_authority,
+        "freeze_authority": freeze_authority,
+        "mint_authority_revoked": mint_authority in (None, ""),
+        "freeze_authority_revoked": freeze_authority in (None, ""),
+        "metadata_mutable": metadata_mutable,
         "lp_locked_pct": payload.get("lpLockedPct"),
         "holder_rows": len(normalized_holders) if isinstance(normalized_holders, list) else 0,
         "note": "RugCheck 风险报告是独立风险信号；不把未提供的蜜罐/买卖权限字段推断为安全。",
