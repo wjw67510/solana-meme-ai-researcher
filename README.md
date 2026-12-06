@@ -96,3 +96,15 @@ python -m meme_researcher.pipeline
 - Rolling five-minute trade windows and deduplication state are persisted between scheduled runs; GitHub scheduling can still be delayed and is not a 24/7 server.
 - The system labels these as public trade-flow observations, not smart-money signals. Wallets are not called smart wallets without a separate performance-based classification.
 - GitHub scheduled runs are not an always-on server: they may be delayed, the listener has gaps between runs, and a reconnect only receives the provider's latest replay event rather than a full historical backlog.
+
+
+## Research signals added in the buyer-flow quality pass
+
+- Keep launch discovery separate from recommendation: a new pool is a radar event, not a buy signal.
+- Read GeckoTerminal 5m and 15m USD volume alongside unique buyers and sellers; compare 5m volume share of the 15m window as a short-term acceleration clue, never as a standalone trigger.
+- Require buyer breadth as well as trade count. If distinct sellers outnumber distinct buyers in the selected short window, block the early shortlist.
+- Flag 24h turnover above 20x pool liquidity for manual wash-trading review; this is a warning heuristic, not proof of manipulation.
+- Preserve unknown holder concentration, creator history, and contract security as unknown. Do not silently treat missing provider coverage as a pass.
+- The public June 2026 research dataset is a useful feature checklist (holder concentration, creator holdings, wallet funding clusters, buyer/seller breadth, net flow, and time-bucket momentum), but its authors disclose survivorship bias and a negative live expected-value result. Its future-return labels must never be used as features at detection time.
+
+These are transparent screening features, not a trained prediction model or a claim that a token will become a multi-bagger.
