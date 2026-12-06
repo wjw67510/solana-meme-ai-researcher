@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from meme_researcher.history import append_snapshot, review_history
+from meme_researcher.golden import update_golden_tracker
 from meme_researcher.ave import discover_market_tokens, fetch_contract_risk, summarize_contract_risk
 from meme_researcher.decision import build_decisions
 from meme_researcher.telegram import send_candidate_alerts, send_test_message
@@ -130,6 +131,7 @@ def analyze_pair(pair: dict[str, Any], chain: str | None = None, profile: dict[s
         "price_change_1h_pct": round(change_1h, 2),
         "price_change_24h_pct": round(change_24h, 2),
         "fdv_usd": round(fdv, 2),
+        "market_cap_usd": round(_number(pair.get("marketCap") or pair.get("marketCapUsd") or fdv), 2),
         "pool_age_hours": round(age_hours, 2) if age_hours is not None else None,
         "research_score": score,
         "risk_flags": flags,
@@ -337,6 +339,7 @@ def main() -> int:
     history_path = output.parent / "data" / "snapshots.jsonl"
     append_snapshot(history_path, report)
     report["historical_review"] = review_history(history_path)
+    report["golden_tracker"] = update_golden_tracker(history_path.parent / "golden_tracker.json", report.get("results", []), report.get("generated_at"))
     total_shortlist = sum(int((part or {}).get("shortlist_count") or 0) for part in (report.get("decision_summary", {}).get("by_chain") or {}).values())
     report["team_review"] = run_team_review(
         report.get("results", []),
