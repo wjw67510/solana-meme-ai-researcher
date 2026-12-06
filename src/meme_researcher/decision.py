@@ -272,6 +272,17 @@ def build_decisions(results: list[dict[str, Any]]) -> dict[str, Any]:
         "gmgn_wash_trading", "gmgn_creator_address", "gmgn_creator_token_status",
         "gmgn_diligence_status", "gmgn_diligence_missing_fields",
     )
+    # Explain every empty recommendation cycle with counts, not a vague zero.
+    from collections import Counter
+    blocker_counts = Counter(
+        str(reason)
+        for item in results
+        for reason in (item.get("objections") or [])
+    )
+    security_checked_count = sum(1 for item in results if item.get("security_checked"))
+    security_complete_count = sum(1 for item in results if item.get("security_complete"))
+    short_signal_count = sum(1 for item in results if (item.get("short_window_signal") or {}).get("available"))
+    short_positive_count = sum(1 for item in results if (item.get("short_window_signal") or {}).get("positive"))
     candidates = []
     for item in picks[:5]:
         candidate = {field: item.get(field) for field in fields}
@@ -287,6 +298,19 @@ def build_decisions(results: list[dict[str, Any]]) -> dict[str, Any]:
         "strong_watch_count": len(picks),
         "watch_only_count": sum(1 for item in eligible if item.get("gem_grade") == "WATCH"),
         "eligible_before_strict_gate_count": len(eligible),
+        "diagnostics": {
+            "analyzed_count": len(results),
+            "security_checked_count": security_checked_count,
+            "security_incomplete_count": max(0, security_checked_count - security_complete_count),
+            "security_not_checked_count": max(0, len(results) - security_checked_count),
+            "short_window_data_count": short_signal_count,
+            "short_window_positive_count": short_positive_count,
+            "multi_source_count": sum(1 for item in results if int(item.get("source_count") or 0) >= 2),
+            "unknown_pool_age_count": sum(1 for item in results if item.get("pool_age_hours") is None),
+            "watch_count": sum(1 for item in results if item.get("gem_grade") == "WATCH"),
+            "no_recommendation_count": sum(1 for item in results if item.get("gem_grade") == "NO_RECOMMENDATION"),
+            "top_blockers": [{"reason": reason, "count": count} for reason, count in blocker_counts.most_common(12)],
+        },
         "top_candidates": candidates,
     }
 
