@@ -35,7 +35,7 @@ def _launch_kind(program: str, logs: list[str]) -> str | None:
         return "Pump.fun"
     if program == METEORA_DBC_PROGRAM and any(marker in joined for marker in ("initialize_virtual_pool_with_spl_token", "initialize_virtual_pool_with_token2022", "initializevirtualpoolwithspltoken", "initializevirtualpoolwithtoken2022")):
         return "Meteora DBC"
-    if program == HEAVEN_PROGRAM and "create_standard_liquidity_pool" in joined:
+    if program == HEAVEN_PROGRAM and any(marker in joined for marker in ("create_standard_liquidity_pool", "createstandardliquiditypool")):
         return "Heaven"
     if program == RAYDIUM_LAUNCHLAB_PROGRAM and (
         "initialize" in joined or "create" in joined or "poolcreateevent" in joined
