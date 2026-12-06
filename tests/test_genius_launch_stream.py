@@ -58,7 +58,7 @@ class GeniusLaunchStreamTests(unittest.TestCase):
             if method == "eth_blockNumber":
                 return hex(130000000)
             if method == "eth_getLogs":
-                return [launch_log(factory=params[0]["address"])]
+                return [launch_log(factory=params[0]["address"][0])]
             raise AssertionError(method)
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "genius.json"
