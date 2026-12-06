@@ -12,6 +12,7 @@ from meme_researcher.golden import update_golden_tracker
 from meme_researcher.ave import discover_market_tokens, fetch_contract_risk, summarize_contract_risk
 from meme_researcher.gmgn import enrich_with_gmgn
 from meme_researcher.gecko import discover_gecko_new_pools
+from meme_researcher.launchpad_sources import discover_launchpad_tokens
 from meme_researcher.decision import build_decisions, classify_radar, build_radar_summary
 from meme_researcher.telegram import send_candidate_alerts, send_test_message, send_growth_alerts, send_radar_activity_alerts, send_golden_leaderboard
 from meme_researcher.socials import summarize_social_presence
@@ -201,6 +202,70 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             gecko_errors.append(f"{chain} GeckoTerminal new-pool discovery failed: {type(exc).__name__}: {exc}")
     errors.extend(gecko_errors)
 
+    # First-party launchpad discovery: Raydium LaunchLab on Solana and Clanker on Base/Ethereum.
+    # A launch event is only an early radar lead; market and security gates still decide eligibility.
+    launchpad_rows, launchpad_counts, launchpad_errors = discover_launchpad_tokens(get_json, limit=limit)
+    errors.extend(launchpad_errors)
+    launchpad_discovered_by_source = launchpad_counts
+    by_identity_launchpad = {
+        (str(x.get("chain") or "").lower(), str(x.get("token_address") or "").lower()): x
+        for x in results
+    }
+    for launch in launchpad_rows:
+        chain = str(launch.get("chain") or "").lower()
+        address = str(launch.get("token_address") or "").strip()
+        if not chain or not address:
+            continue
+        key = (chain, address.lower())
+        existing = by_identity_launchpad.get(key)
+        if existing:
+            existing["sources"] = sorted(set(existing.get("sources", []) + [launch["launchpad"]]))
+            existing["launchpad"] = launch["launchpad"]
+            existing["launchpad_discovered"] = True
+            existing["launchpad_created_at"] = launch.get("launchpad_created_at")
+            continue
+        try:
+            pairs = fetch_token_pairs(address, chain)
+            analyzed = [analyze_pair(pair, chain) for pair in pairs]
+            if analyzed:
+                candidate = max(analyzed, key=lambda x: (x["liquidity_usd"], x["volume_24h_usd"]))
+                candidate["sources"] = sorted(set(candidate.get("sources", []) + [launch["launchpad"]]))
+            else:
+                candidate = {
+                    **launch,
+                    "dex": "unindexed_launchpad",
+                    "pair_address": "",
+                    "url": "",
+                    "price_usd": None,
+                    "liquidity_usd": 0.0,
+                    "volume_24h_usd": 0.0,
+                    "buys_24h": 0,
+                    "sells_24h": 0,
+                    "buys_1h": 0,
+                    "sells_1h": 0,
+                    "price_change_1h_pct": 0.0,
+                    "price_change_24h_pct": 0.0,
+                    "fdv_usd": 0.0,
+                    "market_cap_usd": 0.0,
+                    "pool_age_hours": None,
+                    "research_score": 0,
+                    "risk_flags": ["发射平台已发现，但尚无可验证的公开交易池数据"],
+                    "score_explanation": "发射平台源头发现；等待市场与合约数据验证",
+                }
+            candidate["launchpad"] = launch["launchpad"]
+            candidate["launchpad_discovered"] = True
+            candidate["launchpad_created_at"] = launch.get("launchpad_created_at")
+            candidate.setdefault("sources", [])
+            if launch["launchpad"] not in candidate["sources"]:
+                candidate["sources"].append(launch["launchpad"])
+            candidate.update(summarize_social_presence())
+            candidate["dexscreener_boosted"] = False
+            candidate["community_takeover"] = False
+            results.append(candidate)
+            by_identity_launchpad[key] = candidate
+        except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError) as exc:
+            errors.append(f"{chain}:{address[:8]}… launchpad token market lookup failed: {type(exc).__name__}: {exc}")
+
     # Promotion metadata is context only, never a quality signal.
     boost_map: set[tuple[str, str]] = set()
     takeover_map: set[tuple[str, str]] = set()
@@ -287,7 +352,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "schema_version": 2,
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "started_at": started.isoformat(),
-        "source": "DexScreener public API + GeckoTerminal public new-pools API + AVE API + optional GMGN read-only API",
+        "source": "First-party launchpad discovery (Raydium LaunchLab, Clanker, Flap/four.meme stream) + DexScreener + GeckoTerminal + optional AVE/GMGN",
         "gmgn": gmgn_summary,
         "ave_connected": bool(os.getenv("AVE_API_KEY", "").strip()),
         "ave_discovered_tokens": len(ave_tokens),
@@ -296,7 +361,8 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "chains": ["solana", "bsc", "base", "ethereum"],
         "discovered_profiles_by_chain": discovered_by_chain,
         "gecko_new_pools_by_chain": gecko_discovered_by_chain,
-        "discovery_sources": ["DexScreener latest token profiles", "GeckoTerminal new pools", "AVE (when configured)", "GMGN trending (when configured)"],
+        "discovery_sources": ["Raydium LaunchLab newest mints", "Clanker deployed-token ledger (Base/Ethereum)", "Flap/four.meme live launch stream", "DexScreener latest token profiles", "GeckoTerminal new pools", "AVE (when configured)", "GMGN trending (when configured)"],
+        "launchpad_discovered_by_source": launchpad_discovered_by_source,
         "analyzed_tokens": len(results),
         "radar_summary": radar_summary,
         "scan_audit": {"profiles_discovered": sum(discovered_by_chain.values()) + sum(gecko_discovered_by_chain.values()), "dexscreener_profiles_discovered": sum(discovered_by_chain.values()), "gecko_new_pools_discovered": sum(gecko_discovered_by_chain.values()), "tokens_analyzed": len(results), "provider_errors": len(errors), "provider_error_details": errors[:20], "recommendation_count": sum(int((part or {}).get("shortlist_count") or 0) for part in ({chain: build_decisions([x for x in results if x.get("chain") == chain]) for chain in ("solana", "bsc", "base", "ethereum")}).values())},
