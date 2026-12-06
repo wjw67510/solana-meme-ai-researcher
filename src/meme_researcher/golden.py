@@ -6,6 +6,8 @@ from pathlib import Path
 from statistics import median
 from typing import Any
 
+from meme_researcher.identity import normalize_chain_address
+
 FORWARD_HORIZONS = (1, 6, 24)
 
 
@@ -76,7 +78,7 @@ def update_golden_tracker(
         if metric is None:
             continue
 
-        key = f"{chain}:{address.lower()}"
+        key = f"{chain}:{normalize_chain_address(chain, address)}"
         row = tokens.get(key)
         if row is None:
             row = {
