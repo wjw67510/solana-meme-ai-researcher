@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from statistics import median
@@ -14,7 +15,7 @@ FORWARD_HORIZONS = (1, 6, 24)
 def _num(value: Any) -> float | None:
     try:
         number = float(value)
-        return number if number > 0 else None
+        return number if math.isfinite(number) and number > 0 else None
     except (TypeError, ValueError):
         return None
 
