@@ -94,9 +94,41 @@ def run_team_review(
     shortlist = int(decision_summary.get("shortlist_count") or 0)
     unknown_social = sum(1 for item in results if item.get("x_followers") is None)
     unknown_creator = sum(1 for item in results if item.get("creator_launch_history") is None)
+    security_complete = sum(
+        1 for item in results
+        if bool(item.get("ave_risk_checked")) and bool(item.get("ave_security_complete"))
+    )
+    social_evidence = sum(
+        1 for item in results
+        if item.get("social_links_count") or item.get("x_followers") is not None
+    )
+    creator_evidence = sum(1 for item in results if item.get("creator_launch_history") is not None)
+    wallet_evidence = sum(1 for item in results if item.get("wallet_flow", {}).get("status") == "observed")
     role_execution = [
-        {"role": role, "status": "已执行", "candidate_count": len(reviews)}
-        for role in ROLE_NAMES
+        {"role": ROLE_NAMES[0], "status": "已完成协调", "candidate_count": len(reviews),
+         "evidence_count": len(reviews), "note": "统一候选身份、链别、池龄和决策状态。"},
+        {"role": ROLE_NAMES[1], "status": "已完成字段检查", "candidate_count": len(reviews),
+         "evidence_count": len(reviews), "note": "使用已采集的链上行情与成交字段；不代表覆盖所有池。"},
+        {"role": ROLE_NAMES[2], "status": "有公开社交证据" if social_evidence else "数据不足",
+         "candidate_count": len(reviews), "evidence_count": social_evidence,
+         "note": "只检查已采集的公开链接与受众字段，不伪称已完成全网舆情搜索。"},
+        {"role": ROLE_NAMES[3], "status": "有创建者历史证据" if creator_evidence else "数据源未完整接入",
+         "candidate_count": len(reviews), "evidence_count": creator_evidence,
+         "note": "只认可可核验的创建者历史；未知不当作无风险。"},
+        {"role": ROLE_NAMES[4], "status": "有钱包流证据" if wallet_evidence or wallet_watch.get("status") == "ok" else "观察源受限",
+         "candidate_count": len(reviews), "evidence_count": wallet_evidence,
+         "note": "基于已观察的池内成交与明确钱包名单；不是全链聪明钱扫描。"},
+        {"role": ROLE_NAMES[5], "status": "完整检查" if security_complete == len(reviews) and reviews else "部分或缺失",
+         "candidate_count": len(reviews), "evidence_count": security_complete,
+         "note": "只有完整安全字段才计为完整检查；不完整候选继续拦截。"},
+        {"role": ROLE_NAMES[6], "status": "有历史样本" if samples else "样本不足",
+         "candidate_count": len(reviews), "evidence_count": samples,
+         "note": "当前是前瞻观察统计，不冒充样本外回测。"},
+        {"role": ROLE_NAMES[7], "status": "已完成反方规则复核", "candidate_count": len(reviews),
+         "evidence_count": sum(1 for item in results if item.get("objections") or item.get("risk_flags")),
+         "note": "检查风险标记、推广、卖压及数据盲区。"},
+        {"role": ROLE_NAMES[8], "status": "已完成汇总", "candidate_count": len(reviews),
+         "evidence_count": shortlist, "note": "严格门槛不通过则保持暂不推荐。"},
     ]
     return {
         "mode": "deterministic_multi_role_review",
