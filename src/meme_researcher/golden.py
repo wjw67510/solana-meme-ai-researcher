@@ -31,7 +31,7 @@ def update_golden_tracker(path: Path, results: list[dict[str,Any]], generated_at
     for x in results:
         chain=str(x.get("chain") or "").lower()
         address=str(x.get("token_address") or "").strip()
-        if chain not in ("solana","bsc") or not address: continue
+        if chain not in ("solana","bsc","base","ethereum") or not address: continue
         metric=_num(x.get("market_cap_usd"))
         metric_name="market_cap"
         if metric is None:
