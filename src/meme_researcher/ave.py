@@ -46,7 +46,7 @@ def discover_market_tokens(limit_per_chain: int = 50) -> tuple[list[dict[str, An
         return [], ["AVE 未连接：缺少 AVE_API_KEY"]
 
     # These topic IDs are listed by AVE's v2 rank-topics documentation.
-    topics = ("new", "hot", "meme", "gainer", "loser", "solana", "bsc")
+    topics = ("new", "hot", "meme", "gainer", "loser", "solana", "bsc", "base", "ethereum")
     merged: dict[tuple[str, str], dict[str, Any]] = {}
     for topic in topics:
         try:
@@ -54,11 +54,15 @@ def discover_market_tokens(limit_per_chain: int = 50) -> tuple[list[dict[str, An
         except (AveAPIError, HTTPError, URLError, TimeoutError, ValueError) as exc:
             errors.append(f"AVE {topic} 榜单获取失败：{type(exc).__name__}: {exc}")
             continue
-        counts = {"solana": 0, "bsc": 0}
+        counts = {"solana": 0, "bsc": 0, "base": 0, "ethereum": 0}
         for row in rows:
             chain = str(row.get("chain") or row.get("chain_name") or "").lower()
-            if chain in {"bnb", "bnb chain", "binance-smart-chain"}:
+            if chain in {"bnb", "bnb chain", "binance-smart-chain", "binance_smart_chain"}:
                 chain = "bsc"
+            elif chain in {"eth", "ethereum-mainnet"}:
+                chain = "ethereum"
+            elif chain in {"base-mainnet"}:
+                chain = "base"
             if chain not in counts:
                 # Some chain-specific rank boards omit the chain field.
                 if topic in counts:
@@ -95,7 +99,7 @@ def discover_market_tokens(limit_per_chain: int = 50) -> tuple[list[dict[str, An
                     "research_score": 0,
                     "risk_flags": [],
                     "source": ["AVE"],
-                    "url": f"https://ave.ai/token/{address}-{chain}",
+                    "url": f"https://pro.ave.ai/token/{address}-{chain}",
                 }
                 merged[key] = item
             item["ave_source_topics"].append(topic)
