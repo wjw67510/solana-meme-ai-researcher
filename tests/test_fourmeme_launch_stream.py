@@ -79,7 +79,7 @@ class FourMemeLaunchStreamTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "fourmeme.json"
-            first = scan_recent_events(path, rpc_call=fake_rpc, max_block_span=500)
+            first = scan_recent_events(path, rpc_call=fake_rpc, max_block_span=1200)
             second = scan_recent_events(path, rpc_call=fake_rpc, max_block_span=500)
             state = _load(path)
             self.assertEqual(first["new_tokens"], 1)
