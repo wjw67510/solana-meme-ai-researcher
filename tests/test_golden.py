@@ -75,7 +75,7 @@ class GoldenTrackerTests(unittest.TestCase):
                 ],
                 "2026-12-06T02:00:00+00:00",
             )
-            self.assertEqual(later["tokens"]["solana:up"]["forward_checkpoints"]["1h"]["multiple"], 1.5)
+            self.assertEqual(later["tokens"]["solana:UP"]["forward_checkpoints"]["1h"]["multiple"], 1.5)
             self.assertEqual(later["tokens"]["base:down"]["forward_checkpoints"]["1h"]["return_pct"], -50.0)
 
 
