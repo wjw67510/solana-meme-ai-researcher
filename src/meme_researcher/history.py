@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -18,13 +19,66 @@ def append_snapshot(path: Path, report: dict[str, Any]) -> None:
                 "launchpad": item.get("launchpad"),
                 "price_usd": item.get("price_usd"),
                 "research_score": item.get("research_score"),
+                "liquidity_usd": item.get("liquidity_usd"),
             }
             for item in report.get("results", [])
-            if item.get("token_address") and _positive(item.get("price_usd"))
+            if item.get("token_address") and (_positive(item.get("price_usd")) or _positive(item.get("liquidity_usd")))
         ],
     }
     with path.open("a", encoding="utf-8") as stream:
         stream.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+
+def load_liquidity_observations(
+    path: Path,
+    chain: str,
+    token_address: str,
+    limit: int = 20,
+) -> list[dict[str, Any]]:
+    """Read only persisted, timestamped liquidity snapshots for this chain/token."""
+    if not path.exists() or not chain or not token_address or limit <= 0:
+        return []
+    observations: list[dict[str, Any]] = []
+    target = (chain.lower(), token_address.lower())
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    for line in lines:
+        try:
+            snapshot = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(snapshot, dict):
+            continue
+        generated_at = snapshot.get("generated_at")
+        try:
+            timestamp = datetime.fromisoformat(str(generated_at).replace("Z", "+00:00")).timestamp()
+        except (TypeError, ValueError, OverflowError):
+            continue
+        for item in snapshot.get("results", []):
+            if not isinstance(item, dict):
+                continue
+            identity = (str(item.get("chain") or "solana").lower(),
+                        str(item.get("token_address") or "").lower())
+            if identity != target:
+                continue
+            try:
+                liquidity = float(item.get("liquidity_usd"))
+            except (TypeError, ValueError):
+                continue
+            if liquidity < 0 or liquidity != liquidity or liquidity == float("inf"):
+                continue
+            observations.append({
+                "timestamp": timestamp,
+                "liquidity_usd": round(liquidity, 2),
+            })
+    observations.sort(key=lambda row: row["timestamp"])
+    # Collapse repeated timestamps; latest row wins without inventing an observation.
+    deduplicated: dict[float, dict[str, Any]] = {}
+    for observation in observations:
+        deduplicated[observation["timestamp"]] = observation
+    return list(deduplicated.values())[-limit:]
 
 
 def _positive(value: Any) -> bool:
