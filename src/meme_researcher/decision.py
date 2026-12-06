@@ -9,7 +9,8 @@ def _num(value: Any) -> float:
 
 
 def _short_window_signal(x: dict[str, Any]) -> dict[str, Any]:
-    """Prefer observable 5m/15m buyer breadth and buy pressure; never infer missing values."""
+    """Prefer the strongest observed 5m/15m signal; never infer missing values."""
+    observations = []
     windows = (
         ("5分钟", "buys_5m", "sells_5m", "buyers_5m", "sellers_5m", "price_change_5m_pct"),
         ("15分钟", "buys_15m", "sells_15m", "buyers_15m", "sellers_15m", "price_change_15m_pct"),
@@ -23,20 +24,22 @@ def _short_window_signal(x: dict[str, Any]) -> dict[str, Any]:
         trades = buys + sells
         ratio = buys / trades if trades else 0.0
         min_trades, min_buyers, min_ratio = (3, 2, 0.60) if label == "5分钟" else (8, 4, 0.55)
-        positive = trades >= min_trades and buyers >= min_buyers and ratio >= min_ratio
-        return {
+        observations.append({
             "window": label, "available": True,
             "buys": int(buys), "sells": int(sells),
             "buyers": int(buyers), "sellers": int(sellers),
             "buy_pressure_pct": round(ratio * 100, 1),
-            "positive": positive, "price_change_pct": x.get(change_key),
-        }
+            "positive": trades >= min_trades and buyers >= min_buyers and ratio >= min_ratio,
+            "price_change_pct": _num(x.get(change_key)) if x.get(change_key) is not None else None,
+        })
+    if observations:
+        positive = [item for item in observations if item["positive"]]
+        return positive[0] if positive else observations[0]
     return {
         "window": "暂无", "available": False, "buys": None, "sells": None,
         "buyers": None, "sellers": None, "buy_pressure_pct": None,
         "positive": False, "price_change_pct": None,
     }
-
 
 def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     """Research shortlist: verified 15m–2h pool age plus liquidity/activity and transparent momentum evidence."""
@@ -101,6 +104,12 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
 
     short = _short_window_signal(x)
     if short["available"]:
+        short_change = short.get("price_change_pct")
+        if short_change is not None and (
+            (short["window"] == "5分钟" and abs(float(short_change)) > 35)
+            or (short["window"] == "15分钟" and abs(float(short_change)) > 80)
+        ):
+            objections.append(f"{short['window']}价格波动过热（{float(short_change):.1f}%），避免追逐瞬时拉升")
         if short["positive"]:
             reasons.append(
                 f"{short['window']}买盘较强：{short['buys']}笔买入、"
