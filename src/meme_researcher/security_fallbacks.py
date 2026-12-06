@@ -292,3 +292,67 @@ def fetch_goplus_solana_security(address: str, get_json) -> dict[str, Any]:
         "risk_flags": risks,
         "note": "GoPlus Solana Beta 仅作为补充风险证据；不等同于买卖模拟或蜜罐检测。",
     }
+
+
+def fetch_honeypot_is_security(chain: str, address: str, get_json) -> dict[str, Any]:
+    """Read-only Honeypot.is simulation for EVM tokens; supplemental, never a complete audit."""
+    chain_id = EVM_CHAIN_IDS.get(str(chain).lower())
+    if not chain_id:
+        return {"provider": "Honeypot.is", "status": "unsupported_chain", "checked": False, "complete": False}
+    url = (
+        "https://api.honeypot.is/v2/IsHoneypot"
+        f"?address={quote(address, safe='')}&chainID={chain_id}"
+    )
+    payload = get_json(url, timeout=18)
+    if not isinstance(payload, dict) or not isinstance(payload.get("honeypotResult"), dict):
+        raise RuntimeError("Honeypot.is returned no honeypotResult")
+    hp = payload["honeypotResult"]
+    simulation = payload.get("simulationResult") if isinstance(payload.get("simulationResult"), dict) else {}
+    contract = payload.get("contractCode") if isinstance(payload.get("contractCode"), dict) else {}
+    flags = payload.get("flags") if isinstance(payload.get("flags"), list) else []
+    is_honeypot = hp.get("isHoneypot")
+    missing = []
+    if not isinstance(is_honeypot, bool):
+        missing.append("honeypotResult.isHoneypot")
+    if simulation.get("buyTax") is None:
+        missing.append("simulationResult.buyTax")
+    if simulation.get("sellTax") is None:
+        missing.append("simulationResult.sellTax")
+    risk_flags = []
+    if is_honeypot is True:
+        risk_flags.append("Honeypot.is 模拟检测为 Honeypot")
+    for flag in flags:
+        if isinstance(flag, dict):
+            label = flag.get("description") or flag.get("flag") or flag.get("type")
+            if label:
+                risk_flags.append(f"Honeypot.is 风险标记：{label}")
+        elif flag:
+            risk_flags.append(f"Honeypot.is 风险标记：{str(flag)[:120]}")
+    buy_tax, sell_tax = simulation.get("buyTax"), simulation.get("sellTax")
+    try:
+        if buy_tax is not None and float(buy_tax) > 10:
+            risk_flags.append(f"Honeypot.is 买入税偏高：{float(buy_tax):g}%")
+    except (TypeError, ValueError):
+        missing.append("simulationResult.buyTax（格式无效）")
+    try:
+        if sell_tax is not None and float(sell_tax) > 10:
+            risk_flags.append(f"Honeypot.is 卖出税偏高：{float(sell_tax):g}%")
+    except (TypeError, ValueError):
+        missing.append("simulationResult.sellTax（格式无效）")
+    return {
+        "provider": "Honeypot.is",
+        "status": "partial" if missing else "supplemental",
+        "checked": True,
+        "complete": False,
+        "missing_fields": missing + ["持有人集中度/前10持有人分布（此服务不提供）"],
+        "is_honeypot": is_honeypot,
+        "buy_tax": buy_tax,
+        "sell_tax": sell_tax,
+        "buy_gas": simulation.get("buyGas"),
+        "sell_gas": simulation.get("sellGas"),
+        "simulation_success": simulation.get("simulationSuccess"),
+        "contract_open_source": contract.get("openSource"),
+        "contract_is_proxy": contract.get("isProxy"),
+        "risk_flags": risk_flags,
+        "note": "Honeypot.is 模拟结果是补充证据，不是完整合约审计；仍需独立核对权限和持有人分布。",
+    }
