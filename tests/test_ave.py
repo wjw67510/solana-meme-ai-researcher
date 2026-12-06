@@ -33,6 +33,28 @@ class AveTests(unittest.TestCase):
         self.assertTrue(any("增发" in x for x in result["ave_risk_flags"]))
         self.assertTrue(any("买入税" in x for x in result["ave_risk_flags"]))
 
+    def test_contract_audit_marks_missing_permissions_and_holder_data_incomplete(self):
+        result = summarize_contract_risk({
+            "is_honeypot": False, "cannot_buy": False, "cannot_sell_all": False,
+            "has_black_method": False, "has_mint_method": False,
+            "hidden_owner": False, "can_take_back_ownership": False,
+            "creator_percent": 1.2, "err_code": "0",
+        })
+        self.assertTrue(result["ave_risk_checked"])
+        self.assertFalse(result["ave_security_complete"])
+        self.assertIn("token_holders_rank", result["ave_security_missing_fields"])
+
+    def test_contract_audit_complete_only_when_all_required_fields_present(self):
+        payload = {
+            "is_honeypot": False, "cannot_buy": False, "cannot_sell_all": False,
+            "has_black_method": False, "has_mint_method": False,
+            "hidden_owner": False, "can_take_back_ownership": False,
+            "creator_percent": 1.2, "token_holders_rank": [], "err_code": "0",
+        }
+        result = summarize_contract_risk(payload)
+        self.assertTrue(result["ave_security_complete"])
+        self.assertEqual(result["ave_security_missing_fields"], [])
+
     def test_market_discovery_sweeps_and_deduplicates_topics(self):
         calls = []
         def fake_request(path, params=None):
