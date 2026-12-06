@@ -46,7 +46,7 @@ def discover_market_tokens(limit_per_chain: int = 50) -> tuple[list[dict[str, An
         return [], ["AVE 未连接：缺少 AVE_API_KEY"]
 
     # These topic IDs are listed by AVE's v2 rank-topics documentation.
-    topics = ("new", "hot", "meme", "gainer", "loser", "solana", "bsc", "base", "ethereum")
+    topics = ("new", "hot", "meme", "gainer", "loser", "solana", "bsc")
     merged: dict[tuple[str, str], dict[str, Any]] = {}
     for topic in topics:
         try:
