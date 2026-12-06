@@ -6,9 +6,9 @@
 - 角色流程无需付费模型 API Key；它是可复现的规则型协作，不是独立常驻 LLM 智能体。
 
 - 每次向 main 或 bootstrap 分支推送时运行单元测试。
-- 每 30 分钟自动运行一次公开数据采集（GitHub Actions schedule）。
+- 主研究扫描每 10 分钟自动运行一次；Flap/four.meme 监听工作流每 5 分钟启动一次、单次最多监听 210 秒。GitHub Actions 可能延迟，两个工作流都不是 24 小时常驻进程。
 - 也可在 Actions 页面手动运行 Project checks and research。
-- 运行完成后，在该次任务的 Artifacts 下载 JSON 和 Markdown 报告。
+- 运行完成后，在该次任务的 Artifacts 下载 JSON 和 Markdown 报告。Telegram 观察榜按北京时间日期记录每条详情和合约地址的发送状态；失败重试时只补发未成功部分。
 
 ## Telegram 手机提醒配置
 
