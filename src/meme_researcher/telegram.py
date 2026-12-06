@@ -6,6 +6,8 @@ from datetime import datetime, timezone, timedelta
 from html import escape
 from pathlib import Path
 from typing import Any
+
+from meme_researcher.identity import normalize_chain_address, token_identity
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -100,7 +102,7 @@ def send_candidate_alerts(report: dict[str, Any], state_path: Path) -> dict[str,
         address = str(item.get("token_address") or "").strip()
         chain = str(item.get("chain") or "").lower()
         if address and chain:
-            key = f"{chain}:{address.lower()}"
+            key = f"{chain}:{normalize_chain_address(chain, address)}"
             if key not in state:
                 pending.append((key, item))
     if not pending:
@@ -432,7 +434,7 @@ def send_golden_leaderboard(tracker: dict[str, Any], state_path: Path | None = N
         if not address:
             # Stable fallback identity for rows whose upstream data lacks an address.
             address = str(row.get("symbol") or f"rank-{i}").strip()
-        key = f"{day_key}:{chain}:{address.lower()}"
+        key = f"{day_key}:{chain}:{normalize_chain_address(chain, address)}"
         progress = sent_state.setdefault(key, {"detail": False, "address": False})
         raw_address = str(row.get("address") or "").strip()
         metric = "完全稀释估值（FDV参考值）" if row.get("metric") == "fdv_proxy" else "市值"
