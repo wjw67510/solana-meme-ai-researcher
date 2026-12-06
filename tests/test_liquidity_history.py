@@ -1,7 +1,6 @@
 import json
 import tempfile
 import unittest
-from datetime import datetime, timezone
 from pathlib import Path
 
 from meme_researcher.history import append_snapshot, load_liquidity_observations
