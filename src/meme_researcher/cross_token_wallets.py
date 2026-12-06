@@ -31,7 +31,7 @@ def record_cross_token_early_buyers(
             prior = []
 
     valid: list[dict[str, Any]] = []
-    seen_current: set[tuple[str, str, str, str]] = set()
+    seen_current: set[tuple[str, str, str]] = set()
     def _ts(row: dict[str, Any]) -> float:
         try:
             return float(row.get("first_buy_timestamp"))
@@ -49,7 +49,7 @@ def record_cross_token_early_buyers(
             continue
         if not chain or not token or not wallet or not scan or timestamp <= 0:
             continue
-        key = (scan, chain, token, wallet)
+        key = (chain, token, wallet)
         if key in seen_current:
             continue
         seen_current.add(key)
@@ -63,13 +63,13 @@ def record_cross_token_early_buyers(
 
     # Deduplicate re-runs of the same scan/token/wallet; preserve prior observations.
     known = {
-        (str(row.get("scan_id")), str(row.get("chain")), str(row.get("token_address")),
+        (str(row.get("chain")), str(row.get("token_address")),
          str(row.get("wallet_address")))
         for row in prior
     }
     new_rows = [
         row for row in valid
-        if (row["scan_id"], row["chain"], row["token_address"], row["wallet_address"]) not in known
+        if (row["chain"], row["token_address"], row["wallet_address"]) not in known
     ]
     if new_rows:
         prior.extend(new_rows)
@@ -139,8 +139,8 @@ def update_wallet_forward_performance(
         return {"status": "no_wallet_history", "wallet_samples": {}, "matched_updates": 0}
     try:
         rows = [
-            json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()
-            if line.strip()
+            parsed for line in path.read_text(encoding="utf-8").splitlines()
+            if line.strip() for parsed in [json.loads(line)] if isinstance(parsed, dict)
         ]
     except (OSError, json.JSONDecodeError):
         return {"status": "history_unavailable", "wallet_samples": {}, "matched_updates": 0}
@@ -191,13 +191,18 @@ def update_wallet_forward_performance(
         )
 
     by_wallet: dict[str, dict[str, list[float]]] = {}
+    seen_performance: set[tuple[str, str, str, str]] = set()
     for row in rows:
         wallet = str(row.get("wallet_address") or "")
         if not wallet:
             continue
+        chain = str(row.get("chain") or "").lower()
+        token = str(row.get("token_address") or "").lower()
         for label in horizons:
+            sample_key = (wallet, chain, token, label)
             result = (row.get("forward_returns") or {}).get(label)
-            if isinstance(result, dict) and result.get("status") == "observed":
+            if isinstance(result, dict) and result.get("status") == "observed" and sample_key not in seen_performance:
+                seen_performance.add(sample_key)
                 try:
                     value = float(result.get("return_pct"))
                 except (TypeError, ValueError):
