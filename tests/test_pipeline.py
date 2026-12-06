@@ -395,7 +395,7 @@ class EarlyRadarTests(unittest.TestCase):
             "fdv": "not-a-number",
             "priceUsd": "nan",
         })
-        self.assertEqual(result["liquidity_usd"], 0.0)
+        self.assertIsNone(result["liquidity_usd"])
         self.assertEqual(result["volume_24h_usd"], 0.0)
         self.assertEqual(result["token_address"], "")
         self.assertIsNone(result["price_usd"])
@@ -410,7 +410,7 @@ class EarlyRadarTests(unittest.TestCase):
             "priceChange": {"h1": float("inf"), "h24": float("nan")},
             "priceUsd": float("inf"),
         })
-        self.assertEqual(result["liquidity_usd"], 0.0)
+        self.assertIsNone(result["liquidity_usd"])
         self.assertEqual(result["volume_24h_usd"], 0.0)
         self.assertEqual(result["buys_1h"], 0)
         self.assertIsNone(result["price_usd"])
