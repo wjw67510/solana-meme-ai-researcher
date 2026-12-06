@@ -352,6 +352,9 @@ def main() -> int:
     append_wallet_snapshot(wallet_history_path, report.get("wallet_watch") or {})
     sent_path = history_path.parent / "telegram_sent.json"
     notification = send_test_message() if os.getenv('TELEGRAM_TEST_MESSAGE', '').strip().lower() == 'true' else send_candidate_alerts(report, sent_path)
+    if os.getenv('TELEGRAM_TEST_MESSAGE', '').strip().lower() != 'true':
+        from meme_researcher.telegram import send_golden_leaderboard
+        report['golden_telegram'] = send_golden_leaderboard(report.get('golden_tracker') or {})
     report["telegram_notification"] = notification
     (output / "latest.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     (output / "latest.md").write_text(render_markdown(report), encoding="utf-8")
