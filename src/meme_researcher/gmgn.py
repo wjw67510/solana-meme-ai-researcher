@@ -154,10 +154,19 @@ def fetch_token_diligence(*, chain: str, address: str,
         "gmgn_launchpad_platform": ("launchpad_platform",),
     }
     result = {key: _find(combined, names) for key, names in fields.items()}
-    result["gmgn_diligence_status"] = "complete_response" if not errors else "partial_response"
+    common_required = ("gmgn_rug_ratio", "gmgn_top10_holder_rate")
+    chain_required = (("gmgn_is_honeypot", "gmgn_owner_renounced")
+                      if chain in ("bsc", "base", "ethereum")
+                      else ("gmgn_renounced_mint", "gmgn_renounced_freeze"))
+    creator_available = result.get("gmgn_dev_team_hold_rate") is not None or result.get("gmgn_creator_hold_rate") is not None
+    required_present = all(result.get(key) is not None for key in common_required + chain_required) and creator_available
+    result["gmgn_diligence_status"] = "complete_fields" if not errors and required_present else "partial_response"
     result["gmgn_diligence_fields_returned"] = sorted(key for key, value in result.items()
                                                        if key.startswith("gmgn_") and value is not None)
     result["gmgn_diligence_errors"] = errors
+    result["gmgn_diligence_missing_fields"] = [
+        key for key in common_required + chain_required if result.get(key) is None
+    ] + (["gmgn_dev_team_hold_rate_or_gmgn_creator_hold_rate"] if not creator_available else [])
     return result, errors
 
 
@@ -196,6 +205,7 @@ def enrich_with_gmgn(results: list[dict[str, Any]], *, fetcher=fetch_trending,
 
     # Expensive token-level checks are capped at one best-matched token per chain per scan.
     diligence_checked = 0
+    diligence_attempted = 0
     for chain in CHAIN_IDS:
         matched_rows = [x for x in results
                         if str(x.get("chain") or "").lower() == chain and x.get("gmgn_trending")]
@@ -206,12 +216,13 @@ def enrich_with_gmgn(results: list[dict[str, Any]], *, fetcher=fetch_trending,
             float(x.get("liquidity_usd") or 0),
             float(x.get("volume_24h_usd") or 0),
         ))
+        diligence_attempted += 1
         details, detail_errors = diligence_fetcher(
             chain=chain, address=str(target.get("token_address") or "")
         )
         target.update(details)
         errors.extend(f"{chain} 代币尽调：{error}" for error in detail_errors)
-        if details.get("gmgn_diligence_status") in ("complete_response", "partial_response"):
+        if details.get("gmgn_diligence_status") == "complete_fields":
             diligence_checked += 1
             target.setdefault("research_notes", []).append(
                 "GMGN 已补充代币基础信息与安全字段；仍需 AVE/其他来源复核"
@@ -223,6 +234,7 @@ def enrich_with_gmgn(results: list[dict[str, Any]], *, fetcher=fetch_trending,
         "queried_by_chain": queried,
         "matched_tokens": matched,
         "diligence_checked": diligence_checked,
+        "diligence_attempted": diligence_attempted,
         "diligence_policy": "每链每轮最多1个匹配候选；仅 token info + token security；不调用 holders/traders 高权重接口",
         "errors": errors[:20],
         "note": "GMGN 热度与安全字段作为独立证据；缺失字段保持未知，GMGN 不替代 AVE 完整审查，也不单独触发推荐。",
