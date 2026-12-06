@@ -11,7 +11,7 @@
 
 1. 在 Telegram 中联系 `@BotFather`，发送 `/newbot`，按提示创建机器人并复制 Bot Token。
 2. 打开新建机器人的聊天，点击 Start，或发送 `/start`。
-3. 获取 Chat ID：可以用可信的 Telegram bot 工具读取 `getUpdates`，或使用可信的 Chat ID 查询工具；不要把 Bot Token 发给任何人。
+3. 获取 Chat ID：可在 Telegram 搜索 `@userinfobot` 并按提示获取自己的数字 ID；将它作为私聊 Chat ID。先向你自己创建的机器人发送 `/start`。不要把 Bot Token 发给任何人。
 4. 打开 GitHub 仓库 Settings → Secrets and variables → Actions → New repository secret，新增 `TELEGRAM_BOT_TOKEN` 和 `TELEGRAM_CHAT_ID`。
 5. 到 Actions 手动运行一次工作流；若本轮有新候选，机器人会发消息。
 
