@@ -12,6 +12,7 @@ from meme_researcher.ave import discover_new_tokens, fetch_contract_risk, summar
 from meme_researcher.decision import build_decisions
 from meme_researcher.telegram import send_candidate_alerts
 from meme_researcher.socials import summarize_social_presence
+from meme_researcher.wallets import monitor_smart_wallets, append_wallet_snapshot
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -220,7 +221,9 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             candidate['ave_security_status'] = 'AVE 合约风险检查失败或不可用'
             errors.append('AVE contract risk lookup failed: ' + type(exc).__name__ + ': ' + str(exc))
     results.sort(key=lambda x: (x['research_score'], x['liquidity_usd'], x['volume_24h_usd']), reverse=True)
+    wallet_report = monitor_smart_wallets(results)
     return {
+        "wallet_watch": wallet_report,
         "schema_version": 2,
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "started_at": started.isoformat(),
@@ -314,6 +317,8 @@ def main() -> int:
     history_path = output.parent / "data" / "snapshots.jsonl"
     append_snapshot(history_path, report)
     report["historical_review"] = review_history(history_path)
+    wallet_history_path = history_path.parent / "wallets.jsonl"
+    append_wallet_snapshot(wallet_history_path, report.get("wallet_watch") or {})
     sent_path = history_path.parent / "telegram_sent.json"
     notification = send_candidate_alerts(report, sent_path)
     report["telegram_notification"] = notification
