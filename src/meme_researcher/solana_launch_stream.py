@@ -312,7 +312,7 @@ def replay_program_gaps(state: dict[str, Any], programs: tuple[str, ...], rpc_ca
                     added += record_launches(state, launches)
                 except Exception:
                     continue
-            latest = gap.get("latest_signature") or progress.get("latest_signature")
+            latest = progress.get("latest_signature") or gap.get("latest_signature")
             if latest and isinstance(cursors, dict):
                 cursors[program] = latest
             pending.pop(program, None)
