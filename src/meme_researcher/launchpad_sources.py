@@ -1,0 +1,139 @@
+from __future__ import annotations
+
+from typing import Any
+from urllib.parse import urlencode
+
+
+CLANKER_BASE = "https://www.clanker.world"
+RAYDIUM_LAUNCHLAB_BASE = "https://launch-mint-v1.raydium.io"
+
+# Clanker is indexed on Base and Ethereum; Raydium LaunchLab is Solana-only.
+CLANKER_CHAIN_IDS = {"base": 8453, "ethereum": 1}
+
+
+def _rows(payload: Any) -> list[dict[str, Any]]:
+    """Extract token-like rows from documented API response envelopes."""
+    found: list[dict[str, Any]] = []
+    seen: set[int] = set()
+
+    def walk(value: Any) -> None:
+        if isinstance(value, dict):
+            marker = id(value)
+            if marker in seen:
+                return
+            seen.add(marker)
+            if any(key in value for key in ("contract_address", "mint", "tokenAddress", "address")):
+                found.append(value)
+            for child in value.values():
+                if isinstance(child, (dict, list)):
+                    walk(child)
+        elif isinstance(value, list):
+            for child in value:
+                walk(child)
+
+    walk(payload)
+    return found
+
+
+def _first(item: dict[str, Any], *keys: str) -> Any:
+    for key in keys:
+        value = item.get(key)
+        if value not in (None, ""):
+            return value
+    return None
+
+
+def _normalize(item: dict[str, Any], chain: str, launchpad: str) -> dict[str, Any] | None:
+    address = _first(item, "contract_address", "mint", "tokenAddress", "address", "mintA")
+    if not isinstance(address, str) or not address.strip():
+        return None
+    address = address.strip()
+    name = _first(item, "name", "tokenName", "token_name") or "Unknown"
+    symbol = _first(item, "symbol", "tokenSymbol", "token_symbol") or "N/A"
+    created = _first(item, "deployed_at", "createdAt", "createTime", "created_at", "launchTime")
+    if isinstance(created, str):
+        # Keep provider timestamps as metadata; market-pool age remains authoritative.
+        created_at = created
+    elif isinstance(created, (int, float)):
+        created_at = created
+    else:
+        created_at = None
+    return {
+        "chain": chain,
+        "token_address": address,
+        "token_name": str(name),
+        "token_symbol": str(symbol),
+        "launchpad": launchpad,
+        "launchpad_created_at": created_at,
+        "launchpad_discovered": True,
+        "sources": [launchpad],
+    }
+
+
+def discover_clanker(get_json, chain: str, limit: int = 20) -> list[dict[str, Any]]:
+    """Read the public Clanker launch ledger; no API key or wallet required."""
+    chain_id = CLANKER_CHAIN_IDS.get(chain)
+    if chain_id is None:
+        return []
+    query = urlencode({
+        "chainId": chain_id,
+        "sortBy": "deployed-at",
+        "sort": "desc",
+        "limit": min(max(int(limit), 1), 20),
+        "includeMarket": "true",
+    })
+    payload = get_json(f"{CLANKER_BASE}/api/tokens?{query}")
+    result: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for row in _rows(payload):
+        item = _normalize(row, chain, "Clanker")
+        if not item:
+            continue
+        key = item["token_address"].lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        result.append(item)
+        if len(result) >= limit:
+            break
+    return result
+
+
+def discover_raydium_launchlab(get_json, limit: int = 30) -> list[dict[str, Any]]:
+    """Read Raydium's public LaunchLab newest-mints index; no auth for reads."""
+    payload = get_json(f"{RAYDIUM_LAUNCHLAB_BASE}/get/list?sort=new")
+    result: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for row in _rows(payload):
+        item = _normalize(row, "solana", "Raydium LaunchLab")
+        if not item:
+            continue
+        key = item["token_address"]
+        if key in seen:
+            continue
+        seen.add(key)
+        result.append(item)
+        if len(result) >= limit:
+            break
+    return result
+
+
+def discover_launchpad_tokens(get_json, limit: int = 20) -> tuple[list[dict[str, Any]], dict[str, int], list[str]]:
+    """Collect first-party launchpad discovery data, isolated by chain and provider."""
+    rows: list[dict[str, Any]] = []
+    counts: dict[str, int] = {}
+    errors: list[str] = []
+    sources = (
+        ("raydium_launchlab", lambda: discover_raydium_launchlab(get_json, limit)),
+        ("clanker_base", lambda: discover_clanker(get_json, "base", limit)),
+        ("clanker_ethereum", lambda: discover_clanker(get_json, "ethereum", limit)),
+    )
+    for source_name, fetch in sources:
+        try:
+            found = fetch()
+            rows.extend(found)
+            counts[source_name] = len(found)
+        except Exception as exc:
+            counts[source_name] = 0
+            errors.append(f"{source_name} launchpad discovery failed: {type(exc).__name__}: {str(exc)[:180]}")
+    return rows, counts, errors
