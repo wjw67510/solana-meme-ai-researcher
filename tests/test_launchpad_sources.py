@@ -67,7 +67,9 @@ class LaunchpadSourceTests(unittest.TestCase):
         self.assertEqual(counts["raydium_launchlab"], 0)
         self.assertEqual(counts["clanker_base"], 0)
         self.assertEqual(counts["clanker_ethereum"], 0)
-        self.assertEqual(len(errors), 4)
+        self.assertEqual(counts["moonshot_solana"], 0)
+        self.assertEqual(counts["flaunch_base"], 0)
+        self.assertEqual(len(errors), 5)
 
 
 if __name__ == "__main__":
