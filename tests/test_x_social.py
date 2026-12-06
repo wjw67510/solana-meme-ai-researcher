@@ -134,5 +134,22 @@ class XSocialTests(unittest.TestCase):
             self.assertAlmostEqual(record["forward_returns"]["5m"]["return_pct"], 20.0, places=3)
 
 
+    def test_solana_base58_contract_matching_is_case_sensitive(self):
+        post_mint = "A" * 32
+        candidate_mint = "a" * 32
+        xml = f"""<rss><channel><item><title>Watching {post_mint}</title>
+        <link>https://x.com/example/status/6</link>
+        <pubDate>Sun, 06 Dec 2026 16:00:00 GMT</pubDate>
+        </item></channel></rss>"""
+        candidate = {"chain": "solana", "token_address": candidate_mint}
+        collect_x_mentions(
+            [candidate],
+            feeds=[{"handle": "example", "feed_url": "https://rss.example/feed"}],
+            fetcher=lambda _: xml,
+            now=datetime(2026, 12, 6, 16, 5, tzinfo=timezone.utc),
+        )
+        self.assertEqual(candidate["x_mention_count"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()
