@@ -124,7 +124,7 @@ def send_golden_leaderboard(tracker: dict[str, Any]) -> dict[str, Any]:
     lines = [
         "🏆 金狗趋势榜｜24H首次发现追踪",
         f"已追踪：{tracker.get('tracked_tokens', 0)} 个｜已复查：{tracker.get('observed_count_24h', 0)} 个｜等待下轮复查：{tracker.get('awaiting_followup_count_24h', 0)} 个",
-        f"AVE 多榜：{'已连接' if tracker.get('ave_connected') else '未连接（待配置 AVE_API_KEY）'}",
+        f"AVE 多榜：{'已连接' if tracker.get('ave_connected') else '未连接（可选；免费公开数据源照常运行）'}",
         "",
     ]
     if not rows:
