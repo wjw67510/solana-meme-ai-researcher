@@ -602,7 +602,9 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "pool_trade_feeds_checked": wallet_flow_checked,
         "pools_with_verified_buy_wallets": wallet_flow_observed,
         "provider_errors": len(wallet_flow_errors),
-        "max_requests_per_scan": wallet_flow_request_cap,\n        "pool_trade_feeds_requested": wallet_flow_requests,\n        "max_pools_per_chain": 3,
+        "max_requests_per_scan": wallet_flow_request_cap,
+        "pool_trade_feeds_requested": wallet_flow_requests,
+        "max_pools_per_chain": 3,
         "note": "每条链最多对流动性排名前三且池龄不超过2小时的池读取公开成交；首批观察买家不是恶意狙击证明；创建者资金关联仍需原生币转账解码。",
     }
 
