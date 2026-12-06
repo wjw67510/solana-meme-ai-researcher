@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   listen:
-    name: Pump.fun and Raydium LaunchLab creation events
+    name: Pump.fun, Raydium LaunchLab and Meteora DBC creation events
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
