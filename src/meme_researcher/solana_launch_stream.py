@@ -404,7 +404,7 @@ async def run_listener(state_path: Path, seconds: int = 210) -> dict[str, Any]:
                     try:
                         launches = await asyncio.to_thread(extract_launches, signature, program_id)
                         for item in launches:
-                            item["launchpad"] = launchpad
+                            item["launchpad"] = "Meteora DBC（具体发行品牌未确认）" if launchpad == "Meteora DBC" else launchpad
                         added += record_launches(state, launches)
                         # Advance only after transaction lookup and ledger write complete.
                         state.setdefault("program_cursors", {})[program_id] = signature
