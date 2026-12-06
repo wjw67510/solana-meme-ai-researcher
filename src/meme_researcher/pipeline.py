@@ -11,7 +11,7 @@ from meme_researcher.history import append_snapshot, load_liquidity_observations
 from meme_researcher.creator_history import analyze_creator_history
 from meme_researcher.golden import update_golden_tracker
 from meme_researcher.ave import discover_market_tokens, fetch_contract_risk, summarize_contract_risk
-from meme_researcher.security_fallbacks import fetch_goplus_security, fetch_goplus_solana_security, fetch_rugcheck_security, fetch_honeypot_is_security
+from meme_researcher.security_fallbacks import fetch_goplus_security, fetch_goplus_solana_security, fetch_rugcheck_security, fetch_honeypot_is_security, fetch_solana_mint_authority_rpc
 from meme_researcher.gmgn import enrich_with_gmgn
 from meme_researcher.gecko import discover_gecko_new_pools, fetch_gecko_pool_trades
 from meme_researcher.wallet_flow import analyze_early_wallet_flow
@@ -44,6 +44,19 @@ def get_json(url: str, timeout: int = 20) -> Any:
     with urlopen(request, timeout=timeout) as response:
         if response.status != 200:
             raise RuntimeError(f"HTTP {response.status} from data provider")
+        return json.loads(response.read().decode("utf-8"))
+
+
+def post_json(url: str, payload: dict[str, Any], timeout: int = 20) -> Any:
+    request = Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"User-Agent": USER_AGENT, "Accept": "application/json", "Content-Type": "application/json"},
+        method="POST",
+    )
+    with urlopen(request, timeout=timeout) as response:
+        if response.status != 200:
+            raise RuntimeError(f"HTTP {response.status} from RPC provider")
         return json.loads(response.read().decode("utf-8"))
 
 
@@ -645,7 +658,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             key=lambda x: (x.get("volume_24h_usd", 0), x.get("liquidity_usd", 0)),
             reverse=True,
         )[:5])
-    security_checks_by_provider = {"AVE": 0, "GoPlus": 0, "Honeypot.is": 0, "GoPlusSolanaBeta": 0, "RugCheck": 0}
+    security_checks_by_provider = {"AVE": 0, "GoPlus": 0, "Honeypot.is": 0, "GoPlusSolanaBeta": 0, "RugCheck": 0, "SolanaRPC": 0}
     security_check_errors = []
     for candidate in risk_targets:
         chain = str(candidate.get("chain") or "").lower()
@@ -733,6 +746,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             for provider_name, fetcher in (
                 ("RugCheck", lambda: fetch_rugcheck_security(address, get_json)),
                 ("GoPlusSolanaBeta", lambda: fetch_goplus_solana_security(address, get_json)),
+                ("SolanaRPC", lambda: fetch_solana_mint_authority_rpc(address, post_json)),
             ):
                 try:
                     provider_results.append((provider_name, fetcher()))
@@ -741,28 +755,29 @@ def run_research(limit: int = 30) -> dict[str, Any]:
                     provider_errors.append(f"{provider_name}: {type(exc).__name__}: {str(exc)[:140]}")
             rug = next((value for name, value in provider_results if name == "RugCheck"), {})
             gp = next((value for name, value in provider_results if name == "GoPlusSolanaBeta"), {})
+            rpc = next((value for name, value in provider_results if name == "SolanaRPC"), {})
             candidate["security_provider"] = " + ".join(name for name, _ in provider_results) or "无可用安全源"
             candidate["security_provider_results"] = {
                 name: {"status": value.get("status"), "complete": bool(value.get("complete")),
                        "missing_fields": value.get("missing_fields") or []}
                 for name, value in provider_results
             }
-            candidate["ave_risk_checked"] = bool(provider_results)
+            candidate["ave_risk_checked"] = any(bool(value.get("checked")) for _, value in provider_results)
             candidate["ave_security_complete"] = False
             candidate["ave_security_missing_fields"] = sorted(set(
-                list(rug.get("missing_fields") or []) + list(gp.get("missing_fields") or [])
+                list(rug.get("missing_fields") or []) + list(gp.get("missing_fields") or []) + list(rpc.get("missing_fields") or [])
             ))
             candidate["ave_security_status"] = (
                 "RugCheck 与 GoPlus Solana Beta 已交叉检查；买卖模拟/蜜罐仍未知，不能判定安全"
                 if provider_results else "Solana 两个安全来源均未取得报告，安全状态未知"
             )
-            candidate["ave_risk_flags"] = list(rug.get("risk_flags") or []) + list(gp.get("risk_flags") or [])
+            candidate["ave_risk_flags"] = list(rug.get("risk_flags") or []) + list(gp.get("risk_flags") or []) + list(rpc.get("risk_flags") or [])
             candidate["rugcheck_risk_score_normalised"] = rug.get("risk_score_normalised")
             candidate["rugcheck_lp_locked_pct"] = rug.get("lp_locked_pct")
-            candidate["rugcheck_mint_authority"] = rug.get("mint_authority")
-            candidate["rugcheck_freeze_authority"] = rug.get("freeze_authority")
-            candidate["rugcheck_mint_authority_revoked"] = rug.get("mint_authority_revoked")
-            candidate["rugcheck_freeze_authority_revoked"] = rug.get("freeze_authority_revoked")
+            candidate["rugcheck_mint_authority"] = rug.get("mint_authority") if rug.get("mint_authority") is not None else rpc.get("mint_authority")
+            candidate["rugcheck_freeze_authority"] = rug.get("freeze_authority") if rug.get("freeze_authority") is not None else rpc.get("freeze_authority")
+            candidate["rugcheck_mint_authority_revoked"] = rug.get("mint_authority_revoked") if rug.get("mint_authority_revoked") is not None else rpc.get("mint_authority_revoked")
+            candidate["rugcheck_freeze_authority_revoked"] = rug.get("freeze_authority_revoked") if rug.get("freeze_authority_revoked") is not None else rpc.get("freeze_authority_revoked")
             candidate["rugcheck_metadata_mutable"] = rug.get("metadata_mutable")
             candidate["goplus_solana_beta_fields"] = gp.get("fields") or {}
             candidate["goplus_solana_beta_top_holders"] = gp.get("top_holders") or []

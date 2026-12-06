@@ -63,6 +63,33 @@ class StrictGoldenGateTests(unittest.TestCase):
         self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
         self.assertTrue(any("GMGN 检测到 Honeypot" in x for x in result["objections"]))
 
+    def test_honeypot_is_hard_blocked_even_when_other_security_report_is_complete(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["honeypot_is_result"] = {"is_honeypot": True}
+        result = assess_token(candidate)
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+        self.assertTrue(any("安全硬拦截" in item and "Honeypot" in item for item in result["objections"]))
+
+    def test_critical_goplus_permissions_are_hard_blocked(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["ave_permissions"] = {"cannot_sell_all": "1"}
+        result = assess_token(candidate)
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+        self.assertTrue(any("无法全部卖出" in item for item in result["objections"]))
+
+    def test_solana_active_mint_authority_is_hard_blocked(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["rugcheck_mint_authority"] = "CreatorMintAuthority"
+        result = assess_token(candidate)
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+        self.assertTrue(any("Mint Authority 仍存在" in item for item in result["objections"]))
+
+    def test_generic_low_liquidity_warning_is_not_misclassified_as_rug(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["risk_flags"] = ["RugCheck 警告：Low Liquidity"]
+        result = assess_token(candidate)
+        self.assertEqual(result["gem_grade"], "STRONG_WATCH")
+
     def test_gmgn_false_string_is_not_treated_as_honeypot(self):
         candidate = strong_candidate(security_checked=True)
         candidate["chain"] = "base"

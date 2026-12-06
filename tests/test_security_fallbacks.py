@@ -1,9 +1,52 @@
 import unittest
+import base64
 
-from meme_researcher.security_fallbacks import fetch_goplus_security, fetch_goplus_solana_security, fetch_rugcheck_security, fetch_honeypot_is_security
+from meme_researcher.security_fallbacks import fetch_goplus_security, fetch_goplus_solana_security, fetch_rugcheck_security, fetch_honeypot_is_security, fetch_solana_mint_authority_rpc
 
 
 class SecurityFallbackTests(unittest.TestCase):
+    def test_solana_rpc_mirror_parses_active_mint_authority(self):
+        raw = bytearray(82)
+        raw[0:4] = (1).to_bytes(4, "little")
+        raw[4:36] = bytes([7]) * 32
+        raw[46:50] = (0).to_bytes(4, "little")
+        encoded = base64.b64encode(bytes(raw)).decode("ascii")
+        calls = []
+
+        def fake_post_json(url, payload, timeout=15):
+            calls.append(url)
+            if "first.example" in url:
+                raise RuntimeError("primary unavailable")
+            return {"result": {"value": {
+                "owner": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+                "data": [encoded, "base64"],
+            }}}
+
+        result = fetch_solana_mint_authority_rpc(
+            "MintAddress", fake_post_json, ["https://first.example", "https://mirror.example"]
+        )
+        self.assertTrue(result["checked"])
+        self.assertFalse(result["complete"])
+        self.assertFalse(result["mint_authority_revoked"])
+        self.assertTrue(result["freeze_authority_revoked"])
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(result["risk_flags"])
+
+    def test_solana_rpc_mirror_rejects_non_token_program_owner(self):
+        raw = base64.b64encode(bytes(82)).decode("ascii")
+        result = fetch_solana_mint_authority_rpc(
+            "MintAddress",
+            lambda url, payload, timeout=15: {"result": {"value": {
+                "owner": "NotATokenProgram",
+                "data": [raw, "base64"],
+            }}},
+            ["https://mirror.example"],
+        )
+        self.assertFalse(result["checked"])
+        self.assertEqual(result["status"], "unavailable")
+
+
+
     def test_goplus_evm_complete_report_normalizes_required_fields(self):
         address = "0x123"
         row = {
