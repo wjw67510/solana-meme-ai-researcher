@@ -167,7 +167,8 @@ def update_wallet_forward_performance(
         if current_price is None:
             continue
         for label, seconds in horizons.items():
-            if row.get("forward_returns", {}).get(label) is not None:
+            forward = row.get("forward_returns")
+            if isinstance(forward, dict) and forward.get(label) is not None:
                 continue
             grace = int(grace_seconds.get(label, seconds))
             elapsed = float(observed_at) - entry_at
@@ -197,11 +198,12 @@ def update_wallet_forward_performance(
         for label in horizons:
             result = (row.get("forward_returns") or {}).get(label)
             if isinstance(result, dict) and result.get("status") == "observed":
-                value = _finite_positive(1 + float(result.get("return_pct", 0)) / 100)
-                if value is not None:
-                    by_wallet.setdefault(wallet, {}).setdefault(label, []).append(
-                        float(result.get("return_pct"))
-                    )
+                try:
+                    value = float(result.get("return_pct"))
+                except (TypeError, ValueError):
+                    continue
+                if value == value and value not in (float("inf"), float("-inf")):
+                    by_wallet.setdefault(wallet, {}).setdefault(label, []).append(value)
 
     profiles: dict[str, Any] = {}
     for wallet, horizon_data in by_wallet.items():
