@@ -17,6 +17,7 @@ from meme_researcher.socials import summarize_social_presence
 from meme_researcher.wallets import monitor_smart_wallets, append_wallet_snapshot, compare_wallet_history
 from meme_researcher.team import run_team_review
 from meme_researcher.public_wallets import monitor_public_wallets, append_public_wallet_snapshot
+from meme_researcher.public_security import fetch_public_security
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -253,27 +254,46 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             candidate['community_takeover'] = key in takeover_map
             results.append(candidate)
             by_identity[key] = candidate
-    # Give each supported chain a fair share of the read-only contract-risk
-    # budget. Candidates without a successful check remain blocked by decision.py.
+    # Give every chain a fair share of security checks. Prefer configured AVE;
+    # otherwise enrich with free public providers. Public fallbacks remain partial
+    # and never satisfy the strict complete-audit gate by themselves.
     risk_targets = []
-    if os.getenv('AVE_API_KEY', '').strip():
-        for chain in ("solana", "bsc", "base", "ethereum"):
-            chain_rows = [x for x in results if x.get("chain") == chain]
-            risk_targets.extend(sorted(
-                chain_rows,
-                key=lambda x: (x.get("volume_24h_usd", 0), x.get("liquidity_usd", 0)),
-                reverse=True,
-            )[:10])
+    for chain in ("solana", "bsc", "base", "ethereum"):
+        chain_rows = [x for x in results if x.get("chain") == chain]
+        risk_targets.extend(sorted(
+            chain_rows,
+            key=lambda x: (x.get("volume_24h_usd", 0), x.get("liquidity_usd", 0)),
+            reverse=True,
+        )[:10])
     ave_risk_checks = 0
+    public_security_checks = 0
     for candidate in risk_targets:
+        if os.getenv('AVE_API_KEY', '').strip():
+            try:
+                risk_data = fetch_contract_risk(candidate['token_address'], candidate['chain'])
+                candidate.update(summarize_contract_risk(risk_data))
+                ave_risk_checks += 1
+                candidate['risk_flags'].extend(candidate.get('ave_risk_flags', []))
+                continue
+            except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError) as exc:
+                errors.append('AVE contract risk lookup failed: ' + type(exc).__name__ + ': ' + str(exc))
         try:
-            risk_data = fetch_contract_risk(candidate['token_address'], candidate['chain'])
-            candidate.update(summarize_contract_risk(risk_data))
-            ave_risk_checks += 1
-            candidate['risk_flags'].extend(candidate.get('ave_risk_flags', []))
+            public_risk = fetch_public_security(candidate['token_address'], candidate['chain'])
+            candidate.update(public_risk)
+            if public_risk.get("public_security_checked"):
+                public_security_checks += 1
+                candidate['risk_flags'].extend(public_risk.get('public_security_flags') or [])
+            candidate['ave_security_status'] = (
+                public_risk.get('public_security_note') or
+                '免费公开安全源未完成全字段审查；严格推荐门槛保持关闭'
+            )
         except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError) as exc:
-            candidate['ave_security_status'] = 'AVE 合约风险检查失败或不可用'
-            errors.append('AVE contract risk lookup failed: ' + type(exc).__name__ + ': ' + str(exc))
+            candidate['public_security_checked'] = False
+            candidate['public_security_note'] = '免费公开安全源请求失败；安全状态未知'
+            errors.append(
+                f"public security {candidate.get('chain')}:{candidate.get('token_address', '')[:8]}…: "
+                + type(exc).__name__ + ': ' + str(exc)
+            )
     results.sort(key=lambda x: (x['research_score'], x['liquidity_usd'], x['volume_24h_usd']), reverse=True)
     for candidate in results:
         candidate.update(classify_radar(candidate))
@@ -284,11 +304,13 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "schema_version": 2,
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "started_at": started.isoformat(),
-        "source": "DexScreener public API + GeckoTerminal public new-pools API + AVE API (when configured)",
+        "source": "DexScreener + GeckoTerminal + optional AVE + free public security enrichment (RugCheck/Honeypot.is)",
         "ave_connected": bool(os.getenv("AVE_API_KEY", "").strip()),
         "ave_discovered_tokens": len(ave_tokens),
         "ave_contract_risk_checks": ave_risk_checks,
-        "ave_status": "已配置 API Key" if os.getenv("AVE_API_KEY", "").strip() else "未配置 AVE_API_KEY（合约审查不可用，候选将被严格拦截）",
+        "public_security_checks": public_security_checks,
+        "public_security_sources": ["RugCheck (Solana)", "Honeypot.is (Ethereum/BNB Chain/Base)"],
+        "ave_status": "已配置 AVE_API_KEY" if os.getenv("AVE_API_KEY", "").strip() else "未配置 AVE_API_KEY；已尝试免费公开安全源，但其结果仅作风险补充，不足以解锁严格推荐",
         "chains": ["solana", "bsc", "base", "ethereum"],
         "discovered_profiles_by_chain": discovered_by_chain,
         "gecko_new_pools_by_chain": gecko_discovered_by_chain,
