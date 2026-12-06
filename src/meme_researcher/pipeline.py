@@ -10,6 +10,7 @@ from typing import Any
 from meme_researcher.history import append_snapshot, review_history
 from meme_researcher.golden import update_golden_tracker
 from meme_researcher.ave import discover_market_tokens, fetch_contract_risk, summarize_contract_risk
+from meme_researcher.gmgn import enrich_with_gmgn
 from meme_researcher.gecko import discover_gecko_new_pools
 from meme_researcher.decision import build_decisions, classify_radar, build_radar_summary
 from meme_researcher.telegram import send_candidate_alerts, send_test_message, send_growth_alerts, send_radar_activity_alerts, send_golden_leaderboard
@@ -274,6 +275,8 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError) as exc:
             candidate['ave_security_status'] = 'AVE 合约风险检查失败或不可用'
             errors.append('AVE contract risk lookup failed: ' + type(exc).__name__ + ': ' + str(exc))
+    gmgn_summary = enrich_with_gmgn(results)
+    errors.extend(gmgn_summary.get('errors', []))
     results.sort(key=lambda x: (x['research_score'], x['liquidity_usd'], x['volume_24h_usd']), reverse=True)
     for candidate in results:
         candidate.update(classify_radar(candidate))
@@ -284,7 +287,8 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "schema_version": 2,
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "started_at": started.isoformat(),
-        "source": "DexScreener public API + GeckoTerminal public new-pools API + AVE API (when configured)",
+        "source": "DexScreener public API + GeckoTerminal public new-pools API + AVE API + optional GMGN read-only API",
+        "gmgn": gmgn_summary,
         "ave_connected": bool(os.getenv("AVE_API_KEY", "").strip()),
         "ave_discovered_tokens": len(ave_tokens),
         "ave_contract_risk_checks": ave_risk_checks,
@@ -292,7 +296,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "chains": ["solana", "bsc", "base", "ethereum"],
         "discovered_profiles_by_chain": discovered_by_chain,
         "gecko_new_pools_by_chain": gecko_discovered_by_chain,
-        "discovery_sources": ["DexScreener latest token profiles", "GeckoTerminal new pools", "AVE (when configured)"],
+        "discovery_sources": ["DexScreener latest token profiles", "GeckoTerminal new pools", "AVE (when configured)", "GMGN trending (when configured)"],
         "analyzed_tokens": len(results),
         "radar_summary": radar_summary,
         "scan_audit": {"profiles_discovered": sum(discovered_by_chain.values()) + sum(gecko_discovered_by_chain.values()), "dexscreener_profiles_discovered": sum(discovered_by_chain.values()), "gecko_new_pools_discovered": sum(gecko_discovered_by_chain.values()), "tokens_analyzed": len(results), "provider_errors": len(errors), "provider_error_details": errors[:20], "recommendation_count": sum(int((part or {}).get("shortlist_count") or 0) for part in ({chain: build_decisions([x for x in results if x.get("chain") == chain]) for chain in ("solana", "bsc", "base", "ethereum")}).values())},
@@ -343,6 +347,12 @@ def render_markdown(report: dict[str, Any]) -> str:
                   f"- 本轮重点研究候选：{audit.get('recommendation_count', 0)}",
                   f"- 数据源错误数：{audit.get('provider_errors', 0)}",
                   "- 若候选为0，请先看上面的分层数量和下方数据源错误，不代表扫描没有运行。", ""])
+    gmgn = report.get("gmgn") or {}
+    lines.extend(["", "## GMGN 独立热度交叉观察（只读）", "",
+                  f"- 状态：{gmgn.get('status', 'unknown')}",
+                  f"- 各链榜单收录：{gmgn.get('queried_by_chain', {})}",
+                  f"- 与本轮候选匹配：{gmgn.get('matched_tokens', 0)} 个",
+                  f"- 说明：{gmgn.get('note', '未连接')}", ""])
     public_wallet_watch = report.get("public_wallet_watch") or {}
     lines.extend(["", "## 自定义公开钱包观察（只读）", "",
                   f"- 状态：{public_wallet_watch.get('status', 'unknown')}",
