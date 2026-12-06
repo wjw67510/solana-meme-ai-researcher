@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: launchpad-radar-persistence
+  group: fourmeme-launch-stream-persistence
   cancel-in-progress: false
 
 jobs:
