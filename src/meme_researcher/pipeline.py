@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from meme_researcher.history import append_snapshot, review_history
+from meme_researcher.ave import discover_new_tokens, fetch_contract_risk, summarize_contract_risk
 from meme_researcher.decision import build_decisions
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -155,17 +156,53 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError) as exc:
                 errors.append(f"{chain}:{address[:8]}…: {type(exc).__name__}: {exc}")
 
-    results.sort(key=lambda x: (x["research_score"], x["liquidity_usd"], x["volume_24h_usd"]), reverse=True)
+    ave_tokens, ave_errors = discover_new_tokens(limit_per_chain=limit)
+    errors.extend(ave_errors)
+    by_identity = {(x.get('chain'), str(x.get('token_address', '')).lower()): x for x in results}
+    for candidate in ave_tokens:
+        key = (candidate['chain'], candidate['token_address'].lower())
+        if key in by_identity:
+            existing = by_identity[key]
+            existing['sources'] = sorted(set(existing.get('sources', ['DexScreener']) + ['AVE']))
+            existing['holders'] = candidate.get('holders')
+            existing['ave_url'] = candidate.get('url')
+            existing['ave_created_at'] = candidate.get('ave_created_at')
+            for field in ('price_usd', 'liquidity_usd', 'volume_24h_usd', 'buys_24h', 'sells_24h', 'pool_age_hours'):
+                if not existing.get(field): existing[field] = candidate.get(field)
+        else:
+            candidate['sources'] = ['AVE']
+            liq = float(candidate.get('liquidity_usd') or 0)
+            vol = float(candidate.get('volume_24h_usd') or 0)
+            txs = int(candidate.get('buys_24h') or 0) + int(candidate.get('sells_24h') or 0)
+            candidate['research_score'] = min(60, (20 if liq >= 25000 else 10 if liq >= 10000 else 0) + (20 if vol >= 20000 else 10 if vol >= 5000 else 0) + (20 if txs >= 100 else 10 if txs >= 40 else 0))
+            candidate['risk_flags'] = ['仅由 AVE 新币榜发现；尚无 DexScreener 交易池交叉数据']
+            results.append(candidate)
+            by_identity[key] = candidate
+    risk_targets = sorted(results, key=lambda x: (x.get('volume_24h_usd', 0), x.get('liquidity_usd', 0)), reverse=True)[:20]
+    ave_risk_checks = 0
+    for candidate in risk_targets:
+        try:
+            risk_data = fetch_contract_risk(candidate['token_address'], candidate['chain'])
+            candidate.update(summarize_contract_risk(risk_data))
+            ave_risk_checks += 1
+            candidate['risk_flags'].extend(candidate.get('ave_risk_flags', []))
+        except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError) as exc:
+            candidate['ave_security_status'] = 'AVE 合约风险检查失败或不可用'
+            errors.append('AVE contract risk lookup failed: ' + type(exc).__name__ + ': ' + str(exc))
+    results.sort(key=lambda x: (x['research_score'], x['liquidity_usd'], x['volume_24h_usd']), reverse=True)
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "started_at": started.isoformat(),
-        "source": "DexScreener public API",
+        "source": "DexScreener public API + AVE API (when configured)",
+        "ave_connected": bool(os.getenv("AVE_API_KEY", "").strip()),
+        "ave_discovered_tokens": len(ave_tokens),
+        "ave_contract_risk_checks": ave_risk_checks,
         "chains": ["solana", "bsc"],
         "discovered_profiles_by_chain": discovered_by_chain,
         "analyzed_tokens": len(results),
         "errors": errors,
-        "methodology": "Separate rule-based screening for Solana and BNB Chain. Not an investment recommendation.",
+        "methodology": "Separate Solana and BNB screening. DexScreener market data plus optional AVE new-token discovery and contract risk reports. Not an investment recommendation.",
         "results": results,
         "decision_summary": {
             "summary": "Solana 与 BNB Chain 分开筛选；以下候选仅供研究观察，不是买入指令。",
