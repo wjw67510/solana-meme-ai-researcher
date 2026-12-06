@@ -97,6 +97,14 @@ class EarlyTokenDecisionTests(unittest.TestCase):
         self.assertNotEqual(result["decision"], "SHORTLIST")
         self.assertTrue(any("买盘尚未形成共振" in item for item in result["objections"]))
 
+    def test_extreme_five_minute_spike_is_not_recommended(self):
+        from meme_researcher.decision import assess_token
+        x = self.candidate(1.0)
+        x["price_change_5m_pct"] = 75
+        result = assess_token(x)
+        self.assertNotEqual(result["decision"], "SHORTLIST")
+        self.assertTrue(any("价格波动过热" in item for item in result["objections"]))
+
     def test_missing_short_window_data_is_watch_not_strong(self):
         from meme_researcher.decision import assess_token
         x = self.candidate(1.0)
