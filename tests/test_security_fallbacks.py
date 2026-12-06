@@ -1,6 +1,6 @@
 import unittest
 
-from meme_researcher.security_fallbacks import fetch_goplus_security, fetch_rugcheck_security
+from meme_researcher.security_fallbacks import fetch_goplus_security, fetch_goplus_solana_security, fetch_rugcheck_security
 
 
 class SecurityFallbackTests(unittest.TestCase):
@@ -68,6 +68,48 @@ class SecurityFallbackTests(unittest.TestCase):
         result = fetch_goplus_security("solana", "Mint123", lambda *a, **k: {})
         self.assertFalse(result["checked"])
         self.assertEqual(result["status"], "unsupported_chain")
+
+    def test_goplus_solana_beta_keeps_buy_sell_and_honeypot_unknown(self):
+        address = "MintBeta123"
+        row = {
+            "metadata_mutable": {"status": 1},
+            "mintable": {"status": 1},
+            "freezable": {"status": 0},
+            "closable": {"status": 0},
+            "non_transferable": 0,
+            "default_account_state": 1,
+            "transfer_fee": 0,
+            "transfer_hook": 0,
+            "transfer_fee_upgradable": {"status": 0},
+            "default_account_state_upgradable": {"status": 0},
+            "balance_mutable_authority": {"status": 0},
+            "transfer_hook_upgradable": {"status": 0},
+            "blacklist": {"status": 0},
+            "selfdestruct": {"status": 0},
+            "approval_abuse": {"status": 0},
+            "is_proxy": 0,
+            "is_open_source": 1,
+            "creator": "Creator111",
+            "owner": "Owner111",
+            "privilege_withdraw": 0,
+            "withdraw_missing": 0,
+            "holders": [{"percent": 0.01, "account": f"holder{i}"} for i in range(10)],
+        }
+
+        def fake_get_json(url, timeout=20):
+            self.assertIn("/api/v1/solana/token_security", url)
+            self.assertIn("MintBeta123", url)
+            return {"code": 1, "result": {address: row}}
+
+        result = fetch_goplus_solana_security(address, fake_get_json)
+        self.assertTrue(result["checked"])
+        self.assertFalse(result["complete"])
+        self.assertEqual(result["provider"], "GoPlusSolanaBeta")
+        self.assertEqual(result["top_holders"][0]["percent"], 1.0)
+        self.assertTrue(any("mintable" in flag for flag in result["risk_flags"]))
+        self.assertIn("Solana 实际买入/卖出模拟检查", result["missing_fields"])
+        self.assertIn("Solana honeypot 行为检查", result["missing_fields"])
+        self.assertNotIn("is_honeypot", result.get("fields", {}))
 
 
 if __name__ == "__main__":
