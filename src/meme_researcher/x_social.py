@@ -242,6 +242,7 @@ def collect_x_mentions(
             "not_configured" if not feeds else
             "unavailable" if checked and feeds_successful == 0 else
             "partial" if errors else
+            "connected_with_fallbacks" if fallbacks_used else
             "active"
         ),
         "feeds_succeeded": feeds_successful,
