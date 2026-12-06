@@ -21,7 +21,7 @@ from meme_researcher.genius_launch_stream import load_recent_genius_launches
 from meme_researcher.early_flow import track_early_flow
 from meme_researcher.launchpad_sources import discover_launchpad_tokens
 from meme_researcher.decision import build_decisions, classify_radar, build_radar_summary
-from meme_researcher.telegram import send_candidate_alerts, send_test_message, send_growth_alerts, send_radar_activity_alerts, send_golden_leaderboard
+from meme_researcher.telegram import send_candidate_alerts, send_test_message, send_growth_alerts, send_radar_activity_alerts, send_golden_leaderboard, send_no_recommendation_digest
 from meme_researcher.socials import summarize_social_presence
 from meme_researcher.wallets import monitor_smart_wallets, append_wallet_snapshot, compare_wallet_history
 from meme_researcher.team import run_team_review
@@ -994,12 +994,19 @@ def main() -> int:
         report['golden_telegram'] = send_golden_leaderboard(tracker, history_path.parent / 'golden_telegram_state.json')
         report['growth_alerts'] = send_growth_alerts(tracker, history_path.parent / 'growth_alert_state.json')
         report['radar_activity_alerts'] = send_radar_activity_alerts(report.get('results', []), history_path.parent / 'radar_activity_alert_state.json')
+    no_recommendation_digest = (
+        {"status": "test_mode", "sent": 0}
+        if os.getenv('TELEGRAM_TEST_MESSAGE', '').strip().lower() == 'true'
+        else send_no_recommendation_digest(report, history_path.parent / "no_recommendation_digest_state.json", cooldown_hours=6)
+    )
+    report["no_recommendation_digest"] = no_recommendation_digest
     report["telegram_notification"] = notification
     report["notification_audit"] = {
         "candidate_alerts": notification,
         "golden_leaderboard": report.get("golden_telegram", {"status": "not_run"}),
         "growth_alerts": report.get("growth_alerts", {"status": "not_run"}),
         "radar_activity_alerts": report.get("radar_activity_alerts", {"status": "not_run"}),
+        "no_recommendation_digest": report.get("no_recommendation_digest", {"status": "not_run"}),
         "checked_at": datetime.now(timezone.utc).isoformat(),
     }
     (output / "latest.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
