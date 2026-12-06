@@ -46,34 +46,43 @@ class GeckoNewPoolTests(unittest.TestCase):
         self.assertIsNotNone(row["pool_created_at_unix"])
         self.assertIn("/networks/solana/new_pools", seen[0])
 
-    def test_recent_trade_feed_extracts_buy_wallets_and_ignores_sells(self):
+    def test_recent_trade_feed_extracts_explicit_buys_and_sells(self):
         payload = {
             "data": [
                 {"id": "tx1", "attributes": {
                     "kind": "buy", "tx_from_address": "BuyerA",
                     "block_timestamp": "2026-12-06T10:00:01Z",
                     "block_number": 100, "to_token_amount": "125.5",
-                    "volume_in_usd": "42.1", "tx_hash": "tx1"
+                    "from_token_amount": "0.4", "volume_in_usd": "42.1", "tx_hash": "tx1"
                 }},
                 {"id": "tx2", "attributes": {
                     "kind": "sell", "tx_from_address": "SellerB",
                     "block_timestamp": "2026-12-06T10:00:02Z",
-                    "block_number": 101, "to_token_amount": "99",
-                    "volume_in_usd": "30"
+                    "block_number": 101, "to_token_amount": "0.1",
+                    "from_token_amount": "99", "volume_in_usd": "30"
                 }},
                 {"id": "tx3", "attributes": {
-                    "kind": "buy", "tx_from_address": "",
+                    "kind": "transfer", "tx_from_address": "WalletC",
                     "block_timestamp": "2026-12-06T10:00:03Z",
                     "block_number": 102, "to_token_amount": "10"
+                }},
+                {"id": "tx4", "attributes": {
+                    "kind": "buy", "tx_from_address": "",
+                    "block_timestamp": "2026-12-06T10:00:04Z",
+                    "block_number": 103, "to_token_amount": "10"
                 }}
             ]
         }
         seen = []
         rows = fetch_gecko_pool_trades(lambda url: (seen.append(url) or payload), "solana", "PoolA")
-        self.assertEqual(len(rows), 1)
+        self.assertEqual(len(rows), 2)
         self.assertEqual(rows[0]["buyer_wallet"], "BuyerA")
+        self.assertEqual(rows[0]["side"], "buy")
         self.assertEqual(rows[0]["token_delta"], 125.5)
         self.assertEqual(rows[0]["slot"], 100)
+        self.assertEqual(rows[1]["seller_wallet"], "SellerB")
+        self.assertEqual(rows[1]["side"], "sell")
+        self.assertEqual(rows[1]["token_delta"], 99.0)
         self.assertIn("/networks/solana/pools/PoolA/trades", seen[0])
 
     def test_unsupported_chain_is_empty_without_request(self):
