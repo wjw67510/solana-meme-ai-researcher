@@ -53,7 +53,7 @@ def fetch_goplus_security(chain: str, address: str, get_json) -> dict[str, Any]:
             percent = _first(holder, "percent", "percentage")
             normalized_holders.append({
                 "percent": percent,
-                "is_lp": _truthy(_first(holder, "is_lp", "is_locked")),
+                "is_lp": _truthy(holder.get("is_lp")),
             })
 
     creator_percent = _first(row, "creator_percent", "creator_percentage")
