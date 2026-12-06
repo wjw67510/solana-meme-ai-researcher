@@ -90,6 +90,29 @@ class StrictGoldenGateTests(unittest.TestCase):
         result = assess_token(candidate)
         self.assertEqual(result["gem_grade"], "STRONG_WATCH")
 
+    def test_evm_unverified_source_is_a_hard_block(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["chain"] = "base"
+        candidate["contract_source_verified"] = False
+        result = assess_token(candidate)
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+        self.assertTrue(any("源码未开源/未验证" in item for item in result["objections"]))
+
+    def test_evm_unknown_source_status_is_a_hard_block(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["chain"] = "ethereum"
+        candidate.pop("contract_source_verified", None)
+        result = assess_token(candidate)
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+        self.assertTrue(any("源码验证状态未知" in item for item in result["objections"]))
+
+    def test_evm_verified_open_source_can_continue_to_other_gates(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["chain"] = "bsc"
+        candidate["contract_source_verified"] = True
+        result = assess_token(candidate)
+        self.assertEqual(result["gem_grade"], "STRONG_WATCH")
+
     def test_gmgn_false_string_is_not_treated_as_honeypot(self):
         candidate = strong_candidate(security_checked=True)
         candidate["chain"] = "base"
