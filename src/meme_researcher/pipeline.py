@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from meme_researcher.history import append_snapshot, load_liquidity_observations, review_history
+from meme_researcher.history import append_snapshot, load_liquidity_observations, review_history, compare_candidate_rechecks
 from meme_researcher.creator_history import analyze_creator_history
 from meme_researcher.golden import update_golden_tracker
 from meme_researcher.ave import discover_market_tokens, fetch_contract_risk, summarize_contract_risk
@@ -674,6 +674,17 @@ def render_markdown(report: dict[str, Any]) -> str:
             "- 最常见拦截原因：" + ("；".join(f"{item.get('reason')}（{item.get('count')}）" for item in diag.get("top_blockers", [])[:6]) or "暂无"),
             "",
         ])
+    rechecks = report.get("candidate_rechecks") or {}
+    lines.extend(["", "## 候选币持续复查（同链同合约历史比较）", "",
+                  f"- 本轮复查：{rechecks.get('checked_count', 0)} 个；首次观察：{rechecks.get('first_observation_count', 0)} 个；风险升级：{rechecks.get('risk_escalation_count', 0)} 个",
+                  f"- 说明：{rechecks.get('note', '尚无数据')}"])
+    for review in (rechecks.get("risk_escalations") or [])[:20]:
+        lines.append(
+            f"- ⚠️ {review.get('chain')}:{str(review.get('token_address') or '')[:10]}…："
+            + "；".join(review.get("signals") or [])
+            + f"；流动性变化={review.get('liquidity_delta_pct', '未知')}%；买卖笔数比变化={review.get('buy_pressure_delta_pct', '未知')}%"
+        )
+    lines.append("")
     flow = report.get("wallet_flow_tracking") or {}
     lines.extend(["", "## 早期钱包成交追踪（只读观察）", "",
                   f"- 本轮读取交易池：{flow.get('pool_trade_feeds_checked', 0)} 个（每链最多1个，最多4次公开请求）",
@@ -805,6 +816,7 @@ def main() -> int:
     report = run_research(limit)
     history_path = output.parent / "data" / "snapshots.jsonl"
     report["creator_history_review"] = analyze_creator_history(report.get("results", []), history_path)
+    report["candidate_rechecks"] = compare_candidate_rechecks(history_path, report.get("results", []))
     append_snapshot(history_path, report)
     report["historical_review"] = review_history(history_path)
     report["golden_tracker"] = update_golden_tracker(history_path.parent / "golden_tracker.json", report.get("results", []), report.get("generated_at"))
