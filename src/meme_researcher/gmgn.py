@@ -9,63 +9,89 @@ from typing import Any
 CHAIN_IDS = {"solana": "sol", "bsc": "bsc", "base": "base", "ethereum": "eth"}
 
 
-def _rows(payload: Any) -> list[dict[str, Any]]:
-    """Accept the documented CLI JSON envelope without assuming every field exists."""
+def _nodes(payload: Any) -> list[dict[str, Any]]:
+    """Flatten documented GMGN JSON envelopes while retaining only object records."""
+    found: list[dict[str, Any]] = []
     if isinstance(payload, list):
-        return [row for row in payload if isinstance(row, dict)]
-    if not isinstance(payload, dict):
-        return []
-    for key in ("list", "tokens", "items", "rows"):
-        value = payload.get(key)
-        if isinstance(value, list):
-            return [row for row in value if isinstance(row, dict)]
-    for key in ("data", "result"):
-        nested = payload.get(key)
-        found = _rows(nested)
-        if found:
-            return found
-    return []
+        for item in payload:
+            found.extend(_nodes(item))
+    elif isinstance(payload, dict):
+        if any(key in payload for key in ("address", "token_address", "contract_address")):
+            found.append(payload)
+        for key in ("data", "result", "list", "tokens", "items", "rows",
+                    "new_creation", "pump", "completed"):
+            value = payload.get(key)
+            if isinstance(value, (dict, list)):
+                found.extend(_nodes(value))
+    return found
 
 
 def _address(row: dict[str, Any]) -> str:
     token = row.get("token")
     if isinstance(token, dict):
         token = token.get("address") or token.get("token_address")
-    return str(
-        row.get("token_address") or row.get("address") or row.get("contract_address")
-        or token or ""
-    ).strip()
+    return str(row.get("token_address") or row.get("address")
+               or row.get("contract_address") or token or "").strip()
 
 
-def fetch_trending(*, chain: str, limit: int = 30, runner=subprocess.run) -> tuple[list[dict[str, Any]], str | None]:
-    """Read-only GMGN trending query. No wallet/private-key/trading command is used."""
+def _find(payload: Any, names: tuple[str, ...]) -> Any:
+    if isinstance(payload, dict):
+        for name in names:
+            if name in payload and payload[name] is not None:
+                return payload[name]
+        for value in payload.values():
+            result = _find(value, names)
+            if result is not None:
+                return result
+    elif isinstance(payload, list):
+        for value in payload:
+            result = _find(value, names)
+            if result is not None:
+                return result
+    return None
+
+
+def _run_cli(args: list[str], *, runner=subprocess.run) -> tuple[Any | None, str | None]:
     api_key = os.getenv("GMGN_API_KEY", "").strip()
     if not api_key:
-        return [], "GMGN 未连接：缺少 GMGN_API_KEY"
+        return None, "GMGN 未连接：缺少 GMGN_API_KEY"
     cli = shutil.which("gmgn-cli")
-    command = ([cli] if cli else ["npx", "--yes", "gmgn-cli"])
-    command += [
-        "market", "trending", "--chain", CHAIN_IDS.get(chain, chain),
-        "--interval", "1h", "--limit", str(max(1, min(limit, 100))), "--raw",
-    ]
+    command = ([cli] if cli else ["npx", "--yes", "gmgn-cli"]) + args + ["--raw"]
     env = dict(os.environ)
     env["GMGN_API_KEY"] = api_key
+    # Deliberately do not pass or configure GMGN_PRIVATE_KEY: this integration is read-only.
+    env.pop("GMGN_PRIVATE_KEY", None)
     try:
-        completed = runner(
-            command, check=False, capture_output=True, text=True, timeout=30, env=env
-        )
+        completed = runner(command, check=False, capture_output=True, text=True,
+                           timeout=35, env=env)
     except (OSError, subprocess.TimeoutExpired) as exc:
-        return [], f"GMGN {chain} 查询失败：{type(exc).__name__}"
+        return None, f"GMGN CLI 执行失败：{type(exc).__name__}"
     if completed.returncode != 0:
         detail = (completed.stderr or completed.stdout or "CLI returned non-zero").strip()
-        # Do not echo credentials or arbitrary long provider output into reports.
-        return [], f"GMGN {chain} 查询失败：{detail[:240]}"
+        # Provider errors may include sensitive request details; cap and scrub obvious keys.
+        detail = detail.replace(api_key, "[REDACTED]")
+        return None, f"GMGN 查询失败：{detail[:240]}"
     try:
-        payload = json.loads(completed.stdout)
+        return json.loads(completed.stdout), None
     except (TypeError, ValueError):
-        return [], f"GMGN {chain} 返回内容不是有效 JSON"
+        return None, "GMGN 返回内容不是有效 JSON"
+
+
+def fetch_trending(*, chain: str, limit: int = 30, interval: str = "5m",
+                   runner=subprocess.run) -> tuple[list[dict[str, Any]], str | None]:
+    """Query GMGN short-window trending; no trading or wallet commands are invoked."""
+    chain_id = CHAIN_IDS.get(chain)
+    if not chain_id:
+        return [], f"GMGN 不支持该链：{chain}"
+    payload, error = _run_cli(
+        ["market", "trending", "--chain", chain_id, "--interval", interval,
+         "--limit", str(max(1, min(limit, 100))), "--order-by", "volume"],
+        runner=runner,
+    )
+    if error:
+        return [], error
     normalized = []
-    for row in _rows(payload):
+    for row in _nodes(payload):
         address = _address(row)
         if not address:
             continue
@@ -75,21 +101,73 @@ def fetch_trending(*, chain: str, limit: int = 30, runner=subprocess.run) -> tup
             "gmgn_symbol": row.get("symbol") or row.get("token_symbol"),
             "gmgn_name": row.get("name") or row.get("token_name"),
             "gmgn_rank": row.get("rank"),
-            "gmgn_smart_degen_count": row.get("smart_degen_count") or row.get("smartDegenCount"),
-            "gmgn_renowned_count": row.get("renowned_count") or row.get("renownedCount"),
-            "gmgn_top10_holder_rate": row.get("top10_holder_rate") or row.get("top10HolderRate"),
-            "gmgn_insider_rate": row.get("insider_rate") or row.get("insiderRate"),
-            "gmgn_bundler_rate": row.get("bundler_rate") or row.get("bundlerRate"),
+            "gmgn_smart_degen_count": row.get("smart_degen_count"),
+            "gmgn_renowned_count": row.get("renowned_count"),
+            "gmgn_holder_count": row.get("holder_count"),
+            "gmgn_market_cap": row.get("market_cap"),
+            "gmgn_liquidity": row.get("liquidity"),
+            "gmgn_volume_5m": row.get("volume"),
+            "gmgn_top10_holder_rate": row.get("top_10_holder_rate") or row.get("top10_holder_rate"),
+            "gmgn_insider_rate": row.get("insider_rate") or row.get("rat_trader_amount_rate"),
+            "gmgn_bundler_rate": row.get("bundler_rate"),
+            "gmgn_rug_ratio": row.get("rug_ratio"),
+            "gmgn_is_honeypot": row.get("is_honeypot"),
             "gmgn_source": "GMGN",
         })
+    # Preserve an empty result as a valid successful response.
     return normalized, None
 
 
-def enrich_with_gmgn(results: list[dict[str, Any]], *, fetcher=fetch_trending) -> dict[str, Any]:
-    """Attach GMGN radar context; it does not independently certify safety or promote a token."""
+def fetch_token_diligence(*, chain: str, address: str,
+                          runner=subprocess.run) -> tuple[dict[str, Any], list[str]]:
+    """Read token info + security only. Never calls holders/traders or swap endpoints."""
+    chain_id = CHAIN_IDS.get(chain)
+    if not chain_id or not address:
+        return {}, ["GMGN 尽调参数缺失或链不支持"]
+    info, info_error = _run_cli(
+        ["token", "info", "--chain", chain_id, "--address", address], runner=runner
+    )
+    security, security_error = _run_cli(
+        ["token", "security", "--chain", chain_id, "--address", address], runner=runner
+    )
+    errors = [error for error in (info_error, security_error) if error]
+    if info is None and security is None:
+        return {"gmgn_diligence_status": "failed"}, errors
+
+    combined = {"info": info or {}, "security": security or {}}
+    fields = {
+        "gmgn_is_honeypot": ("is_honeypot",),
+        "gmgn_rug_ratio": ("rug_ratio",),
+        "gmgn_owner_renounced": ("owner_renounced",),
+        "gmgn_renounced_mint": ("renounced_mint",),
+        "gmgn_renounced_freeze": ("renounced_freeze_account",),
+        "gmgn_top10_holder_rate": ("top_10_holder_rate", "top10_holder_rate"),
+        "gmgn_dev_team_hold_rate": ("dev_team_hold_rate",),
+        "gmgn_creator_hold_rate": ("creator_hold_rate",),
+        "gmgn_insider_rate": ("top_rat_trader_percentage", "rat_trader_amount_rate"),
+        "gmgn_bundler_rate": ("top_bundler_trader_percentage", "bundler_rate"),
+        "gmgn_wash_trading": ("is_wash_trading", "wash_trading"),
+        "gmgn_creator_address": ("creator_address",),
+        "gmgn_creator_token_status": ("creator_token_status",),
+        "gmgn_holder_count": ("holder_count",),
+        "gmgn_liquidity": ("liquidity",),
+        "gmgn_launchpad_platform": ("launchpad_platform",),
+    }
+    result = {key: _find(combined, names) for key, names in fields.items()}
+    result["gmgn_diligence_status"] = "complete_response" if not errors else "partial_response"
+    result["gmgn_diligence_fields_returned"] = sorted(key for key, value in result.items()
+                                                       if key.startswith("gmgn_") and value is not None)
+    result["gmgn_diligence_errors"] = errors
+    return result, errors
+
+
+def enrich_with_gmgn(results: list[dict[str, Any]], *, fetcher=fetch_trending,
+                     diligence_fetcher=fetch_token_diligence) -> dict[str, Any]:
+    """Attach independent radar + capped token diligence; never certifies full safety."""
     if not os.getenv("GMGN_API_KEY", "").strip():
-        return {"status": "not_configured", "connected": False, "queried_by_chain": {}, "matched_tokens": 0,
-                "errors": [], "note": "未配置 GMGN_API_KEY；不影响其他公开数据扫描。"}
+        return {"status": "not_configured", "connected": False, "queried_by_chain": {},
+                "matched_tokens": 0, "diligence_checked": 0, "errors": [],
+                "note": "未配置 GMGN_API_KEY；不影响其他公开数据扫描。"}
     by_identity = {
         (str(item.get("chain") or "").lower(), str(item.get("token_address") or "").lower()): item
         for item in results
@@ -98,31 +176,54 @@ def enrich_with_gmgn(results: list[dict[str, Any]], *, fetcher=fetch_trending) -
     errors: list[str] = []
     matched = 0
     for chain in CHAIN_IDS:
-        rows, error = fetcher(chain=chain, limit=30)
+        rows, error = fetcher(chain=chain, limit=30, interval="5m")
         queried[chain] = len(rows)
         if error:
-            errors.append(error)
+            errors.append(f"{chain} 5分钟热度榜：{error}")
         for row in rows:
             identity = (chain, str(row.get("token_address") or "").lower())
             candidate = by_identity.get(identity)
             if candidate is None:
                 continue
             candidate["gmgn_trending"] = True
-            candidate["gmgn_rank"] = row.get("gmgn_rank")
-            candidate["gmgn_smart_degen_count"] = row.get("gmgn_smart_degen_count")
-            candidate["gmgn_renowned_count"] = row.get("gmgn_renowned_count")
-            candidate["gmgn_top10_holder_rate"] = row.get("gmgn_top10_holder_rate")
-            candidate["gmgn_insider_rate"] = row.get("gmgn_insider_rate")
-            candidate["gmgn_bundler_rate"] = row.get("gmgn_bundler_rate")
+            for key, value in row.items():
+                if key.startswith("gmgn_"):
+                    candidate[key] = value
             candidate.setdefault("research_notes", []).append(
-                "GMGN 1小时热度榜出现；仅作雷达交叉线索，不等于安全审查或买入信号"
+                "GMGN 5分钟成交热度榜出现；仅作交叉线索，不代表安全或推荐"
             )
             matched += 1
+
+    # Expensive token-level checks are capped at one best-matched token per chain per scan.
+    diligence_checked = 0
+    for chain in CHAIN_IDS:
+        matched_rows = [x for x in results
+                        if str(x.get("chain") or "").lower() == chain and x.get("gmgn_trending")]
+        if not matched_rows:
+            continue
+        target = max(matched_rows, key=lambda x: (
+            float(x.get("research_score") or 0),
+            float(x.get("liquidity_usd") or 0),
+            float(x.get("volume_24h_usd") or 0),
+        ))
+        details, detail_errors = diligence_fetcher(
+            chain=chain, address=str(target.get("token_address") or "")
+        )
+        target.update(details)
+        errors.extend(f"{chain} 代币尽调：{error}" for error in detail_errors)
+        if details.get("gmgn_diligence_status") in ("complete_response", "partial_response"):
+            diligence_checked += 1
+            target.setdefault("research_notes", []).append(
+                "GMGN 已补充代币基础信息与安全字段；仍需 AVE/其他来源复核"
+            )
+
     return {
         "status": "connected_with_errors" if errors else "connected",
         "connected": True,
         "queried_by_chain": queried,
         "matched_tokens": matched,
-        "errors": errors,
-        "note": "GMGN 数据仅作独立雷达线索；未验证的安全字段不会被视为通过，也不会单独触发推荐。",
+        "diligence_checked": diligence_checked,
+        "diligence_policy": "每链每轮最多1个匹配候选；仅 token info + token security；不调用 holders/traders 高权重接口",
+        "errors": errors[:20],
+        "note": "GMGN 热度与安全字段作为独立证据；缺失字段保持未知，GMGN 不替代 AVE 完整审查，也不单独触发推荐。",
     }
