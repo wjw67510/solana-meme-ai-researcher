@@ -69,7 +69,7 @@ def update_golden_tracker(path: Path, results: list[dict[str,Any]], generated_at
     path.parent.mkdir(parents=True,exist_ok=True)
     path.write_text(json.dumps({"updated_at":now.isoformat(),"tokens":tokens},ensure_ascii=False,indent=2),encoding="utf-8")
     return {"tracked_tokens":len(tokens),"new_tokens":new_count,"cohort_count_24h":len(cohort),
-            "top_10_24h":observed[:10],
+            "top_10_24h":observed[:10], "tokens":tokens,
             "observed_count_24h":len(observed),
             "awaiting_followup_count_24h":len(cohort)-len(observed),
             "note":"按首次观测后的市值倍数排序；无市值时使用FDV代理并单独标记；包含失败样本，不补造历史高点。"}

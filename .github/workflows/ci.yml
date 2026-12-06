@@ -15,7 +15,7 @@ on:
         type: boolean
         default: false
   schedule:
-    - cron: "*/30 * * * *"
+    - cron: "*/10 * * * *"
 
 permissions:
   contents: write
@@ -68,6 +68,7 @@ jobs:
           git add data/snapshots.jsonl
           if [ -f data/golden_tracker.json ]; then git add data/golden_tracker.json; fi
           if [ -f data/telegram_sent.json ]; then git add data/telegram_sent.json; fi
+          if [ -f data/growth_alert_state.json ]; then git add data/growth_alert_state.json; fi
           if [ -f data/wallets.jsonl ]; then git add data/wallets.jsonl; fi
           if ! git diff --cached --quiet; then
             git commit -m "data: save automated research snapshot"

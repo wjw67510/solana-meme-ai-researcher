@@ -5,7 +5,7 @@ from pathlib import Path
 from urllib.parse import parse_qs
 from unittest.mock import patch
 
-from meme_researcher.telegram import send_candidate_alerts, send_test_message, _money, _token_links, send_golden_leaderboard
+from meme_researcher.telegram import send_candidate_alerts, send_test_message, _money, _token_links, send_golden_leaderboard, send_growth_alerts
 
 
 class TelegramTests(unittest.TestCase):
@@ -62,7 +62,7 @@ class TelegramTests(unittest.TestCase):
                 self.assertEqual(second["status"], "already_sent")
         self.assertEqual(mocked.call_count, 1)
 
-    def test_golden_message_has_plain_language_and_contract_links(self):
+    def test_golden_message_sends_token_and_address_as_separate_messages(self):
         self.assertEqual(_money(42629), "$42.6K")
         chart, explorer = _token_links("solana", "So111111")
         self.assertIn("dexscreener.com/solana/So111111", chart)
@@ -86,16 +86,44 @@ class TelegramTests(unittest.TestCase):
             with patch("meme_researcher.telegram.urlopen", return_value=Response()) as mocked:
                 result = send_golden_leaderboard(tracker)
         self.assertEqual(result["status"], "sent")
-        body = parse_qs(mocked.call_args.args[0].data.decode())["text"][0]
-        self.assertIn("So111111", body)
-        self.assertIn("dexscreener.com/solana/So111111", body)
-        self.assertIn("刚发现时市值", body)
-        self.assertIn("首次发现：2026-12-06 16:00:00", body)
-        self.assertIn("最高点时间：2026-12-06 16:20:00", body)
-        self.assertIn("最近更新：2026-12-06 16:30:00", body)
-        self.assertIn("<pre>So111111</pre>", body)
-        self.assertIn("parse_mode=HTML", mocked.call_args.args[0].data.decode())
+        self.assertEqual(result["tokens_sent"], 1)
+        self.assertEqual(mocked.call_count, 2)
+        detail = parse_qs(mocked.call_args_list[0].args[0].data.decode())["text"][0]
+        address_only = parse_qs(mocked.call_args_list[1].args[0].data.decode())["text"][0]
+        self.assertIn("刚发现时市值", detail)
+        self.assertIn("首次发现：2026-12-06 16:00:00", detail)
+        self.assertIn("最高点时间：2026-12-06 16:20:00", detail)
+        self.assertIn("最近更新：2026-12-06 16:30:00", detail)
+        self.assertIn("dexscreener.com/solana/So111111", detail)
+        self.assertEqual(address_only, "So111111")
+
+    def test_growth_alerts_only_send_new_milestones_and_include_copyable_address(self):
+        class Response:
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def read(self): return b'{"ok": true, "result": {"message_id": 10}}'
+        tracker = {"updated_at": "2026-12-06T08:30:00+00:00", "tokens": {
+            "solana:abc": {"chain": "solana", "symbol": "AAA", "address": "ABC123",
+                "current_multiple": 1.6, "peak_multiple": 1.6, "drawdown_from_peak_pct": 0,
+                "first_seen_at": "2026-12-06T08:00:00+00:00", "peak_at": "2026-12-06T08:30:00+00:00",
+                "liquidity_usd": 25000, "volume_24h_usd": 50000, "price_change_1h_pct": 5}
+        }}
+        env = {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"}
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder) / "growth.json"
+            with patch.dict(os.environ, env):
+                with patch("meme_researcher.telegram.urlopen", return_value=Response()) as mocked:
+                    first = send_growth_alerts(tracker, state)
+                self.assertEqual(first["status"], "sent")
+                body = parse_qs(mocked.call_args.args[0].data.decode())["text"][0]
+                self.assertIn("1.5 倍", body)
+                self.assertIn("<pre>ABC123</pre>", body)
+                with patch("meme_researcher.telegram.urlopen", return_value=Response()) as mocked_again:
+                    second = send_growth_alerts(tracker, state)
+                self.assertEqual(second["status"], "no_new_signal")
+                self.assertEqual(mocked_again.call_count, 0)
 
 
 if __name__ == "__main__":
     unittest.main()
+
