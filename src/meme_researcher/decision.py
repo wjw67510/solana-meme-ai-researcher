@@ -200,6 +200,23 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     else:
         objections.append("缺少5分钟/15分钟独立买家数据，短线买盘未确认")
 
+    # Do not let a strong 5m burst hide distribution in the broader 15m window.
+    # Only act on explicit, sufficiently populated buy/sell observations.
+    multi_window_sell_pressure = []
+    for label, buy_key, sell_key, buyer_key, seller_key, min_trades in (
+        ("5分钟", "buys_5m", "sells_5m", "buyers_5m", "sellers_5m", 4),
+        ("15分钟", "buys_15m", "sells_15m", "buyers_15m", "sellers_15m", 10),
+    ):
+        if any(x.get(key) is None for key in (buy_key, sell_key, buyer_key, seller_key)):
+            continue
+        window_buys, window_sells = _num(x.get(buy_key)), _num(x.get(sell_key))
+        unique_buyers, unique_sellers = _num(x.get(buyer_key)), _num(x.get(seller_key))
+        if window_buys + window_sells >= min_trades and window_sells > window_buys and unique_sellers >= unique_buyers:
+            multi_window_sell_pressure.append(
+                f"{label}买卖方向与独立钱包同时显示卖压（卖出{int(window_sells)}笔/买入{int(window_buys)}笔，卖家{int(unique_sellers)}/买家{int(unique_buyers)}）"
+            )
+    objections.extend(multi_window_sell_pressure)
+
     # Wallet risk is based only on provider-classified swaps and persisted liquidity snapshots.
     # Thresholds are explicit heuristics, not proof of coordinated selling.
     flow = x.get("wallet_flow") if isinstance(x.get("wallet_flow"), dict) else {}
