@@ -46,7 +46,8 @@ class XSocialTests(unittest.TestCase):
         self.assertEqual(candidate["x_mention_count"], 1)
         self.assertEqual(candidate["research_score"], 88)
         self.assertEqual(summary["matched_mentions"], 1)
-        self.assertEqual(summary["status"], "configured")
+        self.assertEqual(summary["status"], "active")
+        self.assertEqual(summary["feeds_succeeded"], 1)
 
 
     def test_default_watchlist_includes_public_market_accounts(self):
@@ -201,6 +202,27 @@ class XSocialTests(unittest.TestCase):
         self.assertEqual(summary["feeds_successful"], 0)
         self.assertEqual(len(summary["errors"]), 1)
 
+
+    def test_rss_link_text_is_parsed_when_href_is_absent(self):
+        xml = f"""<rss><channel><item><title>Watching {MINT}</title>
+        <link>https://x.com/example/status/rss-text</link>
+        <pubDate>Sun, 06 Dec 2026 16:00:00 GMT</pubDate></item></channel></rss>"""
+        posts = parse_x_rss_feed(xml, "example", now=datetime(2026, 12, 6, 16, 5, tzinfo=timezone.utc))
+        self.assertEqual(posts[0]["url"], "https://x.com/example/status/rss-text")
+
+    def test_newest_post_is_selected_per_account_not_feed_order(self):
+        xml = f"""<rss><channel>
+        <item><title>Older {MINT}</title><link>https://x.com/example/status/old</link><pubDate>Sun, 06 Dec 2026 15:50:00 GMT</pubDate></item>
+        <item><title>Newer {MINT}</title><link>https://x.com/example/status/new</link><pubDate>Sun, 06 Dec 2026 16:00:00 GMT</pubDate></item>
+        </channel></rss>"""
+        candidate = {"chain": "solana", "token_address": MINT}
+        collect_x_mentions([candidate], feeds=[{"handle": "example", "feed_url": "https://rss.example/feed"}], fetcher=lambda _: xml, now=datetime(2026, 12, 6, 16, 5, tzinfo=timezone.utc))
+        self.assertTrue(candidate["x_mention_posts"][0]["url"].endswith("/new"))
+
+    def test_all_rss_mirrors_failed_is_not_reported_as_active(self):
+        summary = collect_x_mentions([], feeds=[{"handle": "example", "feed_url": "https://rss.example/feed"}], fetcher=lambda _: (_ for _ in ()).throw(RuntimeError("HTTP 404")), now=datetime(2026, 12, 6, 16, 5, tzinfo=timezone.utc))
+        self.assertEqual(summary["status"], "unavailable")
+        self.assertEqual(summary["feeds_succeeded"], 0)
 
 if __name__ == "__main__":
     unittest.main()
