@@ -158,7 +158,7 @@ def fetch_goplus_security(chain: str, address: str, get_json) -> dict[str, Any]:
                         "transfer_pausable", "slippage_modifiable", "personal_slippage_modifiable",
                         "trading_cooldown", "is_proxy")
             if key in row and _truthy(row.get(key))
-        ] + (["GoPlus 未验证合约源码（is_open_source=0）"] if row.get("is_open_source") == "0" else []),
+        ] + (["GoPlus 未验证合约源码（is_open_source=0）"] if row.get("is_open_source") in (0, "0", False) else []),
     }
 
 
@@ -214,7 +214,7 @@ def fetch_rugcheck_security(address: str, get_json) -> dict[str, Any]:
         risk_flags.append("RugCheck：Mint Authority 仍存在，代币增发权限未撤销")
     if freeze_authority not in (None, ""):
         risk_flags.append("RugCheck：Freeze Authority 仍存在，账户冻结权限未撤销")
-    if metadata_mutable is True:
+    if _truthy(metadata_mutable):
         risk_flags.append("RugCheck：代币 Metadata 仍可修改")
     for risk in risks:
         if not isinstance(risk, dict):
