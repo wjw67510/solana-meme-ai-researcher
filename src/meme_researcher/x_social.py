@@ -179,17 +179,22 @@ def collect_x_mentions(
             posts_seen += len(posts)
             for post in posts:
                 for address in post["contract_addresses"]:
-                    by_address.setdefault(address.lower(), []).append(post)
+                    key = f"evm:{address.lower()}" if address.lower().startswith("0x") else f"exact:{address}"
+                    by_address.setdefault(key, []).append(post)
         except Exception as exc:
             errors.append(f"{handle}: {type(exc).__name__}: {str(exc)[:120]}")
     matched = 0
     for candidate in candidates:
-        address = str(candidate.get("token_address") or "").lower()
-        mentions = by_address.get(address, [])
-        # Keep only the newest post per watched account for the same token.
+        address = str(candidate.get("token_address") or "").strip()
+        chain = str(candidate.get("chain") or "").strip().lower()
+        mentions = by_address.get(_address_match_key(address, chain), [])
+        # RSS entry order is provider-dependent: explicitly retain the newest post.
         unique: dict[str, dict[str, Any]] = {}
         for post in mentions:
-            unique.setdefault(post["handle"], post)
+            handle = post["handle"]
+            previous = unique.get(handle)
+            if previous is None or str(post.get("published_at") or "") > str(previous.get("published_at") or ""):
+                unique[handle] = post
         ordered = sorted(unique.values(), key=lambda x: x.get("published_at") or "", reverse=True)
         matched += len(ordered)
         candidate["x_mention_count"] = len(ordered)
@@ -207,6 +212,14 @@ def collect_x_mentions(
         "note": "读取默认或显式配置的公开 RSS 镜像；只按完整合约地址匹配，不按币名/代号猜测；不增加推荐分、不构成买入信号。RSSHub 是第三方镜像，可能延迟或漏报。" if feeds else "没有可用 X RSS 监控源；未连接 X 官方 API。",
     }
 
+
+
+def _address_match_key(address: str, chain: str) -> str:
+    """Preserve Solana base58 case; EVM hex addresses are case-insensitive."""
+    normalized_chain = str(chain or "").strip().lower()
+    if normalized_chain == "solana" or normalized_chain not in {"ethereum", "base", "bsc", "bnb", "bnb chain"}:
+        return f"exact:{address}"
+    return f"evm:{address.lower()}"
 
 
 def _valid_price(value: Any) -> float | None:
@@ -299,7 +312,8 @@ def update_x_post_performance(
             published = _parse_published(str(post.get("published_at") or ""))
             if not address or not chain or not handle or not post_url or published is None:
                 continue
-            key = "|".join((chain, address.lower(), handle, post_url))
+            address_key = address if chain == "solana" else address.lower()
+            key = "|".join((chain, address_key, handle, post_url))
             record = posts.get(key)
             if not isinstance(record, dict):
                 record = {
