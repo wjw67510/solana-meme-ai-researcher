@@ -34,6 +34,11 @@ DEX_BASE = "https://api.dexscreener.com"
 USER_AGENT = "solana-meme-ai-researcher/0.2 (+https://github.com/wjw67510/solana-meme-ai-researcher)"
 
 
+def _is_http_429(exc: Exception) -> bool:
+    """Recognize an explicit provider rate-limit response; do not infer from message text."""
+    return isinstance(exc, HTTPError) and exc.code == 429
+
+
 def get_json(url: str, timeout: int = 20) -> Any:
     request = Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
     with urlopen(request, timeout=timeout) as response:
@@ -446,6 +451,8 @@ def run_research(limit: int = 30) -> dict[str, Any]:
     wallet_flow_observed = 0
     wallet_flow_request_cap = 12
     wallet_flow_requests = 0
+    gecko_trade_rate_limited = False
+    gecko_trade_skipped_after_limit = 0
     funding_wallet_lookup_cap = 10
     funding_wallets_checked = 0
     for chain in ("solana", "bsc", "base", "ethereum"):
@@ -459,6 +466,12 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         ]
         flow_targets.sort(key=lambda item: _number(item.get("liquidity_usd")), reverse=True)
         for target in flow_targets[:3]:
+            if gecko_trade_rate_limited:
+                gecko_trade_skipped_after_limit += 1
+                target["wallet_flow"] = {"status": "rate_limited", "missing": ["GeckoTerminal 本轮已触发 HTTP 429，后续池请求已熔断跳过"], "creator_funded_wallets": [], "sniper_wallets_first_3_slots": None, "early_buyers_first_3_observed_slots": []}
+                target["wallet_flow_source"] = "GeckoTerminal rate-limit circuit breaker"
+                target["wallet_flow_trade_rows"] = 0
+                continue
             if wallet_flow_requests >= wallet_flow_request_cap:
                 break
             wallet_flow_requests += 1
@@ -520,13 +533,15 @@ def run_research(limit: int = 30) -> dict[str, Any]:
                 wallet_flow_checked += 1
                 wallet_flow_observed += int(target["wallet_flow"].get("status") == "observed")
             except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError, KeyError, TypeError) as exc:
-                wallet_flow_errors.append(
-                    f"{chain}:{address[:8]}… GeckoTerminal trades: "
-                    f"{type(exc).__name__}: {str(exc)[:160]}"
-                )
+                rate_limited = _is_http_429(exc)
+                if rate_limited:
+                    gecko_trade_rate_limited = True
+                    wallet_flow_errors.append("GeckoTerminal trades returned HTTP 429; circuit breaker skipped remaining pool-trade requests this scan")
+                else:
+                    wallet_flow_errors.append(f"{chain}:{address[:8]}… GeckoTerminal trades: {type(exc).__name__}: {str(exc)[:160]}")
                 target["wallet_flow"] = {
-                    "status": "unavailable",
-                    "missing": ["public_recent_trades_unavailable"],
+                    "status": "rate_limited" if rate_limited else "unavailable",
+                    "missing": ["provider_http_429_rate_limited" if rate_limited else "public_recent_trades_unavailable"],
                     "creator_funded_wallets": [],
                     "sniper_wallets_first_3_slots": None,
                     "early_buyers_first_3_observed_slots": [],
@@ -609,6 +624,8 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "provider_errors": len(wallet_flow_errors),
         "max_requests_per_scan": wallet_flow_request_cap,
         "pool_trade_feeds_requested": wallet_flow_requests,
+        "gecko_terminal_rate_limited": gecko_trade_rate_limited,
+        "pool_trade_feeds_skipped_after_rate_limit": gecko_trade_skipped_after_limit,
         "max_pools_per_chain": 3,
         "funding_wallets_checked": funding_wallets_checked,
         "funding_wallet_lookup_cap": funding_wallet_lookup_cap,
