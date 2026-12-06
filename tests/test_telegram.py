@@ -2,6 +2,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from urllib.parse import parse_qs
 from unittest.mock import patch
 
 from meme_researcher.telegram import send_candidate_alerts, send_test_message, _money, _token_links, send_golden_leaderboard
@@ -84,7 +85,7 @@ class TelegramTests(unittest.TestCase):
             with patch("meme_researcher.telegram.urlopen", return_value=Response()) as mocked:
                 result = send_golden_leaderboard(tracker)
         self.assertEqual(result["status"], "sent")
-        body = mocked.call_args.args[0].data.decode()
+        body = parse_qs(mocked.call_args.args[0].data.decode())["text"][0]
         self.assertIn("So111111", body)
         self.assertIn("dexscreener.com/solana/So111111", body)
         self.assertIn("刚发现时市值", body)
