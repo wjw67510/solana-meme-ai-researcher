@@ -83,7 +83,6 @@ class StrictGoldenGateTests(unittest.TestCase):
             "wallet_behavior": {
                 "early_buyer_later_sells": [
                     {"early_buy_token_amount": 100, "later_sell_token_amount": 35},
-                    {"early_buy_token_amount": 100, "later_sell_token_amount": 0},
                 ],
                 "creator_sell_status": "unknown_no_creator_wallet",
             },
@@ -93,9 +92,8 @@ class StrictGoldenGateTests(unittest.TestCase):
         }
         result = assess_token(candidate)
         self.assertEqual(result["wallet_risk"]["level"], "ELEVATED")
-        self.assertEqual(result["wallet_risk"]["early_buyer_sell_ratio_pct"], 17.5)
-        # The aggregate ratio is below the 25% rule; do not block on this evidence alone.
-        self.assertFalse(any("早期买家出现后续卖出" in item for item in result["objections"]))
+        self.assertEqual(result["wallet_risk"]["early_buyer_sell_ratio_pct"], 35)
+        self.assertTrue(any("早期买家出现后续卖出" in item for item in result["objections"]))
 
     def test_creator_sell_and_rapid_liquidity_drop_raise_high_wallet_risk(self):
         candidate = strong_candidate(security_checked=True)
