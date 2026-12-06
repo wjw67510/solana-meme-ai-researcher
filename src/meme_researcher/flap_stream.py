@@ -36,7 +36,7 @@ def format_launch_event(event: dict[str, Any]) -> tuple[str, str] | None:
         when = time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(float(timestamp))) if timestamp else "时间未提供"
         details = [
             "🆕 Flap / four.meme 新币刚创建",
-            f"$\${symbol}（{name}）｜{protocol}",
+            f"${symbol}（{name}）｜{protocol}",
             f"创建时间：{when}",
             f"代币类型：{event.get('tokenType') or '未知'}",
             f"报价资产：{event.get('quoteToken') or '未知'}",
