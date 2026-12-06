@@ -216,15 +216,15 @@ def review_history(path: Path) -> dict[str, Any]:
     returns: list[float] = []
     for previous, current in zip(rows, rows[1:]):
         current_prices = {
-            (item.get("chain", "solana"), item.get("token_address")): float(item["price_usd"])
+            token_identity(item.get("chain") or "solana", item.get("token_address")): float(item["price_usd"])
             for item in current.get("results", [])
             if item.get("token_address") and _positive(item.get("price_usd"))
         }
         for item in previous.get("results", []):
-            address = (item.get("chain", "solana"), item.get("token_address"))
+            identity = token_identity(item.get("chain") or "solana", item.get("token_address"))
             old_price = item.get("price_usd")
-            if address in current_prices and _positive(old_price):
-                returns.append((current_prices[address] / float(old_price) - 1.0) * 100.0)
+            if identity in current_prices and _positive(old_price):
+                returns.append((current_prices[identity] / float(old_price) - 1.0) * 100.0)
     if not returns:
         return {"sample_count": 0, "average_forward_return_pct": None, "positive_rate_pct": None, "note": "连续快照尚未匹配到相同代币；继续积累数据"}
     return {
