@@ -12,7 +12,7 @@ from meme_researcher.ave import discover_new_tokens, fetch_contract_risk, summar
 from meme_researcher.decision import build_decisions
 from meme_researcher.telegram import send_candidate_alerts
 from meme_researcher.socials import summarize_social_presence
-from meme_researcher.wallets import monitor_smart_wallets, append_wallet_snapshot
+from meme_researcher.wallets import monitor_smart_wallets, append_wallet_snapshot, compare_wallet_history
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -268,6 +268,7 @@ def render_markdown(report: dict[str, Any]) -> str:
                   f"- 状态：{wallet_watch.get('status', 'unknown')}",
                   f"- 来源：{wallet_watch.get('source', '未连接')}",
                   f"- 本轮观察钱包：{wallet_watch.get('wallet_count', 0)}",
+                  f"- 与上一轮重复出现：{(report.get('wallet_watch_history') or {}).get('repeated_wallets', 0)}",
                   f"- 说明：{wallet_watch.get('note', '暂无')}", ""])
     decisions = report.get("decision_summary", {})
     lines.extend(["", "## 本轮早期新币筛选结论", "", decisions.get("summary", "暂无结论"), ""])
@@ -324,6 +325,7 @@ def main() -> int:
     append_snapshot(history_path, report)
     report["historical_review"] = review_history(history_path)
     wallet_history_path = history_path.parent / "wallets.jsonl"
+    report["wallet_watch_history"] = compare_wallet_history(wallet_history_path, report.get("wallet_watch") or {})
     append_wallet_snapshot(wallet_history_path, report.get("wallet_watch") or {})
     sent_path = history_path.parent / "telegram_sent.json"
     notification = send_candidate_alerts(report, sent_path)
