@@ -134,7 +134,7 @@ def scan_genius_launches(
             row = decode_token_launched_log(log)
             if not row:
                 continue
-            key = f"{row['token_address'].lower()}:{row.get('transaction_hash')}:{row.get('log_index')}"
+            key = f"{row['factory_address']}:{row['token_address'].lower()}:{row.get('transaction_hash')}:{row.get('log_index')}"
             if key in events:
                 continue
             events[key] = row
