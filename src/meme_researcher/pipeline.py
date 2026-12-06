@@ -12,7 +12,8 @@ from meme_researcher.golden import update_golden_tracker
 from meme_researcher.ave import discover_market_tokens, fetch_contract_risk, summarize_contract_risk
 from meme_researcher.security_fallbacks import fetch_goplus_security, fetch_rugcheck_security
 from meme_researcher.gmgn import enrich_with_gmgn
-from meme_researcher.gecko import discover_gecko_new_pools
+from meme_researcher.gecko import discover_gecko_new_pools, fetch_gecko_pool_trades
+from meme_researcher.wallet_flow import analyze_early_wallet_flow
 from meme_researcher.early_flow import track_early_flow
 from meme_researcher.launchpad_sources import discover_launchpad_tokens
 from meme_researcher.decision import build_decisions, classify_radar, build_radar_summary
@@ -82,6 +83,7 @@ def analyze_pair(pair: dict[str, Any], chain: str | None = None, profile: dict[s
     change_1h, change_24h = _number(price_change.get("h1")), _number(price_change.get("h24"))
     fdv = _number(pair.get("fdv"))
     pair_created = _number(pair.get("pairCreatedAt"))
+    pool_created_at_unix = pair_created / 1000 if pair_created else None
     age_hours = max(0.0, (datetime.now(timezone.utc).timestamp() * 1000 - pair_created) / 3_600_000) if pair_created else None
 
     score = 0
@@ -388,6 +390,61 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             candidate['community_takeover'] = key in takeover_map
             results.append(candidate)
             by_identity[key] = candidate
+    # Read at most one recent-trades feed per chain (four GeckoTerminal calls
+    # maximum per scan) to obtain wallet-level early-buy observations. The
+    # public endpoint is cached/rate-limited; missing trade history stays unknown.
+    wallet_flow_errors = []
+    wallet_flow_checked = 0
+    wallet_flow_observed = 0
+    for chain in ("solana", "bsc", "base", "ethereum"):
+        flow_targets = [
+            item for item in results
+            if str(item.get("chain") or "").lower() == chain
+            and item.get("pair_address")
+            and item.get("pool_created_at_unix") is not None
+            and item.get("pool_age_hours") is not None
+            and 0 <= float(item.get("pool_age_hours") or 0) <= 2
+        ]
+        if not flow_targets:
+            continue
+        target = max(flow_targets, key=lambda item: float(item.get("liquidity_usd") or 0))
+        try:
+            trades = fetch_gecko_pool_trades(get_json, chain, str(target.get("pair_address")))
+            target["wallet_flow"] = analyze_early_wallet_flow(
+                trades,
+                launch_timestamp=float(target["pool_created_at_unix"]),
+                creator_wallet=target.get("creator_address"),
+                liquidity_observations=[{
+                    "timestamp": datetime.now(timezone.utc).timestamp(),
+                    "liquidity_usd": float(target.get("liquidity_usd") or 0),
+                }],
+            )
+            target["wallet_flow_source"] = "GeckoTerminal public recent-pool-trades"
+            target["wallet_flow_trade_rows"] = len(trades)
+            wallet_flow_checked += 1
+            wallet_flow_observed += int(target["wallet_flow"].get("status") == "observed")
+        except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError, KeyError, TypeError) as exc:
+            wallet_flow_errors.append(
+                f"{chain}:{str(target.get('token_address') or '')[:8]}… GeckoTerminal trades: "
+                f"{type(exc).__name__}: {str(exc)[:160]}"
+            )
+            target["wallet_flow"] = {
+                "status": "unavailable",
+                "missing": ["public_recent_trades_unavailable"],
+                "creator_funded_wallets": [],
+                "sniper_wallets_first_3_slots": None,
+                "early_buyers_first_3_observed_slots": [],
+            }
+    errors.extend(wallet_flow_errors)
+    wallet_flow_summary = {
+        "status": "checked" if wallet_flow_checked else "no_eligible_recent_pools",
+        "pool_trade_feeds_checked": wallet_flow_checked,
+        "pools_with_verified_buy_wallets": wallet_flow_observed,
+        "provider_errors": len(wallet_flow_errors),
+        "max_requests_per_scan": 4,
+        "note": "只对每条链流动性最高且池龄不超过2小时的一个池读取公开成交；首批观察买家不是恶意狙击证明；创建者资金关联仍需原生币转账解码。",
+    }
+
     # Run a bounded, free-first security pass. AVE remains optional; when it is
     # absent, use GoPlus for EVM chains and RugCheck for Solana. Unknown fields
     # remain unknown and incomplete reports never pass the strict recommendation gate.
