@@ -1,6 +1,6 @@
 import unittest
 
-from meme_researcher.gecko import discover_gecko_new_pools
+from meme_researcher.gecko import discover_gecko_new_pools, fetch_gecko_pool_trades
 
 
 class GeckoNewPoolTests(unittest.TestCase):
@@ -43,7 +43,38 @@ class GeckoNewPoolTests(unittest.TestCase):
         self.assertEqual(row["volume_5m_usd"], 600.0)
         self.assertEqual(row["volume_15m_usd"], 1000.0)
         self.assertTrue(row["gecko_new_pool"])
+        self.assertIsNotNone(row["pool_created_at_unix"])
         self.assertIn("/networks/solana/new_pools", seen[0])
+
+    def test_recent_trade_feed_extracts_buy_wallets_and_ignores_sells(self):
+        payload = {
+            "data": [
+                {"id": "tx1", "attributes": {
+                    "kind": "buy", "tx_from_address": "BuyerA",
+                    "block_timestamp": "2026-12-06T10:00:01Z",
+                    "block_number": 100, "to_token_amount": "125.5",
+                    "volume_in_usd": "42.1", "tx_hash": "tx1"
+                }},
+                {"id": "tx2", "attributes": {
+                    "kind": "sell", "tx_from_address": "SellerB",
+                    "block_timestamp": "2026-12-06T10:00:02Z",
+                    "block_number": 101, "to_token_amount": "99",
+                    "volume_in_usd": "30"
+                }},
+                {"id": "tx3", "attributes": {
+                    "kind": "buy", "tx_from_address": "",
+                    "block_timestamp": "2026-12-06T10:00:03Z",
+                    "block_number": 102, "to_token_amount": "10"
+                }}
+            ]
+        }
+        seen = []
+        rows = fetch_gecko_pool_trades(lambda url: (seen.append(url) or payload), "solana", "PoolA")
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["buyer_wallet"], "BuyerA")
+        self.assertEqual(rows[0]["token_delta"], 125.5)
+        self.assertEqual(rows[0]["slot"], 100)
+        self.assertIn("/networks/solana/pools/PoolA/trades", seen[0])
 
     def test_unsupported_chain_is_empty_without_request(self):
         called = []
