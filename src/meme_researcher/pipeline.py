@@ -446,6 +446,8 @@ def run_research(limit: int = 30) -> dict[str, Any]:
     wallet_flow_observed = 0
     wallet_flow_request_cap = 12
     wallet_flow_requests = 0
+    funding_wallet_lookup_cap = 10
+    funding_wallets_checked = 0
     for chain in ("solana", "bsc", "base", "ethereum"):
         flow_targets = [
             item for item in results
@@ -477,7 +479,10 @@ def run_research(limit: int = 30) -> dict[str, Any]:
                         if trade_ts < float(target["pool_created_at_unix"]):
                             continue
                         first_buys[wallet] = min(first_buys.get(wallet, trade_ts), trade_ts)
-                    for wallet, first_buy_ts in sorted(first_buys.items(), key=lambda item: item[1])[:5]:
+                    remaining_funding_budget = max(0, funding_wallet_lookup_cap - funding_wallets_checked)
+                    funding_targets = sorted(first_buys.items(), key=lambda item: item[1])[:min(5, remaining_funding_budget)]
+                    for wallet, first_buy_ts in funding_targets:
+                        funding_wallets_checked += 1
                         funding_lookup_wallets.update(fetch_direct_funding_edges(
                             [wallet], first_buy_ts, max_wallets=1,
                             max_signatures_per_wallet=12, lookback_seconds=86400,
@@ -605,7 +610,9 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "max_requests_per_scan": wallet_flow_request_cap,
         "pool_trade_feeds_requested": wallet_flow_requests,
         "max_pools_per_chain": 3,
-        "note": "每条链最多对流动性排名前三且池龄不超过2小时的池读取公开成交；首批观察买家不是恶意狙击证明；创建者资金关联仍需原生币转账解码。",
+        "funding_wallets_checked": funding_wallets_checked,
+        "funding_wallet_lookup_cap": funding_wallet_lookup_cap,
+        "note": "每条链最多对流动性排名前三且池龄不超过2小时的池读取公开成交；每轮最多追查10个Solana早期买家钱包的直接SOL转账；首批观察买家不是恶意狙击证明。",
     }
 
     # Run a bounded, free-first security pass. AVE remains optional; when it is
