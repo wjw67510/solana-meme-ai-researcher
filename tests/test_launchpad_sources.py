@@ -75,13 +75,42 @@ class LaunchpadSourceTests(unittest.TestCase):
 
     def test_bags_public_launch_feed_normalizes_solana_mints(self):
         def fake_get_json(url):
-            self.assertTrue(url.startswith('https://data-api.bags.fm/v2/launches?'))
-            return {'launches': [{'mint': 'BagsMint', 'name': 'Bags Coin', 'symbol': 'BAGS'}]}
+            self.assertIn('limit=10', url)
+            return {'launches': [{'mint': 'BagsMint', 'name': 'Bags Coin', 'symbol': 'BAGS',
+                                  'launchProtocol': 'Meteora'}], 'nextCursor': None}
 
         rows = discover_bags_launches(fake_get_json, limit=10)
         self.assertEqual([row['token_address'] for row in rows], ['BagsMint'])
         self.assertEqual(rows[0]['chain'], 'solana')
         self.assertEqual(rows[0]['launchpad'], 'Bags')
+        self.assertEqual(rows[0]['launch_protocol'], 'Meteora')
+
+    def test_bags_launch_feed_walks_opaque_cursor_and_deduplicates(self):
+        calls = []
+
+        def fake_get_json(url):
+            calls.append(url)
+            if len(calls) == 1:
+                return {'launches': [{'mint': 'MintA'}, {'mint': 'MintA'}],
+                        'nextCursor': 'opaque-next-page'}
+            self.assertIn('cursor=opaque-next-page', url)
+            return {'launches': [{'mint': 'MintB'}], 'nextCursor': None}
+
+        rows = discover_bags_launches(fake_get_json, limit=10, max_pages=4)
+        self.assertEqual([row['token_address'] for row in rows], ['MintA', 'MintB'])
+        self.assertEqual(len(calls), 2)
+
+    def test_bags_launch_feed_stops_on_repeated_cursor(self):
+        calls = []
+
+        def fake_get_json(url):
+            calls.append(url)
+            return {'launches': [{'mint': f'Mint{len(calls)}'}],
+                    'nextCursor': 'same-cursor'}
+
+        rows = discover_bags_launches(fake_get_json, limit=10, max_pages=5)
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(len(calls), 2)
     def test_source_failures_are_reported_without_fabricating_rows(self):
         rows, counts, errors = discover_launchpad_tokens(
             lambda url: (_ for _ in ()).throw(RuntimeError("offline")),
