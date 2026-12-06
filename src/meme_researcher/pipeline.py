@@ -523,7 +523,17 @@ def render_markdown(report: dict[str, Any]) -> str:
                   f"- 实际分析代币数：{audit.get('tokens_analyzed', 0)}",
                   f"- 本轮重点研究候选：{audit.get('recommendation_count', 0)}",
                   f"- 数据源错误数：{audit.get('provider_errors', 0)}",
-                  "- 若候选为0，请先看上面的分层数量和下方数据源错误，不代表扫描没有运行。", ""])
+                  f"- 独立安全检查次数：{audit.get('security_checks_total', 0)}；分来源：{audit.get('security_checks_by_provider', {})}",
+                  "- 若候选为0，请查看每条链的拦截原因，不能把未知安全状态当作通过。", ""])
+    for chain, summary in (report.get("decision_summary", {}).get("by_chain") or {}).items():
+        diag = summary.get("diagnostics") or {}
+        lines.extend([
+            f"### {chain.upper()} 推荐拦截诊断",
+            f"- 分析 {diag.get('analyzed_count', 0)}；已检查安全 {diag.get('security_checked_count', 0)}；安全数据不完整 {diag.get('security_incomplete_count', 0)}；未检查 {diag.get('security_not_checked_count', 0)}",
+            f"- 有短线数据 {diag.get('short_window_data_count', 0)}；短线买盘达标 {diag.get('short_window_positive_count', 0)}；多源交叉 {diag.get('multi_source_count', 0)}；池龄未知 {diag.get('unknown_pool_age_count', 0)}",
+            "- 最常见拦截原因：" + ("；".join(f"{item.get('reason')}（{item.get('count')}）" for item in diag.get("top_blockers", [])[:6]) or "暂无"),
+            "",
+        ])
     gmgn = report.get("gmgn") or {}
     lines.extend(["", "## GMGN 独立热度交叉观察（只读）", "",
                   f"- 状态：{gmgn.get('status', 'unknown')}",
