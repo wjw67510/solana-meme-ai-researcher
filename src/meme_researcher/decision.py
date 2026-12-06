@@ -23,6 +23,7 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     if change > 80: objections.append("24小时涨跌幅过大")
     severe={"流动性极低或缺失","24小时价格波动超过100%","FDV与流动性比值过高","缺少代币地址"}
     objections.extend([f for f in flags if f in severe])
+    objections.extend(x.get("ave_risk_flags") or [])
     passed=not objections
     return {"decision":"SHORTLIST" if passed else "INSUFFICIENT_DATA",
       "decision_label":"重点观察候选（非买入指令）" if passed else "暂不推荐",
