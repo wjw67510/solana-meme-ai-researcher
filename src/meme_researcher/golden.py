@@ -59,7 +59,9 @@ def update_golden_tracker(path: Path, results: list[dict[str,Any]], generated_at
                     "drawdown_from_peak_pct":round((metric/float(row["peak_market_cap_usd"])-1)*100,2),
                     "price_change_1h_pct":x.get("price_change_1h_pct"),
                     "price_change_24h_pct":x.get("price_change_24h_pct"),
-                    "liquidity_usd":x.get("liquidity_usd"),"volume_24h_usd":x.get("volume_24h_usd"),\n                    "risk_flags":x.get("risk_flags") or [],"security_status":x.get("security_status") or x.get("ave_security_status"),\n                    "decision":x.get("decision"),"url":x.get("url")})
+                    "liquidity_usd":x.get("liquidity_usd"),"volume_24h_usd":x.get("volume_24h_usd"),
+                    "risk_flags":x.get("risk_flags") or [],"security_status":x.get("security_status") or x.get("ave_security_status"),
+                    "decision":x.get("decision"),"url":x.get("url")})
     cutoff=now-timedelta(hours=24)
     cohort=[v for v in tokens.values() if _dt(v.get("first_seen_at"))>=cutoff]
     observed=[v for v in cohort if int(v.get("observations",0)) >= 2]
