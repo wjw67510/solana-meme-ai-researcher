@@ -1,0 +1,87 @@
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Any
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+
+def _message(report: dict[str, Any], candidates: list[dict[str, Any]]) -> str:
+    lines = [
+        "🔎 Solana + BNB 新币观察提醒",
+        f"扫描时间：{report.get('generated_at', '未知')}",
+        f"本轮候选：{len(candidates)} 个",
+        "",
+    ]
+    for item in candidates[:8]:
+        lines.extend([
+            f"【{str(item.get('chain', 'unknown')).upper()}】{item.get('token_name', 'Unknown')}（{item.get('token_symbol', 'N/A')}）",
+            f"合约：{item.get('token_address', '未知')}",
+            f"价格：{item.get('price_usd') or '未知'} USD",
+            f"流动性：{item.get('liquidity_usd', '未知')} USD",
+            f"24h成交量：{item.get('volume_24h_usd', '未知')} USD",
+            f"买/卖笔数：{item.get('buys_24h', '?')}/{item.get('sells_24h', '?')}",
+            f"观察结论：{item.get('decision', '待复核')}",
+            f"风险：{'；'.join(item.get('objections') or item.get('risk_flags') or []) or '仍需独立核查'}",
+            "",
+        ])
+    lines.append("注意：规则筛选不是上涨概率或买入指令；新币可能快速归零。")
+    return "\n".join(lines)[:3900]
+
+
+def send_candidate_alerts(report: dict[str, Any], state_path: Path) -> dict[str, Any]:
+    token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+    chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
+    if not token or not chat_id:
+        return {"status": "not_configured", "sent": 0, "message": "Telegram secrets not configured"}
+
+    candidates = (report.get("decision_summary") or {}).get("top_candidates") or []
+    if not candidates:
+        return {"status": "no_candidates", "sent": 0}
+
+    try:
+        state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
+        if not isinstance(state, dict):
+            state = {}
+    except (OSError, ValueError):
+        state = {}
+
+    pending = []
+    for item in candidates:
+        address = str(item.get("token_address") or "").strip()
+        chain = str(item.get("chain") or "").lower()
+        if address and chain:
+            key = f"{chain}:{address.lower()}"
+            if key not in state:
+                pending.append((key, item))
+    if not pending:
+        return {"status": "already_sent", "sent": 0}
+
+    message_text = _message(report, [item for _, item in pending])
+    payload = urlencode({"chat_id": chat_id, "text": message_text, "disable_web_page_preview": "true"}).encode()
+    request = Request(
+        f"https://api.telegram.org/bot{token}/sendMessage",
+        data=payload,
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+        method="POST",
+    )
+    try:
+        with urlopen(request, timeout=20) as response:
+            result = json.loads(response.read().decode("utf-8"))
+        if not isinstance(result, dict) or not result.get("ok"):
+            return {"status": "send_failed", "sent": 0, "message": "Telegram API rejected the message"}
+    except HTTPError as exc:
+        return {"status": "send_failed", "sent": 0, "message": f"Telegram HTTP {exc.code}"}
+    except (URLError, TimeoutError, ValueError, OSError):
+        return {"status": "send_failed", "sent": 0, "message": "Telegram network or response error"}
+
+    for key, _ in pending:
+        state[key] = report.get("generated_at", "sent")
+    if len(state) > 2000:
+        state = dict(list(state.items())[-1500:])
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    return {"status": "sent", "sent": len(pending)}
