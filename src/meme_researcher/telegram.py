@@ -130,7 +130,7 @@ def send_candidate_alerts(report: dict[str, Any], state_path: Path) -> dict[str,
             f"链上查询：{explorer}",
             "说明：这是研究筛选，不是买入指令或收益保证；Meme币可能快速归零。",
         ]
-        result = _send_text(token, chat_id, "\\n".join(detail_lines))
+        result = _send_text(token, chat_id, "\n".join(detail_lines))
         if result.get("status") != "sent":
             return {"status": "partial_or_failed", "sent": sent_tokens, "messages_sent": sent_messages,
                     "message": result.get("message", "Telegram detail message failed")}
@@ -291,11 +291,11 @@ def send_golden_leaderboard(tracker: dict[str, Any], state_path: Path | None = N
     rows = tracker.get("top_10_24h") or []
     if not rows:
         message = (
-            "🟡 新币观察榜｜过去24小时\\n"
-            f"统计截止：{_display_time(tracker.get('updated_at'))}（北京时间 UTC+8）\\n"
+            "🟡 新币观察榜｜过去24小时\n"
+            f"统计截止：{_display_time(tracker.get('updated_at'))}（北京时间 UTC+8）\n"
             f"已收集 {tracker.get('cohort_count_24h', 0)} 个；"
             f"{tracker.get('observed_count_24h', 0)} 个已复查，"
-            f"{tracker.get('awaiting_followup_count_24h', 0)} 个等待复查。\\n"
+            f"{tracker.get('awaiting_followup_count_24h', 0)} 个等待复查。\n"
             "目前没有足够的复查数据，暂不排名。"
         )
         return _send_text(token, chat_id, message)
@@ -366,7 +366,7 @@ def send_golden_leaderboard(tracker: dict[str, Any], state_path: Path | None = N
         ])
 
         if not progress.get("detail"):
-            result = _send_text(token, chat_id, "\\n".join(lines))
+            result = _send_text(token, chat_id, "\n".join(lines))
             if result.get("status") != "sent":
                 checkpoint()
                 return {"status": "partial_or_failed", "sent": sent, "completed_tokens": completed,
