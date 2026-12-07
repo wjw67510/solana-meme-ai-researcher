@@ -2181,7 +2181,7 @@
   "solana:9JFNzNCGR2qoiwZyA2oKt8RUx8fr4KhXuVEQz5wFpump": {},
   "bsc:0xe7bb7bf57a9c72a8395860924fcc3403824dfc8c": {
     "last_milestone": 1.2,
-    "last_acceleration_at": "2026-12-07T02:01:32.302662+00:00"
+    "last_acceleration_at": "2026-12-07T03:04:24.573588+00:00"
   },
   "base:0x383308eab7acca81f43c762715836db45ed28bef": {},
   "base:0xb20000000000000000000080b907f1e8790c52e7": {},
@@ -2190,16 +2190,16 @@
   },
   "bsc:0x8859421ba34d201e99ef89ded721715f5a557777": {
     "last_milestone": 2,
-    "last_acceleration_at": "2026-12-07T02:01:32.302678+00:00"
+    "last_acceleration_at": "2026-12-07T03:04:24.573639+00:00"
   },
   "bsc:0x89e5ba6f087148be7ac4ccc80116be10e8fa6857": {},
   "bsc:0xa19dc3ca71d5a3c53e2559a735cd0b49997f7777": {
     "last_milestone": 1.2,
-    "last_acceleration_at": "2026-12-07T02:01:32.302690+00:00"
+    "last_acceleration_at": "2026-12-07T03:04:24.573661+00:00"
   },
   "base:0xcf2d4441332fefe2d0185a7ee8b85b29a20bb777": {
     "last_milestone": 3,
-    "last_acceleration_at": "2026-12-07T02:01:32.302700+00:00"
+    "last_acceleration_at": "2026-12-07T03:04:24.573682+00:00"
   },
   "bsc:0x1904fd9b8da4f06a59fb1f41ea9fb205ed8c7777": {},
   "base:0x8632cd780b65adec1f6b4a9d9c256de21da28110": {},
@@ -2848,7 +2848,7 @@
   "bsc:0xbe75162441f1268b079da4c05c5b1ee8513bae17": {},
   "bsc:0x6940c1cadbe4c4544b0391219bc3ff7c73f851c4": {
     "last_milestone": 1.5,
-    "last_acceleration_at": "2026-12-07T02:01:32.303167+00:00"
+    "last_acceleration_at": "2026-12-07T03:04:24.574382+00:00"
   },
   "bsc:0xd708aa25797a59cf371d04c911f9bab0a1397777": {},
   "bsc:0xc522ce348037bb922bd1712d55f6853e16899d96": {},
@@ -3344,7 +3344,10 @@
   "solana:BwimdpWYXYF94ZitFjo38PTURnDrnjoyt7HTV4rXpump": {
     "risk_peak_at": "2026-12-07T02:19:09.255599+00:00"
   },
-  "solana:CKwQRjstPx26hpUQ4smZHAPziNTemFERyMq5qiwhpump": {},
+  "solana:CKwQRjstPx26hpUQ4smZHAPziNTemFERyMq5qiwhpump": {
+    "last_milestone": 1.2,
+    "last_acceleration_at": "2026-12-07T03:04:24.574906+00:00"
+  },
   "solana:HjSdGq2ZQCoAF1TDruUZe5raU9AEdXyY6gEzzcBtt6ak": {},
   "solana:5gLXCD1hJDCSDRzfk2zAYcxnMWFVUbSUBYN8whTpKkwN": {},
   "solana:CYnM3DjUPNjnGZqApaJ8UWm46vYNq74sV8SxPk1epump": {},
@@ -3730,7 +3733,8 @@
   "solana:7k7Nm2pVHePEpCJCcQgJatHrXYPpQ9KB4E5mN74iETCH": {},
   "solana:7RvUiALG7dJbDzttDoWrcgaZsoYGGdwuaDvr8cnpYbuV": {},
   "solana:8h7utURBcRQNUKQk5jri3Wvks8bbhJLR4YxTMugcfeet": {
-    "last_milestone": 3
+    "last_milestone": 5,
+    "last_acceleration_at": "2026-12-07T03:04:24.575349+00:00"
   },
   "solana:8vgVQ8yP2ENoynrk8Pau1JPUJAYzuv3YLBwNpnmcpump": {},
   "solana:H8bXtiB2yxF4ePNaT4k8T61Z5tqGxyCBnH1GEFQrpump": {},
@@ -4048,7 +4052,10 @@
     "last_milestone": 1.2,
     "last_acceleration_at": "2026-12-07T03:00:47.773950+00:00"
   },
-  "base:0xd5c6e926c4a59ef4f442ce7914a0004212fda8ad": {},
+  "base:0xd5c6e926c4a59ef4f442ce7914a0004212fda8ad": {
+    "last_milestone": 1.2,
+    "last_acceleration_at": "2026-12-07T03:04:24.575725+00:00"
+  },
   "bsc:0xefcd6ad022efb3ad835c3d59300306dd219da70a": {},
   "bsc:0x7fc67d01c62ea1e314f0613d016fa65daa12920e": {
     "last_milestone": 2,
@@ -4059,7 +4066,9 @@
     "last_milestone": 1.5,
     "last_acceleration_at": "2026-12-07T03:00:47.773998+00:00"
   },
-  "base:0xf1a700b09e613318837a1d71d5aadcadc6f9292e": {},
+  "base:0xf1a700b09e613318837a1d71d5aadcadc6f9292e": {
+    "last_milestone": 1.2
+  },
   "bsc:0xf01a21b4eddbede20e6ef3195adf9a41e442a81d": {
     "risk_peak_at": "2026-12-07T02:51:05.001267+00:00"
   },
@@ -4081,7 +4090,10 @@
   "solana:F854PQByouaFMKCD3tiuoDc1b3XtRVaFYmRfMrD3pump": {},
   "solana:8wfuno1tVBtYx5aErhGV6daJCoQoAeymyENyRRJPpump": {},
   "solana:FGaQNNBcZBseitL9qUFifDa6pAqprhyqjwWTa4bKpump": {},
-  "base:0xb2000000000000000000002e48b8518d840d03f4": {},
+  "base:0xb2000000000000000000002e48b8518d840d03f4": {
+    "last_milestone": 1.2,
+    "last_acceleration_at": "2026-12-07T03:04:24.575785+00:00"
+  },
   "solana:3jN4wwH2THSyJFR5AaCGEEyubWFnK4JNZXc5eiJEpump": {},
   "solana:9LKh76S7UALYzi4Y1evzXyRMybgj8UsKYn7nEMxHpump": {},
   "solana:8ofGc5Ep8bebXQ9hMaBkYQ5qR9uTbayXJkBWvGxWpump": {},
@@ -4196,7 +4208,9 @@
   "bsc:0xa62d1967882cf548396edeb954e5abd3e6ba7777": {},
   "bsc:0x3d1da1933e7b931afb241f773cbd9e96d5b87777": {},
   "bsc:0x7346ceeb801a7d0b4049d5c1d32d767d9ada65c5": {},
-  "bsc:0x1536a2062b1426ff265a22a1aa69d01f6c629274": {},
+  "bsc:0x1536a2062b1426ff265a22a1aa69d01f6c629274": {
+    "last_milestone": 1.2
+  },
   "bsc:0x189d02515df89f42136a0d3fa3d9ddf4bfdf89f1": {},
   "base:0xe2a762499bc8553c9103314d19d4a16a8a9acccc": {},
   "ethereum:0x2732af95b6d4ba316c86e20603b9d87d9addaec7": {},
@@ -4311,5 +4325,126 @@
   "solana:9pGA4LqYaqJEtDrDBknXFb7ByqqN6F4RJRVEmRdapump": {},
   "solana:3Vr5ejki1TzUcx9DSb8F1LMVgyEBdWNhLfdWqq5Ypump": {},
   "solana:FHhzKqTh14phNja76SQCoQ37M2JyMRRqFTwj41iJpump": {},
-  "solana:FZiy3xMqsmjRkgFxNvZScTtnABM6zgn2tghYH2VApump": {}
+  "solana:FZiy3xMqsmjRkgFxNvZScTtnABM6zgn2tghYH2VApump": {},
+  "solana:G7GLFbHv4sG87o2JY5AQvKbmfdsNyDtZbRF7R341pump": {},
+  "solana:Bf1GjDfoG5yh8xXh9sAXhkk4AFJy93HwV5tCtb7Bpump": {},
+  "solana:GF84rznyi6ZkWh1ajuqSyTk59jjRq2EdwPihGrDZ4KDa": {},
+  "solana:9a6miUbCwx9agqQEgMfZ1aaVb7VVaP9WnbyCnRWW5jNa": {},
+  "solana:7oyFdpPx71LxMwFgL7isPaZyKb9b1JspDzE6uxbCpump": {},
+  "solana:DTuA6poFCkkY6AxxsyRxxVG7ZyiL41PuzYXkK7WZpump": {},
+  "solana:JDwHLFcpn4PZ95rsSFYncHhme1Ju8XMnTgdgwrpQpump": {},
+  "solana:Heuufzssy6vEC9ZZkLM8yh1fQfGY5Zmcc2ok9Fn9pump": {},
+  "solana:9YpJaGEbekCjpVU8o45p11kyvuuXgbAnVi7EMFnepump": {},
+  "solana:EKgJJ34bek3MUdHXxunofWnvTAuU34SncVuykau2pump": {},
+  "solana:5gPxCSfDgSpK14btuYYznvySWtV6xwn37hMXW7gBpump": {},
+  "solana:4oBXJyebt4wAKc7ihPvRgHcZX6zS8Uo9bPFzdm8Xpump": {},
+  "solana:aVELhtjSr9crHEV5QNgJySfLy8YYs4ZPyLMFtu8pump": {},
+  "bsc:0xfc53216c4725ef60f9aaa9f48ff30c2337354364": {},
+  "base:0xbc9aae4f2ca12f9a94bbd4f5a635dcead71b7777": {},
+  "bsc:0x07935c5e6cb796627b5a1914573701e32cb4b777": {},
+  "bsc:0xe62fd9399ad3173380ab7c7ca65c2cf4da6f7777": {},
+  "base:0xb0cfd5a47237772f4f72ec0e3645dd3ff8172d9c": {},
+  "solana:FGrckVLwhvG2haQXtwyJSqiDFV2PtZw97s6gfadhSccS": {},
+  "bsc:0xd233e1b031e419e36f3a27071e19422cd5347777": {},
+  "solana:AiAHAb8Rqt433a5kWZd7EzLbdSRKGfxXKFxskWfdpump": {},
+  "bsc:0x1651ab1340703d15b0fa833f595db5c151eaffff": {},
+  "bsc:0xc8a9d2b7ce7b300e33318691995a65e62b8ed3a9": {},
+  "solana:DXRWkBerRm8Y2gxr6EeSWfSDdheQTnNr4G41dKnX3916": {},
+  "solana:BdvXdcYqdgfpV2A1q4jvmGJAQb4DRtrw975Wq29jpump": {},
+  "solana:x1mTkyAEU1m9Br4iSALDCSt12LbHFSjELp5683QbNZK": {},
+  "solana:2cBdfKkeUBcjgxZs9CCMtbimgrAmFthZYwVUjiuKpump": {},
+  "solana:47UYHxgvEdxiZKXnbDiWufZLUzzHdHpuwkPKxbrtpump": {},
+  "solana:GqgN5d8qeiL2cUzutRPyw2EuHXxN8jhpFQrtnuHFpump": {},
+  "solana:GimySRsF6uqTfdkAUsqGkjnFJVoY4TBwPvhoa5rmpump": {},
+  "solana:RmWAHcrBKLTin9hHucvCWvKpJrbv83yeRGtua7apump": {},
+  "solana:5p1fJ2Tm8PRmZKJrnscnrhqyTH3cGWhifxqHs94Ypump": {},
+  "solana:7awkdUiQcKPHaNYtRCw9kmmStwtCuhgvwDnH9wvCpump": {},
+  "solana:GeW5k6QBc8Kuam3y5mMeFWWymTUc2tzThPupqNezpump": {},
+  "solana:DiMeF95hCTDNSMbNxv7ki47DdDuP4g65cJcKpFoPpump": {},
+  "solana:3c6tdAkui6ZBdt4oc5Y1wHc2HoBtPLwC26KxckUepump": {},
+  "solana:Ds7pkrUVUKQbGqVY4vU5GsdE3fTXFQE9csWVyMXUpump": {},
+  "solana:8QjoCs3tZc5zNiH4AphjAemE3wggZnBJEYABY4JJpump": {},
+  "solana:FLnxVdp6q4zRvnyGfJBA9C6XWAX8o2h12vcpJTDHpump": {},
+  "solana:tAULoTwjs77Xc5cKKi1GireYvDnkWWMjX61Eydipump": {},
+  "solana:i64WeXTzu6VosRJ7KoQ11Jpwt3u9jUWPqnvY8pnpump": {},
+  "solana:6iJnB7ptGVWYYqqrQCLvewKH632QvsgyTDmwa2Wsj9dy": {},
+  "bsc:0x7825bf4d9d3490e2a002c38eb3029d43da9173e1": {},
+  "bsc:0x15b06df693d9c0078be141f16516380159756422": {},
+  "solana:spxn7FJJKzAqC2GfA1P64SdnXQHDhe1YjNe4fxopump": {},
+  "solana:41xyAQAYi63i9MiozWbh4aDmkqAzbVPu9ojo2yqSpump": {},
+  "solana:8jBtv9wbLAhC83jP2YQsuwnh85K7sHBekeEaJRgNpSWQ": {},
+  "solana:7R4SjYeLYa7mgvMubXMhE1eL9EcL2P7mu7Nn78jBBRen": {},
+  "solana:FYJxN1pgWDB8V4sK8q4o8kuAk2SgNnEeukngCwnKpump": {},
+  "solana:7F4ABbQnwDPzvJuBV4rbjiziM8WADnWRy5GnEjimpump": {},
+  "solana:5AwSEBY5E4T3A6eCcBzEcLA3LrztVSNzm8z2DxfPpump": {},
+  "solana:Ew3WaN714MF5q6eso5gPbVH6nS8F7CFr8cYPNBxipump": {},
+  "solana:Hw7TXhZWUo9837pGps7n4BNAbw6NENa6K1AUNiqEpump": {},
+  "solana:9wNDLvQwxwoQZtCU1ZXtDv9rcc62ZPYWCFyxNNHDpump": {},
+  "solana:4jLnBTR9yYCjYY28AUdrfyqnnzhpMCSHn1V5zBxQ8ABJ": {},
+  "solana:FTir7VuHTrERXMchTk8W2mxb6ttF5EC9a2drNTnnUUBv": {},
+  "solana:wobpY7WR3G2pGxhQ8dACWngc9PNWdPUDshkZK6fSF2k": {},
+  "solana:3poHu4cCzCmAtsNfP9kV5XtCqnMa9La5MEhtMCqkpump": {},
+  "solana:D85sRNpg9AtQbkKa2oBCZQniSsAKtUtFTHuvxEU9pump": {},
+  "solana:715AbUq9XHCmMBuntn89KTaSxEYmgizRW5YMAMDPpump": {},
+  "solana:6pHBeC1a44EDXRKhPVo21Tid7q773M16dw8UaHdEpump": {},
+  "solana:GSBzaCQDi2EhFeBZWLjGwFhbeCQiipeu14VAQiR5pump": {},
+  "solana:FYFi85bsonZBfFk7XUbxKYiWA3MVehcVbrC2D8hLpump": {},
+  "solana:2gWPSLaCMRd39T1GW7j7fHbLeBCUYso89RqXc7NMpump": {},
+  "solana:HQbdogaaCfeKkusUK3DmBEvpGgyxeZinFCSUo9Xhpump": {},
+  "solana:9C2ibLd8veG8tj2p8do5SWaom6HBvE11NhE9qyEPpump": {},
+  "solana:92mUbmSLVuZQUKn514hLy6RuJYTvjTq2iZ9yfqRR1Kxd": {},
+  "solana:2erFUDeveEYmnQ1x5JZodU7wgGvmCqXf2cZS8ymJpump": {},
+  "solana:AJTWDbfqttsgSw6NJt2BxAsbctXv16gWZKM338Fhpump": {},
+  "solana:BQnmiaksr6jDi5YQAdPedhu9rhN6btBZCeH2HVjtpump": {},
+  "solana:2xq8GLQGS4hzztejv5nzWuNJzR8MYe4CKT8P7nxgpump": {},
+  "solana:JDpgMDXgZUL4JLYgtA72xknrdpv5t2jPRuc4LTUtpump": {},
+  "solana:76X2aKsH8mCgWq8WcSUKAED2RkQMebCrTa6NwAwepump": {},
+  "solana:Cw8Me2q1xdK7Kk21PqiVxdNLjTJj3P8FdzNqoVsNpump": {},
+  "solana:i1MCmDnZmVEosA3c7PaFD1dyVJMm15zRnbfwxpopump": {},
+  "solana:uJbwXvqoQvaHZajhsm2FSRoRi2ifd6qB63dQRU1pump": {},
+  "solana:Hy99UCGVtd5PixRpMC1UvKEt8deVK41dKLZ6N1zxpump": {},
+  "solana:28Yk4fv5X8j3TACkUvf2c8m2yLsA2cNgF8Gs9CKNpump": {},
+  "solana:28YjWdME7Xpf281oNGSAdzVtqbzJ75FsaYpUF6Jqpump": {},
+  "solana:28YjH6JZZR3gWG1ZYrjvx9LThJq7aajWGKvHuiT2pump": {},
+  "solana:38jakPgWVrJjhZ6gYkUYQGeUgcbSQMwLuCg8xuiEpump": {},
+  "solana:HvWxNGm1aRcM3p22mQisUx2S6M76YviNzMw6TAZrpump": {},
+  "solana:GpLcqUamktaMqXWutqHUHS54oXqLhqLHxvnqn7Pnpump": {},
+  "solana:GZYckkbWUtN1fV65sGEhhR2m1wFgDKScc891p1VVpump": {},
+  "solana:Cwim3YmDqPtbdZd7BC7wPoZnLSgn9RXY9Hp83JAGpump": {},
+  "solana:GyX8T448zXTx66bmLFwBYC3LWV3aw45BDh1Wo59opump": {},
+  "solana:8P9sa5z6wePFMPgjxsWtJGh49TQkKz8DVX84ojvDpump": {},
+  "solana:GE7UHvT39Kswtkc3uYcC7eN2fBcunwuDvodvjN3epump": {},
+  "solana:2CKzeXe7ibUNAVekjYGja9gPesui62w6TQJph14ipump": {},
+  "solana:Co74XyxXFFo9nKSTUNdKhdBEGcTQFowCd7mb6oYqpump": {},
+  "solana:Fsh5jPdksjmwG6vRF8suCvasDFcyU4dfja7uHZNdpump": {},
+  "solana:ERYgUAN9kjx4Z441aFRVVZwfX6Quu6Z9XSLAmAj5pump": {},
+  "solana:52tpuqcpK4VmEX61WRqD1F3tFkw44vJispSrqkxWpump": {},
+  "solana:As2cajUG25T66z56Y7Z7h7a5F9hdA46dReGCy1bGpump": {},
+  "solana:H726wnwi9Qh7py3yPp8b9Whxx9AXdcbYFdGCKa1dpump": {},
+  "solana:8Ht79DErVYb7wKVvsDahERRHpGz5UiyPcL4QKD32pump": {},
+  "solana:76trs62RkSkg7NkA72SMvthSdK2J8rjpgpEAEcLqpump": {},
+  "solana:5f48uytf311HsxCH6mUj17zwXhg4eNWq55QedWUQpump": {},
+  "solana:WUyQrNXSYAwKtaLcSQmyKZ8gjd5swpvXYqAndvnpump": {},
+  "solana:AN9me8tzzwdgCrrEWtv7DC9arfUAtqwnuGqX5sk2pump": {},
+  "solana:8VSLBQQ9yCk4GtoAZVCHhAN4TgFGRJ554tcjXZ2Rpump": {},
+  "solana:ASgXmkAzwx9WPCL2pm9UDvHndwPGEv97wjn795sspump": {},
+  "solana:AJPwDnfAw6vnU64s1ZVCUhfKaBkQL46CFpjGjgoapump": {},
+  "solana:2eetbbYHB5y5mdpbZ5eFnJ1D9thGNVrt5GFu2ooJpump": {},
+  "solana:9SedsJNgtT76i3y9bAVfGDYM9E29ewJ8mb7cCRa8pump": {},
+  "solana:J49m3gJxPEejqAmWnWG4ZPazVTTEJASG7Sg1L6jTpump": {},
+  "solana:CtRSziWLBVGdmyiQupVkKSBjUGgQtnJHaMUnVoe7pump": {},
+  "solana:8PYv7snBycV67dCVYJpDgkPermegv6vBzYFcCeNYpump": {},
+  "solana:68GjQ4zR9vhnHDPL5Lqi8ueLya4pL2g9Dd3ShmfZpump": {},
+  "solana:C2WpttBPPorAzGy6zVsSDBrdVYyNiwPLY7G4zG97pump": {},
+  "solana:GaVVMSvTjDKanGEffH5cA4Zo23k57KSpR7DtmPPYpump": {},
+  "solana:48A3sueBcwRzC5XfKN1zbRV3984nucoStM6hvuMppump": {},
+  "solana:B8fDaabLvRrQnCTn2N9bvc1CPj2v3wdgeGHrq24Hpump": {},
+  "solana:C4HzU3JCwvSQoT84FNr51LZ2PWrWwetqk8qS3B38pump": {},
+  "solana:5bWHJuyW2tt67YZJxrnzKDT11aeodixKNkQVu6JWpump": {},
+  "solana:7994j1rPTGPSbHLhkziK9qXKy2io8yKa4eMR7Y4Mpump": {},
+  "solana:5U948WAX7xqmiyRYGHvKe8qkoR9sWV5R9AZL6khDpump": {},
+  "solana:3EgsGK6Nt6G3Q1RF5ockZATVYjQEAxgHmmP62vnEpump": {},
+  "solana:GcRjAUvyKFQCfWCunSbSdatMDCL5NZ2SUjELusodpump": {},
+  "solana:E2R5M2VdvJxfkFp5kthEu6GSWMrLhkTATPhWsUoDpump": {},
+  "solana:8FTvrTg8DGzcqMJvEptK4pN3kJ8wDZPbTig671iqpump": {}
 }
