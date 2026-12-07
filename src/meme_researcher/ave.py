@@ -147,10 +147,31 @@ def _strict_num(value: Any) -> float | None:
 
 
 def _strict_count(value: Any) -> int | None:
-    number = _strict_num(value)
-    if number is None or number < 0 or not number.is_integer():
+    """Accept only exact, finite, non-negative integer counts.
+
+    Parse decimal strings before converting to float so values such as
+    "99.99999999999999999" cannot round up to a valid-looking integer.
+    """
+    from decimal import Decimal, InvalidOperation
+    import math
+
+    if value is None or isinstance(value, bool):
         return None
-    return int(number)
+    try:
+        if isinstance(value, int):
+            count = value
+        elif isinstance(value, float):
+            if not math.isfinite(value) or not value.is_integer():
+                return None
+            count = int(value)
+        else:
+            parsed = Decimal(str(value).strip())
+            if not parsed.is_finite() or parsed < 0 or parsed != parsed.to_integral_value():
+                return None
+            count = int(parsed)
+    except (InvalidOperation, TypeError, ValueError, OverflowError):
+        return None
+    return count if count >= 0 else None
 
 
 def _age_hours(timestamp: Any) -> float | None:
