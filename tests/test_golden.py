@@ -146,8 +146,8 @@ class GoldenTrackerTests(unittest.TestCase):
             path.write_text(json.dumps({"tokens": {
                 "solana:A": {
                     "chain": "solana",
-                    "first_seen_at": "2026-12-06T00:00:00Z",
-                    "last_seen_at": "2026-12-06T02:00:00Z",
+                    "first_seen_at": "2026-12-06T03:00:00Z",
+                    "last_seen_at": "2026-12-06T03:00:00Z",
                     "initial_market_cap_usd": 100,
                     "peak_market_cap_usd": 100,
                     "metric": "market_cap",
@@ -155,7 +155,7 @@ class GoldenTrackerTests(unittest.TestCase):
                     "forward_checkpoints": {
                         "1h": {"return_pct": True},
                         "6h": {"return_pct": "nan"},
-                        "24h": {"return_pct": -100, "observed_at": "2026-12-07T00:00:00Z"}
+                        "24h": {"return_pct": -100, "observed_at": "2026-12-07T03:00:00Z"}
                     }
                 }
             }}), encoding="utf-8")
