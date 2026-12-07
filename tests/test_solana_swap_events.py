@@ -432,6 +432,51 @@ class RaydiumClmmSwapEventTests(unittest.TestCase):
         self.assertEqual(calls, ["https://rpc-one.example"])
         self.assertEqual(budget, {"remaining": 0, "used": 1, "signatures_attempted": 1})
 
+    def test_shared_deadline_caps_each_rpc_timeout_and_stops_endpoint_fallback(self):
+        signature = "transaction-signature-deadline"
+        calls = []
+        clock = [100.0]
+        budget = {
+            "remaining": 5, "used": 0, "signatures_attempted": 0,
+            "deadline_monotonic": 104.0,
+            "monotonic": lambda: clock[0],
+        }
+
+        def slow_post(url, payload, timeout=15):
+            calls.append((url, timeout))
+            clock[0] = 104.0
+            raise TimeoutError("request consumed remaining deadline")
+
+        row = {"timestamp": 1001, "wallet_address": self.sender, "tx_hash": signature,
+               "side": "buy", "token_delta": 10}
+        attached = attach_raydium_clmm_event_ids(
+            [row], self.pool, slow_post,
+            rpc_urls=["https://rpc-one.example", "https://rpc-two.example"],
+            request_budget=budget,
+        )
+        self.assertNotIn("event_id", attached[0])
+        self.assertEqual(calls, [("https://rpc-one.example", 4.0)])
+        self.assertEqual(budget["remaining"], 0)
+
+    def test_expired_shared_deadline_prevents_any_rpc_request(self):
+        signature = "transaction-signature-deadline-expired"
+        calls = []
+        budget = {
+            "remaining": 5, "used": 0, "signatures_attempted": 0,
+            "deadline_monotonic": 99.0,
+            "monotonic": lambda: 100.0,
+        }
+        row = {"timestamp": 1001, "wallet_address": self.sender, "tx_hash": signature,
+               "side": "buy", "token_delta": 10}
+        attached = attach_raydium_clmm_event_ids(
+            [row], self.pool, lambda *args, **kwargs: calls.append(args),
+            rpc_urls=["https://rpc-one.example"],
+            request_budget=budget,
+        )
+        self.assertNotIn("event_id", attached[0])
+        self.assertEqual(calls, [])
+        self.assertEqual(budget["remaining"], 0)
+
     def test_signature_lookup_budget_leaves_unqueried_rows_unkeyed(self):
         signature_a = "transaction-signature-budget-a"
         signature_b = "transaction-signature-budget-b"
