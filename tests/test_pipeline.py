@@ -5,6 +5,13 @@ from meme_researcher.pipeline import analyze_pair, render_markdown
 
 
 class PipelineTests(unittest.TestCase):
+    def test_provider_boolean_parser_rejects_false_strings_and_non_one_numbers(self):
+        from meme_researcher.pipeline import _provider_bool
+        for value in (None, False, 0, 2, float("nan"), "false", "0", "no", "", "unknown"):
+            self.assertFalse(_provider_bool(value), repr(value))
+        for value in (True, 1, 1.0, "true", "TRUE", "1", "yes", "y"):
+            self.assertTrue(_provider_bool(value), repr(value))
+
     def test_launch_metadata_preserves_creator_and_multiple_source_attribution(self):
         from meme_researcher.pipeline import merge_launch_metadata
         candidate = {"chain": "solana", "token_address": "MINT",

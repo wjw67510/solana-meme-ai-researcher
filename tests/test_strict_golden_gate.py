@@ -108,6 +108,33 @@ class StrictGoldenGateTests(unittest.TestCase):
             result = assess_token(candidate)
             self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
             self.assertTrue(any("合约源码" in item for item in result["objections"]))
+    def test_string_false_security_flags_do_not_pass_audit_gate(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["ave_risk_checked"] = "false"
+        candidate["ave_security_complete"] = "true"
+        result = assess_token(candidate)
+        self.assertFalse(result["security_checked"])
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+        self.assertTrue(any("未完成独立合约风险检查" in item for item in result["objections"]))
+
+    def test_string_false_security_completeness_does_not_pass_audit_gate(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["ave_security_complete"] = "false"
+        result = assess_token(candidate)
+        self.assertTrue(result["security_checked"])
+        self.assertFalse(result["security_complete"])
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+        self.assertTrue(any("关键权限/持仓字段未知" in item for item in result["objections"]))
+
+    def test_zero_security_flags_do_not_pass_audit_gate(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["ave_risk_checked"] = 0
+        candidate["ave_security_complete"] = 0
+        result = assess_token(candidate)
+        self.assertFalse(result["security_checked"])
+        self.assertFalse(result["security_complete"])
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+
     def test_contract_risk_unknown_blocks_strong_candidate(self):
         result = assess_token(strong_candidate(security_checked=False))
         self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
