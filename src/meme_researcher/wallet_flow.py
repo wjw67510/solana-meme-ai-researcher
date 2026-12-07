@@ -388,6 +388,10 @@ def assess_turnover_quality(window: dict[str, Any]) -> dict[str, Any]:
     sells = count("sell_transactions")
     buyers = count("independent_buyers")
     sellers = count("independent_sellers")
+    invalid_trade_rows = count("invalid_trade_rows") if "invalid_trade_rows" in window else 0
+    if invalid_trade_rows is None or invalid_trade_rows > 0:
+        return {**unknown, "transactions": transactions,
+                "flags": ["交易源存在被拒绝的异常记录，买卖方向证据不完整，拒绝正面分类"]}
     if None in (transactions, buys, sells, buyers, sellers):
         return {**unknown, "transactions": transactions,
                 "flags": ["交易笔数或独立买卖钱包数缺失/无效，不能给出正面换手结论"]}
@@ -410,7 +414,8 @@ def assess_turnover_quality(window: dict[str, Any]) -> dict[str, Any]:
             or repeat_buyers is None or repeat_buy_transactions is None
             or repeat_buyers > buyers or repeat_buy_transactions != buys - buyers
             or repeat_buyers > repeat_buy_transactions
-            or (buyers > 0 and abs(repeat_rate - round(repeat_buyers / buyers * 100, 2)) > 0.01)):
+            or (repeat_buy_transactions > 0 and repeat_buyers == 0)
+            or (buyers > 0 and abs(repeat_rate - round(repeat_buyers / buyers * 100, 2)) > 1e-9)):
         return {**unknown, "transactions": transactions,
                 "flags": ["重复买家比例与买入笔数/独立买家数不一致，拒绝正面分类"]}
     concentration = window.get("token_amount_concentration")
@@ -512,8 +517,16 @@ def analyze_early_wallet_flow(
     valid_rows_before_dedup = 0
     duplicate_swap_events_removed = 0
     unkeyed_swap_rows_retained = 0
+    invalid_trade_rows = 0
     seen_swap_events: set[tuple[str, str, str]] = set()
     for tx in transactions:
+        if isinstance(tx, dict) and "_invalid_trade_rows" in tx:
+            marker_count = tx.get("_invalid_trade_rows")
+            if isinstance(marker_count, int) and not isinstance(marker_count, bool) and marker_count > 0:
+                invalid_trade_rows += marker_count
+            else:
+                invalid_trade_rows += 1
+            continue
         if not isinstance(tx, dict) or tx.get("error"):
             continue
         timestamp = _number(tx.get("timestamp"))
@@ -559,6 +572,8 @@ def analyze_early_wallet_flow(
         "unique_swap_rows_counted": len(valid),
         "duplicate_swap_events_removed": duplicate_swap_events_removed,
         "valid_rows_without_stable_event_id_retained": unkeyed_swap_rows_retained,
+        "invalid_trade_rows_rejected": invalid_trade_rows,
+        "evidence_status": "INCOMPLETE" if invalid_trade_rows else "OBSERVED",
         "first_observed_trade_timestamp": min(observed_timestamps) if observed_timestamps else None,
         "last_observed_trade_timestamp": max(observed_timestamps) if observed_timestamps else None,
         "observed_trade_span_seconds": round(max(observed_timestamps) - min(observed_timestamps), 2) if len(observed_timestamps) >= 2 else None,
@@ -603,6 +618,8 @@ def analyze_early_wallet_flow(
         sellers = set(sell_wallet_amounts)
         return {
             "transactions": len(rows),
+            "invalid_trade_rows": invalid_trade_rows,
+            "evidence_status": "INCOMPLETE" if invalid_trade_rows else "OBSERVED",
             "buy_transactions": len(buy_rows),
             "sell_transactions": len(sell_rows),
             "independent_buyers": len(buyers),
@@ -943,12 +960,15 @@ def analyze_early_wallet_flow(
     buy_sell_ratio = five["buy_sell_amount_ratio"]
     top_buyer_share = five["token_amount_concentration"]["top1_share_pct"]
     evidence_complete = (
-        five["buy_transactions"] > 0
+        five.get("invalid_trade_rows", 0) == 0
+        and five["buy_transactions"] > 0
         and five["independent_buyers"] > 0
         and five["sell_transactions"] > 0
         and five["independent_sellers"] > 0
     )
     flow_flags = []
+    if five.get("invalid_trade_rows", 0) > 0:
+        flow_flags.append("交易源存在异常记录被拒绝，买卖方向证据不完整")
     if five["sell_transactions"] == 0:
         flow_flags.append("5分钟未观察到可验证卖出：卖压未知，不能视为零风险")
     if five["buy_transactions"] == 0:
