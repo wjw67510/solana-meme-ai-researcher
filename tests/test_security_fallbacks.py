@@ -133,6 +133,36 @@ class SecurityFallbackTests(unittest.TestCase):
 
 
 
+    def test_goplus_evm_rejects_single_unrelated_contract_result(self):
+        address = "0x1234567890abcdef"
+        row = {"is_open_source": "1"}
+        with self.assertRaisesRegex(RuntimeError, "exact contract address"):
+            fetch_goplus_security(
+                "base", address,
+                lambda url, timeout=20: {"code": 1, "result": {"0xdeadbeef": row}},
+            )
+
+    def test_goplus_evm_matches_contract_address_case_insensitively(self):
+        address = "0xAbCdEf123456"
+        row = {"is_honeypot": "0", "is_open_source": "0"}
+        result = fetch_goplus_security(
+            "base", address,
+            lambda url, timeout=20: {"code": 1, "result": {address.lower(): row}},
+        )
+        self.assertTrue(result["checked"])
+        self.assertFalse(result["complete"])
+        self.assertTrue(any("未验证合约源码" in flag for flag in result["raw_risk_flags"]))
+
+    def test_goplus_solana_rejects_single_unrelated_mint_result(self):
+        address = "MintCaseSensitive123"
+        row = {"is_open_source": "1"}
+        with patch.dict(os.environ, {"GOPLUS_API_KEY": "test-goplus-key"}):
+            with self.assertRaisesRegex(RuntimeError, "exact mint"):
+                fetch_goplus_solana_security(
+                    address,
+                    lambda url, timeout=20, headers=None: {"code": 1, "result": {"OtherMint": row}},
+                )
+
     def test_goplus_evm_complete_report_normalizes_required_fields(self):
         address = "0x123"
         row = {
