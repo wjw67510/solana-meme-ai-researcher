@@ -33,6 +33,9 @@ def _aware_timestamp(value: Any, now: datetime | None = None) -> float | None:
 def append_snapshot(path: Path, report: dict[str, Any]) -> None:
     """Append one timestamped observation. Never rewrites or fabricates prior data."""
     path.parent.mkdir(parents=True, exist_ok=True)
+    source_results = report.get("results")
+    if not isinstance(source_results, list):
+        source_results = []
     row = {
         "generated_at": report.get("generated_at"),
         "results": [
@@ -51,7 +54,7 @@ def append_snapshot(path: Path, report: dict[str, Any]) -> None:
                 "decision": item.get("decision"),
                 "wallet_risk_level": (item.get("wallet_risk") or {}).get("level"),
             }
-            for item in report.get("results", [])
+            for item in source_results
             if item.get("token_address") and (_positive(item.get("price_usd")) or _positive(item.get("liquidity_usd")))
         ],
     }
@@ -87,11 +90,14 @@ def load_liquidity_observations(
             continue
         if not isinstance(snapshot, dict):
             continue
+        results = snapshot.get("results")
+        if not isinstance(results, list):
+            continue
         generated_at = snapshot.get("generated_at")
         timestamp = _aware_timestamp(generated_at, now=reference)
         if timestamp is None or timestamp > reference_timestamp:
             continue
-        for item in snapshot.get("results", []):
+        for item in results:
             if not isinstance(item, dict):
                 continue
             identity = token_identity(item.get("chain") or "solana", item.get("token_address"))
@@ -210,10 +216,13 @@ def compare_candidate_rechecks(
                 continue
             if not isinstance(snapshot, dict):
                 continue
+            results = snapshot.get("results")
+            if not isinstance(results, list):
+                continue
             snapshot_timestamp = _aware_timestamp(snapshot.get("generated_at"), now=reference)
             if snapshot_timestamp is None or snapshot_timestamp > reference_timestamp:
                 continue
-            for item in snapshot.get("results", []):
+            for item in results:
                 if not isinstance(item, dict) or not item.get("token_address"):
                     continue
                 key = (
