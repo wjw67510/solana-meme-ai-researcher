@@ -420,11 +420,22 @@ def analyze_early_wallet_flow(
 
         # A provider event ID is only scoped within its transaction signature.
         # A transaction signature by itself is never a per-swap identity.
-        if signature and valid_event_index is not None:
-            # When both are present, the numeric event index is the canonical
-            # transaction-scoped identity. This unifies rows carrying both
-            # event_id+index with duplicates carrying only the same index.
-            event_key = ("signature_index", signature, str(valid_event_index))
+        # Our verified Raydium adapter encodes its ordinal in event_id, so rows
+        # carrying only that event_id can still join rows carrying event_index.
+        encoded_event_index = None
+        if signature and event_id:
+            prefix = f"{signature}:raydium-clmm:"
+            if event_id.startswith(prefix):
+                suffix = event_id[len(prefix):]
+                if suffix.isdigit():
+                    encoded_event_index = int(suffix)
+        if (valid_event_index is not None and encoded_event_index is not None
+                and valid_event_index != encoded_event_index):
+            invalid_source_rows_rejected += 1
+            continue
+        canonical_index = valid_event_index if valid_event_index is not None else encoded_event_index
+        if signature and canonical_index is not None:
+            event_key = ("signature_index", signature, str(canonical_index))
         elif signature and event_id:
             event_key = ("event_id", signature, event_id)
         else:
