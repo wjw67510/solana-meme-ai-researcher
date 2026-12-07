@@ -25,6 +25,54 @@ def _load(path: Path) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+def _security_snapshot(row: dict[str, Any], observed_at: str) -> dict[str, Any] | None:
+    """Capture only timestamped, fresh security evidence; never infer safety from missing fields."""
+    checked_at = row.get("security_checked_at")
+    if not isinstance(checked_at, str) or not checked_at.strip():
+        return None
+    try:
+        checked = datetime.fromisoformat(checked_at.replace("Z", "+00:00"))
+        if checked.tzinfo is None:
+            checked = checked.replace(tzinfo=timezone.utc)
+        now = datetime.fromisoformat(observed_at.replace("Z", "+00:00"))
+        if now.tzinfo is None:
+            now = now.replace(tzinfo=timezone.utc)
+        age = (now.astimezone(timezone.utc) - checked.astimezone(timezone.utc)).total_seconds()
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if age < -60 or age > 900:
+        return None
+
+    flags = set()
+    for key in ("ave_risk_flags", "risk_flags"):
+        values = row.get(key)
+        if isinstance(values, list):
+            flags.update(str(value).strip() for value in values if str(value).strip())
+    permissions = {
+        key: row.get(key)
+        for key in (
+            "ave_permissions", "rugcheck_mint_authority", "rugcheck_freeze_authority",
+            "rugcheck_metadata_mutable", "unknown_token_2022_extension_types",
+            "evm_proxy_detected", "honeypot_is_result",
+        )
+        if row.get(key) is not None
+    }
+    complete = row.get("security_complete")
+    if complete is None:
+        complete = row.get("ave_security_complete")
+    return {
+        "checked_at": checked_at,
+        "provider": row.get("security_provider"),
+        "complete": bool(complete),
+        "status": row.get("security_status") or row.get("ave_security_status"),
+        "contract_source_status": row.get("contract_source_status"),
+        "ave_risk_score_pct": row.get("ave_risk_score_pct"),
+        "ave_risk_level": row.get("ave_risk_level"),
+        "risk_flags": sorted(flags),
+        "permissions": permissions,
+    }
+
+
 def load_recommendation_targets(path: Path, limit: int = 20) -> list[dict[str, Any]]:
     """Return most recently checked recommendation identities for bounded price refresh."""
     state = _load(path)
@@ -62,8 +110,9 @@ def update_recommendation_tracker(
 ) -> dict[str, Any]:
     """Recheck prior recommendations before registering this scan's new recommendations.
 
-    Multiples are anchored to the first recommendation-time price. Missing observations
-    remain unknown; a missing pool response is never treated as zero liquidity or a rug.
+    Multiples are anchored to the first recommendation-time price. Fresh security
+    evidence is also snapshotted and compared with the prior review. Missing or stale
+    security evidence is never interpreted as safe.
     """
     timestamp = observed_at or datetime.now(timezone.utc).isoformat()
     state = _load(path)
@@ -93,6 +142,33 @@ def update_recommendation_tracker(
         if item["attempted_this_run"]:
             item["last_attempt_at"] = timestamp
         if row is not None:
+            previous_security = item.get("security_review")
+            if not isinstance(previous_security, dict):
+                previous_security = None
+            current_security = _security_snapshot(row, timestamp)
+            item["security_review_checked_this_run"] = current_security is not None
+            item["security_alert_this_run"] = False
+            item["security_alert_reasons"] = []
+            item["security_new_risk_flags"] = []
+            if current_security is not None:
+                previous_flags = set(previous_security.get("risk_flags") or []) if previous_security else set()
+                current_flags = set(current_security.get("risk_flags") or [])
+                new_flags = sorted(current_flags - previous_flags) if previous_security else []
+                alert_reasons = []
+                if new_flags:
+                    alert_reasons.append("新增安全风险标记：" + "；".join(new_flags[:6]))
+                if previous_security and previous_security.get("complete") and not current_security.get("complete"):
+                    alert_reasons.append("安全复核完整性下降：上一轮完整，本轮关键字段不完整")
+                old_source = previous_security.get("contract_source_status") if previous_security else None
+                new_source = current_security.get("contract_source_status")
+                if old_source == "verified_open_source" and new_source in {"unverified_or_closed", "unknown"}:
+                    alert_reasons.append("合约源码状态不再维持已验证开源")
+                item["security_review"] = current_security
+                item["security_new_risk_flags"] = new_flags
+                item["security_alert_reasons"] = alert_reasons
+                item["security_alert_this_run"] = bool(alert_reasons)
+            else:
+                item["security_review_checked_this_run"] = False
             price = _finite(row.get("price_usd"))
             liquidity = _finite(row.get("liquidity_usd"))
             if price is not None and price > 0:
@@ -184,6 +260,11 @@ def update_recommendation_tracker(
             "max_drawdown_pct": 0.0 if price is not None and price > 0 else None,
             "liquidity_change_pct": 0.0 if liquidity is not None and liquidity > 0 else None,
             "status": "刚推荐/等待下轮回验",
+            "security_review": _security_snapshot(candidate, timestamp),
+            "security_review_checked_this_run": _security_snapshot(candidate, timestamp) is not None,
+            "security_alert_this_run": False,
+            "security_alert_reasons": [],
+            "security_new_risk_flags": [],
             "checked_this_run": False,
             "attempted_this_run": False,
             "last_checked_at": None,
