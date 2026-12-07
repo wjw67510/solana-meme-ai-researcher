@@ -4,6 +4,7 @@ import json
 import math
 import os
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -628,6 +629,9 @@ def run_research(limit: int = 30) -> dict[str, Any]:
     wallet_flow_rpc_signatures_checked = 0
     gecko_trade_rate_limited = False
     gecko_trade_skipped_after_limit = 0
+    # Optional RPC swap-event enrichment must never hold the five-minute scan
+    # hostage. All pools and endpoint fallbacks share this one wall-clock budget.
+    rpc_http_request_budget["deadline_monotonic"] = time.monotonic() + 12.0
     funding_wallet_lookup_cap = 10
     funding_wallets_checked = 0
     for chain in ("solana", "bsc", "base", "ethereum"):
