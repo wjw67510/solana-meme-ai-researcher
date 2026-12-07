@@ -6,7 +6,7 @@ import os
 from datetime import datetime, timezone, timedelta
 from html import escape
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from meme_researcher.identity import normalize_chain_address, token_identity
 from urllib.error import HTTPError, URLError
@@ -84,7 +84,31 @@ def send_test_message() -> dict[str, Any]:
     return result
 
 
-def send_candidate_alerts(report: dict[str, Any], state_path: Path) -> dict[str, Any]:
+def _candidate_report_is_fresh(report: dict[str, Any], now: datetime | None = None) -> tuple[bool, str]:
+    """Require a recent, parseable scan timestamp before any BUY-style alert."""
+    raw = report.get("generated_at")
+    if not isinstance(raw, str) or not raw.strip():
+        return False, "缺少扫描生成时间"
+    try:
+        generated = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+        if generated.tzinfo is None:
+            return False, "扫描生成时间缺少时区"
+        generated = generated.astimezone(timezone.utc)
+    except (TypeError, ValueError, OverflowError):
+        return False, "扫描生成时间格式无效"
+    current = now or datetime.now(timezone.utc)
+    age_seconds = (current.astimezone(timezone.utc) - generated).total_seconds()
+    if age_seconds < -120:
+        return False, "扫描时间异常超前"
+    if age_seconds > 15 * 60:
+        return False, "扫描数据超过15分钟，必须重新扫描"
+    return True, "fresh"
+
+
+def send_candidate_alerts(
+    report: dict[str, Any], state_path: Path,
+    now_provider: Callable[[], datetime] | None = None,
+) -> dict[str, Any]:
     token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
     if not token or not chat_id:
@@ -110,6 +134,16 @@ def send_candidate_alerts(report: dict[str, Any], state_path: Path) -> dict[str,
             "rejected_non_strict_count": len(raw_candidates),
         }
 
+    clock = now_provider or (lambda: datetime.now(timezone.utc))
+    fresh, freshness_reason = _candidate_report_is_fresh(report, now=clock())
+    if not fresh:
+        return {
+            "status": "stale_data",
+            "sent": 0,
+            "message": f"拒绝发送买入候选提醒：{freshness_reason}",
+            "rejected_non_strict_count": len(raw_candidates) - len(candidates),
+        }
+
     try:
         state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
         if not isinstance(state, dict):
@@ -131,6 +165,16 @@ def send_candidate_alerts(report: dict[str, Any], state_path: Path) -> dict[str,
     sent_tokens = 0
     sent_messages = 0
     for key, item in pending:
+        # A long batch (or slow Telegram response) must not let a later
+        # candidate start after this scan has crossed the freshness window.
+        fresh, freshness_reason = _candidate_report_is_fresh(report, now=clock())
+        if not fresh:
+            return {
+                "status": "stale_data",
+                "sent": sent_tokens,
+                "messages_sent": sent_messages,
+                "message": f"停止发送后续候选提醒：{freshness_reason}",
+            }
         chain = str(item.get("chain") or "unknown").lower()
         address = str(item.get("token_address") or "").strip()
         signal = item.get("short_window_signal") or {}
