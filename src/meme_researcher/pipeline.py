@@ -351,6 +351,23 @@ def analyze_pair(pair: dict[str, Any], chain: str | None = None, profile: dict[s
     }
 
 
+def _merge_ave_market_fields(existing: dict[str, Any], ave_candidate: dict[str, Any]) -> None:
+    """Fill unknown market fields from AVE without erasing observed DexScreener values."""
+    fields = ("price_usd", "liquidity_usd", "volume_24h_usd", "buys_24h", "sells_24h")
+    sources = existing.get("sources") or []
+    has_dexscreener_observation = "DexScreener" in sources
+    for field in fields:
+        incoming = ave_candidate.get(field)
+        if incoming is None:
+            continue
+        current = existing.get(field)
+        # A zero on a DexScreener row is an observed value, not a placeholder.
+        # Zeroes on launchpad-only discovery rows may be placeholders and can be
+        # enriched by a valid AVE observation.
+        if current is None or (current == 0 and not has_dexscreener_observation):
+            existing[field] = incoming
+
+
 def run_research(limit: int = 30) -> dict[str, Any]:
     started = datetime.now(timezone.utc)
     errors: list[str] = []
@@ -582,8 +599,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             existing['holders'] = candidate.get('holders')
             existing['ave_url'] = candidate.get('url')
             existing['ave_created_at'] = candidate.get('ave_created_at')
-            for field in ('price_usd', 'liquidity_usd', 'volume_24h_usd', 'buys_24h', 'sells_24h'):
-                if not existing.get(field): existing[field] = candidate.get(field)
+            _merge_ave_market_fields(existing, candidate)
         else:
             candidate['sources'] = ['AVE']
             candidate['price_change_24h_pct'] = float(candidate.get('price_change_24h_pct') or 0)
