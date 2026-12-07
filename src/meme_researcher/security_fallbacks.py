@@ -18,6 +18,21 @@ def _truthy(value: Any) -> bool:
     return str(value or "").strip().lower() in {"1", "true", "yes", "y"}
 
 
+def _optional_bool(value: Any) -> bool | None:
+    """Parse an explicit boolean provider field; unknown strings are not truthy."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)) and value in (0, 1):
+        return bool(value)
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in {"1", "1.0", "true", "yes", "y"}:
+            return True
+        if normalized in {"0", "0.0", "false", "no", "n"}:
+            return False
+    return None
+
+
 def _first(mapping: dict[str, Any], *keys: str) -> Any:
     for key in keys:
         if key in mapping and mapping[key] not in (None, ""):
@@ -78,6 +93,7 @@ def fetch_goplus_security(chain: str, address: str, get_json) -> dict[str, Any]:
         burned_total = 0.0
         known_lock_rows = 0
         invalid_percentage_rows = 0
+        invalid_lock_state_rows = 0
         for lp in lp_rows:
             if not isinstance(lp, dict):
                 invalid_percentage_rows += 1
@@ -93,10 +109,12 @@ def fetch_goplus_security(chain: str, address: str, get_json) -> dict[str, Any]:
                 invalid_percentage_rows += 1
             else:
                 lp_total += pct
-            lock_value = _first(lp, "is_locked", "locked")
-            if lock_value is not None:
+            lock_value = _optional_bool(_first(lp, "is_locked", "locked"))
+            if lock_value is None:
+                invalid_lock_state_rows += 1
+            else:
                 known_lock_rows += 1
-                if _truthy(lock_value) and pct is not None:
+                if lock_value and pct is not None:
                     locked_total += pct
             burn_value = _first(lp, "burn_ratio", "burn_percent")
             try:
@@ -106,7 +124,13 @@ def fetch_goplus_security(chain: str, address: str, get_json) -> dict[str, Any]:
                         burned_total += burn_number * (100 if burn_number <= 1 else 1)
             except (TypeError, ValueError, OverflowError):
                 pass
-        lock_coverage_complete = known_lock_rows == len(lp_rows) and invalid_percentage_rows == 0
+        invalid_aggregate_total = lp_total > 100.01
+        lock_coverage_complete = (
+            known_lock_rows == len(lp_rows)
+            and invalid_percentage_rows == 0
+            and invalid_lock_state_rows == 0
+            and not invalid_aggregate_total
+        )
         lp_analysis = {
             "rows": len(lp_rows),
             "lp_share_pct": round(lp_total, 4) if lp_total else None,
@@ -114,6 +138,8 @@ def fetch_goplus_security(chain: str, address: str, get_json) -> dict[str, Any]:
             "locked_lp_share_pct": round(locked_total, 4) if lock_coverage_complete and lp_total else None,
             "lock_coverage_rows": known_lock_rows,
             "invalid_percentage_rows": invalid_percentage_rows,
+            "invalid_lock_state_rows": invalid_lock_state_rows,
+            "invalid_aggregate_total": invalid_aggregate_total,
             "lock_coverage_complete": lock_coverage_complete,
             "burn_ratio_sum_pct": round(burned_total, 4) if burned_total else None,
             "note": "按 GoPlus 返回的 LP holder 行统计；不代表锁仓合约已独立审计，也不证明流动性永久不可撤回。",
