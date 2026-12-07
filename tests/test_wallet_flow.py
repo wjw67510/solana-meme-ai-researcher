@@ -548,6 +548,32 @@ class WalletFlowSamplingTests(unittest.TestCase):
                     select_wallet_flow_targets([], limit=invalid)
 
 
+class ChainAwareWalletFlowSamplingIdentityTests(unittest.TestCase):
+    def test_solana_base58_case_distinct_token_addresses_are_not_deduplicated(self):
+        from meme_researcher.wallet_flow import select_wallet_flow_targets
+
+        rows = [
+            {"chain": "solana", "token_address": "AbCd", "liquidity_usd": 100,
+             "pool_age_hours": 1, "buyers_5m": 1},
+            {"chain": "solana", "token_address": "aBcD", "liquidity_usd": 90,
+             "pool_age_hours": 2, "buyers_5m": 2},
+        ]
+        selected = select_wallet_flow_targets(rows, limit=3)
+        self.assertEqual({row["token_address"] for row in selected}, {"AbCd", "aBcD"})
+
+    def test_evm_hex_token_addresses_remain_case_insensitive_for_deduplication(self):
+        from meme_researcher.wallet_flow import select_wallet_flow_targets
+
+        rows = [
+            {"chain": "ethereum", "token_address": "0xAbCd", "liquidity_usd": 100,
+             "pool_age_hours": 1, "buyers_5m": 1},
+            {"chain": "ethereum", "token_address": "0xabcd", "liquidity_usd": 90,
+             "pool_age_hours": 2, "buyers_5m": 2},
+        ]
+        selected = select_wallet_flow_targets(rows, limit=3)
+        self.assertEqual(len(selected), 1)
+
+
 class UsdTurnoverEvidenceTests(unittest.TestCase):
     def test_usd_turnover_is_reported_only_with_complete_swap_price_coverage(self):
         result = analyze_early_wallet_flow([
