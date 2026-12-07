@@ -969,6 +969,21 @@ class RecommendationTrackerTests(unittest.TestCase):
             self.assertTrue(any("历史安全快照缺少原始风险标记" in reason
                                 for reason in row["security_alert_pending_reasons"]))
 
+    def test_tracker_atomic_write_keeps_previous_state_on_replace_failure(self):
+        import json
+        from meme_researcher.recommendation_tracker import _atomic_write_json
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "tracker.json"
+            path.write_text('{"revoked_identities": [{"chain": "solana", "token_address": "MintSafe"}]}',
+                            encoding="utf-8")
+            with patch("meme_researcher.recommendation_tracker.os.replace",
+                       side_effect=OSError("simulated interrupted write")):
+                with self.assertRaises(OSError):
+                    _atomic_write_json(path, {"recommendations": []})
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(saved["revoked_identities"][0]["token_address"], "MintSafe")
+            self.assertEqual(list(Path(folder).glob(".tracker.json.*.tmp")), [])
+
     def test_security_alert_episode_gets_new_event_id_after_resolve_and_recur(self):
         from meme_researcher.recommendation_tracker import acknowledge_security_alerts
         from meme_researcher.identity import token_identity
