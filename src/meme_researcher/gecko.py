@@ -168,6 +168,9 @@ def fetch_gecko_pool_trades(
     get_json: Callable[[str], Any],
     chain: str,
     pool_address: str,
+    post_json: Callable[..., Any] | None = None,
+    rpc_urls: list[str] | None = None,
+    max_rpc_signatures: int = 20,
 ) -> list[dict[str, Any]]:
     """Fetch public recent pool trades; retain only provider-classified buy/sell swaps."""
     network = GECKO_NETWORKS.get(chain)
@@ -231,4 +234,10 @@ def fetch_gecko_pool_trades(
             "volume_usd": volume_usd,
             "source": "GeckoTerminal",
         })
+    if chain == "solana" and callable(post_json) and rows:
+        from meme_researcher.solana_swap_events import attach_raydium_clmm_event_ids
+        rows = attach_raydium_clmm_event_ids(
+            rows, pool_address, post_json, rpc_urls=rpc_urls,
+            max_signatures=max_rpc_signatures,
+        )
     return rows
