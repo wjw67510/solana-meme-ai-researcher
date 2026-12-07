@@ -956,12 +956,13 @@ class RadarIntegratedFlowQualityTests(unittest.TestCase):
             self.assertEqual(sent["sent"], 1)
             self.assertEqual(sent["sent_identities"], [token_identity("solana", "MintPendingRetry")])
             message = mocked.call_args.args[2]
-            self.assertIn("本轮观察到的风险（不代表已确认新增）", message)
+            self.assertIn("本轮观察到的风险（不代表已确认新增；", message)
             self.assertIn("RugCheck 高风险：LP unlocked", message)
             self.assertNotIn("新增安全风险标记：RugCheck 高风险：LP unlocked", message)
             self.assertTrue(state.exists())
 
     def test_all_observed_risks_are_sent_in_resumable_chunks(self):
+        import json
         from meme_researcher.telegram import send_recommendation_followup_alerts
         risks = [f"独立风险项目{i:02d}：" + ("风险描述" * 35) for i in range(25)]
         summary = {"records": [{
@@ -1016,7 +1017,7 @@ class RadarIntegratedFlowQualityTests(unittest.TestCase):
                        side_effect=lambda *args, **kwargs: (retry_messages.append(args[2]) or {"status": "sent"})):
                 sent = send_recommendation_followup_alerts(summary, state)
             self.assertEqual(sent["status"], "sent")
-            self.assertEqual(len(retry_messages), 1)
+            self.assertEqual(len(retry_messages), 2)
             self.assertNotEqual(retry_messages[0], first_attempt[0])
             combined = first_attempt[0] + "\\n" + "\\n".join(retry_messages)
             for risk in risks:
