@@ -666,7 +666,7 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         "volume_acceleration_ratio": round(volume_acceleration, 3) if volume_acceleration is not None else None,
         "volume_liquidity_turnover_24h": round(turnover_ratio, 2) if turnover_ratio is not None else None,
         "reasons": reasons,
-        "objections": objections + (["合约安全尚未验证"] if passed else []),
+        "objections": objections + (["合约安全尚未验证"] if passed and not (security_checked and security_complete) else []),
         "security_status": x.get("ave_security_status") or "未验证：未完成权限、持仓集中度及 honeypot 审查",
         "security_checked": security_checked,
         "security_fresh": security_fresh,
@@ -719,12 +719,18 @@ def build_decisions(results: list[dict[str, Any]]) -> dict[str, Any]:
     blocker_counts = Counter(
         str(reason)
         for item in results
-        for reason in (item.get("objections") or [])
+        for reason in (
+            list(item.get("objections") or [])
+            + list((item.get("wallet_quality_gate") or {}).get("blockers") or [])
+        )
     )
     blocker_category_counts = Counter(
         category
         for item in results
-        for category in _blocker_categories(list(item.get("objections") or []))
+        for category in _blocker_categories(
+            list(item.get("objections") or [])
+            + list((item.get("wallet_quality_gate") or {}).get("blockers") or [])
+        )
     )
     security_checked_count = sum(1 for item in results if item.get("security_checked"))
     security_complete_count = sum(1 for item in results if item.get("security_complete"))
@@ -768,7 +774,10 @@ def build_decisions(results: list[dict[str, Any]]) -> dict[str, Any]:
             "wallet_quality_gate": item.get("wallet_quality_gate"),
             "wallet_flow_source": item.get("wallet_flow_source"),
             "wallet_flow_trade_rows": item.get("wallet_flow_trade_rows"),
-            "blockers": list(item.get("objections") or [])[:8],
+            "blockers": list(dict.fromkeys(
+                list(item.get("objections") or [])
+                + list((item.get("wallet_quality_gate") or {}).get("blockers") or [])
+            ))[:8],
             "diagnostic_only": True,
         })
         if len(near_misses) >= 5:
