@@ -437,6 +437,7 @@ class NoRecommendationDigestTests(unittest.TestCase):
     def test_candidate_alert_rechecks_freshness_before_each_candidate(self):
         import tempfile
         from pathlib import Path
+        import json
         from datetime import datetime, timezone, timedelta
         from unittest.mock import patch
         from meme_researcher.telegram import send_candidate_alerts
