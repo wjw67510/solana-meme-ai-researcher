@@ -171,7 +171,10 @@ def _strict_count(value: Any) -> int | None:
             count = int(parsed)
     except (InvalidOperation, TypeError, ValueError, OverflowError):
         return None
-    return count if count >= 0 else None
+    # Transaction/holder counts above this ceiling are not credible for a single
+    # token snapshot. Bound before int(Decimal) to avoid huge-exponent CPU/memory
+    # exhaustion from a short provider string such as "1e1000000000".
+    return count if 0 <= count <= 1_000_000_000_000_000 else None
 
 
 def _age_hours(timestamp: Any) -> float | None:
