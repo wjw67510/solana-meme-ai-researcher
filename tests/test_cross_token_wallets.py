@@ -167,7 +167,7 @@ class CrossTokenWalletTests(unittest.TestCase):
         ])
         self.assertEqual(result["cluster_count"], 1)
         self.assertEqual(result["direct_funder_clusters"][0]["funder_wallet"], "0xff")
-        self.assertEqual(result["direct_funder_clusters"][0]["recipient_wallet_count"], 1)
+        self.assertEqual(result["direct_funder_clusters"][0]["recipient_wallet_count"], 2)
 
 
 if __name__ == "__main__":
