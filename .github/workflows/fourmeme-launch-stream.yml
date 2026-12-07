@@ -9,8 +9,9 @@ permissions:
   contents: write
 
 concurrency:
-  group: launchpad-fourmeme-event-ledger
+  group: fourmeme-launch-stream-persistence
   cancel-in-progress: false
+  queue: max
 
 jobs:
   scan:
