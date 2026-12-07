@@ -613,6 +613,14 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
 
     sent = 0
     for row in results:
+        token_age = row.get("token_age_hours")
+        try:
+            token_age = float(token_age)
+        except (TypeError, ValueError, OverflowError):
+            # A young pool does not prove a newly issued token.
+            continue
+        if not math.isfinite(token_age) or token_age < 0 or token_age > 2:
+            continue
         age = row.get("pool_age_hours")
         try:
             age = float(age)
@@ -757,7 +765,8 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
             f"🟠 新币活跃雷达｜{window}首次达到早期观察门槛",
             f"${symbol}（{name}）｜{chain.upper()}",
             f"流动性：{_money(liquidity)}",
-            f"池龄：{age * 60:.1f} 分钟",
+            f"代币年龄：{token_age * 60:.1f} 分钟（发行时间已核实）",
+            f"交易池年龄：{age * 60:.1f} 分钟",
             f"{window}独立买家：{buyers}｜买卖笔数：{trades}",
             f"近5分钟涨跌：{row.get('price_change_5m_pct', '暂无')}%",
             f"近15分钟涨跌：{row.get('price_change_15m_pct', '暂无')}%",
