@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import math
+from statistics import median
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,38 @@ def _wallet_identity(chain: Any, address: Any) -> str:
     if chain_name in EVM_CHAINS and value.lower().startswith("0x"):
         return value.lower()
     return value
+
+
+def load_cross_token_wallet_history(path: Path, *, history_limit: int | None = None) -> dict[str, Any]:
+    """Load valid JSONL wallet observations while isolating malformed rows."""
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return {"status": "no_wallet_history", "rows": [], "malformed_rows": 0, "lines_read": 0}
+    except (OSError, UnicodeError):
+        return {"status": "history_unavailable", "rows": [], "malformed_rows": 0, "lines_read": 0}
+    if history_limit is not None:
+        lines = lines[-max(0, int(history_limit)):] if history_limit > 0 else []
+    rows: list[dict[str, Any]] = []
+    malformed = 0
+    for line in lines:
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except (json.JSONDecodeError, TypeError):
+            malformed += 1
+            continue
+        if isinstance(row, dict):
+            rows.append(row)
+        else:
+            malformed += 1
+    return {
+        "status": "observed" if rows else ("malformed_only" if malformed else "no_wallet_history"),
+        "rows": rows,
+        "malformed_rows": malformed,
+        "lines_read": len(lines),
+    }
 
 
 def record_cross_token_early_buyers(
@@ -31,18 +64,8 @@ def record_cross_token_early_buyers(
     smart-money label.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
-    prior: list[dict[str, Any]] = []
-    if path.exists():
-        try:
-            for line in path.read_text(encoding="utf-8").splitlines()[-history_limit:]:
-                try:
-                    row = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                if isinstance(row, dict):
-                    prior.append(row)
-        except OSError:
-            prior = []
+    history = load_cross_token_wallet_history(path, history_limit=history_limit)
+    prior: list[dict[str, Any]] = history["rows"]
 
     valid: list[dict[str, Any]] = []
     seen_current: set[tuple[str, str, str]] = set()
@@ -129,6 +152,7 @@ def record_cross_token_early_buyers(
         "repeat_wallets": profiles[:50],
         "history_rows_retained": len(prior),
         "history_limit": history_limit,
+        "history_malformed_rows_skipped": history["malformed_rows"],
         "note": "跨币重复出现仅代表同一公开地址在多个新币前5分钟买入记录中出现；不代表盈利、共同控制或未来表现。没有完整成交/持仓与固定期限价格数据，不计算胜率或收益率。",
     }
 
@@ -159,15 +183,19 @@ def update_wallet_forward_performance(
     """
     horizons = horizons or {"15m": 900, "1h": 3600, "6h": 21600}
     grace_seconds = grace_seconds or {"15m": 900, "1h": 1800, "6h": 7200}
-    if not path.exists():
-        return {"status": "no_wallet_history", "wallet_samples": {}, "matched_updates": 0}
+    history = load_cross_token_wallet_history(path)
+    rows = history["rows"]
+    if history["status"] == "history_unavailable":
+        return {"status": "history_unavailable", "wallet_samples": {}, "matched_updates": 0,
+                "malformed_history_rows": history["malformed_rows"]}
+    if not rows:
+        return {"status": history["status"], "wallet_samples": {}, "matched_updates": 0,
+                "malformed_history_rows": history["malformed_rows"]}
     try:
-        rows = [
-            parsed for line in path.read_text(encoding="utf-8").splitlines()
-            if line.strip() for parsed in [json.loads(line)] if isinstance(parsed, dict)
-        ]
-    except (OSError, json.JSONDecodeError):
-        return {"status": "history_unavailable", "wallet_samples": {}, "matched_updates": 0}
+        observed_timestamp = float(observed_at)
+    except (TypeError, ValueError, OverflowError):
+        observed_timestamp = float("nan")
+    observation_time_valid = math.isfinite(observed_timestamp) and observed_timestamp > 0
 
     prices: dict[tuple[str, str], float] = {}
     for item in current_results:
@@ -188,21 +216,26 @@ def update_wallet_forward_performance(
         if not chain or not token or entry_at is None or entry_price is None:
             continue
         current_price = prices.get((chain, token))
-        if current_price is None:
+        if current_price is None or not observation_time_valid:
             continue
         for label, seconds in horizons.items():
             forward = row.get("forward_returns")
             if isinstance(forward, dict) and forward.get(label) is not None:
                 continue
             grace = int(grace_seconds.get(label, seconds))
-            elapsed = float(observed_at) - entry_at
+            elapsed = observed_timestamp - entry_at
             if elapsed < seconds or elapsed > seconds + grace:
                 continue
-            value = round((current_price / entry_price - 1.0) * 100.0, 4)
-            row.setdefault("forward_returns", {})[label] = {
+            value = (current_price / entry_price - 1.0) * 100.0
+            if not math.isfinite(value):
+                continue
+            value = round(value, 4)
+            if not isinstance(row.get("forward_returns"), dict):
+                row["forward_returns"] = {}
+            row["forward_returns"][label] = {
                 "return_pct": value,
                 "elapsed_seconds": round(elapsed, 1),
-                "observed_at": float(observed_at),
+                "observed_at": observed_timestamp,
                 "status": "observed",
             }
             updated += 1
@@ -241,15 +274,22 @@ def update_wallet_forward_performance(
             profiles[wallet][label] = {
                 "sample_count": len(values),
                 "average_token_return_pct": round(sum(values) / len(values), 3),
-                "positive_rate_pct": round(sum(v > 0 for v in values) / len(values) * 100, 1),
+                "median_token_return_pct": round(median(values), 3),
+                "positive_sample_count": sum(value > 0 for value in values),
+                "negative_sample_count": sum(value < 0 for value in values),
+                "flat_sample_count": sum(value == 0 for value in values),
+                "positive_rate_pct": round(sum(value > 0 for value in values) / len(values) * 100, 1),
+                "best_observed_token_return_pct": round(max(values), 3),
+                "worst_observed_token_return_pct": round(min(values), 3),
                 "evidence_grade": "PRELIMINARY" if len(values) < 5 else "OBSERVED_5_PLUS",
             }
     return {
         "status": "observed" if profiles else "awaiting_horizon_data",
         "wallets_with_horizon_data": len(profiles),
         "matched_updates": updated,
+        "malformed_history_rows": history["malformed_rows"],
         "wallet_samples": profiles,
-        "note": "收益以扫描器首次可用池价为基准，不是钱包真实成交价或扣除费用后的收益；只有在固定期限窗口内取得实际价格才记样本。缺失价格不补零；不足5个样本标记为初步观察。",
+        "note": "统计的是代币池价代理表现，不是钱包真实成交盈亏；中位数、正负样本数与极值用于展示分布，不代表可复制收益。只有固定期限窗口内取得有效价格才记样本；缺失价格不补零；不足5个样本标记为初步观察。",
     }
 
 

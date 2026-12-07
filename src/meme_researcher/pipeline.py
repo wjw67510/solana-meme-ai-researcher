@@ -28,7 +28,7 @@ from meme_researcher.x_social import collect_x_mentions, update_x_post_performan
 from meme_researcher.wallets import monitor_smart_wallets, append_wallet_snapshot, compare_wallet_history
 from meme_researcher.team import run_team_review
 from meme_researcher.public_wallets import monitor_public_wallets, append_public_wallet_snapshot
-from meme_researcher.cross_token_wallets import record_cross_token_early_buyers, update_wallet_forward_performance, build_cross_token_association_graph
+from meme_researcher.cross_token_wallets import record_cross_token_early_buyers, update_wallet_forward_performance, build_cross_token_association_graph, load_cross_token_wallet_history
 from meme_researcher.recommendation_tracker import load_recommendation_targets, update_recommendation_tracker
 from meme_researcher.identity import normalize_chain_address, token_identity
 from urllib.error import HTTPError, URLError
@@ -700,14 +700,12 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         cross_token_observations,
     )
     cross_token_history_path = Path("data/cross_token_early_buyers.jsonl")
-    try:
-        cross_token_history_rows = [
-            parsed for line in cross_token_history_path.read_text(encoding="utf-8").splitlines()
-            if line.strip() for parsed in [json.loads(line)] if isinstance(parsed, dict)
-        ]
-    except (OSError, json.JSONDecodeError):
-        cross_token_history_rows = []
+    cross_token_history = load_cross_token_wallet_history(cross_token_history_path)
+    cross_token_history_rows = cross_token_history["rows"]
     cross_token_association_graph = build_cross_token_association_graph(cross_token_history_rows)
+    cross_token_association_graph["history_rows_loaded"] = len(cross_token_history_rows)
+    cross_token_association_graph["history_malformed_rows_skipped"] = cross_token_history["malformed_rows"]
+    cross_token_association_graph["history_status"] = cross_token_history["status"]
     cross_token_wallet_performance = update_wallet_forward_performance(
         Path("data/cross_token_early_buyers.jsonl"),
         results,
