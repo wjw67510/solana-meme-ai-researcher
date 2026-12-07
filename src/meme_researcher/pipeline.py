@@ -48,8 +48,8 @@ def merge_recommendation_followup_row(
     if isinstance(current_row, dict):
         merged.update(current_row)
         for field in ("price_usd", "liquidity_usd"):
-            current_value = _number(current_row.get(field))
-            fetched_value = _number(fetched_market_row.get(field))
+            current_value = _optional_number(current_row.get(field))
+            fetched_value = _optional_number(fetched_market_row.get(field))
             valid_current = current_value is not None and (
                 current_value > 0 if field == "price_usd" else current_value >= 0
             )
