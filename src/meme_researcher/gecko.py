@@ -21,6 +21,27 @@ def _num(value: Any) -> float:
         return 0.0
 
 
+def _optional_num(value: Any) -> float | None:
+    """Parse provider metrics without converting missing or malformed data to zero."""
+    if value in (None, ""):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if number == number and abs(number) != float("inf") else None
+
+
+def _rounded_optional(value: Any, digits: int = 2) -> float | None:
+    number = _optional_num(value)
+    return round(number, digits) if number is not None else None
+
+
+def _integer_optional(value: Any) -> int | None:
+    number = _optional_num(value)
+    return int(number) if number is not None else None
+
+
 def _token_address(token_id: str, network: str) -> str:
     prefix = f"{network}_"
     return token_id[len(prefix):] if token_id.lower().startswith(prefix) else token_id
@@ -84,32 +105,32 @@ def discover_gecko_new_pools(
             "token_name": token.get("name") or attrs.get("name") or "Unknown",
             "token_symbol": token.get("symbol") or "N/A",
             "price_usd": attrs.get("base_token_price_usd"),
-            "liquidity_usd": round(_num(attrs.get("reserve_in_usd")), 2),
-            "volume_24h_usd": round(_num(volume.get("h24")), 2),
-            "volume_5m_usd": round(_num(volume.get("m5")), 2),
-            "volume_15m_usd": round(_num(volume.get("m15")), 2),
-            "buys_24h": int(_num(h24.get("buys"))),
-            "sells_24h": int(_num(h24.get("sells"))),
-            "buyers_24h": int(_num(h24.get("buyers"))),
-            "sellers_24h": int(_num(h24.get("sellers"))),
-            "buys_5m": int(_num(m5.get("buys"))),
-            "sells_5m": int(_num(m5.get("sells"))),
-            "buyers_5m": int(_num(m5.get("buyers"))),
-            "sellers_5m": int(_num(m5.get("sellers"))),
-            "buys_15m": int(_num(m15.get("buys"))),
-            "sells_15m": int(_num(m15.get("sells"))),
-            "buyers_15m": int(_num(m15.get("buyers"))),
-            "sellers_15m": int(_num(m15.get("sellers"))),
-            "buys_1h": int(_num(h1.get("buys"))),
-            "sells_1h": int(_num(h1.get("sells"))),
-            "price_change_5m_pct": round(_num(changes.get("m5")), 2),
-            "price_change_15m_pct": round(_num(changes.get("m15")), 2),
-            "price_change_30m_pct": round(_num(changes.get("m30")), 2),
-            "price_change_1h_pct": round(_num(changes.get("h1")), 2),
-            "price_change_6h_pct": round(_num(changes.get("h6")), 2),
-            "price_change_24h_pct": round(_num(changes.get("h24")), 2),
-            "fdv_usd": round(_num(attrs.get("fdv_usd")), 2),
-            "market_cap_usd": round(_num(attrs.get("market_cap_usd")), 2),
+            "liquidity_usd": _rounded_optional(attrs.get("reserve_in_usd")),
+            "volume_24h_usd": _rounded_optional(volume.get("h24")),
+            "volume_5m_usd": _rounded_optional(volume.get("m5")),
+            "volume_15m_usd": _rounded_optional(volume.get("m15")),
+            "buys_24h": _integer_optional(h24.get("buys")),
+            "sells_24h": _integer_optional(h24.get("sells")),
+            "buyers_24h": _integer_optional(h24.get("buyers")),
+            "sellers_24h": _integer_optional(h24.get("sellers")),
+            "buys_5m": _integer_optional(m5.get("buys")),
+            "sells_5m": _integer_optional(m5.get("sells")),
+            "buyers_5m": _integer_optional(m5.get("buyers")),
+            "sellers_5m": _integer_optional(m5.get("sellers")),
+            "buys_15m": _integer_optional(m15.get("buys")),
+            "sells_15m": _integer_optional(m15.get("sells")),
+            "buyers_15m": _integer_optional(m15.get("buyers")),
+            "sellers_15m": _integer_optional(m15.get("sellers")),
+            "buys_1h": _integer_optional(h1.get("buys")),
+            "sells_1h": _integer_optional(h1.get("sells")),
+            "price_change_5m_pct": _rounded_optional(changes.get("m5")),
+            "price_change_15m_pct": _rounded_optional(changes.get("m15")),
+            "price_change_30m_pct": _rounded_optional(changes.get("m30")),
+            "price_change_1h_pct": _rounded_optional(changes.get("h1")),
+            "price_change_6h_pct": _rounded_optional(changes.get("h6")),
+            "price_change_24h_pct": _rounded_optional(changes.get("h24")),
+            "fdv_usd": _rounded_optional(attrs.get("fdv_usd")),
+            "market_cap_usd": _rounded_optional(attrs.get("market_cap_usd")),
             "pool_age_hours": round(age_hours, 3) if age_hours is not None else None,
             "pool_created_at_unix": created_unix,
             "pair_address": str(attrs.get("address") or ""),
@@ -122,7 +143,12 @@ def discover_gecko_new_pools(
         }
         key = normalize_chain_address(chain, address)
         previous = rows.get(key)
-        if previous is None or row["liquidity_usd"] > previous["liquidity_usd"]:
+        current_liquidity = _optional_num(row.get("liquidity_usd"))
+        previous_liquidity = _optional_num(previous.get("liquidity_usd")) if previous else None
+        if previous is None or (
+            current_liquidity is not None
+            and (previous_liquidity is None or current_liquidity > previous_liquidity)
+        ):
             rows[key] = row
         if len(rows) >= limit:
             break

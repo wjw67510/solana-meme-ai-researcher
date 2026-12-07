@@ -85,6 +85,14 @@ class LaunchpadSourceTests(unittest.TestCase):
         self.assertEqual(rows[0]['launchpad'], 'Bags')
         self.assertEqual(rows[0]['launch_protocol'], 'Meteora')
 
+    def test_bags_sol_case_sensitive_addresses_are_not_merged(self):
+        def fake_get_json(url):
+            return {"launches": [{"mint": "AbC123"}, {"mint": "aBc123"}], "nextCursor": None}
+
+        rows = discover_bags_launches(fake_get_json, limit=10)
+        self.assertEqual({row["token_address"] for row in rows}, {"AbC123", "aBc123"})
+        self.assertEqual(len(rows), 2)
+
     def test_bags_launch_feed_walks_opaque_cursor_and_deduplicates(self):
         calls = []
 

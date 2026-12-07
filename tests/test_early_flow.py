@@ -28,6 +28,21 @@ class EarlyFlowTests(unittest.TestCase):
             self.assertEqual(second[0]["early_flow"]["unique_buyers_5m_delta_since_previous_scan"], 5)
             self.assertAlmostEqual(second[0]["early_flow"]["buy_sell_ratio_5m"], 5.0)
 
+    def test_non_finite_market_values_are_kept_unknown(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            item = {
+                "chain": "solana", "token_address": "MintNonFinite",
+                "liquidity_usd": float("nan"), "buyers_5m": float("inf"),
+                "buys_5m": float("nan"), "sells_5m": 2,
+            }
+            track_early_flow([item], Path(tmp) / "early.json")
+            self.assertIsNone(item["early_flow"]["buy_sell_ratio_5m"])
+            saved = json.loads((Path(tmp) / "early.json").read_text(encoding="utf-8"))
+            row = saved["tokens"]["solana:MintNonFinite"]
+            self.assertIsNone(row["liquidity_usd"])
+            self.assertIsNone(row["buyers_5m"])
+            self.assertIsNone(row["buys_5m"])
+
     def test_creator_and_snipers_remain_unknown_when_provider_has_no_wallet_evidence(self):
         with tempfile.TemporaryDirectory() as tmp:
             item = {"chain": "solana", "token_address": "MintB", "liquidity_usd": 100}
