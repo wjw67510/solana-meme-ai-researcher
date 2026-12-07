@@ -265,7 +265,7 @@ class GeckoNewPoolTests(unittest.TestCase):
                 f"Program {RAYDIUM_CLMM_PROGRAM_ID} invoke [1]",
                 f"Program data: {encoded}",
                 f"Program {RAYDIUM_CLMM_PROGRAM_ID} success",
-            ]},
+            ], "innerInstructions": []},
         }}
         # Match the exact unix time represented by the Gecko timestamp.
         from datetime import datetime, timezone
