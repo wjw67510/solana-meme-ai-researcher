@@ -593,3 +593,42 @@ class UsdTurnoverEvidenceTests(unittest.TestCase):
         self.assertEqual(five["volume_usd_coverage_status"], "partial")
         self.assertIsNone(five["buy_volume_usd_observed"])
         self.assertIsNone(five["net_buy_volume_usd"])
+
+
+
+class WashTradeRoundTripTests(unittest.TestCase):
+    def test_same_wallet_atomic_buy_and_sell_signature_is_flagged(self):
+        result = analyze_early_wallet_flow([
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 100, "signature": "same", "log_index": 1},
+            {"timestamp": 1001, "wallet_address": "A", "side": "sell", "token_delta": 99, "signature": "same", "log_index": 2},
+        ], 1000)
+        diag = result["wash_trade_diagnostics"]
+        self.assertEqual(diag["atomic_same_wallet_buy_sell_signatures"], 1)
+        self.assertEqual(diag["status"], "SUSPICIOUS_SELF_ROUND_TRIPS")
+
+    def test_near_equal_same_wallet_buy_then_sell_within_30_seconds_is_flagged_as_pattern_not_proof(self):
+        result = analyze_early_wallet_flow([
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 100, "signature": "buy"},
+            {"timestamp": 1020, "wallet_address": "A", "side": "sell", "token_delta": 95, "signature": "sell"},
+            {"timestamp": 1021, "wallet_address": "B", "side": "buy", "token_delta": 20, "signature": "other"},
+        ], 1000)
+        diag = result["wash_trade_diagnostics"]
+        self.assertEqual(diag["rapid_same_wallet_round_trips_30s"], 1)
+        self.assertEqual(diag["status"], "LIMITED_SELF_ROUND_TRIP_PATTERN")
+        self.assertIn("不等于已证实洗量", diag["note"])
+
+    def test_no_sell_evidence_is_unknown_not_clean(self):
+        result = analyze_early_wallet_flow([
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 100}
+        ], 1000)
+        self.assertEqual(result["wash_trade_diagnostics"]["status"], "INSUFFICIENT_SELL_EVIDENCE")
+
+    def test_different_wallets_are_not_misclassified_as_self_round_trip(self):
+        result = analyze_early_wallet_flow([
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 100},
+            {"timestamp": 1002, "wallet_address": "B", "side": "sell", "token_delta": 100},
+        ], 1000)
+        self.assertEqual(result["wash_trade_diagnostics"]["status"], "NO_PATTERN_OBSERVED")
+        self.assertEqual(result["wash_trade_diagnostics"]["rapid_same_wallet_round_trips_30s"], 0)
+
+

@@ -264,6 +264,77 @@ def _build_risk_timeline(
         "note": "仅对带时间戳的价格/流动性快照和明确分类的池内卖出做时间邻近检查；5分钟内同时出现不证明因果。缺失数据不代表没有风险或没有卖出。",
     }
 
+
+def _wash_trade_diagnostics(valid: list[dict[str, Any]]) -> dict[str, Any]:
+    """Conservatively flag same-wallet round trips; never label them proven wash trading."""
+    by_wallet: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    by_signature_wallet: dict[tuple[str, str], set[str]] = defaultdict(set)
+    for row in valid:
+        by_wallet[row["_wallet"]].append(row)
+        signature = str(row.get("signature") or row.get("tx_signature") or row.get("transaction_signature") or "").strip()
+        if signature:
+            by_signature_wallet[(signature, row["_wallet"])].add(row["_side"])
+
+    atomic_round_trips = sum(
+        1 for sides in by_signature_wallet.values() if {"buy", "sell"}.issubset(sides)
+    )
+    rapid_round_trips = []
+    for wallet, rows in by_wallet.items():
+        buys = [row for row in rows if row["_side"] == "buy"]
+        sells = [row for row in rows if row["_side"] == "sell"]
+        for buy in buys:
+            candidates = [
+                sell for sell in sells
+                if 0 <= sell["_ts"] - buy["_ts"] <= 30
+                and 0.90 <= sell["_delta"] / buy["_delta"] <= 1.10
+                and str(sell.get("signature") or sell.get("tx_signature") or sell.get("transaction_signature") or "")
+                    != str(buy.get("signature") or buy.get("tx_signature") or buy.get("transaction_signature") or "")
+            ]
+            if candidates:
+                sell = min(candidates, key=lambda row: row["_ts"])
+                rapid_round_trips.append({
+                    "wallet": wallet,
+                    "buy_timestamp": buy["_ts"],
+                    "sell_timestamp": sell["_ts"],
+                    "latency_seconds": round(sell["_ts"] - buy["_ts"], 2),
+                    "buy_token_amount": round(buy["_delta"], 12),
+                    "sell_token_amount": round(sell["_delta"], 12),
+                    "token_amount_match_pct": round(min(buy["_delta"], sell["_delta"]) / max(buy["_delta"], sell["_delta"]) * 100, 2),
+                })
+                break
+
+    unique_wallets = len(by_wallet)
+    suspicious_wallets = len({item["wallet"] for item in rapid_round_trips})
+    flags = []
+    if atomic_round_trips:
+        flags.append("发现同一钱包在同一交易签名内同时出现买卖事件，需核验是否为原子往返")
+    if rapid_round_trips:
+        flags.append("发现同一钱包30秒内近似数量买入后卖出，可能是快速往返或套利，不足以单独证明刷量")
+    if not valid:
+        status = "UNKNOWN"
+    elif not any(row["_side"] == "sell" for row in valid):
+        status = "INSUFFICIENT_SELL_EVIDENCE"
+    elif atomic_round_trips or suspicious_wallets >= 2:
+        status = "SUSPICIOUS_SELF_ROUND_TRIPS"
+    elif suspicious_wallets == 1:
+        status = "LIMITED_SELF_ROUND_TRIP_PATTERN"
+    else:
+        status = "NO_PATTERN_OBSERVED"
+
+    return {
+        "status": status,
+        "atomic_same_wallet_buy_sell_signatures": atomic_round_trips,
+        "rapid_same_wallet_round_trips_30s": len(rapid_round_trips),
+        "wallets_with_rapid_round_trips": suspicious_wallets,
+        "wallets_observed": unique_wallets,
+        "rapid_round_trip_examples": rapid_round_trips[:10],
+        "matched_wallet_pair_patterns": "unavailable_without_decoded_counterparty_or_token_transfer_edges",
+        "circular_flow_patterns": "unavailable_without_decoded_token_transfer_graph",
+        "flags": flags,
+        "note": "这是保守的同钱包往返线索，不等于已证实洗量；正常套利或快速止损也可能产生类似模式。未观察到模式不代表没有刷量。",
+    }
+
+
 def analyze_early_wallet_flow(
     transactions: list[dict[str, Any]],
     launch_timestamp: int | float,
@@ -769,11 +840,14 @@ def analyze_early_wallet_flow(
         "note": "只对数据源明确分类的池内买卖成交做判断；无卖出记录代表卖压未知，不代表没有卖压。钱包集中和重复买入均不证明同一控制人或真实持仓。",
     }
 
+    wash_trade_diagnostics = _wash_trade_diagnostics(valid)
+
     return {
         "status": "observed" if any(row["_side"] == "buy" for row in valid) else "sell_only" if valid else "no_verified_pool_swaps",
         "observation_coverage": observation_coverage,
         "flow_quality": flow_quality,
         "creator_sell_monitoring": creator_sell_monitoring,
+        "wash_trade_diagnostics": wash_trade_diagnostics,
         "windows": windows,
         "unique_buyers_5m": window(300)["independent_buyers"],
         "unique_sellers_5m": window(300)["independent_sellers"],
