@@ -86,6 +86,117 @@ def _truthy(value: Any) -> bool:
     return False
 
 
+def _wallet_flow_confirmation(flow: Any) -> dict[str, Any]:
+    """Require internally consistent observed pool swaps before strict recommendation."""
+    failed = {
+        "passed": False,
+        "status": "missing_or_incomplete",
+        "transactions": None,
+        "independent_buyers": None,
+        "independent_sellers": None,
+        "reason": "深度池内成交钱包流缺失、覆盖不足或指标不一致",
+    }
+    if not isinstance(flow, dict) or flow.get("status") != "observed":
+        return failed
+    quality = flow.get("flow_quality")
+    if not isinstance(quality, dict) or quality.get("evidence_complete") is not True:
+        return failed
+    coverage = flow.get("observation_coverage")
+    if not isinstance(coverage, dict):
+        return failed
+
+    def integer(value: Any) -> int | None:
+        number = _finite_number(value)
+        if number is None or number < 0 or not number.is_integer():
+            return None
+        return int(number)
+
+    source_rows = integer(coverage.get("source_rows_received"))
+    valid_rows = integer(coverage.get("valid_swap_rows_before_dedup"))
+    unique_rows = integer(coverage.get("unique_swap_rows_counted"))
+    duplicate_rows = integer(coverage.get("duplicate_swap_events_removed"))
+    conflicting_rows = integer(coverage.get("conflicting_swap_rows_rejected"))
+    unkeyed_rows = integer(coverage.get("valid_rows_without_stable_event_id_retained"))
+    if (source_rows is None or valid_rows is None or unique_rows is None
+            or duplicate_rows is None or conflicting_rows is None or unkeyed_rows is None
+            or source_rows < valid_rows or unkeyed_rows != 0 or conflicting_rows != 0
+            or valid_rows != unique_rows + duplicate_rows + conflicting_rows):
+        return failed
+
+    windows = flow.get("windows")
+    five = windows.get("5m") if isinstance(windows, dict) else None
+    if not isinstance(five, dict):
+        return failed
+    transactions = integer(five.get("transactions"))
+    buys = integer(five.get("buy_transactions"))
+    sells = integer(five.get("sell_transactions"))
+    buyers = integer(five.get("independent_buyers"))
+    sellers = integer(five.get("independent_sellers"))
+    if None in (transactions, buys, sells, buyers, sellers):
+        return failed
+    if (transactions != buys + sells or buyers > buys or sellers > sells
+            or transactions < 7 or buyers < 5 or sellers < 2
+            or unique_rows < transactions):
+        return failed
+
+    wallets = five.get("wallets")
+    if not isinstance(wallets, list) or any(
+        not isinstance(wallet, str) or not wallet.strip() for wallet in wallets
+    ):
+        return failed
+    unique_wallets = len({wallet.strip() for wallet in wallets})
+    if unique_wallets < max(buyers, sellers) or unique_wallets > buyers + sellers:
+        return failed
+
+    net_buy = _finite_number(five.get("net_buy_token_amount"))
+    ratio = _finite_number(five.get("buy_sell_amount_ratio"))
+    repeat_rate = _finite_number(five.get("repeat_buyer_rate_pct"))
+    repeat_buyers = integer(five.get("repeat_buyers"))
+    repeat_buy_transactions = integer(five.get("repeat_buy_transactions"))
+    concentration = five.get("token_amount_concentration")
+    top_share = _finite_number(
+        concentration.get("top1_share_pct")
+        if isinstance(concentration, dict) else None
+    )
+    repeat_metrics_consistent = (
+        repeat_buyers is not None and repeat_buy_transactions is not None
+        and repeat_buy_transactions == buys - buyers
+        and repeat_buyers <= repeat_buy_transactions
+        and repeat_buyers <= buyers
+        and (repeat_buy_transactions == 0 or repeat_buyers > 0)
+        and (repeat_buy_transactions > 0 or buys == buyers)
+        and repeat_rate is not None and buyers > 0
+        and abs(repeat_rate - round(repeat_buyers / buyers * 100, 2)) <= 0.01
+    )
+    buy_amount = _finite_number(five.get("buy_token_amount"))
+    sell_amount = _finite_number(five.get("sell_token_amount"))
+    amount_tolerance = max(1e-9, abs(buy_amount or 0) * 1e-10, abs(sell_amount or 0) * 1e-10)
+    amounts_consistent = (
+        buy_amount is not None and sell_amount is not None
+        and buy_amount > 0 and sell_amount > 0
+        and net_buy is not None
+        and abs((buy_amount - sell_amount) - net_buy) <= amount_tolerance
+        and ratio is not None
+        and abs(ratio - round(buy_amount / sell_amount, 4)) <= 0.0001
+    )
+    minimum_top_share = 100 / buyers if buyers > 0 else None
+    if (net_buy is None or net_buy <= 0 or ratio is None or ratio < 1
+            or not amounts_consistent
+            or not repeat_metrics_consistent or repeat_rate is None or not 0 <= repeat_rate < 50
+            or top_share is None or not 0 < top_share < 50
+            or minimum_top_share is None or top_share + 0.005 < minimum_top_share):
+        return failed
+
+    return {
+        "passed": True,
+        "status": "observed_consistent",
+        "transactions": transactions,
+        "independent_buyers": buyers,
+        "independent_sellers": sellers,
+        "reason": "池内成交方向、参与钱包、覆盖计数及集中度指标交叉一致",
+    }
+
+
 def _short_window_signal(x: dict[str, Any]) -> dict[str, Any]:
     """Prefer the strongest observed 5m/15m signal; never infer missing values."""
     observations = []
@@ -396,6 +507,11 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     # Wallet risk is based only on provider-classified swaps and persisted liquidity snapshots.
     # Thresholds are explicit heuristics, not proof of coordinated selling.
     flow = x.get("wallet_flow") if isinstance(x.get("wallet_flow"), dict) else {}
+    wallet_flow_confirmation = _wallet_flow_confirmation(flow)
+    if not wallet_flow_confirmation["passed"]:
+        objections.append(
+            "深度池内成交钱包流未通过独立交叉验证（缺失、覆盖不足或买卖/钱包指标不一致），暂不进入严格强推荐"
+        )
     behavior = flow.get("wallet_behavior") if isinstance(flow.get("wallet_behavior"), dict) else {}
     five_minute = (flow.get("windows") or {}).get("5m") or {}
     early_sell_rows = behavior.get("early_buyer_later_sells") or []
@@ -589,10 +705,15 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         objections.append("合约风险数据不完整，关键权限/持仓字段未知" + (f"：{','.join(missing)}" if missing else ""))
     allowed_missing = (
         "缺少5分钟/15分钟独立买家数据，短线买盘未确认",
+        "深度池内成交钱包流未通过独立交叉验证（缺失、覆盖不足或买卖/钱包指标不一致），暂不进入严格强推荐",
     )
     passed = not [item for item in objections if item not in allowed_missing and not item.startswith("当前仅由")]
     gem_score = max(0, min(100, points))
-    strong = passed and security_checked and security_fresh and security_complete and gem_score >= 70 and short["positive"] and source_count >= 2
+    strong = (
+        passed and security_checked and security_fresh and security_complete
+        and wallet_flow_confirmation["passed"]
+        and gem_score >= 70 and short["positive"] and source_count >= 2
+    )
     if strong:
         grade, label = "STRONG_WATCH", "严格条件通过"
         trade_action = "可考虑买入"
@@ -614,6 +735,7 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         "gem_score": gem_score,
         "gem_grade": grade,
         "short_window_signal": short,
+        "wallet_flow_confirmation": wallet_flow_confirmation,
         "wallet_risk": wallet_risk,
         "source_count": source_count,
         "volume_5m_usd": volume_5m if x.get("volume_5m_usd") is not None else None,
@@ -644,7 +766,7 @@ def build_decisions(results: list[dict[str, Any]]) -> dict[str, Any]:
         "chain", "token_name", "token_symbol", "token_address", "price_usd", "pool_age_hours", "security_provider",
         "trade_action", "trade_action_reason",
         "liquidity_usd", "volume_24h_usd", "decision", "gem_score", "gem_grade", "short_window_signal",
-        "source_count", "reasons", "objections", "wallet_risk", "security_status", "security_checked", "security_complete",
+        "source_count", "reasons", "objections", "wallet_flow_confirmation", "wallet_risk", "security_status", "security_checked", "security_complete",
         "contract_source_verified", "contract_source_status", "ave_risk_score", "ave_risk_score_pct",
         "ave_risk_score_block_threshold", "ave_risk_level", "ave_risk_flags", "security_provider_results",
         "security_checked_at", "security_fresh", "ave_security_missing_fields", "risk_flags",

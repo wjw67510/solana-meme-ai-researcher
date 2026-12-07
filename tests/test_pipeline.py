@@ -390,7 +390,42 @@ class EarlyTokenDecisionTests(unittest.TestCase):
                 "ave_risk_checked": True, "security_checked_at": datetime.now(timezone.utc).isoformat(), "ave_security_complete": True,
                 "ave_security_missing_fields": [], "ave_security_status": "关键风险字段齐全",
                 "rugcheck_lp_locked_pct": 100,
-                "goplus_lp_holder_analysis": {"lock_coverage_complete": True, "locked_lp_share_pct": 100}}
+                "goplus_lp_holder_analysis": {"lock_coverage_complete": True, "locked_lp_share_pct": 100},
+                "wallet_flow": {
+                    "status": "observed",
+                    "observation_coverage": {
+                        "source_rows_received": 7,
+                        "valid_swap_rows_before_dedup": 7,
+                        "unique_swap_rows_counted": 7,
+                        "duplicate_swap_events_removed": 0,
+                        "conflicting_swap_rows_rejected": 0,
+                        "conflicting_swap_event_ids": 0,
+                        "valid_rows_without_stable_event_id_retained": 0,
+                    },
+                    "flow_quality": {"evidence_complete": True},
+                    "windows": {"5m": {
+                        "transactions": 7, "buy_transactions": 5, "sell_transactions": 2,
+                        "independent_buyers": 5, "independent_sellers": 2,
+                        "wallets": ["buyer-1", "buyer-2", "buyer-3", "buyer-4", "buyer-5", "seller-1", "seller-2"],
+                        "net_buy_token_amount": 125, "buy_sell_amount_ratio": 1.8,
+                        "buy_token_amount": 281.25, "sell_token_amount": 156.25,
+                        "repeat_buyers": 0, "repeat_buy_transactions": 0,
+                        "repeat_buyer_rate_pct": 0,
+                        "token_amount_concentration": {"top1_share_pct": 20},
+                    }},
+                }}
+
+    def test_conflicting_swap_identity_rows_block_strong_watch(self):
+        from meme_researcher.decision import assess_token
+        x = self.candidate(1.0)
+        x["wallet_flow"]["observation_coverage"]["conflicting_swap_rows_rejected"] = 2
+        x["wallet_flow"]["observation_coverage"]["conflicting_swap_event_ids"] = 1
+        x["wallet_flow"]["observation_coverage"]["valid_swap_rows_before_dedup"] = 7
+        x["wallet_flow"]["observation_coverage"]["unique_swap_rows_counted"] = 5
+        result = assess_token(x)
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+        self.assertTrue(any("深度池内成交钱包流缺失、覆盖不足或指标不一致" in item
+                            for item in result["objections"]))
 
     def test_fresh_active_token_can_be_recommended_for_research(self):
         from meme_researcher.decision import assess_token
