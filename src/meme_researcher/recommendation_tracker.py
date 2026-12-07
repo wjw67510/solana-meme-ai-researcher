@@ -855,8 +855,21 @@ def update_recommendation_tracker(
         existing.add(identity)
         newly_tracked += 1
 
-    # Retain a bounded history while keeping newest recommendations.
-    output = output[-500:]
+    # Keep recent history bounded, but never evict an undelivered security alert.
+    # Pending rows may temporarily take the total above 500; they are removed only
+    # after Telegram confirms delivery and the acknowledgement is persisted.
+    recent = output[-500:]
+    recent_ids = {
+        token_identity(item.get("chain"), item.get("token_address"))
+        for item in recent if isinstance(item, dict)
+    }
+    older_pending = [
+        item for item in output[:-500]
+        if isinstance(item, dict)
+        and item.get("security_alert_pending")
+        and token_identity(item.get("chain"), item.get("token_address")) not in recent_ids
+    ]
+    output = older_pending + recent
     state = {
         "schema_version": 2,
         "updated_at": timestamp,
