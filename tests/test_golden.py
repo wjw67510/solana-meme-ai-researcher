@@ -189,12 +189,7 @@ class GoldenTrackerTests(unittest.TestCase):
             self.assertEqual(result["tokens"]["solana:A"]["observations"], 1)
             self.assertIsInstance(result["tokens"]["solana:A"]["forward_checkpoints"], dict)
 
-
-if __name__ == "__main__":
-    unittest.main()
-
-
-    def test_pool_creation_time_and_discovery_lag_are_recorded_separately_from_first_seen(self):
+def test_pool_creation_time_and_discovery_lag_are_recorded_separately_from_first_seen(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "golden.json"
             result = update_golden_tracker(path, [{
@@ -230,3 +225,7 @@ if __name__ == "__main__":
             row = result["tokens"]["bsc:0xage"]
             self.assertAlmostEqual(row["pool_age_hours_at_first_observation"], 2.5)
             self.assertEqual(row["discovery_lag_source"], "derived_from_provider_pool_age")
+
+
+if __name__ == "__main__":
+    unittest.main()
