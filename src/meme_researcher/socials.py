@@ -73,7 +73,7 @@ def annotate_reused_social_links(candidates: list[dict[str, Any]]) -> dict[str, 
             "url": item["url"],
             "token_count": len(identities),
             "tokens": identities[:20],
-            "note": "同一公开链接被多个代币使用；可能是同一团队，也可能是公共入口/合法多项目账号，需人工核验",
+            "note": "同一公开链接被多个代币使用；可能是同一团队，也可能是公共入口/合法多项目账号；这不是共同控制人结论，需人工核验",
         }
         clusters.append(cluster)
         for identity in identities:
