@@ -881,7 +881,7 @@ def analyze_early_wallet_flow(
         "rapid_liquidity_drop": rapid_liquidity_drop,
         "missing": [
             name for name, present in (
-                ("decoded_native_transfers", any(row.get("native_transfers") for row in valid)),
+                ("decoded_native_transfers", native_transfer_rows > 0),
                 ("creator_wallet", bool(creator_wallet)),
                 ("two_or_more_liquidity_snapshots", len(liquidity) >= 2),
                 ("launch_slot", launch_slot is not None),
