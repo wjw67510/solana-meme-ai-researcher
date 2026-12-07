@@ -523,7 +523,6 @@ class StrictGoldenGateTests(unittest.TestCase):
 
 
 
-undefined
 
     def test_high_gmgn_creator_hold_rate_blocks_strong_watch(self):
         candidate = strong_candidate(security_checked=True)
