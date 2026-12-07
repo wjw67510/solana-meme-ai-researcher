@@ -550,3 +550,35 @@ class TurnoverQualityTests(unittest.TestCase):
                                           "independent_sellers": 1})
         self.assertEqual(result["status"], "UNKNOWN")
         self.assertTrue(result["flags"])
+
+    def test_malformed_nested_fields_and_unhashable_wallets_do_not_crash(self):
+        from meme_researcher.wallet_flow import assess_turnover_quality
+        result = assess_turnover_quality({
+            "transactions": 24, "buy_transactions": 16, "sell_transactions": 8,
+            "independent_buyers": 6, "independent_sellers": 3,
+            "wallets": [" wallet-a ", {}, ["nested"], "WALLET-A"],
+            "token_amount_concentration": "malformed",
+            "repeat_buyer_rate_pct": 150, "buy_sell_amount_ratio": True,
+            "net_buy_token_amount": 5,
+        })
+        self.assertEqual(result["status"], "BROAD_PARTICIPATION")
+        self.assertEqual(result["unique_wallets"], 1)
+        self.assertIsNone(result["top_buyer_token_share_pct"])
+        self.assertIsNone(result["buy_sell_amount_ratio"])
+
+    def test_invalid_percentage_and_fractional_counts_are_not_trusted(self):
+        from meme_researcher.wallet_flow import assess_turnover_quality
+        result = assess_turnover_quality({
+            "transactions": 20.5, "buy_transactions": 10, "sell_transactions": 10,
+            "independent_buyers": 6, "independent_sellers": 3,
+            "repeat_buyer_rate_pct": -1,
+            "token_amount_concentration": {"top1_share_pct": 140},
+            "net_buy_token_amount": 2,
+        })
+        self.assertEqual(result["status"], "UNKNOWN")
+        self.assertTrue(result["flags"])
+
+    def test_non_dict_window_remains_unknown(self):
+        from meme_researcher.wallet_flow import assess_turnover_quality
+        result = assess_turnover_quality(None)
+        self.assertEqual(result["status"], "UNKNOWN")
