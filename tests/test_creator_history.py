@@ -67,6 +67,56 @@ class CreatorHistoryTests(unittest.TestCase):
             analyze_creator_history(rows, path)
             self.assertEqual(rows[0]["creator_history"]["prior_observed_token_count"], 0)
 
+    def test_duplicate_publication_of_same_snapshot_does_not_inflate_observation_count(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "snapshots.jsonl"
+            snapshot = {"generated_at": "2026-12-07T12:00:00Z", "results": [
+                {"chain": "solana", "token_address": "OLD", "creator_address": "CREATOR", "price_usd": 1.0}
+            ]}
+            append_snapshot(path, snapshot)
+            append_snapshot(path, snapshot)
+            rows = [{"chain": "solana", "token_address": "NEW", "creator_address": "CREATOR"}]
+            summary = analyze_creator_history(rows, path)
+            history = rows[0]["creator_history"]
+            self.assertEqual(history["prior_observed_token_count"], 1)
+            self.assertEqual(history["prior_tokens_with_multiple_price_observations"], 0)
+            self.assertEqual(summary["deduplicated_snapshot_observations"], 1)
+
+    def test_same_snapshot_duplicate_rows_do_not_create_multiple_observations(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "snapshots.jsonl"
+            append_snapshot(path, {"generated_at": "2026-12-07T12:00:00Z", "results": [
+                {"chain": "solana", "token_address": "OLD", "creator_address": "CREATOR", "price_usd": 1.0},
+                {"chain": "solana", "token_address": "OLD", "creator_address": "CREATOR", "price_usd": 0.1},
+            ]})
+            rows = [{"chain": "solana", "token_address": "NEW", "creator_address": "CREATOR"}]
+            summary = analyze_creator_history(rows, path)
+            self.assertEqual(rows[0]["creator_history"]["prior_tokens_with_multiple_price_observations"], 0)
+            self.assertEqual(summary["deduplicated_snapshot_observations"], 1)
+
+    def test_unreadable_snapshot_history_is_reported_as_unavailable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "not-a-file"
+            path.mkdir()
+            rows = [{"chain": "solana", "token_address": "NEW", "creator_address": "CREATOR"}]
+            summary = analyze_creator_history(rows, path)
+            self.assertEqual(summary["history_source_status"], "unavailable")
+            self.assertEqual(rows[0]["creator_history_status"], "history_unavailable")
+            self.assertFalse(rows[0]["creator_history_hard_block"])
+
+    def test_malformed_snapshot_lines_are_counted_without_discarding_valid_history(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "snapshots.jsonl"
+            append_snapshot(path, {"generated_at": "2026-12-07T12:00:00Z", "results": [
+                {"chain": "solana", "token_address": "OLD", "creator_address": "CREATOR", "price_usd": 1.0}
+            ]})
+            with path.open("a", encoding="utf-8") as stream:
+                stream.write("{broken json\\n")
+            rows = [{"chain": "solana", "token_address": "NEW", "creator_address": "CREATOR"}]
+            summary = analyze_creator_history(rows, path)
+            self.assertEqual(rows[0]["creator_history"]["prior_observed_token_count"], 1)
+            self.assertEqual(summary["malformed_snapshot_rows_skipped"], 1)
+
     def test_snapshot_persists_explicit_creator_address(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "snapshots.jsonl"
