@@ -86,16 +86,16 @@ def discover_market_tokens(limit_per_chain: int = 50) -> tuple[list[dict[str, An
                     "token_name": row.get("name") or row.get("token_name") or "Unknown",
                     "token_symbol": row.get("symbol") or "N/A",
                     "price_usd": row.get("current_price_usd") or row.get("price"),
-                    "liquidity_usd": _num(row.get("main_pair_tvl") or row.get("tvl")),
-                    "volume_24h_usd": _num(row.get("token_tx_volume_usd_24h") or row.get("tx_volume_u_24h")),
-                    "buys_24h": int(_num(row.get("token_buy_tx_count_24h") or row.get("buy_tx_count_24h"))),
-                    "sells_24h": int(_num(row.get("token_sell_tx_count_24h") or row.get("sell_tx_count_24h"))),
-                    "price_change_1h_pct": _num(row.get("token_price_change_1h") or row.get("price_change_1h")),
-                    "price_change_24h_pct": _num(row.get("token_price_change_24h") or row.get("price_change_24h")),
-                    "fdv_usd": _num(row.get("fdv")),
-                    "market_cap_usd": _num(row.get("market_cap") or row.get("market_cap_usd")),
+                    "liquidity_usd": _strict_num(row.get("main_pair_tvl") if row.get("main_pair_tvl") is not None else row.get("tvl")),
+                    "volume_24h_usd": _strict_num(row.get("token_tx_volume_usd_24h") if row.get("token_tx_volume_usd_24h") is not None else row.get("tx_volume_u_24h")),
+                    "buys_24h": _strict_count(row.get("token_buy_tx_count_24h") if row.get("token_buy_tx_count_24h") is not None else row.get("buy_tx_count_24h")),
+                    "sells_24h": _strict_count(row.get("token_sell_tx_count_24h") if row.get("token_sell_tx_count_24h") is not None else row.get("sell_tx_count_24h")),
+                    "price_change_1h_pct": _strict_num(row.get("token_price_change_1h") if row.get("token_price_change_1h") is not None else row.get("price_change_1h")),
+                    "price_change_24h_pct": _strict_num(row.get("token_price_change_24h") if row.get("token_price_change_24h") is not None else row.get("price_change_24h")),
+                    "fdv_usd": _strict_num(row.get("fdv")),
+                    "market_cap_usd": _strict_num(row.get("market_cap") if row.get("market_cap") is not None else row.get("market_cap_usd")),
                     "pool_age_hours": _age_hours(created),
-                    "holders": int(_num(row.get("holders"))),
+                    "holders": _strict_count(row.get("holders")),
                     "ave_created_at": created,
                     "ave_source_topics": [],
                     "research_score": 0,
@@ -108,12 +108,12 @@ def discover_market_tokens(limit_per_chain: int = 50) -> tuple[list[dict[str, An
             # Keep the freshest non-empty board values without erasing known values.
             for field, value in (
                 ("price_usd", row.get("current_price_usd") or row.get("price")),
-                ("liquidity_usd", _num(row.get("main_pair_tvl") or row.get("tvl"))),
-                ("volume_24h_usd", _num(row.get("token_tx_volume_usd_24h") or row.get("tx_volume_u_24h"))),
-                ("price_change_24h_pct", _num(row.get("token_price_change_24h") or row.get("price_change_24h"))),
-                ("market_cap_usd", _num(row.get("market_cap") or row.get("market_cap_usd"))),
+                ("liquidity_usd", _strict_num(row.get("main_pair_tvl") if row.get("main_pair_tvl") is not None else row.get("tvl"))),
+                ("volume_24h_usd", _strict_num(row.get("token_tx_volume_usd_24h") if row.get("token_tx_volume_usd_24h") is not None else row.get("tx_volume_u_24h"))),
+                ("price_change_24h_pct", _strict_num(row.get("token_price_change_24h") if row.get("token_price_change_24h") is not None else row.get("price_change_24h"))),
+                ("market_cap_usd", _strict_num(row.get("market_cap") if row.get("market_cap") is not None else row.get("market_cap_usd"))),
             ):
-                if value not in (None, "", 0, 0.0):
+                if value is not None:
                     item[field] = value
             counts[chain] += 1
     return list(merged.values()), errors
@@ -129,10 +129,28 @@ def fetch_contract_risk(token_address: str, chain: str) -> dict[str, Any]:
 
 
 def _num(value: Any) -> float:
+    """Legacy zero-default parser used only by non-decision display helpers."""
+    parsed = _strict_num(value)
+    return parsed if parsed is not None else 0.0
+
+
+def _strict_num(value: Any) -> float | None:
+    """Parse provider numerics without turning missing, bool, NaN or junk into zero."""
+    import math
+    if value is None or value == "" or isinstance(value, bool):
+        return None
     try:
-        return float(value or 0)
-    except (TypeError, ValueError):
-        return 0.0
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _strict_count(value: Any) -> int | None:
+    number = _strict_num(value)
+    if number is None or number < 0 or not number.is_integer():
+        return None
+    return int(number)
 
 
 def _age_hours(timestamp: Any) -> float | None:
@@ -174,18 +192,19 @@ def summarize_contract_risk(data: dict[str, Any]) -> dict[str, Any]:
     ):
         if active(key):
             flags.append(label)
-    buy_tax = _num(data.get("buy_tax"))
-    sell_tax = _num(data.get("sell_tax"))
-    if buy_tax > 10:
+    buy_tax = _strict_num(data.get("buy_tax"))
+    sell_tax = _strict_num(data.get("sell_tax"))
+    if buy_tax is not None and buy_tax > 10:
         flags.append(f"买入税偏高：{buy_tax:g}%")
-    if sell_tax > 10:
+    if sell_tax is not None and sell_tax > 10:
         flags.append(f"卖出税偏高：{sell_tax:g}%")
-    creator_pct = _num(data.get("creator_percent"))
-    if creator_pct > 5:
+    creator_pct = _strict_num(data.get("creator_percent"))
+    if creator_pct is not None and creator_pct > 5:
         flags.append(f"创建者持仓比例偏高：{creator_pct:g}%")
     holders = data.get("token_holders_rank") or []
     if isinstance(holders, list):
-        top10 = sum(_num(x.get("percent")) * 100 for x in holders[:10] if isinstance(x, dict) and not x.get("is_lp"))
+        top10_values = [_strict_num(x.get("percent")) for x in holders[:10] if isinstance(x, dict) and not x.get("is_lp")]
+        top10 = sum(value * 100 for value in top10_values if value is not None)
         if top10 > 40:
             flags.append(f"前十持有人集中度偏高：约{top10:.1f}%")
     # AVE can use -1 (and other non-binary sentinels) for "not checked".
@@ -201,6 +220,9 @@ def summarize_contract_risk(data: dict[str, Any]) -> dict[str, Any]:
     for key in ("creator_percent", "token_holders_rank"):
         if key not in data or data.get(key) is None:
             missing_fields.append(key)
+    for key, parsed in (("buy_tax", buy_tax), ("sell_tax", sell_tax), ("creator_percent", creator_pct)):
+        if key in data and data.get(key) is not None and parsed is None:
+            missing_fields.append(key + "（数值格式无效）")
 
     # Apply an explicit project policy to AVE's numeric risk score as well as
     # its categorical label. This is OUR conservative shortlist cutoff, not an
@@ -249,15 +271,19 @@ def summarize_contract_risk(data: dict[str, Any]) -> dict[str, Any]:
     holder_rows = data.get("token_holders_rank")
     if not isinstance(holder_rows, list) or len(holder_rows) < 10:
         missing_fields.append("token_holders_rank（不足10条持有人记录）")
-    elif any(not isinstance(row, dict) or row.get("percent") is None for row in holder_rows[:10]):
+    elif any(not isinstance(row, dict) or _strict_num(row.get("percent")) is None for row in holder_rows[:10]):
         missing_fields.append("token_holders_rank.percent（前10持有人比例不完整）")
     top10_holder_percent = None
     if isinstance(holder_rows, list):
-        top10_holder_percent = round(sum(
-            _num(row.get("percent")) * 100
+        holder_values = [
+            _strict_num(row.get("percent"))
             for row in holder_rows[:10]
             if isinstance(row, dict) and not row.get("is_lp")
-        ), 2)
+        ]
+        top10_holder_percent = (
+            round(sum(value * 100 for value in holder_values if value is not None), 2)
+            if all(value is not None for value in holder_values) else None
+        )
     if data.get("err_code") not in (None, 0, "0"):
         status = "AVE 风险接口返回异常，未完成检查"
     elif not data:
