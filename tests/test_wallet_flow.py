@@ -358,7 +358,7 @@ class SwapEventDeduplicationTests(unittest.TestCase):
         self.assertEqual(followup["5m"]["sell_transactions"], 1)
         self.assertEqual(followup["5m"]["first_sell_latency_seconds"], 99)
         self.assertEqual(followup["5m"]["sell_amount_vs_early_buy_pct"], 25.0)
-        self.assertEqual(followup["15m"]["status"], "awaiting_window")
+        self.assertEqual(followup["15m"]["status"], "sell_observed")
 
     def test_no_sell_is_only_reported_when_returned_feed_reaches_window_end(self):
         rows = [
@@ -372,7 +372,7 @@ class SwapEventDeduplicationTests(unittest.TestCase):
         self.assertEqual(followup["5m"]["sell_transactions"], 0)
         self.assertIsNone(followup["5m"]["sell_amount_vs_early_buy_pct"])
         self.assertEqual(followup["15m"]["status"], "awaiting_window")
-        self.assertIn("不等于没有卖出或仍然持有", behavior["sell_followup_note"])
+        self.assertIn("不证明完整成交覆盖、未卖出或仍持有", behavior["sell_followup_note"])
 
     def test_later_sell_is_assigned_only_to_windows_it_falls_inside(self):
         rows = [
@@ -385,7 +385,7 @@ class SwapEventDeduplicationTests(unittest.TestCase):
         self.assertEqual(followup["15m"]["status"], "no_sell_observed_in_returned_feed")
         self.assertEqual(followup["1h"]["status"], "sell_observed")
         self.assertEqual(followup["1h"]["sell_token_amount"], 40)
-        self.assertEqual(followup["6h"]["status"], "awaiting_window")
+        self.assertEqual(followup["6h"]["status"], "sell_observed")
 
     def test_price_decline_or_transfer_never_becomes_a_verified_wallet_sell(self):
         rows = [
