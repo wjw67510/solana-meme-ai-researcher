@@ -864,6 +864,23 @@ def update_recommendation_tracker(
         if item.get("recommendation_revoked"):
             item["status_before_revocation"] = item.get("status")
             item["status"] = "已撤销推荐资格"
+        # Migrate legacy pending alerts that predate event IDs. The identity
+        # excludes the scan timestamp so a failed retry keeps the same event.
+        if item.get("security_alert_pending") is True and not (
+            isinstance(item.get("security_alert_pending_event_id"), str)
+            and item.get("security_alert_pending_event_id")
+        ):
+            event_material = json.dumps(
+                [
+                    identity[0], identity[1],
+                    sorted(set(item.get("security_alert_pending_reasons") or [])),
+                    sorted(set(item.get("security_alert_pending_observed_risks") or [])),
+                ],
+                ensure_ascii=False, separators=(",", ":"),
+            )
+            item["security_alert_pending_event_id"] = hashlib.sha256(
+                event_material.encode("utf-8")
+            ).hexdigest()
         output.append(item)
 
     existing = {
