@@ -51,14 +51,12 @@ class XSocialTests(unittest.TestCase):
 
 
     def test_disclosed_and_unmarked_mentions_are_separated_without_claiming_community_activity(self):
-        xml = f"""<rss><channel>
-        <item><title>Sponsored coverage of {MINT}</title>
+        paid_xml = f"""<rss><channel><item><title>Sponsored coverage of {MINT}</title>
         <link>https://x.com/paidsource/status/1</link>
-        <pubDate>Sun, 06 Dec 2026 16:00:00 GMT</pubDate></item>
-        <item><title>Research note mentions {MINT}</title>
+        <pubDate>Sun, 06 Dec 2026 16:00:00 GMT</pubDate></item></channel></rss>"""
+        unmarked_xml = f"""<rss><channel><item><title>Research note mentions {MINT}</title>
         <link>https://x.com/observer/status/2</link>
-        <pubDate>Sun, 06 Dec 2026 16:01:00 GMT</pubDate></item>
-        </channel></rss>"""
+        <pubDate>Sun, 06 Dec 2026 16:01:00 GMT</pubDate></item></channel></rss>"""
         candidate = {"chain": "solana", "token_address": MINT, "research_score": 88}
         collect_x_mentions(
             [candidate],
@@ -66,9 +64,7 @@ class XSocialTests(unittest.TestCase):
                 {"handle": "paidsource", "feed_url": "https://rss.example/paid"},
                 {"handle": "observer", "feed_url": "https://rss.example/observer"},
             ],
-            fetcher=lambda url: xml if url.endswith("/paid") else xml.replace(
-                "Sponsored coverage", "Independent note"
-            ).replace("paidsource/status/1", "observer/status/2"),
+            fetcher=lambda url: paid_xml if url.endswith("/paid") else unmarked_xml,
             now=datetime(2026, 12, 6, 16, 5, tzinfo=timezone.utc),
         )
         quality = candidate["x_mention_quality"]
