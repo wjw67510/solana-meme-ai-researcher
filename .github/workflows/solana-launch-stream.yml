@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: solana-launch-stream-persistence
+  group: launchpad-event-ledger-persistence
   cancel-in-progress: false
 
 jobs:
@@ -33,7 +33,7 @@ jobs:
           SOLANA_LAUNCH_STATE: data/solana_launch_events.json
         run: python -m meme_researcher.solana_launch_stream
       - name: Persist launch event ledger
-        if: always()
+        if: success()
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
