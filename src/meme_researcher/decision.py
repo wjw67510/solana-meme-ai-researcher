@@ -594,6 +594,11 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     # Unknown security is a hard blocker; missing data is never interpreted as safe.
     security_checked = _truthy(x.get("ave_risk_checked"))
     security_complete = _truthy(x.get("ave_security_complete"))
+    invalid_security_fields = list(x.get("ave_security_invalid_fields") or [])
+    if invalid_security_fields:
+        objections.append(
+            "安全数据源返回明确无效的字段，备用来源不能覆盖该异常：" + ",".join(invalid_security_fields)
+        )
     # Security evidence is only valid for a short window. A previous scan must
     # never keep a candidate eligible after its provider report has gone stale.
     checked_at_raw = x.get("security_checked_at")
