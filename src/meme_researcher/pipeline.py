@@ -29,7 +29,7 @@ from meme_researcher.wallets import monitor_smart_wallets, append_wallet_snapsho
 from meme_researcher.team import run_team_review
 from meme_researcher.public_wallets import monitor_public_wallets, append_public_wallet_snapshot
 from meme_researcher.cross_token_wallets import record_cross_token_early_buyers, update_wallet_forward_performance, build_cross_token_association_graph, load_cross_token_wallet_history, attach_wallet_track_records
-from meme_researcher.recommendation_tracker import exclude_revoked_from_decision_summary, load_recommendation_targets, update_recommendation_tracker
+from meme_researcher.recommendation_tracker import acknowledge_security_alerts, exclude_revoked_from_decision_summary, load_recommendation_targets, update_recommendation_tracker
 from meme_researcher.identity import normalize_chain_address, token_identity
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -1538,6 +1538,11 @@ def main() -> int:
             history_path.parent / "recommendation_followup_alerts.json",
             include_all=False,
         )
+        sent_security_identities = report["recommendation_followup_alerts"].get("sent_identities") or []
+        if sent_security_identities:
+            report["recommendation_followup_alerts"]["pending_security_alerts_acknowledged"] = (
+                acknowledge_security_alerts(recommendation_tracker_path, sent_security_identities)
+            )
     else:
         report["recommendation_followup_alerts"] = {"status": "test_mode", "sent": 0}
     notification = send_test_message() if os.getenv('TELEGRAM_TEST_MESSAGE', '').strip().lower() == 'true' else send_candidate_alerts(report, sent_path)
