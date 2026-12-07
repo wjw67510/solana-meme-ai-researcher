@@ -124,5 +124,32 @@ class CreatorHistoryTests(unittest.TestCase):
             self.assertEqual(history["drawdown_sample_count"], 0)
 
 
+    def test_repeated_severe_prior_creator_drawdowns_trigger_hard_block(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "snapshots.jsonl"
+            for token, prices in (("OLD1", (10.0, 1.0)), ("OLD2", (20.0, 2.0)), ("OLD3", (5.0, 6.0))):
+                for price in prices:
+                    append_snapshot(path, {"results": [
+                        {"chain": "solana", "token_address": token, "creator_address": "REPEAT_RUG_CREATOR", "price_usd": price}
+                    ]})
+            rows = [{"chain": "solana", "token_address": "NEW", "creator_address": "REPEAT_RUG_CREATOR"}]
+            summary = analyze_creator_history(rows, path)
+            self.assertTrue(rows[0]["creator_history_hard_block"])
+            self.assertEqual(rows[0]["creator_history"]["drawdown_sample_count"], 3)
+            self.assertEqual(rows[0]["creator_history"]["prior_tokens_with_80pct_observed_drawdown"], 2)
+            self.assertEqual(summary["creators_hard_blocked"], 1)
+
+    def test_small_creator_history_sample_does_not_hard_block(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "snapshots.jsonl"
+            for price in (10.0, 1.0):
+                append_snapshot(path, {"results": [
+                    {"chain": "solana", "token_address": "OLD1", "creator_address": "CREATOR", "price_usd": price}
+                ]})
+            rows = [{"chain": "solana", "token_address": "NEW", "creator_address": "CREATOR"}]
+            analyze_creator_history(rows, path)
+            self.assertFalse(rows[0]["creator_history_hard_block"])
+
+
 if __name__ == "__main__":
     unittest.main()

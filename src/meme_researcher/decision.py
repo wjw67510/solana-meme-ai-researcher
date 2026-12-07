@@ -192,6 +192,9 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     flags = list(x.get("risk_flags") or [])
     reasons: list[str] = []
     objections: list[str] = _critical_security_blockers(x) + _liquidity_exit_control_blockers(x)
+    if x.get("creator_history_hard_block") is True:
+        reason = str(x.get("creator_history_block_reason") or "创建者历史出现重复严重回撤模式")
+        objections.append(reason)
     points = 0
 
     # EVM source verification is a mandatory gate, not a soft score.
@@ -554,7 +557,7 @@ def build_decisions(results: list[dict[str, Any]]) -> dict[str, Any]:
         "buyers_15m", "sellers_15m", "price_change_5m_pct", "price_change_15m_pct",
         "url", "social_presence", "social_status", "x_url", "telegram_url", "discord_url",
         "website_url", "x_followers", "x_followers_status", "creator_launch_history",
-        "creator_history_status", "dexscreener_boosted", "community_takeover", "research_notes",
+        "creator_history_status", "creator_history", "creator_history_hard_block", "creator_history_block_reason", "dexscreener_boosted", "community_takeover", "research_notes",
         "smart_wallet_overlap_count", "smart_wallets", "gmgn_trending", "gmgn_rank", "gmgn_smart_degen_count",
         "gmgn_renowned_count", "gmgn_top10_holder_rate", "gmgn_insider_rate", "gmgn_bundler_rate",
         "gmgn_is_honeypot", "gmgn_rug_ratio", "gmgn_owner_renounced", "gmgn_renounced_mint",

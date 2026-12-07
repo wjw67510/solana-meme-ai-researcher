@@ -296,6 +296,16 @@ class StrictGoldenGateTests(unittest.TestCase):
         self.assertFalse(result["wallet_risk"]["signals"])
         self.assertIsNone(result["wallet_risk"]["early_buyer_sell_ratio_pct"])
 
+    def test_repeated_creator_rug_history_blocks_candidate(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["creator_history_hard_block"] = True
+        candidate["creator_history_block_reason"] = "创建者历史硬拦截：3个历史代币中有2个出现至少80%观察回撤"
+        result = assess_token(candidate)
+        self.assertEqual(result["gem_grade"], "NO_RECOMMENDATION")
+        self.assertTrue(any("创建者历史硬拦截" in item for item in result["objections"]))
+        summary = build_decisions([candidate])
+        self.assertEqual(summary["shortlist_count"], 0)
+
     def test_unverified_candidate_never_enters_recommendation_shortlist(self):
         summary = build_decisions([strong_candidate(security_checked=False)])
         self.assertEqual(summary["status"], "NO_RECOMMENDATION")
