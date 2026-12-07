@@ -11,6 +11,7 @@ permissions:
 concurrency:
   group: launchpad-genius-event-ledger
   cancel-in-progress: false
+  queue: max
 
 jobs:
   scan:
