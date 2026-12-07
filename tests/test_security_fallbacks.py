@@ -560,6 +560,32 @@ class SecurityFallbackTests(unittest.TestCase):
         self.assertEqual(analysis["invalid_lock_state_rows"], 1)
         self.assertIsNone(analysis["locked_lp_share_pct"])
 
+    def test_goplus_undocumented_lp_lock_encodings_remain_unknown(self):
+        # Official GoPlus response docs define only 1=true and 0=false.
+        # Decimal strings, floats and generic truthy words must not expand coverage.
+        for raw_lock in ("1.0", "0.0", "true", "yes", 1.0, 0.0):
+            with self.subTest(raw_lock=raw_lock):
+                address = "0xlp-undocumented-lock"
+                row = {
+                    "is_honeypot": "0", "cannot_buy": "0", "cannot_sell_all": "0",
+                    "is_blacklisted": "0", "is_mintable": "0", "hidden_owner": "0",
+                    "can_take_back_ownership": "0", "is_open_source": "1",
+                    "creator_percent": "0.01",
+                    "holders": [{"percent": "0.01"} for _ in range(10)],
+                    "lp_holders": [
+                        {"percent": "0.95", "is_locked": "1"},
+                        {"percent": "0.05", "is_locked": raw_lock},
+                    ],
+                }
+                result = fetch_goplus_security("base", address, lambda url, timeout=20: {
+                    "code": 1, "result": {address: row}
+                })
+                analysis = result["normalized"]["lp_holder_analysis"]
+                self.assertFalse(analysis["lock_coverage_complete"])
+                self.assertEqual(analysis["invalid_lock_state_rows"], 1)
+                self.assertIsNone(analysis["locked_lp_share_pct"])
+
+
     def test_goplus_lp_holder_aggregate_above_100_percent_is_incomplete(self):
         address = "0xlp-overallocated"
         row = {
