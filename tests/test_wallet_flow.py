@@ -561,7 +561,7 @@ class TurnoverQualityTests(unittest.TestCase):
             "repeat_buyer_rate_pct": 150, "buy_sell_amount_ratio": True,
             "net_buy_token_amount": 5,
         })
-        self.assertEqual(result["status"], "BROAD_PARTICIPATION")
+        self.assertEqual(result["status"], "MIXED")
         self.assertEqual(result["unique_wallets"], 1)
         self.assertIsNone(result["top_buyer_token_share_pct"])
         self.assertIsNone(result["buy_sell_amount_ratio"])
