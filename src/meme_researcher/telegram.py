@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 from datetime import datetime, timezone, timedelta
 from html import escape
@@ -167,7 +168,7 @@ def send_recommendation_followup_alerts(
     records = summary.get("records") or []
     urgent = [
         row for row in records
-        if row.get("recommendation_revoked_this_run") or row.get("security_alert_this_run") or row.get("liquidity_alert_this_run") or (
+        if row.get("security_alert_this_run") or row.get("liquidity_alert_this_run") or (
             (row.get("checked_this_run") or (include_all and row.get("attempted_this_run"))) and (
                 include_all
                 or row.get("status") == "疑似跑路/严重崩盘"
@@ -190,15 +191,12 @@ def send_recommendation_followup_alerts(
         signature = (
             f"{row.get('status')}|{row.get('current_multiple')}|{row.get('liquidity_change_pct')}|"
             f"{'；'.join(row.get('security_alert_reasons') or [])}|"
-            f"{row.get('liquidity_interval_change_pct')}|{row.get('liquidity_alert_reason')}|"
-            f"{row.get('recommendation_revoked')}|{row.get('recommendation_revoked_reason')}"
+            f"{row.get('liquidity_interval_change_pct')}|{row.get('liquidity_alert_reason')}"
         )
         if state.get(key) == signature:
             continue
         message = "\n".join([
-            "⛔ 已撤销推荐资格" if row.get("recommendation_revoked_this_run") else (
-                "🔁 上一轮推荐回验结果" if include_all and row.get("status") not in {"疑似跑路/严重崩盘", "严重回撤/风险升高"} else "🔁 已推荐代币回验警报"
-            ),
+            "🔁 上一轮推荐回验结果" if include_all and row.get("status") not in {"疑似跑路/严重崩盘", "严重回撤/风险升高"} else "🔁 已推荐代币回验警报",
             f"【{str(row.get('chain') or '').upper()}】${row.get('token_symbol') or '未知'}",
             f"回验结论：{row.get('status')}",
             "本轮行情未取得，价格倍数为上次有效观察" if not row.get("checked_this_run") else "本轮已取得新的行情观察",
@@ -211,7 +209,6 @@ def send_recommendation_followup_alerts(
             f"安全复核：{(row.get('security_review') or {}).get('status') or '未知'}；完整检查={((row.get('security_review') or {}).get('complete'))}",
             f"本轮安全数据：{row.get('security_review_status') or ('已更新' if row.get('security_review_checked_this_run') else '未取得新复核')}",
             f"安全变化：{'；'.join(row.get('security_alert_reasons') or []) or '无新增安全变化'}",
-            f"推荐资格：{'已撤销' if row.get('recommendation_revoked') else '未因本轮明确严重证据撤销'}；撤销原因：{row.get('recommendation_revoked_reason') or '无'}",
             "说明：安全变化提醒表示数据/风险信号发生变化，不等于已链上确认跑路；数据缺失不会视为安全。",
         ])
         result = _send_text(token, chat_id, message)
@@ -589,9 +586,9 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
         age = row.get("pool_age_hours")
         try:
             age = float(age)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             continue
-        if age < 0.03 or age > 2:
+        if not math.isfinite(age) or age < 0.03 or age > 2:
             continue
 
         # Prefer explicit GeckoTerminal short-window fields; fall back only to
@@ -611,9 +608,11 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
                 return None
 
         try:
-            liquidity = float(row.get("liquidity_usd") or 0)
+            liquidity = float(row.get("liquidity_usd"))
         except (TypeError, ValueError, OverflowError):
-            liquidity = 0.0
+            continue
+        if not math.isfinite(liquidity) or liquidity <= 0:
+            continue
         buyers5 = metric("buyers_5m", five, "independent_buyers")
         buys5 = metric("buys_5m", five, "buy_transactions")
         sells5 = metric("sells_5m", five, "sell_transactions")
@@ -631,6 +630,33 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
         trades5 = buys5 + sells5 if buys5 is not None and sells5 is not None else None
         trades15 = buys15 + sells15 if buys15 is not None and sells15 is not None else None
 
+        # A burst of buys must never override an observed market collapse.
+        # These are the same conservative short-horizon crash limits used by
+        # the recommendation decision engine. Missing windows remain unknown;
+        # explicit severe declines suppress the activity alert entirely.
+        crash_limits = (
+            ("5分钟", "price_change_5m_pct", -35.0),
+            ("15分钟", "price_change_15m_pct", -50.0),
+            ("1小时", "price_change_1h_pct", -60.0),
+            ("24小时", "price_change_24h_pct", -80.0),
+        )
+        crash_detected = False
+        for label, field, threshold in crash_limits:
+            raw_change = row.get(field)
+            if raw_change is None or raw_change == "":
+                continue
+            try:
+                observed_change = float(raw_change)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if observed_change != observed_change or observed_change in (float("inf"), float("-inf")):
+                continue
+            if observed_change <= threshold:
+                crash_detected = True
+                break
+        if crash_detected:
+            continue
+
         chain = str(row.get("chain") or "").lower()
         address = str(row.get("token_address") or "").strip()
         if not chain or not address:
@@ -642,15 +668,57 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
         if age < 0.25:
             # For pools younger than 15 minutes, require a stronger first-5m signal.
             if liquidity >= 5000 and buyers5 is not None and buyers5 >= 5 and trades5 is not None and trades5 >= 8 and ratio5 is not None and ratio5 >= 0.65:
-                window, buyers, trades = "近5分钟·新池早期", buyers5, trades5
+                window, buyers, trades, selected_flow = "近5分钟·新池早期", buyers5, trades5, five
             else:
                 continue
         elif liquidity >= 3000 and buyers5 is not None and buyers5 >= 2 and trades5 is not None and trades5 >= 3 and ratio5 is not None and ratio5 >= 0.60:
-            window, buyers, trades = "近5分钟", buyers5, trades5
+            window, buyers, trades, selected_flow = "近5分钟", buyers5, trades5, five
         elif liquidity >= 5000 and buyers15 is not None and buyers15 >= 4 and trades15 is not None and trades15 >= 8 and ratio15 is not None and ratio15 >= 0.55:
-            window, buyers, trades = "近15分钟", buyers15, trades15
+            window, buyers, trades, selected_flow = "近15分钟", buyers15, trades15, fifteen
         else:
             continue
+
+        # If the upstream wallet-flow engine has a quality verdict, require
+        # complete buy+sell evidence and reject its explicit pressure/concentration
+        # states. Unknown/incomplete flow is not promoted as positive buying activity.
+        flow_quality = flow.get("flow_quality") if isinstance(flow.get("flow_quality"), dict) else None
+        if flow_quality is not None:
+            if flow_quality.get("evidence_complete") is not True:
+                continue
+            if str(flow_quality.get("status") or "").upper() in {
+                "INSUFFICIENT_EVIDENCE", "SELL_PRESSURE", "CONCENTRATED_BUYS"
+            }:
+                continue
+            try:
+                top_buyer_share = float(flow_quality.get("top_buyer_token_share_5m_pct"))
+            except (TypeError, ValueError, OverflowError):
+                top_buyer_share = None
+            if top_buyer_share is not None and math.isfinite(top_buyer_share) and top_buyer_share >= 50.0:
+                continue
+
+        # When token-amount flow data is available, reject whale-dominated buying
+        # and windows where observed sell volume materially exceeds buy volume.
+        # Missing concentration/amount metrics remain unknown, not a positive signal.
+        amount_ratio = selected_flow.get("buy_sell_amount_ratio")
+        try:
+            amount_ratio = float(amount_ratio)
+        except (TypeError, ValueError, OverflowError):
+            amount_ratio = None
+        if amount_ratio is not None and math.isfinite(amount_ratio) and amount_ratio < 0.80:
+            continue
+        concentration = selected_flow.get("token_amount_concentration")
+        if isinstance(concentration, dict):
+            whale_dominated = False
+            for field, limit in (("top1_share_pct", 50.0), ("top3_share_pct", 90.0)):
+                try:
+                    share = float(concentration.get(field))
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                if math.isfinite(share) and share >= limit:
+                    whale_dominated = True
+                    break
+            if whale_dominated:
+                continue
 
         symbol = escape(str(row.get("token_symbol") or "未知"))
         name = escape(str(row.get("token_name") or "未知"))
