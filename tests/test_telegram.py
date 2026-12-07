@@ -494,7 +494,7 @@ class RadarActivityAlertTests(unittest.TestCase):
 
         base = {
             "chain": "base", "token_address": "0xrecover-observation", "token_symbol": "REC",
-            "pool_age_hours": 0., "token_age_hours": 0.8, "token_age_hours": 0.8, "liquidity_usd": 12000,
+            "pool_age_hours": 0.8, "token_age_hours": 0.8, "liquidity_usd": 12000,
             "buyers_5m": 8, "buys_5m": 9, "sells_5m": 3,
             "price_change_5m_pct": -99.99,
         }
