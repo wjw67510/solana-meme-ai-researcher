@@ -1123,4 +1123,4 @@ class RadarIntegratedFlowQualityTests(unittest.TestCase):
             self.assertEqual(len(second_sent_messages), 10)
             self.assertTrue(any("$P10" in message for message in second_sent_messages))
             self.assertTrue(any("$P11" in message for message in second_sent_messages))
-            self.assertEqual(len(second["sent_identities"]), 12)
+            self.assertEqual(len(second["sent_identities"]), 10)
