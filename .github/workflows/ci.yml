@@ -120,6 +120,8 @@ jobs:
         env:
           TOKEN_LIMIT: "30"
           GITHUB_TOKEN: ${{ github.ref == 'refs/heads/main' && github.token || '' }}
+          # The pipeline itself performs durable alert-state checkpoints via the Contents API.
+          GH_TOKEN: ${{ github.ref == 'refs/heads/main' && github.token || '' }}
           AVE_API_KEY: ${{ secrets.AVE_API_KEY }}
           GOPLUS_API_KEY: ${{ secrets.GOPLUS_API_KEY }}
           GMGN_API_KEY: ${{ secrets.GMGN_API_KEY }}
