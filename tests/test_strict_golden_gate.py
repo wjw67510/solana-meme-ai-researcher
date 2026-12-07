@@ -23,8 +23,10 @@ def observed_wallet_flow():
                 "wallets": ["buyer-1", "buyer-2", "buyer-3", "buyer-4", "buyer-5", "seller-1", "seller-2"],
                 "net_buy_token_amount": 125,
                 "buy_sell_amount_ratio": 1.8,
-                "repeat_buyer_rate_pct": 11,
-                "token_amount_concentration": {"top1_share_pct": 18},
+                "repeat_buyers": 0,
+                "repeat_buy_transactions": 0,
+                "repeat_buyer_rate_pct": 0,
+                "token_amount_concentration": {"top1_share_pct": 20},
             },
         },
     }
@@ -394,6 +396,20 @@ class StrictGoldenGateTests(unittest.TestCase):
         five = candidate["wallet_flow"]["windows"]["5m"]
         five["net_buy_token_amount"] = -125
         five["buy_sell_amount_ratio"] = 0.8
+        result = assess_token(candidate)
+        self.assertFalse(result["wallet_flow_confirmation"]["passed"])
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+
+    def test_wallet_flow_repeat_metrics_must_match_buy_counts(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["wallet_flow"]["windows"]["5m"]["repeat_buyer_rate_pct"] = 12
+        result = assess_token(candidate)
+        self.assertFalse(result["wallet_flow_confirmation"]["passed"])
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+
+    def test_wallet_flow_top1_share_must_be_possible_for_buyer_count(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["wallet_flow"]["windows"]["5m"]["token_amount_concentration"]["top1_share_pct"] = 10
         result = assess_token(candidate)
         self.assertFalse(result["wallet_flow_confirmation"]["passed"])
         self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
