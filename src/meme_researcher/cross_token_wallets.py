@@ -5,7 +5,16 @@ import math
 from pathlib import Path
 from typing import Any
 
-from meme_researcher.identity import normalize_chain_address
+from meme_researcher.identity import EVM_CHAINS, normalize_chain_address
+
+
+def _wallet_identity(chain: Any, address: Any) -> str:
+    """Normalize EVM hex wallet casing while preserving exact non-EVM address strings."""
+    chain_name = str(chain or "").strip().lower()
+    value = str(address or "").strip()
+    if chain_name in EVM_CHAINS and value.lower().startswith("0x"):
+        return value.lower()
+    return value
 
 
 def record_cross_token_early_buyers(
@@ -54,7 +63,7 @@ def record_cross_token_early_buyers(
             continue
         if not chain or not token or not wallet or not scan or not math.isfinite(timestamp) or timestamp <= 0:
             continue
-        wallet = normalize_chain_address(chain, wallet)
+        wallet = _wallet_identity(chain, wallet)
         key = (chain, token, wallet)
         if key in seen_current:
             continue
@@ -77,7 +86,7 @@ def record_cross_token_early_buyers(
         (
             str(row.get("chain") or "").strip().lower(),
             normalize_chain_address(row.get("chain"), row.get("token_address")),
-            normalize_chain_address(row.get("chain"), row.get("wallet_address")),
+            _wallet_identity(row.get("chain"), row.get("wallet_address")),
         )
         for row in prior
         if row.get("chain") and row.get("token_address") and row.get("wallet_address")
@@ -96,7 +105,7 @@ def record_cross_token_early_buyers(
     by_wallet: dict[str, set[tuple[str, str]]] = {}
     for row in prior:
         chain = str(row.get("chain") or "").strip().lower()
-        wallet = normalize_chain_address(chain, row.get("wallet_address"))
+        wallet = _wallet_identity(chain, row.get("wallet_address"))
         token = normalize_chain_address(chain, row.get("token_address"))
         if wallet and chain and token:
             by_wallet.setdefault(wallet, set()).add((chain, token))
@@ -261,7 +270,7 @@ def build_cross_token_association_graph(
     for row in observations:
         chain = str(row.get("chain") or "").strip().lower()
         token = normalize_chain_address(chain, row.get("token_address"))
-        wallet = normalize_chain_address(chain, row.get("wallet_address"))
+        wallet = _wallet_identity(chain, row.get("wallet_address"))
         if not chain or not token or not wallet:
             continue
         by_token.setdefault((chain, token), set()).add(wallet)
