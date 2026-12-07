@@ -157,6 +157,8 @@ def _provider_bool(value: Any) -> bool:
 
 
 def _number(value: Any) -> float:
+    if isinstance(value, bool):
+        return 0.0
     try:
         number = float(value or 0)
     except (TypeError, ValueError, OverflowError):
@@ -166,7 +168,7 @@ def _number(value: Any) -> float:
 
 def _optional_number(value: Any) -> float | None:
     """Return None for absent/invalid metrics; preserve an explicitly observed zero."""
-    if value is None or value == "":
+    if value is None or value == "" or isinstance(value, bool):
         return None
     try:
         number = float(value)
@@ -194,7 +196,7 @@ def _append_liquidity_observation(
     Missing/invalid provider fields are unknown, not a zero-liquidity event.
     An explicit numeric zero is retained because it may represent a real pool drain.
     """
-    if liquidity_value is None:
+    if liquidity_value is None or isinstance(liquidity_value, bool):
         return False
     try:
         amount = float(liquidity_value)
@@ -211,7 +213,7 @@ def analyze_pair(pair: dict[str, Any], chain: str | None = None, profile: dict[s
     base_token = _mapping(pair.get("baseToken"))
     liquidity_raw = _mapping(pair.get("liquidity")).get("usd")
     liquidity = _number(liquidity_raw)
-    liquidity_observed = liquidity_raw is not None
+    liquidity_observed = liquidity_raw is not None and not isinstance(liquidity_raw, bool)
     if liquidity_observed:
         try:
             liquidity_observed = math.isfinite(float(liquidity_raw)) and float(liquidity_raw) >= 0
