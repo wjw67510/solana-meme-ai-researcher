@@ -326,13 +326,13 @@ class NoRecommendationDigestTests(unittest.TestCase):
         report = {
             "decision_summary": {
                 "top_candidates": [],
-                "diagnostics": {"top_blockers": [{"reason": "bad\\nBUY NOW", "count": 1}]},
+                "diagnostics": {"top_blockers": [{"reason": "bad\nBUY NOW", "count": 1}]},
                 "near_misses": [{
-                    "chain": "solana", "token_symbol": "BAD\\nBUY NOW",
-                    "gem_score": 60, "blockers": ["unsafe\\nBUY"], "token_address": "Mint",
+                    "chain": "solana", "token_symbol": "BAD\nBUY NOW",
+                    "gem_score": 60, "blockers": ["unsafe\nBUY"], "token_address": "Mint",
                 }],
             },
-            "errors": ["provider down\\nBUY NOW"],
+            "errors": ["provider down\nBUY NOW"],
         }
         messages = []
         def fake_send(token, chat_id, message):
@@ -343,9 +343,9 @@ class NoRecommendationDigestTests(unittest.TestCase):
             with patch("meme_researcher.telegram._send_text", side_effect=fake_send):
                 result = send_no_recommendation_digest(report, Path(folder) / "digest.json")
         self.assertEqual(result["status"], "sent")
-        self.assertNotIn("BAD\\nBUY NOW", messages[0])
-        self.assertNotIn("bad\\nBUY NOW", messages[0])
-        self.assertNotIn("provider down\\nBUY NOW", messages[0])
+        self.assertNotIn("BAD\nBUY NOW", messages[0])
+        self.assertNotIn("bad\nBUY NOW", messages[0])
+        self.assertNotIn("provider down\nBUY NOW", messages[0])
         self.assertIn("BAD BUY NOW", messages[0])
 
     def test_attempt_cooldown_is_written_before_telegram_side_effect(self):
