@@ -503,5 +503,40 @@ class SecurityFallbackTests(unittest.TestCase):
         self.assertIn("token_holders_rank.percent", result["normalized"]["invalid_fields"])
 
 
+
+    def test_goplus_short_valid_holder_list_is_incomplete_not_malformed(self):
+        address = "0xshort-valid-holders"
+        row = {
+            "is_honeypot": "0", "cannot_buy": "0", "cannot_sell_all": "0",
+            "is_blacklisted": "0", "is_mintable": "0", "hidden_owner": "0",
+            "can_take_back_ownership": "0", "is_open_source": "1",
+            "creator_percent": "0.01",
+            "holders": [{"percent": "0.01"} for _ in range(5)],
+        }
+        result = fetch_goplus_security(
+            "base", address,
+            lambda url, timeout=20: {"code": 1, "result": {address: row}},
+        )
+        self.assertTrue(result["checked"])
+        self.assertFalse(result["complete"])
+        self.assertIn("token_holders_rank", " ".join(result["missing_fields"]))
+        self.assertNotIn("token_holders_rank.percent", result["normalized"]["invalid_fields"])
+
+    def test_goplus_short_holder_list_with_malformed_row_remains_invalid(self):
+        address = "0xshort-invalid-holders"
+        row = {
+            "is_honeypot": "0", "cannot_buy": "0", "cannot_sell_all": "0",
+            "is_blacklisted": "0", "is_mintable": "0", "hidden_owner": "0",
+            "can_take_back_ownership": "0", "is_open_source": "1",
+            "creator_percent": "0.01",
+            "holders": [{"percent": "0.01"} for _ in range(4)] + [{"percent": "unknown"}],
+        }
+        result = fetch_goplus_security(
+            "base", address,
+            lambda url, timeout=20: {"code": 1, "result": {address: row}},
+        )
+        self.assertFalse(result["complete"])
+        self.assertIn("token_holders_rank.percent", result["normalized"]["invalid_fields"])
+
 if __name__ == "__main__":
     unittest.main()
