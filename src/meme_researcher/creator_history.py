@@ -19,13 +19,31 @@ def _positive(value: Any) -> float | None:
 def analyze_creator_history(results: list[dict[str, Any]], snapshot_path: Path) -> dict[str, Any]:
     """Summarize only previously persisted observations for each explicit creator wallet."""
     history: dict[tuple[str, str], dict[str, dict[str, Any]]] = {}
+    malformed_snapshot_rows = 0
+    deduplicated_snapshot_observations = 0
+    seen_snapshot_observations: set[tuple[str, str, str, str]] = set()
+    history_source_status = "missing"
     if snapshot_path.exists():
-        for line in snapshot_path.read_text(encoding="utf-8").splitlines():
+        try:
+            snapshot_lines = snapshot_path.read_text(encoding="utf-8").splitlines()
+            history_source_status = "observed"
+        except (OSError, UnicodeError):
+            snapshot_lines = []
+            history_source_status = "unavailable"
+        for line in snapshot_lines:
             try:
                 row = json.loads(line)
             except (json.JSONDecodeError, TypeError):
+                malformed_snapshot_rows += 1
                 continue
-            tokens = row.get("results", []) if isinstance(row, dict) else []
+            if not isinstance(row, dict):
+                malformed_snapshot_rows += 1
+                continue
+            snapshot_id = str(row.get("generated_at") or "").strip()
+            tokens = row.get("results", [])
+            if not isinstance(tokens, list):
+                malformed_snapshot_rows += 1
+                continue
             for token in tokens:
                 if not isinstance(token, dict):
                     continue
@@ -36,6 +54,16 @@ def analyze_creator_history(results: list[dict[str, Any]], snapshot_path: Path) 
                 if not creator or not chain or not address or price is None:
                     continue
                 creator_key = (chain, creator)
+                # A repeated publication of the same scheduled snapshot must not
+                # manufacture extra observations or satisfy the multi-observation
+                # creator-risk rule. Legacy snapshots without generated_at retain
+                # their historical line-order behavior.
+                if snapshot_id:
+                    observation_key = (snapshot_id, chain, creator, address)
+                    if observation_key in seen_snapshot_observations:
+                        deduplicated_snapshot_observations += 1
+                        continue
+                    seen_snapshot_observations.add(observation_key)
                 entry = history.setdefault(creator_key, {}).setdefault(address, {
                     "first_price": price,
                     "last_price": price,
@@ -54,6 +82,12 @@ def analyze_creator_history(results: list[dict[str, Any]], snapshot_path: Path) 
         creator = str(item.get("creator_address") or "").strip()
         chain = str(item.get("chain") or "").strip().lower()
         address = normalize_chain_address(chain, item.get("token_address"))
+        if history_source_status == "unavailable":
+            item["creator_history_status"] = "history_unavailable"
+            item["creator_history"] = None
+            item["creator_history_hard_block"] = False
+            item["creator_history_block_reason"] = None
+            continue
         if not creator:
             item["creator_history_status"] = "unknown_no_creator_address"
             item["creator_history"] = None
@@ -98,9 +132,12 @@ def analyze_creator_history(results: list[dict[str, Any]], snapshot_path: Path) 
         by_creator[f"{chain}:{creator}"] = summary
 
     return {
+        "history_source_status": history_source_status,
+        "malformed_snapshot_rows_skipped": malformed_snapshot_rows,
+        "deduplicated_snapshot_observations": deduplicated_snapshot_observations,
         "creators_checked": len(by_creator),
         "creators_with_prior_observed_tokens": sum(1 for value in by_creator.values() if value["prior_observed_token_count"] > 0),
         "creators_hard_blocked": sum(1 for value in by_creator.values() if value.get("creator_rug_pattern_hard_block")),
         "creator_summaries": by_creator,
-        "note": "只使用此前快照；当前扫描不会被算作自己的历史。没有明确创建者地址、链标识或历史样本时保持未知。",
+        "note": "只使用此前快照；当前扫描不会被算作自己的历史。相同 generated_at 的重复发布不会重复累计；历史文件不可读时明确标记不可用。没有明确创建者地址、链标识或历史样本时保持未知。",
     }
