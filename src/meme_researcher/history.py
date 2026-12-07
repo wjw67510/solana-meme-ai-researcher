@@ -191,6 +191,7 @@ def compare_candidate_rechecks(
 ) -> dict[str, Any]:
     """Compare current candidates with their latest prior persisted observation."""
     previous_by_identity: dict[tuple[str, str], dict[str, Any]] = {}
+    previous_liquidity_by_identity: dict[tuple[str, str], dict[str, Any]] = {}
     reference = now or datetime.now(timezone.utc)
     if reference.tzinfo is None or reference.utcoffset() is None:
         return {"checked_count": 0, "first_observation_count": 0, "risk_escalation_count": 0,
@@ -223,6 +224,17 @@ def compare_candidate_rechecks(
                 if prior is None or snapshot_timestamp >= prior["_snapshot_timestamp"]:
                     previous_by_identity[key] = {**item, "_snapshot_timestamp": snapshot_timestamp}
 
+                # Keep the latest usable liquidity baseline independently from
+                # the latest general row: a newer price-only row must not erase
+                # an earlier valid liquidity observation.
+                liquidity_value = _finite_number(item.get("liquidity_usd"))
+                if liquidity_value is not None and liquidity_value >= 0:
+                    liquidity_prior = previous_liquidity_by_identity.get(key)
+                    if liquidity_prior is None or snapshot_timestamp >= liquidity_prior["_snapshot_timestamp"]:
+                        previous_liquidity_by_identity[key] = {
+                            **item, "_snapshot_timestamp": snapshot_timestamp
+                        }
+
     checked: list[dict[str, Any]] = []
     for item in current_results:
         chain = str(item.get("chain") or "solana").lower()
@@ -239,7 +251,8 @@ def compare_candidate_rechecks(
             continue
 
         signals: list[str] = []
-        old_liq = _finite_number(previous.get("liquidity_usd"))
+        liquidity_previous = previous_liquidity_by_identity.get(token_identity(chain, address))
+        old_liq = _finite_number((liquidity_previous or {}).get("liquidity_usd"))
         new_liq = _finite_number(item.get("liquidity_usd"))
         liquidity_delta_pct = None
         if old_liq is not None and old_liq > 0 and new_liq is not None:
@@ -300,7 +313,7 @@ def _finite_number(value: Any) -> float | None:
 
 
 def review_history(path: Path, now: datetime | None = None) -> dict[str, Any]:
-    """Compare only adjacent snapshots: earlier score vs later observed price."""
+    """Compare adjacent distinct-time snapshot groups without losing token rows to ties."""
     if not path.exists():
         return {"sample_count": 0, "average_forward_return_pct": None, "positive_rate_pct": None, "note": "尚无历史快照"}
     reference = now or datetime.now(timezone.utc)
@@ -308,8 +321,15 @@ def review_history(path: Path, now: datetime | None = None) -> dict[str, Any]:
         return {"sample_count": 0, "average_forward_return_pct": None,
                 "positive_rate_pct": None, "note": "参考时间无效，拒绝计算历史表现"}
     reference_timestamp = reference.timestamp()
-    rows = []
-    for line in path.read_text(encoding="utf-8").splitlines():
+
+    # Merge all rows sharing a timestamp into one snapshot group. A later
+    # persisted row wins only for the same token at the same timestamp.
+    grouped: dict[float, dict[tuple[str, str], float]] = {}
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        lines = []
+    for line in lines:
         try:
             row = json.loads(line)
         except json.JSONDecodeError:
@@ -319,27 +339,33 @@ def review_history(path: Path, now: datetime | None = None) -> dict[str, Any]:
         timestamp = _aware_timestamp(row.get("generated_at"), now=reference)
         if timestamp is None or timestamp > reference_timestamp:
             continue
-        rows.append((timestamp, row))
-    rows.sort(key=lambda entry: entry[0])
-    returns: list[float] = []
-    for (previous_timestamp, previous), (current_timestamp, current) in zip(rows, rows[1:]):
-        if current_timestamp <= previous_timestamp:
+        results = row.get("results")
+        if not isinstance(results, list):
             continue
-        current_prices = {
-            token_identity(item.get("chain") or "solana", item.get("token_address")): float(item["price_usd"])
-            for item in current.get("results", [])
-            if item.get("token_address") and _positive(item.get("price_usd"))
-        }
-        for item in previous.get("results", []):
+        group = grouped.setdefault(timestamp, {})
+        for item in results:
+            if not isinstance(item, dict) or not item.get("token_address"):
+                continue
+            price = item.get("price_usd")
+            if not _positive(price):
+                continue
             identity = token_identity(item.get("chain") or "solana", item.get("token_address"))
-            old_price = item.get("price_usd")
-            if identity in current_prices and _positive(old_price):
-                returns.append((current_prices[identity] / float(old_price) - 1.0) * 100.0)
+            group[identity] = float(price)
+
+    ordered_groups = sorted(grouped.items(), key=lambda entry: entry[0])
+    returns: list[float] = []
+    for (_, previous_prices), (_, current_prices) in zip(ordered_groups, ordered_groups[1:]):
+        for identity, old_price in previous_prices.items():
+            new_price = current_prices.get(identity)
+            if new_price is not None and old_price > 0:
+                returns.append((new_price / old_price - 1.0) * 100.0)
+
     if not returns:
-        return {"sample_count": 0, "average_forward_return_pct": None, "positive_rate_pct": None, "note": "连续快照尚未匹配到相同代币；继续积累数据"}
+        return {"sample_count": 0, "average_forward_return_pct": None, "positive_rate_pct": None, "note": "连续不同时间的快照组尚未匹配到相同代币；继续积累数据"}
     return {
         "sample_count": len(returns),
         "average_forward_return_pct": round(sum(returns) / len(returns), 4),
         "positive_rate_pct": round(sum(1 for value in returns if value > 0) / len(returns) * 100, 2),
-        "note": "仅为相邻采集时点的观察结果，不代表可交易收益；样本可能存在幸存者偏差",
+        "note": "仅为相邻不同采集时点快照组的观察结果；同一时点重复记录按最后写入值处理，不代表可交易收益；样本可能存在幸存者偏差",
     }
+
