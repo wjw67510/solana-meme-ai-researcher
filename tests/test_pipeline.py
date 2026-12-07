@@ -423,9 +423,9 @@ class EarlyTokenDecisionTests(unittest.TestCase):
         x["wallet_flow"]["observation_coverage"]["valid_swap_rows_before_dedup"] = 7
         x["wallet_flow"]["observation_coverage"]["unique_swap_rows_counted"] = 5
         result = assess_token(x)
+        self.assertFalse(result["wallet_flow_confirmation"]["passed"])
         self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
-        self.assertTrue(any("深度池内成交钱包流缺失、覆盖不足或指标不一致" in item
-                            for item in result["objections"]))
+        self.assertTrue(any("暂不进入严格强推荐" in item for item in result["objections"]))
 
     def test_conflicting_swap_event_id_counter_cannot_be_hidden_by_zero_conflict_rows(self):
         from meme_researcher.decision import assess_token
