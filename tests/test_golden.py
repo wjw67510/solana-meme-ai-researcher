@@ -91,5 +91,54 @@ class GoldenTrackerTests(unittest.TestCase):
             self.assertEqual(len(stored["tokens"]), 2)
 
 
+    def test_invalid_or_future_generated_time_does_not_mutate_tracker(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "golden.json"
+            original = '{"tokens": {"keep": {"chain": "solana"}}}'
+            path.write_text(original, encoding="utf-8")
+            invalid = update_golden_tracker(path, [], "not-a-timestamp")
+            self.assertEqual(invalid["status"], "invalid_generated_at")
+            self.assertEqual(path.read_text(encoding="utf-8"), original)
+            future = update_golden_tracker(path, [], "2999-01-01T00:00:00Z")
+            self.assertEqual(future["status"], "future_generated_at")
+            self.assertEqual(path.read_text(encoding="utf-8"), original)
+
+    def test_out_of_order_and_duplicate_snapshots_do_not_inflate_observations(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "golden.json"
+            update_golden_tracker(path, [
+                {"chain": "solana", "token_address": "A", "market_cap_usd": 100}
+            ], "2026-12-06T02:00:00Z")
+            stale = update_golden_tracker(path, [
+                {"chain": "solana", "token_address": "A", "market_cap_usd": 900}
+            ], "2026-12-06T01:00:00Z")
+            row = stale["tokens"]["solana:A"]
+            self.assertEqual(row["current_market_cap_usd"], 100)
+            self.assertEqual(row["observations"], 1)
+
+            same_run = update_golden_tracker(path, [
+                {"chain": "solana", "token_address": "A", "market_cap_usd": 110},
+                {"chain": "solana", "token_address": "A", "market_cap_usd": 120},
+            ], "2026-12-06T03:00:00Z")
+            row = same_run["tokens"]["solana:A"]
+            self.assertEqual(row["observations"], 2)
+            self.assertEqual(row["current_market_cap_usd"], 110)
+
+    def test_malformed_persisted_rows_and_boolean_metrics_are_ignored(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "golden.json"
+            path.write_text(json.dumps({"tokens": {
+                "broken": {"chain": "solana", "first_seen_at": "bad-date"},
+                "not-an-object": "bad-row"
+            }}), encoding="utf-8")
+            result = update_golden_tracker(path, [
+                {"chain": "solana", "token_address": "BOOL", "market_cap_usd": True},
+                {"chain": "solana", "token_address": "GOOD", "market_cap_usd": 100}
+            ], "2026-12-06T00:00:00Z")
+            self.assertNotIn("solana:BOOL", result["tokens"])
+            self.assertIn("solana:good", result["tokens"])
+            self.assertNotIn("broken", result["tokens"])
+
+
 if __name__ == "__main__":
     unittest.main()
