@@ -126,6 +126,61 @@ class RecommendationTrackerTests(unittest.TestCase):
             self.assertEqual(row["security_alert_reasons"], [])
             self.assertIn("不代表当前安全", row["security_review_status"])
 
+    def test_permission_change_alerts_even_if_risk_flags_are_unchanged(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            update_recommendation_tracker(path, [], [{
+                "chain": "solana", "token_address": "MintPermissionDelta", "price_usd": 1,
+                "security_checked_at": "2026-12-07T00:00:00+00:00",
+                "security_complete": False, "ave_risk_flags": [],
+                "rugcheck_mint_authority_revoked": True,
+                "ave_permissions": {"cannot_sell_all": False},
+            }], observed_at="2026-12-07T00:00:00+00:00")
+            result = update_recommendation_tracker(path, [{
+                "chain": "solana", "token_address": "MintPermissionDelta", "price_usd": 1,
+                "security_checked_at": "2026-12-07T00:05:00+00:00",
+                "security_complete": False, "ave_risk_flags": [],
+                "rugcheck_mint_authority_revoked": False,
+                "ave_permissions": {"cannot_sell_all": True},
+            }], [], observed_at="2026-12-07T00:05:00+00:00")
+            reasons = result["records"][0]["security_alert_reasons"]
+            self.assertTrue(any("Mint Authority" in reason for reason in reasons))
+            self.assertTrue(any("cannot_sell_all" in reason for reason in reasons))
+
+    def test_ave_risk_score_crossing_threshold_triggers_alert(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            update_recommendation_tracker(path, [], [{
+                "chain": "base", "token_address": "0xRiskScore", "price_usd": 1,
+                "security_checked_at": "2026-12-07T00:00:00+00:00",
+                "security_complete": True, "ave_risk_flags": [],
+                "ave_risk_score_pct": 55,
+            }], observed_at="2026-12-07T00:00:00+00:00")
+            result = update_recommendation_tracker(path, [{
+                "chain": "base", "token_address": "0xRiskScore", "price_usd": 1,
+                "security_checked_at": "2026-12-07T00:05:00+00:00",
+                "security_complete": True, "ave_risk_flags": [],
+                "ave_risk_score_pct": 72,
+            }], [], observed_at="2026-12-07T00:05:00+00:00")
+            self.assertTrue(any("跨过项目警戒线" in reason for reason in result["records"][0]["security_alert_reasons"]))
+
+    def test_honeypot_transition_triggers_alert(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            update_recommendation_tracker(path, [], [{
+                "chain": "bsc", "token_address": "0xHoneypotDelta", "price_usd": 1,
+                "security_checked_at": "2026-12-07T00:00:00+00:00",
+                "security_complete": True, "ave_risk_flags": [],
+                "honeypot_is_result": {"is_honeypot": False},
+            }], observed_at="2026-12-07T00:00:00+00:00")
+            result = update_recommendation_tracker(path, [{
+                "chain": "bsc", "token_address": "0xHoneypotDelta", "price_usd": 1,
+                "security_checked_at": "2026-12-07T00:05:00+00:00",
+                "security_complete": True, "ave_risk_flags": [],
+                "honeypot_is_result": {"is_honeypot": True},
+            }], [], observed_at="2026-12-07T00:05:00+00:00")
+            self.assertTrue(any("Honeypot 检测由否变为是" in reason for reason in result["records"][0]["security_alert_reasons"]))
+
     def test_same_address_on_different_chains_is_not_mixed(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "recommendations.json"
