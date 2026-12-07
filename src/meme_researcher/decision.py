@@ -599,6 +599,7 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     wallet_flow_observed = flow.get("status") == "observed"
     flow_quality_status = str(flow_quality.get("status") or "unknown")
     flow_quality_complete = flow_quality.get("evidence_complete") is True
+    flow_coverage_attested = flow_quality.get("feed_coverage_status") == "provider_attested_complete"
     flow_unique_buyers = _finite_number(flow_quality.get("unique_buyers_5m"))
     flow_buy_sell_ratio = _finite_number(flow_quality.get("buy_sell_amount_ratio_5m"))
     flow_top_buyer_share = _finite_number(flow_quality.get("top_buyer_token_share_5m_pct"))
@@ -607,6 +608,8 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         wallet_quality_gate_blockers.append("独立钱包成交尚未核验：没有可用的池内买卖钱包记录")
     elif not flow_quality_complete:
         wallet_quality_gate_blockers.append("独立钱包成交覆盖不完整：缺少买入或卖出证据，不能把缺失当作安全")
+    if not flow_coverage_attested:
+        wallet_quality_gate_blockers.append("成交数据源未证明完整覆盖5分钟窗口：近期样本不能作为完整买卖证据")
     if wallet_flow_observed and flow_quality_status != "BUY_SIDE_BUILDING":
         wallet_quality_gate_blockers.append(f"独立钱包资金流未形成健康买盘（当前状态：{flow_quality_status}）")
     if flow_unique_buyers is None or flow_unique_buyers < 3:
@@ -653,6 +656,7 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
             "blockers": wallet_quality_gate_blockers,
             "flow_status": flow_quality_status,
             "evidence_complete": flow_quality_complete,
+            "feed_coverage_status": flow_quality.get("feed_coverage_status"),
             "unique_buyers_5m": flow_unique_buyers,
             "buy_sell_amount_ratio_5m": flow_buy_sell_ratio,
             "top_buyer_token_share_5m_pct": flow_top_buyer_share,
