@@ -86,6 +86,86 @@ def _truthy(value: Any) -> bool:
     return False
 
 
+def _wallet_flow_confirmation(flow: Any) -> dict[str, Any]:
+    """Require internally consistent observed pool swaps before strict recommendation."""
+    failed = {
+        "passed": False,
+        "status": "missing_or_incomplete",
+        "transactions": None,
+        "independent_buyers": None,
+        "independent_sellers": None,
+        "reason": "深度池内成交钱包流缺失、覆盖不足或指标不一致",
+    }
+    if not isinstance(flow, dict) or flow.get("status") != "observed":
+        return failed
+    quality = flow.get("flow_quality")
+    if not isinstance(quality, dict) or quality.get("evidence_complete") is not True:
+        return failed
+    coverage = flow.get("observation_coverage")
+    if not isinstance(coverage, dict):
+        return failed
+
+    def integer(value: Any) -> int | None:
+        number = _finite_number(value)
+        if number is None or number < 0 or not number.is_integer():
+            return None
+        return int(number)
+
+    source_rows = integer(coverage.get("source_rows_received"))
+    valid_rows = integer(coverage.get("valid_swap_rows_before_dedup"))
+    unique_rows = integer(coverage.get("unique_swap_rows_counted"))
+    if (source_rows is None or valid_rows is None or unique_rows is None
+            or source_rows < valid_rows or valid_rows < unique_rows):
+        return failed
+
+    windows = flow.get("windows")
+    five = windows.get("5m") if isinstance(windows, dict) else None
+    if not isinstance(five, dict):
+        return failed
+    transactions = integer(five.get("transactions"))
+    buys = integer(five.get("buy_transactions"))
+    sells = integer(five.get("sell_transactions"))
+    buyers = integer(five.get("independent_buyers"))
+    sellers = integer(five.get("independent_sellers"))
+    if None in (transactions, buys, sells, buyers, sellers):
+        return failed
+    if (transactions != buys + sells or buyers > buys or sellers > sells
+            or transactions < 7 or buyers < 5 or sellers < 2
+            or unique_rows < transactions):
+        return failed
+
+    wallets = five.get("wallets")
+    if not isinstance(wallets, list) or any(
+        not isinstance(wallet, str) or not wallet.strip() for wallet in wallets
+    ):
+        return failed
+    unique_wallets = len({wallet.strip() for wallet in wallets})
+    if unique_wallets < max(buyers, sellers) or unique_wallets > buyers + sellers:
+        return failed
+
+    net_buy = _finite_number(five.get("net_buy_token_amount"))
+    ratio = _finite_number(five.get("buy_sell_amount_ratio"))
+    repeat_rate = _finite_number(five.get("repeat_buyer_rate_pct"))
+    concentration = five.get("token_amount_concentration")
+    top_share = _finite_number(
+        concentration.get("top1_share_pct")
+        if isinstance(concentration, dict) else None
+    )
+    if (net_buy is None or net_buy <= 0 or ratio is None or ratio < 1
+            or repeat_rate is None or not 0 <= repeat_rate < 50
+            or top_share is None or not 0 <= top_share < 50):
+        return failed
+
+    return {
+        "passed": True,
+        "status": "observed_consistent",
+        "transactions": transactions,
+        "independent_buyers": buyers,
+        "independent_sellers": sellers,
+        "reason": "池内成交方向、参与钱包、覆盖计数及集中度指标交叉一致",
+    }
+
+
 def _short_window_signal(x: dict[str, Any]) -> dict[str, Any]:
     """Prefer the strongest observed 5m/15m signal; never infer missing values."""
     observations = []
@@ -396,6 +476,11 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     # Wallet risk is based only on provider-classified swaps and persisted liquidity snapshots.
     # Thresholds are explicit heuristics, not proof of coordinated selling.
     flow = x.get("wallet_flow") if isinstance(x.get("wallet_flow"), dict) else {}
+    wallet_flow_confirmation = _wallet_flow_confirmation(flow)
+    if not wallet_flow_confirmation["passed"]:
+        objections.append(
+            "深度池内成交钱包流未通过独立交叉验证（缺失、覆盖不足或买卖/钱包指标不一致），暂不进入严格强推荐"
+        )
     behavior = flow.get("wallet_behavior") if isinstance(flow.get("wallet_behavior"), dict) else {}
     five_minute = (flow.get("windows") or {}).get("5m") or {}
     early_sell_rows = behavior.get("early_buyer_later_sells") or []
@@ -614,6 +699,7 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         "gem_score": gem_score,
         "gem_grade": grade,
         "short_window_signal": short,
+        "wallet_flow_confirmation": wallet_flow_confirmation,
         "wallet_risk": wallet_risk,
         "source_count": source_count,
         "volume_5m_usd": volume_5m if x.get("volume_5m_usd") is not None else None,
@@ -644,7 +730,7 @@ def build_decisions(results: list[dict[str, Any]]) -> dict[str, Any]:
         "chain", "token_name", "token_symbol", "token_address", "price_usd", "pool_age_hours", "security_provider",
         "trade_action", "trade_action_reason",
         "liquidity_usd", "volume_24h_usd", "decision", "gem_score", "gem_grade", "short_window_signal",
-        "source_count", "reasons", "objections", "wallet_risk", "security_status", "security_checked", "security_complete",
+        "source_count", "reasons", "objections", "wallet_flow_confirmation", "wallet_risk", "security_status", "security_checked", "security_complete",
         "contract_source_verified", "contract_source_status", "ave_risk_score", "ave_risk_score_pct",
         "ave_risk_score_block_threshold", "ave_risk_level", "ave_risk_flags", "security_provider_results",
         "security_checked_at", "security_fresh", "ave_security_missing_fields", "risk_flags",
