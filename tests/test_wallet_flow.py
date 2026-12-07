@@ -475,6 +475,36 @@ class SwapEventDeduplicationTests(unittest.TestCase):
         self.assertIn("不证明完整成交覆盖", five["coverage_note"])
 
 
+
+    def test_creator_sell_monitoring_flags_verified_sell_in_first_minute(self):
+        result = analyze_early_wallet_flow([
+            {"timestamp": 1010, "wallet_address": "creator", "side": "buy", "token_delta": 100, "volume_usd": 20},
+            {"timestamp": 1045, "wallet_address": "creator", "side": "sell", "token_delta": 40, "volume_usd": 15, "signature": "sig1", "log_index": 1},
+            {"timestamp": 1070, "wallet_address": "buyer", "side": "buy", "token_delta": 30, "volume_usd": 12},
+        ], 1000, creator_wallet="creator")
+        monitor = result["creator_sell_monitoring"]
+        self.assertEqual(monitor["status"], "creator_sell_observed")
+        self.assertEqual(monitor["first_sell_latency_seconds"], 45)
+        self.assertEqual(monitor["sell_transactions_1m"], 1)
+        self.assertEqual(monitor["sell_token_amount_1m"], 40)
+        self.assertEqual(monitor["sell_volume_usd_1m"], 15)
+        self.assertEqual(monitor["usd_coverage_status_5m"], "complete")
+
+    def test_creator_sell_monitoring_does_not_treat_transfers_as_sells(self):
+        result = analyze_early_wallet_flow([
+            {"timestamp": 1010, "wallet_address": "creator", "side": "buy", "token_delta": 100,
+             "native_transfers": [{"source": "creator", "destination": "buyer", "amount": 1}]},
+        ], 1000, creator_wallet="creator")
+        self.assertEqual(result["creator_sell_monitoring"]["status"], "no_verified_creator_sell_observed")
+        self.assertEqual(result["creator_sell_monitoring"]["sell_transactions_1m"], 0)
+
+    def test_creator_sell_monitoring_keeps_missing_creator_unknown(self):
+        result = analyze_early_wallet_flow([
+            {"timestamp": 1010, "wallet_address": "buyer", "side": "buy", "token_delta": 10}
+        ], 1000)
+        self.assertEqual(result["creator_sell_monitoring"]["status"], "creator_wallet_missing")
+        self.assertIsNone(result["creator_sell_monitoring"]["first_sell_latency_seconds"])
+
 if __name__ == "__main__":
     unittest.main()
 
