@@ -261,9 +261,14 @@ def extract_launches(signature: str, program: str, rpc_call=_rpc) -> list[dict[s
         signature,
         {"encoding": "json", "commitment": "confirmed", "maxSupportedTransactionVersion": 0},
     ])
-    if not isinstance(tx, dict) or (tx.get("meta") or {}).get("err") is not None:
+    if not isinstance(tx, dict):
+        raise RuntimeError("Solana transaction is unavailable or malformed; keep the replay cursor for retry")
+    meta = tx.get("meta")
+    if not isinstance(meta, dict):
+        raise RuntimeError("Solana transaction metadata is unavailable; keep the replay cursor for retry")
+    if meta.get("err") is not None:
         return []
-    launchpad = _launch_kind(program, (tx.get("meta") or {}).get("logMessages") or [])
+    launchpad = _launch_kind(program, meta.get("logMessages") or [])
     if not launchpad:
         return []
     slot = tx.get("slot")
@@ -323,13 +328,18 @@ def replay_program_gaps(state: dict[str, Any], programs: tuple[str, ...], rpc_ca
         progress = progress if isinstance(progress, dict) else {}
         before = progress.get("before_signature")
         prior_rows = progress.get("signatures") or []
-        gap = backfill_recent_signatures(
-            program, previous, rpc_call=rpc_call, limit=limit,
-            before_signature=before,
-        )
-        page_rows = gap.get("signatures") or []
-        combined = page_rows + prior_rows
+        if progress.get("ready_to_replay"):
+            gap = {"status": "complete", "signatures": [], "latest_signature": progress.get("latest_signature")}
+            combined = prior_rows
+        else:
+            gap = backfill_recent_signatures(
+                program, previous, rpc_call=rpc_call, limit=limit,
+                before_signature=before,
+            )
+            page_rows = gap.get("signatures") or []
+            combined = page_rows + prior_rows
         added = 0
+        replay_errors = []
         if gap.get("status") == "complete":
             for row in combined:
                 signature = row.get("signature") if isinstance(row, dict) else None
@@ -338,12 +348,24 @@ def replay_program_gaps(state: dict[str, Any], programs: tuple[str, ...], rpc_ca
                 try:
                     launches = extract_launches(signature, program, rpc_call=rpc_call)
                     added += record_launches(state, launches)
-                except Exception:
-                    continue
+                except Exception as exc:
+                    replay_errors.append(f"{signature}: {type(exc).__name__}: {str(exc)[:100]}")
             latest = progress.get("latest_signature") or gap.get("latest_signature")
-            if latest and isinstance(cursors, dict):
-                cursors[program] = latest
-            pending.pop(program, None)
+            if replay_errors:
+                # All signatures remain queued. Retry this exact completed page next run;
+                # never advance the durable cursor while any transaction is unresolved.
+                pending[program] = {
+                    "before_signature": None,
+                    "latest_signature": latest,
+                    "signatures": combined,
+                    "pages": int(progress.get("pages") or 0),
+                    "ready_to_replay": True,
+                    "last_errors": replay_errors[:10],
+                }
+            else:
+                if latest and isinstance(cursors, dict):
+                    cursors[program] = latest
+                pending.pop(program, None)
         elif gap.get("status") in {"truncated", "cursor_unavailable"}:
             oldest = gap.get("oldest_signature")
             if oldest and isinstance(pending, dict):
@@ -357,11 +379,13 @@ def replay_program_gaps(state: dict[str, Any], programs: tuple[str, ...], rpc_ca
         summaries[program] = {
             "status": gap.get("status", "unknown"),
             "checked": gap.get("checked", 0),
-            "replayed": len(combined) if gap.get("status") == "complete" else 0,
-            "buffered": len(combined) if gap.get("status") != "complete" else 0,
+            "replayed": len(combined) if gap.get("status") == "complete" and not replay_errors else 0,
+            "buffered": len(combined) if gap.get("status") != "complete" or replay_errors else 0,
             "pages": int(active.get("pages") or 0) if isinstance(active, dict) else 0,
             "new_launch_tokens": added,
             "cursor_found": gap.get("cursor_found"),
+            "retry_errors": len(replay_errors),
+            "retry_pending": bool(active.get("ready_to_replay")) if isinstance(active, dict) else False,
         }
         added_total += added
     state["last_gap_replay_at"] = int(time.time())
