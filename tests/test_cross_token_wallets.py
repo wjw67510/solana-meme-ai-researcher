@@ -242,7 +242,7 @@ class CrossTokenWalletTests(unittest.TestCase):
             path.write_text(json.dumps({
                 "chain": "solana", "token_address": "TOKEN", "wallet_address": "W",
                 "price_observed_at": 100, "entry_price_usd": 2.0,
-            }) + "\\n", encoding="utf-8")
+            }) + "\n", encoding="utf-8")
             early = update_wallet_forward_performance(
                 path, [{"chain": "solana", "token_address": "TOKEN", "price_usd": 3.0}],
                 observed_at=399,
