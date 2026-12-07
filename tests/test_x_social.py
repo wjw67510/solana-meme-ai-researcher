@@ -50,6 +50,35 @@ class XSocialTests(unittest.TestCase):
         self.assertEqual(summary["feeds_succeeded"], 1)
 
 
+    def test_disclosed_and_unmarked_mentions_are_separated_without_claiming_community_activity(self):
+        xml = f"""<rss><channel>
+        <item><title>Sponsored coverage of {MINT}</title>
+        <link>https://x.com/paidsource/status/1</link>
+        <pubDate>Sun, 06 Dec 2026 16:00:00 GMT</pubDate></item>
+        <item><title>Research note mentions {MINT}</title>
+        <link>https://x.com/observer/status/2</link>
+        <pubDate>Sun, 06 Dec 2026 16:01:00 GMT</pubDate></item>
+        </channel></rss>"""
+        candidate = {"chain": "solana", "token_address": MINT, "research_score": 88}
+        collect_x_mentions(
+            [candidate],
+            feeds=[
+                {"handle": "paidsource", "feed_url": "https://rss.example/paid"},
+                {"handle": "observer", "feed_url": "https://rss.example/observer"},
+            ],
+            fetcher=lambda url: xml if url.endswith("/paid") else xml.replace(
+                "Sponsored coverage", "Independent note"
+            ).replace("paidsource/status/1", "observer/status/2"),
+            now=datetime(2026, 12, 6, 16, 5, tzinfo=timezone.utc),
+        )
+        quality = candidate["x_mention_quality"]
+        self.assertEqual(quality["matched_watchlist_accounts"], 2)
+        self.assertEqual(quality["disclosure_flagged_accounts"], 1)
+        self.assertEqual(quality["accounts_without_detected_disclosure_marker"], 1)
+        self.assertFalse(quality["community_activity_verified"])
+        self.assertIn("不等于自然推荐", quality["note"])
+        self.assertEqual(candidate["research_score"], 88)
+
     def test_default_watchlist_includes_public_market_accounts(self):
         feeds = load_x_watch_feeds(None)
         handles = {item["handle"] for item in feeds}
