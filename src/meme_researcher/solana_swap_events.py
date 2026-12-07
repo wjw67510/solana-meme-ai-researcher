@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import math
 import os
 from collections import defaultdict
 from typing import Any, Callable
@@ -155,7 +156,8 @@ def attach_raydium_clmm_event_ids(
         if transaction is None:
             continue
         block_time = transaction.get("blockTime")
-        if isinstance(block_time, bool) or not isinstance(block_time, (int, float)):
+        if (isinstance(block_time, bool) or not isinstance(block_time, (int, float))
+                or not math.isfinite(float(block_time)) or block_time <= 0):
             continue
         meta = transaction.get("meta")
         events = _raydium_events_from_logs(meta.get("logMessages") if isinstance(meta, dict) else None)
@@ -173,7 +175,8 @@ def attach_raydium_clmm_event_ids(
             timestamp = row.get("timestamp")
             if not isinstance(wallet, str) or not wallet:
                 continue
-            if isinstance(timestamp, bool) or not isinstance(timestamp, (int, float)):
+            if (isinstance(timestamp, bool) or not isinstance(timestamp, (int, float))
+                    or not math.isfinite(float(timestamp)) or timestamp <= 0):
                 continue
             if abs(float(timestamp) - float(block_time)) > 10:
                 continue
