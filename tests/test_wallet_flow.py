@@ -552,3 +552,14 @@ class UsdTurnoverEvidenceTests(unittest.TestCase):
         self.assertEqual(five["volume_usd_coverage_status"], "unavailable")
         self.assertIsNone(five["buy_volume_usd_observed"])
         self.assertIsNone(five["net_buy_volume_usd"])
+
+
+    def test_boolean_usd_volume_is_not_accepted_by_wallet_flow(self):
+        result = analyze_early_wallet_flow([
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 100, "volume_usd": True},
+            {"timestamp": 1002, "wallet_address": "B", "side": "sell", "token_delta": 40, "volume_usd": 20},
+        ], 1000)
+        five = result["windows"]["5m"]
+        self.assertEqual(five["volume_usd_coverage_status"], "partial")
+        self.assertIsNone(five["buy_volume_usd_observed"])
+        self.assertIsNone(five["net_buy_volume_usd"])
