@@ -3,12 +3,14 @@ from __future__ import annotations
 from collections import defaultdict
 from typing import Any
 
+from .identity import normalize_chain_address
+
 
 def _number(value: Any) -> float | None:
     try:
         number = float(value)
         return number if number == number and abs(number) != float("inf") else None
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -45,7 +47,7 @@ def select_wallet_flow_targets(
         address = str(row.get("token_address") or "").strip()
         if not chain or not address:
             continue
-        identity = (chain, address.lower())
+        identity = (chain, normalize_chain_address(chain, address))
         if identity in seen:
             continue
         seen.add(identity)
@@ -70,9 +72,10 @@ def select_wallet_flow_targets(
     selected_ids = set()
     for group in ranked_sets:
         for row in group:
+            chain = str(row.get("chain") or "").strip().lower()
             identity = (
-                str(row.get("chain") or "").strip().lower(),
-                str(row.get("token_address") or "").strip().lower(),
+                chain,
+                normalize_chain_address(chain, row.get("token_address")),
             )
             if identity not in selected_ids:
                 selected.append(row)
@@ -82,9 +85,10 @@ def select_wallet_flow_targets(
             return selected[:limit]
 
     for row in ranked("buyers_5m", secondary="volume_5m_usd"):
+        chain = str(row.get("chain") or "").strip().lower()
         identity = (
-            str(row.get("chain") or "").strip().lower(),
-            str(row.get("token_address") or "").strip().lower(),
+            chain,
+            normalize_chain_address(chain, row.get("token_address")),
         )
         if identity not in selected_ids:
             selected.append(row)
@@ -271,7 +275,7 @@ def _wash_trade_diagnostics(valid: list[dict[str, Any]]) -> dict[str, Any]:
     by_signature_wallet: dict[tuple[str, str], set[str]] = defaultdict(set)
     for row in valid:
         by_wallet[row["_wallet"]].append(row)
-        signature = str(row.get("signature") or row.get("tx_signature") or row.get("transaction_signature") or "").strip()
+        signature = str(row.get("signature") or row.get("tx_signature") or row.get("transaction_signature") or row.get("tx_hash") or "").strip()
         if signature:
             by_signature_wallet[(signature, row["_wallet"])].add(row["_side"])
 
@@ -287,8 +291,8 @@ def _wash_trade_diagnostics(valid: list[dict[str, Any]]) -> dict[str, Any]:
                 sell for sell in sells
                 if 0 <= sell["_ts"] - buy["_ts"] <= 30
                 and 0.90 <= sell["_delta"] / buy["_delta"] <= 1.10
-                and str(sell.get("signature") or sell.get("tx_signature") or sell.get("transaction_signature") or "")
-                    != str(buy.get("signature") or buy.get("tx_signature") or buy.get("transaction_signature") or "")
+                and str(sell.get("signature") or sell.get("tx_signature") or sell.get("transaction_signature") or sell.get("tx_hash") or "")
+                    != str(buy.get("signature") or buy.get("tx_signature") or buy.get("transaction_signature") or buy.get("tx_hash") or "")
             ]
             if candidates:
                 sell = min(candidates, key=lambda row: row["_ts"])
@@ -542,14 +546,28 @@ def analyze_early_wallet_flow(
             source = str(transfer.get("source") or "").strip()
             destination = str(transfer.get("destination") or "").strip()
             amount = _number(transfer.get("amount"))
-            if not source or destination != row["_wallet"] or amount is None or amount <= 0:
-                continue
+            transfer_timestamp = _number(transfer.get("timestamp"))
             signature = str(transfer.get("signature") or "").strip()
+            # Funding edges are security evidence only when they are traceable
+            # to a transaction and demonstrably precede the associated buy.
+            # The Solana RPC adapter supplies both fields; incomplete fixture or
+            # provider payloads must not create creator/shared-funder links.
+            if (
+                not source
+                or destination != row["_wallet"]
+                or amount is None
+                or amount <= 0
+                or transfer_timestamp is None
+                or transfer_timestamp > row["_ts"]
+                or transfer_timestamp < row["_ts"] - 86400
+                or not signature
+            ):
+                continue
             edge_key = (
                 signature, source, destination,
                 str(transfer.get("lamports") or ""),
                 round(amount, 12),
-                _number(transfer.get("timestamp")),
+                transfer_timestamp,
             )
             if edge_key in seen_native_transfer_edges:
                 continue
@@ -908,7 +926,7 @@ def analyze_early_wallet_flow(
         "rapid_liquidity_drop": rapid_liquidity_drop,
         "missing": [
             name for name, present in (
-                ("decoded_native_transfers", any(row.get("native_transfers") for row in valid)),
+                ("decoded_native_transfers", native_transfer_rows > 0),
                 ("creator_wallet", bool(creator_wallet)),
                 ("two_or_more_liquidity_snapshots", len(liquidity) >= 2),
                 ("launch_slot", launch_slot is not None),
