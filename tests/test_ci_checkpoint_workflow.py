@@ -15,7 +15,7 @@ class DurableCheckpointWorkflowTests(unittest.TestCase):
         restore = restore.split("- name: Live smoke-test Genius.fun", 1)[0]
         self.assertIn("id: restore_recommendation_state", restore)
         self.assertIn("gh run download", restore)
-        self.assertNotIn("gh run download", restore.split("|| true")[0] if "|| true" in restore else "|| true")
+        self.assertNotIn("|| true", restore)
         self.assertIn('echo "checkpoint_ready=true" >> "$GITHUB_OUTPUT"', restore)
         self.assertIn("stamp(sys.argv[1]) > stamp(sys.argv[2])", restore)
 
