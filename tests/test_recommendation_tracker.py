@@ -897,7 +897,7 @@ class RecommendationTrackerTests(unittest.TestCase):
                 "ave_risk_flags": ["GoPlus Solana 风险信号：mintable=True"],
             }], observed_at="2026-12-07T00:00:00+00:00")
             saved = json.loads(path.read_text(encoding="utf-8"))
-            saved["records"][0]["security_review"]["risk_flag_ids"] = [
+            saved["recommendations"][0]["security_review"]["risk_flag_ids"] = [
                 "goplus solana 风险信号"
             ]
             path.write_text(json.dumps(saved, ensure_ascii=False), encoding="utf-8")
