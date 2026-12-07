@@ -4,6 +4,32 @@ from datetime import datetime, timezone, timedelta
 from meme_researcher.decision import assess_token, build_decisions
 
 
+def observed_wallet_flow():
+    return {
+        "status": "observed",
+        "observation_coverage": {
+            "source_rows_received": 7,
+            "valid_swap_rows_before_dedup": 7,
+            "unique_swap_rows_counted": 7,
+        },
+        "flow_quality": {"evidence_complete": True},
+        "windows": {
+            "5m": {
+                "transactions": 7,
+                "buy_transactions": 5,
+                "sell_transactions": 2,
+                "independent_buyers": 5,
+                "independent_sellers": 2,
+                "wallets": ["buyer-1", "buyer-2", "buyer-3", "buyer-4", "buyer-5", "seller-1", "seller-2"],
+                "net_buy_token_amount": 125,
+                "buy_sell_amount_ratio": 1.8,
+                "repeat_buyer_rate_pct": 11,
+                "token_amount_concentration": {"top1_share_pct": 18},
+            },
+        },
+    }
+
+
 def strong_candidate(security_checked=True):
     return {
         "chain": "solana",
@@ -35,6 +61,7 @@ def strong_candidate(security_checked=True):
         "rugcheck_lp_locked_pct": 100,
         "goplus_lp_holder_analysis": {"lock_coverage_complete": True, "locked_lp_share_pct": 100},
         "research_score": 80,
+        "wallet_flow": observed_wallet_flow(),
     }
 
 
@@ -331,11 +358,52 @@ class StrictGoldenGateTests(unittest.TestCase):
         self.assertTrue(any("创建者直接注资的早期买家" in item for item in result["objections"]))
         self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
 
-    def test_missing_wallet_evidence_does_not_create_false_risk(self):
-        result = assess_token(strong_candidate(security_checked=True))
+    def test_missing_wallet_evidence_does_not_create_false_risk_but_blocks_strong(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate.pop("wallet_flow")
+        result = assess_token(candidate)
         self.assertEqual(result["wallet_risk"]["level"], "LOW")
         self.assertFalse(result["wallet_risk"]["signals"])
         self.assertIsNone(result["wallet_risk"]["early_buyer_sell_ratio_pct"])
+        self.assertFalse(result["wallet_flow_confirmation"]["passed"])
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+        self.assertTrue(any("深度池内成交钱包流未通过" in item for item in result["objections"]))
+
+    def test_observed_consistent_wallet_flow_is_required_for_strong(self):
+        result = assess_token(strong_candidate(security_checked=True))
+        self.assertTrue(result["wallet_flow_confirmation"]["passed"])
+        self.assertEqual(result["wallet_flow_confirmation"]["status"], "observed_consistent")
+        self.assertEqual(result["gem_grade"], "STRONG_WATCH")
+
+    def test_rate_limited_wallet_flow_cannot_pass_strong_gate(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["wallet_flow"] = {"status": "rate_limited"}
+        result = assess_token(candidate)
+        self.assertFalse(result["wallet_flow_confirmation"]["passed"])
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+
+    def test_wallet_flow_count_or_coverage_conflict_blocks_strong(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["wallet_flow"]["windows"]["5m"]["transactions"] = 8
+        result = assess_token(candidate)
+        self.assertFalse(result["wallet_flow_confirmation"]["passed"])
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+
+    def test_wallet_flow_sell_pressure_blocks_strong(self):
+        candidate = strong_candidate(security_checked=True)
+        five = candidate["wallet_flow"]["windows"]["5m"]
+        five["net_buy_token_amount"] = -125
+        five["buy_sell_amount_ratio"] = 0.8
+        result = assess_token(candidate)
+        self.assertFalse(result["wallet_flow_confirmation"]["passed"])
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+
+    def test_wallet_flow_concentration_blocks_strong(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["wallet_flow"]["windows"]["5m"]["token_amount_concentration"]["top1_share_pct"] = 65
+        result = assess_token(candidate)
+        self.assertFalse(result["wallet_flow_confirmation"]["passed"])
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
 
     def test_repeated_creator_rug_history_blocks_candidate(self):
         candidate = strong_candidate(security_checked=True)
