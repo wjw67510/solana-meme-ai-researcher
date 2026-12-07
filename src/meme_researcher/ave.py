@@ -78,6 +78,7 @@ def discover_market_tokens(limit_per_chain: int = 50) -> tuple[list[dict[str, An
                 continue
             key = (chain, normalize_chain_address(chain, address))
             created = row.get("created_at") or row.get("launch_at")
+            raw_change_24h = row.get("token_price_change_24h") if row.get("token_price_change_24h") is not None else row.get("price_change_24h")
             item = merged.get(key)
             if item is None:
                 item = {
@@ -97,6 +98,7 @@ def discover_market_tokens(limit_per_chain: int = 50) -> tuple[list[dict[str, An
                     "pool_age_hours": _age_hours(created),
                     "holders": _strict_count(row.get("holders")),
                     "ave_created_at": created,
+                    "ave_price_change_24h_invalid": False,
                     "ave_source_topics": [],
                     "research_score": 0,
                     "risk_flags": [],
@@ -105,6 +107,10 @@ def discover_market_tokens(limit_per_chain: int = 50) -> tuple[list[dict[str, An
                 }
                 merged[key] = item
             item["ave_source_topics"].append(topic)
+            # An explicitly supplied malformed AVE observation remains a hard-stop signal
+            # even if another board or market provider supplies a plausible replacement.
+            if raw_change_24h is not None and _strict_num(raw_change_24h) is None:
+                item["ave_price_change_24h_invalid"] = True
             # Keep the freshest non-empty board values without erasing known values.
             for field, value in (
                 ("price_usd", _strict_num(row.get("current_price_usd") if row.get("current_price_usd") is not None else row.get("price"))),
@@ -159,14 +165,19 @@ def _strict_count(value: Any) -> int | None:
         return None
     try:
         if isinstance(value, int):
+            if value < 0 or value > 10**15:
+                return None
             count = value
         elif isinstance(value, float):
-            if not math.isfinite(value) or not value.is_integer():
+            if not math.isfinite(value) or not value.is_integer() or value < 0 or value > 10**15:
                 return None
             count = int(value)
         else:
             parsed = Decimal(str(value).strip())
             if not parsed.is_finite() or parsed < 0 or parsed != parsed.to_integral_value():
+                return None
+            # Avoid converting hostile exponents such as 1e1000000000 to a huge int.
+            if parsed != 0 and parsed.adjusted() > 15:
                 return None
             count = int(parsed)
     except (InvalidOperation, TypeError, ValueError, OverflowError):
