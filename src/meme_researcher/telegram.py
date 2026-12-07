@@ -206,6 +206,7 @@ def send_candidate_alerts(
 
     sent_tokens = 0
     sent_messages = 0
+    rejected_candidates: list[dict[str, str]] = []
     for key, item in pending:
         # A long batch (or slow Telegram response) must not let a later
         # candidate start after this scan has crossed the freshness window.
@@ -220,12 +221,14 @@ def send_candidate_alerts(
             }
         security_fresh, security_reason = _candidate_security_is_fresh(item, now=send_now)
         if not security_fresh:
-            return {
-                "status": "stale_security_evidence",
-                "sent": sent_tokens,
-                "messages_sent": sent_messages,
-                "message": f"停止发送候选提醒：{security_reason}",
-            }
+            rejected_candidates.append({
+                "chain": str(item.get("chain") or "unknown").lower(),
+                "token_address": str(item.get("token_address") or ""),
+                "reason": security_reason,
+            })
+            # Security freshness is candidate-scoped. Skip only this candidate;
+            # the next candidate may still have complete, fresh evidence.
+            continue
         chain = str(item.get("chain") or "unknown").lower()
         address = str(item.get("token_address") or "").strip()
         signal = item.get("short_window_signal") or {}
@@ -267,7 +270,20 @@ def send_candidate_alerts(
     if len(state) > 2000:
         state = dict(list(state.items())[-1500:])
         _atomic_write_json(state_path, state)
+    if sent_tokens:
+        return {
+            "status": "sent", "sent": sent_tokens, "messages_sent": sent_messages,
+            "rejected_candidates": rejected_candidates,
+            "message": "Telegram candidate detail and copyable address delivered",
+        }
+    if rejected_candidates:
+        return {
+            "status": "stale_security_evidence", "sent": 0, "messages_sent": 0,
+            "rejected_candidates": rejected_candidates,
+            "message": "所有待发候选的安全证据均已过期；已逐个跳过，未发送",
+        }
     return {"status": "sent", "sent": sent_tokens, "messages_sent": sent_messages,
+            "rejected_candidates": rejected_candidates,
             "message": "Telegram candidate detail and copyable address delivered"}
 
 
