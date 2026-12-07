@@ -281,6 +281,62 @@ class TelegramTests(unittest.TestCase):
                 self.assertEqual(mocked_again.call_count, 0)
 
 
+    def test_new_liquidity_alert_is_separate_from_frozen_security_retry(self):
+        from meme_researcher.telegram import send_recommendation_followup_alerts
+        security_reason = "新增安全风险标记：Mint authority active"
+        liquidity_reason = "流动性警报：短时间流动性下降40.0%（5.0分钟内）"
+        base_row = {
+            "chain": "solana", "token_address": "MintLiquiditySeparate",
+            "token_symbol": "LIQ", "status": "已撤销推荐资格",
+            "security_alert_pending": True,
+            "security_alert_pending_event_id": "security-event-123",
+            "security_alert_pending_reasons": [security_reason],
+            "security_alert_pending_observed_risks": ["Mint authority active"],
+            "security_review": {"status": "risk", "complete": True},
+        }
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"
+        }):
+            state_path = Path(folder) / "sent.json"
+            first_summary = {"records": [dict(base_row)]}
+            with patch("meme_researcher.telegram._send_text",
+                       return_value={"status": "failed", "message": "temporary"}) as first_sender:
+                first = send_recommendation_followup_alerts(first_summary, state_path)
+            self.assertEqual(first["status"], "partial_or_failed")
+            self.assertEqual(first_sender.call_count, 1)
+            frozen_security_message = json.loads(state_path.read_text(encoding="utf-8"))[
+                "solana:MintLiquiditySeparate"
+            ]["messages"][0]
+
+            second_row = {
+                **base_row,
+                "security_alert_pending_reasons": [security_reason, liquidity_reason],
+                "liquidity_alert_this_run": True,
+                "liquidity_alert_reason": "短时间流动性下降40.0%（5.0分钟内）",
+                "liquidity_interval_change_pct": -40.0,
+                "liquidity_interval_minutes": 5.0,
+                "current_liquidity_usd": 6000,
+                "last_checked_at": "2026-12-07T00:10:00+00:00",
+            }
+            with patch("meme_researcher.telegram._send_text",
+                       return_value={"status": "sent"}) as second_sender:
+                second = send_recommendation_followup_alerts({"records": [second_row]}, state_path)
+            self.assertEqual(second["status"], "sent")
+            self.assertEqual(second_sender.call_count, 2)
+            sent_messages = [call.args[2] for call in second_sender.call_args_list]
+            self.assertEqual(sent_messages[0], frozen_security_message)
+            self.assertIn("快速流动性撤出告警｜独立事件消息", sent_messages[1])
+            self.assertIn(liquidity_reason, sent_messages[1])
+            self.assertEqual(second["sent_events"][0]["event_id"], "security-event-123")
+            self.assertIn(liquidity_reason, second["sent_events"][0]["pending_reasons"])
+
+            with patch("meme_researcher.telegram._send_text") as third_sender:
+                third = send_recommendation_followup_alerts({"records": [second_row]}, state_path)
+            self.assertEqual(third["sent"], 0)
+            third_sender.assert_not_called()
+
+
+
 class NoRecommendationDigestTests(unittest.TestCase):
     def test_sends_diagnostic_once_then_obeys_six_hour_cooldown(self):
         import json
