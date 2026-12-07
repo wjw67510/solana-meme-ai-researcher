@@ -125,25 +125,28 @@ def record_cross_token_early_buyers(
             for row in prior:
                 stream.write(json.dumps(row, ensure_ascii=False) + "\n")
 
-    by_wallet: dict[str, set[tuple[str, str]]] = {}
+    # Wallet identity is chain-scoped: equal address strings on different
+    # networks are not the same account (notably Solana base58 vs EVM hex).
+    by_wallet: dict[tuple[str, str], set[str]] = {}
     for row in prior:
         chain = str(row.get("chain") or "").strip().lower()
         wallet = _wallet_identity(chain, row.get("wallet_address"))
         token = normalize_chain_address(chain, row.get("token_address"))
         if wallet and chain and token:
-            by_wallet.setdefault(wallet, set()).add((chain, token))
+            by_wallet.setdefault((chain, wallet), set()).add(token)
 
-    current_wallets = {row["wallet_address"] for row in valid}
+    current_wallets = {(row["chain"], row["wallet_address"]) for row in valid}
     profiles = []
-    for wallet in current_wallets:
-        launches = sorted(by_wallet.get(wallet, set()))
+    for chain, wallet in current_wallets:
+        launches = sorted(by_wallet.get((chain, wallet), set()))
         if len(launches) >= repeat_threshold:
             profiles.append({
+                "chain": chain,
                 "wallet_address": wallet,
                 "distinct_launch_count": len(launches),
-                "launches": [{"chain": chain, "token_address": token} for chain, token in launches[-10:]],
+                "launches": [{"chain": chain, "token_address": token} for token in launches[-10:]],
             })
-    profiles.sort(key=lambda item: (-item["distinct_launch_count"], item["wallet_address"]))
+    profiles.sort(key=lambda item: (-item["distinct_launch_count"], item["chain"], item["wallet_address"]))
     return {
         "status": "observed" if valid else "no_early_buyer_observations",
         "current_early_buyer_wallets": len(current_wallets),
@@ -247,7 +250,7 @@ def update_wallet_forward_performance(
             encoding="utf-8",
         )
 
-    by_wallet: dict[str, dict[str, list[float]]] = {}
+    by_wallet: dict[tuple[str, str], dict[str, list[float]]] = {}
     seen_performance: set[tuple[str, str, str, str]] = set()
     for row in rows:
         chain = str(row.get("chain") or "").strip().lower()
@@ -265,13 +268,16 @@ def update_wallet_forward_performance(
                 except (TypeError, ValueError):
                     continue
                 if value == value and value not in (float("inf"), float("-inf")):
-                    by_wallet.setdefault(wallet, {}).setdefault(label, []).append(value)
+                    by_wallet.setdefault((chain, wallet), {}).setdefault(label, []).append(value)
 
     profiles: dict[str, Any] = {}
-    for wallet, horizon_data in by_wallet.items():
-        profiles[wallet] = {}
+    for (chain, wallet), horizon_data in by_wallet.items():
+        # Composite keys prevent same-text addresses on different chains from
+        # being merged into one wallet's performance history.
+        profile_key = f"{chain}:{wallet}"
+        profiles[profile_key] = {"chain": chain, "wallet_address": wallet, "horizons": {}}
         for label, values in horizon_data.items():
-            profiles[wallet][label] = {
+            profiles[profile_key]["horizons"][label] = {
                 "sample_count": len(values),
                 "average_token_return_pct": round(sum(values) / len(values), 3),
                 "median_token_return_pct": round(median(values), 3),
@@ -283,9 +289,23 @@ def update_wallet_forward_performance(
                 "worst_observed_token_return_pct": round(min(values), 3),
                 "evidence_grade": "PRELIMINARY" if len(values) < 5 else "OBSERVED_5_PLUS",
             }
+    # Backward-compatible address-only aliases are emitted only when the
+    # address occurs on exactly one chain. If the same text exists on multiple
+    # chains, no ambiguous legacy alias is created.
+    wallets_by_address: dict[str, list[tuple[str, dict[str, list[float]]]]] = {}
+    for (chain, wallet), horizon_data in by_wallet.items():
+        wallets_by_address.setdefault(wallet, []).append((chain, horizon_data))
+    for wallet, entries in wallets_by_address.items():
+        if len(entries) == 1:
+            _chain, horizon_data = entries[0]
+            profiles[wallet] = {
+                label: profiles[f"{_chain}:{wallet}"]["horizons"][label]
+                for label in horizon_data
+            }
+
     return {
-        "status": "observed" if profiles else "awaiting_horizon_data",
-        "wallets_with_horizon_data": len(profiles),
+        "status": "observed" if by_wallet else "awaiting_horizon_data",
+        "wallets_with_horizon_data": len(by_wallet),
         "matched_updates": updated,
         "malformed_history_rows": history["malformed_rows"],
         "wallet_samples": profiles,

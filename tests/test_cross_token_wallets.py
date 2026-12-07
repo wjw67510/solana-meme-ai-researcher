@@ -33,9 +33,8 @@ class CrossTokenWalletTests(unittest.TestCase):
                 "scan_id": "scan-2", "chain": "bsc", "token_address": "SAME",
                 "wallet_address": "W", "first_buy_timestamp": 200,
             }])
-            self.assertEqual(result["repeat_wallet_count"], 1)
-            self.assertEqual({x["chain"] for x in result["repeat_wallets"][0]["launches"]},
-                             {"solana", "bsc"})
+            # Identical address text on different chains is not one wallet identity.
+            self.assertEqual(result["repeat_wallet_count"], 0)
 
     def test_duplicate_scan_rows_do_not_inflate_launch_count(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -207,7 +206,7 @@ class CrossTokenWalletTests(unittest.TestCase):
                 horizons={"15m": 900},
                 grace_seconds={"15m": 300},
             )
-            profile = result["wallet_samples"]["W"]["15m"]
+            profile = result["wallet_samples"]["solana:W"]["horizons"]["15m"]
             self.assertEqual(result["matched_updates"], 2)
             self.assertEqual(result["malformed_history_rows"], 1)
             self.assertEqual(profile["sample_count"], 2)
@@ -258,7 +257,32 @@ class CrossTokenWalletTests(unittest.TestCase):
             self.assertEqual(due["matched_updates"], 1)
             self.assertEqual(row["forward_returns"]["5m"]["return_pct"], 50.0)
             self.assertEqual(row["forward_returns"]["5m"]["elapsed_seconds"], 300.0)
-            self.assertEqual(due["wallet_samples"]["W"]["5m"]["sample_count"], 1)
+            self.assertEqual(due["wallet_samples"]["solana:W"]["horizons"]["5m"]["sample_count"], 1)
+
+
+    def test_same_wallet_text_on_different_chains_keeps_performance_separate(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "wallets.jsonl"
+            rows = [
+                {"chain": "solana", "token_address": "TOKEN-S", "wallet_address": "W",
+                 "price_observed_at": 100, "entry_price_usd": 1.0},
+                {"chain": "bsc", "token_address": "TOKEN-B", "wallet_address": "W",
+                 "price_observed_at": 100, "entry_price_usd": 1.0},
+            ]
+            path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+            result = update_wallet_forward_performance(
+                path,
+                [
+                    {"chain": "solana", "token_address": "TOKEN-S", "price_usd": 2.0},
+                    {"chain": "bsc", "token_address": "TOKEN-B", "price_usd": 0.5},
+                ],
+                observed_at=1000, horizons={"15m": 900}, grace_seconds={"15m": 300},
+            )
+            self.assertEqual(result["wallet_samples"]["solana:W"]["horizons"]["15m"]["sample_count"], 1)
+            self.assertEqual(result["wallet_samples"]["bsc:W"]["horizons"]["15m"]["sample_count"], 1)
+            self.assertEqual(result["wallet_samples"]["solana:W"]["horizons"]["15m"]["average_token_return_pct"], 100.0)
+            self.assertEqual(result["wallet_samples"]["bsc:W"]["horizons"]["15m"]["average_token_return_pct"], -50.0)
+
 
 
 if __name__ == "__main__":
