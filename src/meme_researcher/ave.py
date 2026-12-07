@@ -291,12 +291,13 @@ def summarize_contract_risk(data: dict[str, Any]) -> dict[str, Any]:
             for row in holder_rows[:10]
             if not row.get("is_lp")
         ), 2)
-    if isinstance(holders, list) and holders and (
-        len(holders) < 10 or any(
-            not isinstance(row, dict) or row.get("percent") is None
-            or isinstance(row.get("percent"), bool) or not _valid_ratio(row.get("percent"))
-            for row in holders[:10]
-        )
+    # A short but otherwise valid holder list is incomplete coverage, not
+    # malformed evidence. Only explicitly supplied invalid rows are marked
+    # invalid; completeness remains represented by missing_fields above.
+    if isinstance(holders, list) and any(
+        not isinstance(row, dict) or row.get("percent") is None
+        or isinstance(row.get("percent"), bool) or not _valid_ratio(row.get("percent"))
+        for row in holders[:10]
     ):
         invalid_fields.append("token_holders_rank.percent")
     if data.get("err_code") not in (None, 0, "0"):
