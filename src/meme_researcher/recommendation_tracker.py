@@ -25,6 +25,14 @@ def _load(path: Path) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+def _enabled(value: Any) -> bool:
+    if value is True or value == 1:
+        return True
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "enabled", "active", "危险", "开启"}
+    return False
+
+
 def _security_snapshot(row: dict[str, Any], observed_at: str) -> dict[str, Any] | None:
     """Capture only timestamped, fresh security evidence; never infer safety from missing fields."""
     checked_at = row.get("security_checked_at")
@@ -51,8 +59,10 @@ def _security_snapshot(row: dict[str, Any], observed_at: str) -> dict[str, Any] 
         key: row.get(key)
         for key in (
             "ave_permissions", "rugcheck_mint_authority", "rugcheck_freeze_authority",
+            "rugcheck_mint_authority_revoked", "rugcheck_freeze_authority_revoked",
             "rugcheck_metadata_mutable", "unknown_token_2022_extension_types",
-            "evm_proxy_detected", "honeypot_is_result",
+            "token_2022_extensions", "evm_proxy_detected", "honeypot_is_result",
+            "rugcheck_risk_score_normalised", "ave_risk_score_pct",
         )
         if row.get(key) is not None
     }
@@ -165,6 +175,42 @@ def update_recommendation_tracker(
                 alert_reasons = []
                 if new_flags:
                     alert_reasons.append("新增安全风险标记：" + "；".join(new_flags[:6]))
+                if previous_security:
+                    old_permissions = previous_security.get("permissions") or {}
+                    new_permissions = current_security.get("permissions") or {}
+                    old_ave = old_permissions.get("ave_permissions") or {}
+                    new_ave = new_permissions.get("ave_permissions") or {}
+                    dangerous_methods = (
+                        "cannot_buy", "cannot_sell_all", "has_black_method", "has_mint_method",
+                        "hidden_owner", "can_take_back_ownership", "external_call", "selfdestruct",
+                    )
+                    newly_enabled = [
+                        key for key in dangerous_methods
+                        if isinstance(new_ave, dict) and _enabled(new_ave.get(key))
+                        and not (isinstance(old_ave, dict) and _enabled(old_ave.get(key)))
+                    ]
+                    if newly_enabled:
+                        alert_reasons.append("合约危险权限新增/启用：" + "、".join(newly_enabled))
+                    for key, label in (
+                        ("rugcheck_mint_authority_revoked", "Mint Authority"),
+                        ("rugcheck_freeze_authority_revoked", "Freeze Authority"),
+                    ):
+                        if old_permissions.get(key) is True and new_permissions.get(key) is False:
+                            alert_reasons.append(f"{label} 从已撤销变为仍存在/未知")
+                    if old_permissions.get("rugcheck_metadata_mutable") is False and _enabled(new_permissions.get("rugcheck_metadata_mutable")):
+                        alert_reasons.append("代币元数据从不可变变为可变")
+                    old_honeypot = old_permissions.get("honeypot_is_result") or {}
+                    new_honeypot = new_permissions.get("honeypot_is_result") or {}
+                    if isinstance(old_honeypot, dict) and isinstance(new_honeypot, dict):
+                        if old_honeypot.get("is_honeypot") is False and new_honeypot.get("is_honeypot") is True:
+                            alert_reasons.append("Honeypot 检测由否变为是")
+                    old_score = _finite(previous_security.get("ave_risk_score_pct"))
+                    new_score = _finite(current_security.get("ave_risk_score_pct"))
+                    if old_score is not None and new_score is not None:
+                        if old_score < 70 <= new_score:
+                            alert_reasons.append(f"AVE 风险评分跨过项目警戒线：{old_score:.1f}→{new_score:.1f}/100")
+                        elif new_score - old_score >= 20:
+                            alert_reasons.append(f"AVE 风险评分明显上升：{old_score:.1f}→{new_score:.1f}/100")
                 if previous_security and previous_security.get("complete") and not current_security.get("complete"):
                     alert_reasons.append("安全复核完整性下降：上一轮完整，本轮关键字段不完整")
                 old_source = previous_security.get("contract_source_status") if previous_security else None
