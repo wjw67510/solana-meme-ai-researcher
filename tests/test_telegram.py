@@ -367,6 +367,53 @@ class NoRecommendationDigestTests(unittest.TestCase):
             self.assertEqual(result["status"], "cooldown")
             retry.assert_not_called()
 
+
+    def test_cooldown_uses_latest_attempt_even_when_older_send_exists(self):
+        import json
+        from datetime import datetime, timedelta, timezone
+        from meme_researcher import telegram
+        report = {"decision_summary": {"top_candidates": [], "diagnostics": {}}}
+        env = {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"}
+        start = datetime(2026, 12, 7, 10, 0, tzinfo=timezone.utc)
+
+        class FrozenDateTime(datetime):
+            current = start
+            @classmethod
+            def now(cls, tz=None):
+                return cls.current.astimezone(tz) if tz else cls.current.replace(tzinfo=None)
+
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
+            state = Path(folder) / "digest.json"
+            with patch.object(telegram, "datetime", FrozenDateTime):
+                with patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as send:
+                    first = telegram.send_no_recommendation_digest(report, state)
+                self.assertEqual(first["status"], "sent")
+                self.assertEqual(send.call_count, 1)
+
+                FrozenDateTime.current = start + timedelta(hours=7)
+                with patch("meme_researcher.telegram._send_text", return_value={"status": "network_error"}) as failed_send:
+                    failed = telegram.send_no_recommendation_digest(report, state)
+                self.assertEqual(failed["status"], "send_failed")
+                self.assertEqual(failed_send.call_count, 1)
+
+                saved = json.loads(state.read_text(encoding="utf-8"))
+                self.assertGreater(
+                    datetime.fromisoformat(saved["last_attempt_at"]),
+                    datetime.fromisoformat(saved["last_sent_at"]),
+                )
+
+                FrozenDateTime.current = start + timedelta(hours=7, minutes=5)
+                with patch("meme_researcher.telegram._send_text") as retry:
+                    blocked = telegram.send_no_recommendation_digest(report, state)
+                self.assertEqual(blocked["status"], "cooldown")
+                retry.assert_not_called()
+
+                FrozenDateTime.current = start + timedelta(hours=13, minutes=1)
+                with patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as allowed:
+                    after_expiry = telegram.send_no_recommendation_digest(report, state)
+                self.assertEqual(after_expiry["status"], "sent")
+                self.assertEqual(allowed.call_count, 1)
+
     def test_digest_aggregates_per_chain_diagnostics_and_near_misses(self):
         from meme_researcher.telegram import send_no_recommendation_digest
         report = {
