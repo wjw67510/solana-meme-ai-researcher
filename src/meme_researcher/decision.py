@@ -258,6 +258,8 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     flags = list(x.get("risk_flags") or [])
     reasons: list[str] = []
     objections: list[str] = _invalid_numeric_observations(x) + _critical_security_blockers(x) + _liquidity_exit_control_blockers(x)
+    if x.get("ave_price_change_24h_invalid") is True:
+        objections.append("数据质量硬拦截：AVE 曾返回格式无效的24小时价格变化，需先核实原始观察")
     if x.get("creator_history_hard_block") is True:
         reason = str(x.get("creator_history_block_reason") or "创建者历史出现重复严重回撤模式")
         objections.append(reason)
