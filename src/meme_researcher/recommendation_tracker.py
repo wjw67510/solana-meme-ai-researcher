@@ -35,7 +35,7 @@ def load_recommendation_targets(path: Path, limit: int = 20) -> list[dict[str, A
         row for row in rows
         if isinstance(row, dict) and row.get("chain") and row.get("token_address")
     ]
-    valid.sort(key=lambda row: str(row.get("last_checked_at") or row.get("recommended_at") or ""), reverse=True)
+    valid.sort(key=lambda row: str(row.get("last_attempt_at") or row.get("last_checked_at") or row.get("recommended_at") or ""), reverse=True)
     return valid[:max(0, min(int(limit), 50))]
 
 
@@ -71,6 +71,7 @@ def update_recommendation_tracker(
             continue
         item = dict(original)
         item["checked_this_run"] = False
+        item["last_attempt_at"] = timestamp
         identity = token_identity(item.get("chain"), item.get("token_address"))
         row = market.get(identity)
         if row is not None:
@@ -167,6 +168,7 @@ def update_recommendation_tracker(
             "status": "刚推荐/等待下轮回验",
             "checked_this_run": False,
             "last_checked_at": None,
+            "last_attempt_at": None,
         })
         existing.add(identity)
         newly_tracked += 1
