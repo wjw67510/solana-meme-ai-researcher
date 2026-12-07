@@ -153,7 +153,9 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     else:
         objections.append("流动性不足USD 25,000")
 
-    if vol >= 100000:
+    if x.get("volume_24h_usd") is None:
+        objections.append("24小时成交量数据未知，无法确认是否达到USD 10,000门槛")
+    elif vol >= 100000:
         reasons.append(f"24小时成交量约USD {vol:,.0f}")
         points += 10
     elif vol >= 50000:
@@ -163,7 +165,7 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         reasons.append(f"24小时成交量约USD {vol:,.0f}")
         points += 6
     else:
-        objections.append("24小时成交量不足USD 10,000")
+        objections.append("24小时成交量低于USD 10,000")
 
     total_trades = buys + sells
     if total_trades >= 200 and buys > 0 and sells > 0:
@@ -172,9 +174,13 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     elif total_trades >= 80 and buys > 0 and sells > 0:
         reasons.append(f"24小时买卖共{int(total_trades)}笔")
         points += 8
+    elif x.get("buys_24h") is None or x.get("sells_24h") is None:
+        objections.append("24小时买入/卖出笔数数据未知，无法确认真实双向交易活跃度")
     else:
-        objections.append("买卖活跃度不足80笔，或缺少买入/卖出一侧")
+        objections.append("24小时买卖活跃度低于80笔，或缺少买入/卖出一侧")
 
+    if x.get("price_change_24h_pct") is None and x.get("ave_price_change_24h_pct") is None:
+        objections.append("24小时价格变化数据未知，无法完成波动风险评估")
     if change > 80:
         objections.append(f"24小时价格波动过大（{change:.1f}%）")
     if change_1h > 40:

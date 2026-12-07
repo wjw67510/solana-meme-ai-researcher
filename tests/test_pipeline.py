@@ -66,6 +66,38 @@ class PipelineTests(unittest.TestCase):
         # Launchpad pair selection must tolerate provider fields that are unknown.
         self.assertEqual(max([{"liquidity_usd": None, "volume_24h_usd": 9000}, {"liquidity_usd": 500, "volume_24h_usd": None}], key=_pair_rank_key)["liquidity_usd"], 500)
 
+    def test_missing_dex_metrics_remain_unknown_not_zero(self):
+        result = analyze_pair({
+            "baseToken": {"address": "MintUnknown", "name": "Unknown", "symbol": "UNK"},
+            "liquidity": {"usd": 50000},
+            "txns": {"h1": {}, "h24": {"buys": 12}},
+            "priceChange": {"h1": 2},
+            "pairCreatedAt": 0,
+        })
+        self.assertIsNone(result["volume_24h_usd"])
+        self.assertEqual(result["buys_24h"], 12)
+        self.assertIsNone(result["sells_24h"])
+        self.assertIsNone(result["buys_1h"])
+        self.assertIsNone(result["price_change_24h_pct"])
+        self.assertIsNone(result["fdv_usd"])
+        self.assertIn("24小时成交量数据未知", result["risk_flags"])
+        self.assertIn("24小时买卖笔数数据不完整", result["risk_flags"])
+
+    def test_explicit_zero_volume_and_trade_counts_are_preserved(self):
+        result = analyze_pair({
+            "baseToken": {"address": "MintZero", "name": "Zero", "symbol": "ZERO"},
+            "liquidity": {"usd": 50000},
+            "volume": {"h24": 0},
+            "txns": {"h24": {"buys": 0, "sells": 0}},
+            "priceChange": {"h24": 0},
+            "pairCreatedAt": 0,
+        })
+        self.assertEqual(result["volume_24h_usd"], 0)
+        self.assertEqual(result["buys_24h"], 0)
+        self.assertEqual(result["sells_24h"], 0)
+        self.assertEqual(result["price_change_24h_pct"], 0)
+        self.assertIn("24小时成交量明确为零", result["risk_flags"])
+
     def test_missing_liquidity_is_unknown_not_zero(self):
         result = analyze_pair({
             "baseToken": {"address": "So111", "name": "Unknown", "symbol": "UNK"},
@@ -123,6 +155,25 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("SOLANA", text)
         self.assertIn("平均 -25.0%", text)
         self.assertIn("不是可成交收益", text)
+
+    def test_missing_market_metrics_are_reported_as_unknown_not_zero(self):
+        from meme_researcher.decision import assess_token
+        result = assess_token({
+            "pool_age_hours": 1,
+            "liquidity_usd": 50000,
+            "volume_24h_usd": None,
+            "buys_24h": None,
+            "sells_24h": None,
+            "price_change_24h_pct": None,
+            "price_change_1h_pct": None,
+            "risk_flags": [],
+        })
+        joined = "；".join(result["objections"])
+        self.assertIn("24小时成交量数据未知", joined)
+        self.assertIn("24小时买入/卖出笔数数据未知", joined)
+        self.assertIn("24小时价格变化数据未知", joined)
+        self.assertNotIn("24小时成交量低于USD 10,000", joined)
+        self.assertNotIn("24小时买卖活跃度低于80笔", joined)
 
     def test_extreme_price_move_never_enters_shortlist(self):
         from meme_researcher.decision import assess_token
@@ -408,7 +459,7 @@ class EarlyRadarTests(unittest.TestCase):
             "priceUsd": "nan",
         })
         self.assertIsNone(result["liquidity_usd"])
-        self.assertEqual(result["volume_24h_usd"], 0.0)
+        self.assertIsNone(result["volume_24h_usd"])
         self.assertEqual(result["token_address"], "")
         self.assertIsNone(result["price_usd"])
         self.assertIn("缺少代币地址", result["risk_flags"])
@@ -423,6 +474,6 @@ class EarlyRadarTests(unittest.TestCase):
             "priceUsd": float("inf"),
         })
         self.assertIsNone(result["liquidity_usd"])
-        self.assertEqual(result["volume_24h_usd"], 0.0)
-        self.assertEqual(result["buys_1h"], 0)
+        self.assertIsNone(result["volume_24h_usd"])
+        self.assertIsNone(result["buys_1h"])
         self.assertIsNone(result["price_usd"])

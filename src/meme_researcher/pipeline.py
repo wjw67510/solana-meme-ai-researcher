@@ -153,6 +153,17 @@ def _number(value: Any) -> float:
     return number if math.isfinite(number) else 0.0
 
 
+def _optional_number(value: Any) -> float | None:
+    """Return None for absent/invalid metrics; preserve an explicitly observed zero."""
+    if value is None or value == "":
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) else None
+
+
 def _mapping(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
@@ -195,15 +206,18 @@ def analyze_pair(pair: dict[str, Any], chain: str | None = None, profile: dict[s
             liquidity_observed = math.isfinite(float(liquidity_raw)) and float(liquidity_raw) >= 0
         except (TypeError, ValueError, OverflowError):
             liquidity_observed = False
-    volume = _number(_mapping(pair.get("volume")).get("h24"))
+    volume = _optional_number(_mapping(pair.get("volume")).get("h24"))
     txns = _mapping(pair.get("txns"))
     h1 = _mapping(txns.get("h1"))
     h24 = _mapping(txns.get("h24"))
-    buys_1h, sells_1h = _number(h1.get("buys")), _number(h1.get("sells"))
-    buys_24h, sells_24h = _number(h24.get("buys")), _number(h24.get("sells"))
+    buys_1h, sells_1h = _optional_number(h1.get("buys")), _optional_number(h1.get("sells"))
+    buys_24h, sells_24h = _optional_number(h24.get("buys")), _optional_number(h24.get("sells"))
     price_change = _mapping(pair.get("priceChange"))
-    change_1h, change_24h = _number(price_change.get("h1")), _number(price_change.get("h24"))
-    fdv = _number(pair.get("fdv"))
+    change_1h, change_24h = _optional_number(price_change.get("h1")), _optional_number(price_change.get("h24"))
+    fdv = _optional_number(pair.get("fdv"))
+    volume_for_score = volume if volume is not None else 0.0
+    buys_for_score = buys_24h if buys_24h is not None else 0.0
+    sells_for_score = sells_24h if sells_24h is not None else 0.0
     pair_created = _number(pair.get("pairCreatedAt"))
     pool_created_at_unix = pair_created / 1000 if pair_created else None
     age_hours = max(0.0, (datetime.now(timezone.utc).timestamp() * 1000 - pair_created) / 3_600_000) if pair_created else None
@@ -216,23 +230,27 @@ def analyze_pair(pair: dict[str, Any], chain: str | None = None, profile: dict[s
         score += 15
     elif liquidity < 5_000:
         flags.append("流动性极低或缺失")
-    if volume >= 100_000:
+    if volume is None:
+        flags.append("24小时成交量数据未知")
+    elif volume_for_score >= 100_000:
         score += 20
-    elif volume >= 20_000:
+    elif volume_for_score >= 20_000:
         score += 12
-    elif volume == 0:
-        flags.append("24小时成交量缺失或为零")
-    if buys_24h + sells_24h >= 500:
+    elif volume_for_score == 0:
+        flags.append("24小时成交量明确为零")
+    if buys_24h is None or sells_24h is None:
+        flags.append("24小时买卖笔数数据不完整")
+    elif buys_for_score + sells_for_score >= 500:
         score += 15
-    elif buys_24h + sells_24h >= 100:
+    elif buys_for_score + sells_for_score >= 100:
         score += 8
-    if buys_24h + sells_24h and buys_24h == 0:
+    if buys_24h is not None and sells_24h is not None and buys_for_score + sells_for_score and buys_for_score == 0:
         flags.append("24小时买入笔数为零")
-    if abs(change_24h) > 100:
+    if change_24h is not None and abs(change_24h) > 100:
         flags.append("24小时价格波动超过100%")
     if age_hours is not None and age_hours < 2:
         flags.append("交易池创建不足2小时，数据极不稳定")
-    if fdv and liquidity and fdv / liquidity > 100:
+    if fdv is not None and fdv and liquidity and fdv / liquidity > 100:
         flags.append("FDV与流动性比值过高")
     if not base_token.get("address"):
         flags.append("缺少代币地址")
@@ -243,6 +261,9 @@ def analyze_pair(pair: dict[str, Any], chain: str | None = None, profile: dict[s
     elif flags:
         score = min(score, 70)
 
+    market_cap = _optional_number(pair.get("marketCap") or pair.get("marketCapUsd"))
+    if market_cap is None:
+        market_cap = fdv
     social = summarize_social_presence(_mapping(profile).get("links"), _mapping(pair.get("info")))
     return {
         **social,
@@ -255,16 +276,16 @@ def analyze_pair(pair: dict[str, Any], chain: str | None = None, profile: dict[s
         "url": pair.get("url", ""),
         "price_usd": pair.get("priceUsd") if _number(pair.get("priceUsd")) > 0 else None,
         "liquidity_usd": round(liquidity, 2) if liquidity_observed else None,
-        "volume_24h_usd": round(volume, 2),
-        "buys_24h": int(buys_24h),
-        "sells_24h": int(sells_24h),
-        "buys_1h": int(buys_1h),
-        "sells_1h": int(sells_1h),
+        "volume_24h_usd": round(volume, 2) if volume is not None else None,
+        "buys_24h": int(buys_24h) if buys_24h is not None else None,
+        "sells_24h": int(sells_24h) if sells_24h is not None else None,
+        "buys_1h": int(buys_1h) if buys_1h is not None else None,
+        "sells_1h": int(sells_1h) if sells_1h is not None else None,
         "sources": ["DexScreener"],
-        "price_change_1h_pct": round(change_1h, 2),
-        "price_change_24h_pct": round(change_24h, 2),
-        "fdv_usd": round(fdv, 2),
-        "market_cap_usd": round(_number(pair.get("marketCap") or pair.get("marketCapUsd") or fdv), 2),
+        "price_change_1h_pct": round(change_1h, 2) if change_1h is not None else None,
+        "price_change_24h_pct": round(change_24h, 2) if change_24h is not None else None,
+        "fdv_usd": round(fdv, 2) if fdv is not None else None,
+        "market_cap_usd": round(market_cap, 2) if market_cap is not None else None,
         "pool_age_hours": round(age_hours, 2) if age_hours is not None else None,
         "pool_created_at_unix": pool_created_at_unix,
         "research_score": score,
