@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
 from meme_researcher.identity import normalize_chain_address
@@ -99,7 +99,7 @@ def discover_gecko_new_pools(
                 if dt.tzinfo is None:
                     dt = dt.replace(tzinfo=timezone.utc)
                 now = datetime.now(timezone.utc)
-                if dt > now.replace(microsecond=0) + __import__("datetime").timedelta(minutes=5):
+                if dt > now.replace(microsecond=0) + timedelta(minutes=5):
                     future_creation_timestamp = True
                 else:
                     created_unix = dt.timestamp()
