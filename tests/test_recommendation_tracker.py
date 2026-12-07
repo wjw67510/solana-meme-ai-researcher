@@ -1,0 +1,92 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from meme_researcher.recommendation_tracker import (
+    load_recommendation_targets,
+    update_recommendation_tracker,
+)
+
+
+class RecommendationTrackerTests(unittest.TestCase):
+    def test_registers_recommendation_and_tracks_multiples_and_drawdown(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            first = update_recommendation_tracker(
+                path, [],
+                [{"chain": "solana", "token_address": "MintA", "token_symbol": "AAA",
+                  "price_usd": "0.01", "liquidity_usd": 100000}],
+                observed_at="2026-12-07T00:00:00+00:00",
+            )
+            self.assertEqual(first["newly_tracked_count"], 1)
+            second = update_recommendation_tracker(
+                path,
+                [{"chain": "solana", "token_address": "MintA", "price_usd": "0.03",
+                  "liquidity_usd": 120000}],
+                [],
+                observed_at="2026-12-07T00:05:00+00:00",
+            )
+            row = second["records"][0]
+            self.assertEqual(row["current_multiple"], 3.0)
+            self.assertEqual(row["max_multiple"], 3.0)
+            self.assertEqual(row["status"], "上涨")
+            third = update_recommendation_tracker(
+                path,
+                [{"chain": "solana", "token_address": "MintA", "price_usd": "0.015",
+                  "liquidity_usd": 90000}],
+                [],
+                observed_at="2026-12-07T00:10:00+00:00",
+            )
+            row = third["records"][0]
+            self.assertEqual(row["current_multiple"], 1.5)
+            self.assertEqual(row["max_multiple"], 3.0)
+            self.assertEqual(row["max_drawdown_pct"], -50.0)
+
+    def test_flags_severe_price_collapse_or_liquidity_drain_as_suspected_not_confirmed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            update_recommendation_tracker(path, [], [
+                {"chain": "solana", "token_address": "MintB", "price_usd": 1, "liquidity_usd": 10000}
+            ])
+            result = update_recommendation_tracker(path, [
+                {"chain": "solana", "token_address": "MintB", "price_usd": 0.05, "liquidity_usd": 500}
+            ], [])
+            self.assertEqual(result["records"][0]["status"], "疑似跑路/严重崩盘")
+
+    def test_missing_market_data_is_not_zero_or_confirmed_rug(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            update_recommendation_tracker(path, [], [
+                {"chain": "solana", "token_address": "MintC", "price_usd": 0.1, "liquidity_usd": 1000}
+            ])
+            result = update_recommendation_tracker(path, [], [])
+            row = result["records"][0]
+            self.assertEqual(row["status"], "本轮未取得数据")
+            self.assertEqual(row["current_price_usd"], 0.1)
+            self.assertEqual(row["current_multiple"], 1.0)
+
+    def test_same_address_on_different_chains_is_not_mixed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            update_recommendation_tracker(path, [], [
+                {"chain": "solana", "token_address": "Same", "price_usd": 1, "liquidity_usd": 100}
+            ])
+            result = update_recommendation_tracker(path, [
+                {"chain": "bsc", "token_address": "Same", "price_usd": 10, "liquidity_usd": 100}
+            ], [])
+            self.assertEqual(len(result["records"]), 1)
+            self.assertEqual(result["records"][0]["chain"], "solana")
+            self.assertEqual(result["records"][0]["current_multiple"], 1.0)
+
+    def test_targets_are_bounded(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            update_recommendation_tracker(path, [], [
+                {"chain": "solana", "token_address": f"Mint{i}", "price_usd": 1}
+                for i in range(25)
+            ])
+            self.assertEqual(len(load_recommendation_targets(path, limit=7)), 7)
+
+
+if __name__ == "__main__":
+    unittest.main()
