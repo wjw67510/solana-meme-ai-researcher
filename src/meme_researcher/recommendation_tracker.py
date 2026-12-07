@@ -948,21 +948,35 @@ def update_recommendation_tracker(
         "note": "固定期限结果只统计窗口内真实取得的池价代理；错过窗口单独计数，缺失不补零。它不是钱包真实成交盈亏，也不代表可复制收益。",
     }
 
-def acknowledge_security_alerts(path: Path, sent_identities: list[Any] | set[Any]) -> int:
-    """Clear durable security alerts only after Telegram confirms delivery."""
-    identities = set()
-    for value in sent_identities:
-        if (isinstance(value, tuple) and len(value) == 2
-                and all(isinstance(part, str) and part for part in value)):
-            identities.add((value[0].strip().lower(), value[1].strip()))
+def acknowledge_security_alerts(path: Path, sent_events: list[Any] | set[Any]) -> int:
+    """Acknowledge only the exact event snapshot Telegram confirmed as delivered."""
+    events_by_identity: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    legacy_identities: set[tuple[str, str]] = set()
+    for value in sent_events:
+        if isinstance(value, dict):
+            identity = token_identity(value.get("chain"), value.get("token_address"))
+            event_id = value.get("event_id")
+            if identity[0] and identity[1] and isinstance(event_id, str) and event_id:
+                events_by_identity.setdefault(identity, []).append({
+                    "event_id": event_id,
+                    "pending_reasons": {
+                        item for item in value.get("pending_reasons", []) if isinstance(item, str)
+                    } if isinstance(value.get("pending_reasons"), (list, tuple, set)) else set(),
+                    "observed_risks": {
+                        item for item in value.get("observed_risks", []) if isinstance(item, str)
+                    } if isinstance(value.get("observed_risks"), (list, tuple, set)) else set(),
+                })
+        elif isinstance(value, tuple) and len(value) == 2 and all(
+            isinstance(part, str) and part for part in value
+        ):
+            legacy_identities.add((value[0].strip().lower(), value[1].strip()))
         elif isinstance(value, str) and value:
-            # Accept an explicitly serialized chain:address identity for callers
-            # that cannot preserve tuple values across a transport boundary.
             chain, separator, address = value.partition(":")
             if separator and chain.strip() and address.strip():
-                identities.add(token_identity(chain, address))
-    if not identities:
+                legacy_identities.add(token_identity(chain, address))
+    if not events_by_identity and not legacy_identities:
         return 0
+
     state = _load(path)
     recommendations = state.get("recommendations")
     if not isinstance(recommendations, list):
@@ -973,17 +987,42 @@ def acknowledge_security_alerts(path: Path, sent_identities: list[Any] | set[Any
         if not isinstance(item, dict) or not item.get("security_alert_pending"):
             continue
         identity = token_identity(item.get("chain"), item.get("token_address"))
-        if identity not in identities:
-            continue
-        item["security_alert_pending"] = False
-        item["security_alert_pending_reasons"] = []
-        item["security_alert_pending_observed_risks"] = []
-        item.pop("security_alert_pending_event_id", None)
-        item["security_alert_last_sent_at"] = sent_at
-        acknowledged += 1
+        current_event_id = item.get("security_alert_pending_event_id")
+        if identity in events_by_identity:
+            matching = [
+                event for event in events_by_identity[identity]
+                if event["event_id"] == current_event_id
+            ]
+            if not matching:
+                continue
+            sent_reasons = set().union(*(event["pending_reasons"] for event in matching))
+            sent_risks = set().union(*(event["observed_risks"] for event in matching))
+            current_reasons = {
+                value for value in (item.get("security_alert_pending_reasons") or [])
+                if isinstance(value, str)
+            }
+            current_risks = {
+                value for value in (item.get("security_alert_pending_observed_risks") or [])
+                if isinstance(value, str)
+            }
+            remaining_reasons = current_reasons - sent_reasons
+            remaining_risks = current_risks - sent_risks
+            item["security_alert_pending_reasons"] = sorted(remaining_reasons)
+            item["security_alert_pending_observed_risks"] = sorted(remaining_risks)
+            item["security_alert_pending"] = bool(remaining_reasons or remaining_risks)
+            if not item["security_alert_pending"]:
+                item.pop("security_alert_pending_event_id", None)
+            item["security_alert_last_sent_at"] = sent_at
+            acknowledged += 1
+        elif identity in legacy_identities and not current_event_id:
+            # Legacy identity-only acknowledgements are safe only for rows without
+            # event-scoped snapshots. They must not clear a newer event.
+            item["security_alert_pending"] = False
+            item["security_alert_pending_reasons"] = []
+            item["security_alert_pending_observed_risks"] = []
+            item["security_alert_last_sent_at"] = sent_at
+            acknowledged += 1
     if acknowledged:
         state["updated_at"] = sent_at
-        path.parent.mkdir(parents=True, exist_ok=True)
         _atomic_write_json(path, state)
     return acknowledged
-
