@@ -378,6 +378,27 @@ class EarlyTokenDecisionTests(unittest.TestCase):
              "buys_24h": 0, "sells_24h": 0, "risk_flags": ["流动性极低或缺失"]}
         self.assertNotEqual(assess_token(x)["decision"], "SHORTLIST")
 
+    def test_blocker_categories_group_missing_data_and_security_reasons(self):
+        from meme_researcher.decision import _blocker_categories
+        categories = _blocker_categories([
+            "安全硬拦截：合约源码验证状态未知",
+            "24小时成交量数据未知，无法确认门槛",
+            "缺少5分钟/15分钟独立买家数据，短线买盘未确认",
+            "近5分钟出现净卖压",
+        ])
+        self.assertEqual(
+            categories,
+            ["security", "sell_pressure", "short_window", "volume"],
+        )
+
+    def test_blocker_categories_do_not_duplicate_category_per_token(self):
+        from meme_researcher.decision import _blocker_categories
+        categories = _blocker_categories([
+            "24小时成交量数据未知",
+            "24小时成交量低于门槛",
+        ])
+        self.assertEqual(categories, ["volume"])
+
     def test_empty_results_means_no_recommendation(self):
         from meme_researcher.decision import build_decisions
         self.assertEqual(build_decisions([])["status"], "NO_RECOMMENDATION")
