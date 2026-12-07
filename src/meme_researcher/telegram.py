@@ -627,6 +627,33 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
         trades5 = buys5 + sells5 if buys5 is not None and sells5 is not None else None
         trades15 = buys15 + sells15 if buys15 is not None and sells15 is not None else None
 
+        # A burst of buys must never override an observed market collapse.
+        # These are the same conservative short-horizon crash limits used by
+        # the recommendation decision engine. Missing windows remain unknown;
+        # explicit severe declines suppress the activity alert entirely.
+        crash_limits = (
+            ("5分钟", "price_change_5m_pct", -35.0),
+            ("15分钟", "price_change_15m_pct", -50.0),
+            ("1小时", "price_change_1h_pct", -60.0),
+            ("24小时", "price_change_24h_pct", -80.0),
+        )
+        crash_detected = False
+        for label, field, threshold in crash_limits:
+            raw_change = row.get(field)
+            if raw_change is None or raw_change == "":
+                continue
+            try:
+                observed_change = float(raw_change)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if observed_change != observed_change or observed_change in (float("inf"), float("-inf")):
+                continue
+            if observed_change <= threshold:
+                crash_detected = True
+                break
+        if crash_detected:
+            continue
+
         chain = str(row.get("chain") or "").lower()
         address = str(row.get("token_address") or "").strip()
         if not chain or not address:
