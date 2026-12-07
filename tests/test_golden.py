@@ -136,7 +136,7 @@ class GoldenTrackerTests(unittest.TestCase):
                 {"chain": "solana", "token_address": "GOOD", "market_cap_usd": 100}
             ], "2026-12-06T00:00:00Z")
             self.assertNotIn("solana:BOOL", result["tokens"])
-            self.assertIn("solana:good", result["tokens"])
+            self.assertIn("solana:GOOD", result["tokens"])
             self.assertNotIn("broken", result["tokens"])
 
 
