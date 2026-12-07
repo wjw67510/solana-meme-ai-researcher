@@ -219,6 +219,9 @@ def analyze_early_wallet_flow(
             early_buyer_rebuy_after_sell.append(wallet)
 
     early_buyer_later_sells = []
+    early_buyer_sell_followup_windows = []
+    followup_horizons = {"5m": 300, "15m": 900, "1h": 3600, "6h": 21600}
+    latest_observed_trade_timestamp = max((row["_ts"] for row in valid), default=None)
     for wallet, buy_data in first_five_minute_buys.items():
         sells = [
             row for row in valid
@@ -235,6 +238,36 @@ def analyze_early_wallet_flow(
                 "first_sell_timestamp": min(row["_ts"] for row in sells),
                 "last_sell_timestamp": max(row["_ts"] for row in sells),
             })
+
+        horizon_results = {}
+        for label, seconds in followup_horizons.items():
+            window_end = buy_data["first_buy_timestamp"] + seconds
+            window_sells = [row for row in sells if row["_ts"] <= window_end]
+            if window_sells:
+                status = "sell_observed"
+            elif latest_observed_trade_timestamp is not None and latest_observed_trade_timestamp >= window_end:
+                status = "no_sell_observed_in_returned_feed"
+            else:
+                status = "awaiting_window"
+            sell_amount = sum(row["_delta"] for row in window_sells)
+            horizon_results[label] = {
+                "status": status,
+                "window_start_timestamp": buy_data["first_buy_timestamp"],
+                "window_end_timestamp": window_end,
+                "observed_through_timestamp": latest_observed_trade_timestamp,
+                "sell_transactions": len(window_sells),
+                "sell_token_amount": round(sell_amount, 12),
+                "first_sell_timestamp": min((row["_ts"] for row in window_sells), default=None),
+                "first_sell_latency_seconds": round(min(row["_ts"] for row in window_sells) - buy_data["first_buy_timestamp"], 2) if window_sells else None,
+                "sell_amount_vs_early_buy_pct": round(sell_amount / buy_data["buy_token_amount"] * 100, 2) if buy_data["buy_token_amount"] > 0 and window_sells else None,
+                "coverage_note": "只表示本次返回的成交记录是否延伸到该时间点；近期成交接口可能截断或漏单，未见卖出不等于没有卖出或仍然持有。",
+            }
+        early_buyer_sell_followup_windows.append({
+            "wallet_address": wallet,
+            "first_buy_timestamp": buy_data["first_buy_timestamp"],
+            "early_buy_token_amount": round(buy_data["buy_token_amount"], 12),
+            "horizons": horizon_results,
+        })
     creator_sells = [
         row for row in valid
         if creator_wallet and row["_wallet"] == creator_wallet and row["_side"] == "sell"
@@ -273,6 +306,10 @@ def analyze_early_wallet_flow(
         "early_buyer_later_sells": sorted(
             early_buyer_later_sells, key=lambda item: item["later_sell_token_amount"], reverse=True
         ),
+        "early_buyer_sell_followup_windows": sorted(
+            early_buyer_sell_followup_windows, key=lambda item: item["wallet_address"]
+        ),
+        "sell_followup_note": "仅按明确标记的同地址池内 sell swap 统计；no_sell_observed_in_returned_feed 只代表本次返回记录中未见卖出且记录时间已越过窗口，不证明完整成交覆盖、未卖出或仍持有；awaiting_window 表示返回记录尚未延伸到窗口终点。",
         "creator_wallet": creator_wallet or None,
         "creator_sell_transactions": len(creator_sells) if creator_wallet else None,
         "creator_sell_token_amount": round(sum(row["_delta"] for row in creator_sells), 12) if creator_wallet else None,
