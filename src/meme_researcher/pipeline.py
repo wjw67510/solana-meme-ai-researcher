@@ -261,6 +261,9 @@ def analyze_pair(pair: dict[str, Any], chain: str | None = None, profile: dict[s
     elif flags:
         score = min(score, 70)
 
+    market_cap = _optional_number(pair.get("marketCap") or pair.get("marketCapUsd"))
+    if market_cap is None:
+        market_cap = fdv
     social = summarize_social_presence(_mapping(profile).get("links"), _mapping(pair.get("info")))
     return {
         **social,
@@ -282,11 +285,7 @@ def analyze_pair(pair: dict[str, Any], chain: str | None = None, profile: dict[s
         "price_change_1h_pct": round(change_1h, 2) if change_1h is not None else None,
         "price_change_24h_pct": round(change_24h, 2) if change_24h is not None else None,
         "fdv_usd": round(fdv, 2) if fdv is not None else None,
-        "market_cap_usd": round(
-            _optional_number(pair.get("marketCap") or pair.get("marketCapUsd")) 
-            if _optional_number(pair.get("marketCap") or pair.get("marketCapUsd")) is not None
-            else fdv, 2
-        ) if (_optional_number(pair.get("marketCap") or pair.get("marketCapUsd")) is not None or fdv is not None) else None,
+        "market_cap_usd": round(market_cap, 2) if market_cap is not None else None,
         "pool_age_hours": round(age_hours, 2) if age_hours is not None else None,
         "pool_created_at_unix": pool_created_at_unix,
         "research_score": score,
