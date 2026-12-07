@@ -1017,7 +1017,7 @@ class RadarIntegratedFlowQualityTests(unittest.TestCase):
                        side_effect=lambda *args, **kwargs: (retry_messages.append(args[2]) or {"status": "sent"})):
                 sent = send_recommendation_followup_alerts(summary, state)
             self.assertEqual(sent["status"], "sent")
-            self.assertEqual(len(retry_messages), 2)
+            self.assertEqual(len(retry_messages), 3)
             self.assertNotEqual(retry_messages[0], first_attempt[0])
             combined = first_attempt[0] + "\\n" + "\\n".join(retry_messages)
             for risk in risks:
