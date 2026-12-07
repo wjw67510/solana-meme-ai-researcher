@@ -62,6 +62,26 @@ class SolanaLaunchStreamTests(unittest.TestCase):
                 "wss://primary.example", "wss://backup.example"
             ])
 
+    def test_websocket_subscription_ack_records_valid_subscription(self):
+        from meme_researcher.solana_launch_stream import _record_subscription_ack
+        subscriptions = {}
+        handled = _record_subscription_ack({"id": 1, "result": 12345}, (PUMP_PROGRAM,), subscriptions)
+        self.assertTrue(handled)
+        self.assertEqual(subscriptions[PUMP_PROGRAM], 12345)
+
+    def test_websocket_subscription_rejection_is_not_silently_ignored(self):
+        from meme_researcher.solana_launch_stream import _record_subscription_ack
+        with self.assertRaisesRegex(RuntimeError, "logsSubscribe rejected"):
+            _record_subscription_ack(
+                {"id": 1, "error": {"code": -32005, "message": "Too many subscriptions"}},
+                (PUMP_PROGRAM,), {},
+            )
+
+    def test_websocket_subscription_empty_ack_is_an_error(self):
+        from meme_researcher.solana_launch_stream import _record_subscription_ack
+        with self.assertRaisesRegex(RuntimeError, "empty subscription id"):
+            _record_subscription_ack({"id": 1, "result": None}, (PUMP_PROGRAM,), {})
+
     def test_detects_pump_create_and_raydium_initialize_logs(self):
         self.assertEqual(_launch_kind(PUMP_PROGRAM, ["Program log: Instruction: CreateV2"]), "Pump.fun")
         self.assertEqual(_launch_kind(RAYDIUM_LAUNCHLAB_PROGRAM, ["Program log: Instruction: Initialize"]), "Raydium LaunchLab")

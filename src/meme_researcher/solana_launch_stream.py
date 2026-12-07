@@ -199,6 +199,32 @@ def backfill_recent_signatures(
     }
 
 
+def _record_subscription_ack(
+    message: dict[str, Any],
+    programs: tuple[str, ...],
+    subscriptions: dict[str, Any],
+) -> bool:
+    """Record a logsSubscribe acknowledgement or fail fast on provider rejection."""
+    if "id" not in message or ("result" not in message and "error" not in message):
+        return False
+    try:
+        index = int(message["id"])
+    except (TypeError, ValueError):
+        raise RuntimeError("Solana RPC returned an invalid subscription acknowledgement id")
+    program = programs[index - 1] if 1 <= index <= len(programs) else None
+    if program is None:
+        raise RuntimeError(f"Solana RPC acknowledged an unknown subscription id: {index}")
+    if message.get("error") is not None:
+        raise RuntimeError(
+            f"logsSubscribe rejected for {program}: {str(message['error'])[:180]}"
+        )
+    subscription_id = message.get("result")
+    if subscription_id is None:
+        raise RuntimeError(f"logsSubscribe returned an empty subscription id for {program}")
+    subscriptions[program] = subscription_id
+    return True
+
+
 def _launch_kind(program: str, logs: list[str]) -> str | None:
     joined = " ".join(str(line) for line in logs).lower()
     if program == PUMP_PROGRAM and ("instruction: create" in joined or "instruction: create_v2" in joined):
@@ -431,14 +457,7 @@ async def run_listener(state_path: Path, seconds: int = 210) -> dict[str, Any]:
                         message = json.loads(raw)
                     except (TypeError, ValueError):
                         continue
-                    if "id" in message and "result" in message:
-                        try:
-                            index = int(message["id"])
-                        except (TypeError, ValueError):
-                            continue
-                        program_id = programs[index - 1] if 1 <= index <= len(programs) else None
-                        if program_id:
-                            subscriptions[program_id] = message["result"]
+                    if _record_subscription_ack(message, programs, subscriptions):
                         continue
                     params = message.get("params") or {}
                     result = params.get("result") or {}
