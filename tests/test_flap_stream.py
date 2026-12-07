@@ -1,4 +1,5 @@
 import unittest
+from pathlib import Path
 
 from meme_researcher.flap_stream import (
     format_launch_event,
@@ -88,6 +89,18 @@ class FlapStatePruningTests(unittest.TestCase):
         self.assertNotIn("old_alert", state)
         self.assertIn("fresh_alert", state)
 
+
+
+class FlapWorkflowPersistenceTests(unittest.TestCase):
+    def test_state_is_committed_before_rebase_and_push(self):
+        workflow = (Path(__file__).resolve().parents[1] / ".github" / "workflows" / "flap-stream.yml").read_text(encoding="utf-8")
+        persist = workflow.split("      - name: Persist deduplication and rolling buy-flow state", 1)[1]
+        self.assertIn("if: always()", persist)
+        self.assertLess(persist.index("git add data/flap_launch_seen.json"), persist.index("git commit -m"))
+        self.assertLess(persist.index("git commit -m"), persist.index("git fetch origin main"))
+        self.assertLess(persist.index("git fetch origin main"), persist.index("git rebase origin/main"))
+        self.assertLess(persist.index("git rebase origin/main"), persist.index("git push origin HEAD:main"))
+        self.assertIn("for attempt in 1 2 3", persist)
 
 if __name__ == "__main__":
     unittest.main()
