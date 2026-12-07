@@ -175,8 +175,8 @@ class CrossTokenWalletTests(unittest.TestCase):
             path = Path(folder) / "wallets.jsonl"
             path.write_text(
                 json.dumps({"chain": "solana", "token_address": "A", "wallet_address": "W"}) +
-                "\\n{bad json\\n" + json.dumps(["not", "an", "object"]) + "\\n" +
-                json.dumps({"chain": "solana", "token_address": "B", "wallet_address": "W"}) + "\\n",
+                "\n{bad json\n" + json.dumps(["not", "an", "object"]) + "\n" +
+                json.dumps({"chain": "solana", "token_address": "B", "wallet_address": "W"}) + "\n",
                 encoding="utf-8",
             )
             result = load_cross_token_wallet_history(path)
@@ -194,7 +194,7 @@ class CrossTokenWalletTests(unittest.TestCase):
                  "price_observed_at": 100, "entry_price_usd": 1.0},
             ]
             path.write_text(
-                "".join(json.dumps(row) + "\\n" for row in rows) + "{broken json\\n",
+                "".join(json.dumps(row) + "\n" for row in rows) + "{broken json\n",
                 encoding="utf-8",
             )
             result = update_wallet_forward_performance(
@@ -224,7 +224,7 @@ class CrossTokenWalletTests(unittest.TestCase):
             path.write_text(json.dumps({
                 "chain": "solana", "token_address": "TOKEN", "wallet_address": "W",
                 "price_observed_at": 100, "entry_price_usd": 1.0,
-            }) + "\\n", encoding="utf-8")
+            }) + "\n", encoding="utf-8")
             result = update_wallet_forward_performance(
                 path,
                 [{"chain": "solana", "token_address": "TOKEN", "price_usd": 2.0}],
