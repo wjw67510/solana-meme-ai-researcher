@@ -64,12 +64,17 @@ def load_liquidity_observations(
     chain: str,
     token_address: str,
     limit: int = 20,
+    now: datetime | None = None,
 ) -> list[dict[str, Any]]:
     """Read only persisted, timestamped liquidity snapshots for this chain/token."""
+
     if not path.exists() or not chain or not token_address or limit <= 0:
         return []
     observations: list[dict[str, Any]] = []
-    reference_timestamp = datetime.now(timezone.utc).timestamp()
+    reference = now or datetime.now(timezone.utc)
+    if reference.tzinfo is None or reference.utcoffset() is None:
+        return []
+    reference_timestamp = reference.timestamp()
     target = token_identity(chain, token_address)
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
@@ -83,7 +88,7 @@ def load_liquidity_observations(
         if not isinstance(snapshot, dict):
             continue
         generated_at = snapshot.get("generated_at")
-        timestamp = _aware_timestamp(generated_at)
+        timestamp = _aware_timestamp(generated_at, now=reference)
         if timestamp is None or timestamp > reference_timestamp:
             continue
         for item in snapshot.get("results", []):
@@ -119,12 +124,17 @@ def load_price_observations(
     chain: str,
     token_address: str,
     limit: int = 20,
+    now: datetime | None = None,
 ) -> list[dict[str, Any]]:
     """Read only persisted, timestamped positive-price snapshots for this token."""
+
     if not path.exists() or not chain or not token_address or limit <= 0:
         return []
     observations: list[dict[str, Any]] = []
-    reference_timestamp = datetime.now(timezone.utc).timestamp()
+    reference = now or datetime.now(timezone.utc)
+    if reference.tzinfo is None or reference.utcoffset() is None:
+        return []
+    reference_timestamp = reference.timestamp()
     target = token_identity(chain, token_address)
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
@@ -138,7 +148,7 @@ def load_price_observations(
         if not isinstance(snapshot, dict):
             continue
         generated_at = snapshot.get("generated_at")
-        timestamp = _aware_timestamp(generated_at)
+        timestamp = _aware_timestamp(generated_at, now=reference)
         if timestamp is None or timestamp > reference_timestamp:
             continue
         for item in snapshot.get("results", []):
