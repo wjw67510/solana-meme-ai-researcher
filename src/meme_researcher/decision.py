@@ -899,3 +899,28 @@ def classify_radar(x: dict[str, Any]) -> dict[str, Any]:
         stage, label = "OUT_OF_RECOMMENDATION", "已过早期推荐时段（6–24小时）"
         reasons = ["不进入新币推荐榜；如有需要仅在历史观察中保留"]
     else:
+        stage, label = "OUT_OF_WINDOW", "超出新币观察范围（超过24小时）"
+        reasons = ["从新币推荐与观察榜排除；历史表现另行统计"]
+    return {"radar_stage": stage, "radar_label": label, "radar_reasons": reasons}
+
+
+def build_radar_summary(results: list[dict[str, Any]]) -> dict[str, Any]:
+    stages = (
+        "NEW_TOKEN_RADAR", "EARLY_ACTIVE", "WATCH_NEEDS_DATA", "WATCH_ONLY",
+        "DATA_PENDING", "OUT_OF_RECOMMENDATION", "OUT_OF_WINDOW",
+    )
+    by_chain: dict[str, dict[str, int]] = {}
+    totals = {stage: 0 for stage in stages}
+    for item in results:
+        chain = str(item.get("chain") or "unknown").lower()
+        bucket = by_chain.setdefault(chain, {stage: 0 for stage in stages})
+        stage = str(item.get("radar_stage") or classify_radar(item)["radar_stage"])
+        if stage in totals:
+            bucket[stage] += 1
+            totals[stage] += 1
+    return {
+        "discovered_total": len(results),
+        "by_stage": totals,
+        "by_chain": by_chain,
+        "note": "只有真实池龄15分钟至2小时且通过独立筛选的项目才进入早期推荐；雷达收录不等于推荐。",
+    }
