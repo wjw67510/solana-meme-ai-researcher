@@ -465,6 +465,52 @@ def analyze_early_wallet_flow(
     native_transfer_rows = len(seen_native_transfer_edges)
     early_buyer_count = len(first_five_minute_buys)
     early_buyer_seller_count = len(early_buyer_later_sells)
+
+    # Aggregate sell flow for the first-five-minute buyer cohort at each wallet's
+    # own first-buy-relative horizon. This is observed swap flow, not token holdings.
+    early_buyer_sell_pressure_horizons = {}
+    for label, seconds in followup_horizons.items():
+        cohort_buy_amount = sum(item["buy_token_amount"] for item in first_five_minute_buys.values())
+        seller_amounts: dict[str, float] = {}
+        mature_wallets = 0
+        awaiting_wallets = 0
+        sell_transactions = 0
+        for wallet, buy_data in first_five_minute_buys.items():
+            window_end = buy_data["first_buy_timestamp"] + seconds
+            if latest_observed_trade_timestamp is not None and latest_observed_trade_timestamp >= window_end:
+                mature_wallets += 1
+            else:
+                awaiting_wallets += 1
+            wallet_sells = [
+                row for row in valid
+                if row["_side"] == "sell" and row["_wallet"] == wallet
+                and buy_data["first_buy_timestamp"] <= row["_ts"] <= window_end
+            ]
+            if wallet_sells:
+                seller_amounts[wallet] = sum(row["_delta"] for row in wallet_sells)
+                sell_transactions += len(wallet_sells)
+        observed_sell_amount = sum(seller_amounts.values())
+        top_seller_share = (
+            max(seller_amounts.values()) / observed_sell_amount * 100
+            if observed_sell_amount > 0 else None
+        )
+        early_buyer_sell_pressure_horizons[label] = {
+            "status": "feed_reached_all_wallet_horizons" if first_five_minute_buys and awaiting_wallets == 0
+                      else "partial_feed_horizon_coverage" if mature_wallets > 0
+                      else "awaiting_window",
+            "early_buyer_wallets": early_buyer_count,
+            "feed_reached_wallet_horizons": mature_wallets,
+            "awaiting_wallet_horizons": awaiting_wallets,
+            "wallets_with_observed_sells": len(seller_amounts),
+            "observed_seller_rate_pct": round(len(seller_amounts) / early_buyer_count * 100, 2) if early_buyer_count else None,
+            "observed_sell_transactions": sell_transactions,
+            "observed_sell_token_amount": round(observed_sell_amount, 12),
+            "early_buy_token_amount": round(cohort_buy_amount, 12),
+            "observed_sell_flow_vs_early_buy_flow_pct": round(observed_sell_amount / cohort_buy_amount * 100, 2) if cohort_buy_amount > 0 and (observed_sell_amount > 0 or awaiting_wallets == 0) else None,
+            "top_seller_share_of_observed_sell_flow_pct": round(top_seller_share, 2) if top_seller_share is not None else None,
+            "measure": "observed_pool_sell_flow_vs_first_5m_buy_flow_not_wallet_holdings",
+            "coverage_note": "每个钱包从首次买入时间起算窗口；仅统计窗口内明确标记的池内卖出。feed_reached 仅代表返回记录时间已越过窗口，不证明完整成交覆盖；比例不是持仓卖出比例，可能因窗口外买入/卖出、重复成交及数据缺失而偏离。",
+        }
     wallet_behavior = {
         "early_buyer_wallets_in_first_5m": early_buyer_count,
         "early_buyers_with_later_observed_sells": early_buyer_seller_count,
@@ -480,6 +526,7 @@ def analyze_early_wallet_flow(
         "early_buyer_sell_followup_windows": sorted(
             early_buyer_sell_followup_windows, key=lambda item: item["wallet_address"]
         ),
+        "early_buyer_sell_pressure_horizons": early_buyer_sell_pressure_horizons,
         "sell_followup_note": "仅按明确标记的同地址池内 sell swap 统计；no_sell_observed_in_returned_feed 只代表本次返回记录中未见卖出且记录时间已越过窗口，不证明完整成交覆盖、未卖出或仍持有；awaiting_window 表示返回记录尚未延伸到窗口终点。",
         "creator_wallet": creator_wallet or None,
         "creator_sell_transactions": len(creator_sells) if creator_wallet else None,

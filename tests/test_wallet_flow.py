@@ -444,5 +444,36 @@ class SwapEventDeduplicationTests(unittest.TestCase):
         self.assertEqual(timeline["status"], "observed")
 
 
+    def test_early_buyer_cohort_sell_pressure_uses_wallet_relative_horizons(self):
+        result = analyze_early_wallet_flow([
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 100},
+            {"timestamp": 1002, "wallet_address": "B", "side": "buy", "token_delta": 100},
+            {"timestamp": 1100, "wallet_address": "A", "side": "sell", "token_delta": 30},
+            {"timestamp": 1600, "wallet_address": "B", "side": "sell", "token_delta": 10},
+        ], 1000)
+        five = result["wallet_behavior"]["early_buyer_sell_pressure_horizons"]["5m"]
+        fifteen = result["wallet_behavior"]["early_buyer_sell_pressure_horizons"]["15m"]
+        self.assertEqual(five["early_buyer_wallets"], 2)
+        self.assertEqual(five["feed_reached_wallet_horizons"], 2)
+        self.assertEqual(five["wallets_with_observed_sells"], 1)
+        self.assertEqual(five["observed_sell_token_amount"], 30)
+        self.assertEqual(five["observed_sell_flow_vs_early_buy_flow_pct"], 15.0)
+        self.assertEqual(five["top_seller_share_of_observed_sell_flow_pct"], 100.0)
+        self.assertEqual(five["measure"], "observed_pool_sell_flow_vs_first_5m_buy_flow_not_wallet_holdings")
+        self.assertEqual(fifteen["status"], "awaiting_window")
+        self.assertEqual(fifteen["awaiting_wallet_horizons"], 2)
+
+    def test_early_buyer_cohort_sell_pressure_does_not_treat_missing_feed_as_zero_risk(self):
+        result = analyze_early_wallet_flow([
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 100},
+            {"timestamp": 1002, "wallet_address": "B", "side": "buy", "token_delta": 100},
+        ], 1000)
+        five = result["wallet_behavior"]["early_buyer_sell_pressure_horizons"]["5m"]
+        self.assertEqual(five["status"], "awaiting_window")
+        self.assertEqual(five["awaiting_wallet_horizons"], 2)
+        self.assertIsNone(five["observed_sell_flow_vs_early_buy_flow_pct"])
+        self.assertIn("不证明完整成交覆盖", five["coverage_note"])
+
+
 if __name__ == "__main__":
     unittest.main()
