@@ -377,7 +377,7 @@ class RadarActivityAlertTests(unittest.TestCase):
         row = {
             "gecko_new_pool": True, "chain": "base", "token_address": "0xearly",
             "token_symbol": "EARLY", "token_name": "Early pool",
-            "pool_age_hours": 0.08, "liquidity_usd": 12000,
+            "pool_age_hours": 0.08, "token_age_hours": 0.08, "liquidity_usd": 12000,
             "buyers_5m": 8, "buys_5m": 9, "sells_5m": 3,
             "price_change_5m_pct": 8.5, "price_change_15m_pct": 12,
         }
@@ -402,7 +402,7 @@ class RadarActivityAlertTests(unittest.TestCase):
 
         row = {
             "gecko_new_pool": True, "chain": "solana", "token_address": "MintWeak",
-            "token_symbol": "WEAK", "pool_age_hours": 0.08, "liquidity_usd": 12000,
+            "token_symbol": "WEAK", "pool_age_hours": 0.08, "token_age_hours": 0.08, "liquidity_usd": 12000,
             "buyers_5m": 4, "buys_5m": 5, "sells_5m": 4,
         }
         env = {"TELEGRAM_BOT_TOKEN": "test", "TELEGRAM_CHAT_ID": "chat"}
@@ -422,7 +422,7 @@ class RadarActivityAlertTests(unittest.TestCase):
         row = {
             "gecko_new_pool": True, "chain": "bsc", "token_address": "0xabc",
             "token_symbol": "ALM", "token_name": "Example",
-            "pool_age_hours": 1.0, "liquidity_usd": 12000, "buyers_5m": 2, "buys_5m": 2, "sells_5m": 1,
+            "pool_age_hours": 1.0, "token_age_hours": 1.0, "liquidity_usd": 12000, "buyers_5m": 2, "buys_5m": 2, "sells_5m": 1,
             "price_change_5m_pct": 12.5, "price_change_15m_pct": 20
         }
         calls = []
@@ -469,7 +469,7 @@ class RadarActivityAlertTests(unittest.TestCase):
 
         base = {
             "chain": "base", "token_address": "0xcrash", "token_symbol": "CRASH",
-            "pool_age_hours": 0.8, "liquidity_usd": 12000,
+            "pool_age_hours": 0.8, "token_age_hours": 0.8, "liquidity_usd": 12000,
             "buyers_5m": 8, "buys_5m": 9, "sells_5m": 3,
         }
         env = {"TELEGRAM_BOT_TOKEN": "test", "TELEGRAM_CHAT_ID": "chat"}
@@ -494,7 +494,7 @@ class RadarActivityAlertTests(unittest.TestCase):
 
         base = {
             "chain": "base", "token_address": "0xrecover-observation", "token_symbol": "REC",
-            "pool_age_hours": 0.8, "liquidity_usd": 12000,
+            "pool_age_hours": 0.8, "token_age_hours": 0.8, "liquidity_usd": 12000,
             "buyers_5m": 8, "buys_5m": 9, "sells_5m": 3,
             "price_change_5m_pct": -99.99,
         }
@@ -512,6 +512,43 @@ class RadarActivityAlertTests(unittest.TestCase):
             self.assertEqual(mocked.call_count, 2)
 
 
+
+
+    def test_radar_rejects_old_token_relisted_in_a_new_pool(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from meme_researcher.telegram import send_radar_activity_alerts
+        row = {
+            "chain": "ethereum", "token_address": "0xold-pei", "token_symbol": "PEI",
+            "pool_age_hours": 33.2 / 60, "token_age_hours": 15 * 24 + 6,
+            "liquidity_usd": 3800, "buyers_5m": 6, "buys_5m": 7, "sells_5m": 4,
+            "price_change_5m_pct": 78.01, "price_change_15m_pct": 323.83,
+        }
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "test", "TELEGRAM_CHAT_ID": "chat"
+        }), patch("meme_researcher.telegram._send_text") as mocked:
+            result = send_radar_activity_alerts([row], Path(folder) / "radar.json")
+        self.assertEqual(result["status"], "no_new_signal")
+        mocked.assert_not_called()
+
+    def test_radar_rejects_unknown_token_age_even_when_pool_is_young(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from meme_researcher.telegram import send_radar_activity_alerts
+        row = {
+            "chain": "base", "token_address": "0xunknown-age", "token_symbol": "UNKNOWN",
+            "pool_age_hours": 0.2, "liquidity_usd": 12000,
+            "buyers_5m": 8, "buys_5m": 9, "sells_5m": 3,
+            "price_change_5m_pct": 8.0, "price_change_15m_pct": 12.0,
+        }
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "test", "TELEGRAM_CHAT_ID": "chat"
+        }), patch("meme_researcher.telegram._send_text") as mocked:
+            result = send_radar_activity_alerts([row], Path(folder) / "radar.json")
+        self.assertEqual(result["status"], "no_new_signal")
+        mocked.assert_not_called()
 
 class RadarWalletFlowFallbackTests(unittest.TestCase):
     def test_non_gecko_candidate_can_alert_from_verified_wallet_flow_windows(self):
