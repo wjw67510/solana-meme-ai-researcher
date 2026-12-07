@@ -932,9 +932,13 @@ class RecommendationTrackerTests(unittest.TestCase):
             self.assertTrue(stable["records"][0]["security_alert_pending"])
             from meme_researcher.recommendation_tracker import acknowledge_security_alerts
             from meme_researcher.identity import token_identity
-            acknowledged = acknowledge_security_alerts(
-                path, [token_identity("solana", "MintLegacyNoRawFlags")]
-            )
+            stable_row = stable["records"][0]
+            acknowledged = acknowledge_security_alerts(path, [{
+                "chain": "solana", "token_address": "MintLegacyNoRawFlags",
+                "event_id": stable_row["security_alert_pending_event_id"],
+                "pending_reasons": stable_row["security_alert_pending_reasons"],
+                "observed_risks": stable_row["security_alert_pending_observed_risks"],
+            }])
             self.assertEqual(acknowledged, 1)
             persisted = json.loads(path.read_text(encoding="utf-8"))
             self.assertFalse(persisted["recommendations"][0]["security_alert_pending"])
@@ -1003,9 +1007,12 @@ class RecommendationTrackerTests(unittest.TestCase):
             }], [], observed_at="2026-12-07T00:05:00+00:00")["records"][0]
             first_event = first["security_alert_pending_event_id"]
             self.assertTrue(first_event)
-            self.assertEqual(acknowledge_security_alerts(
-                path, [token_identity("solana", "MintRiskEpisode")]
-            ), 1)
+            self.assertEqual(acknowledge_security_alerts(path, [{
+                "chain": "solana", "token_address": "MintRiskEpisode",
+                "event_id": first_event,
+                "pending_reasons": first["security_alert_pending_reasons"],
+                "observed_risks": first["security_alert_pending_observed_risks"],
+            }]), 1)
 
             update_recommendation_tracker(path, [{
                 "chain": "solana", "token_address": "MintRiskEpisode", "price_usd": 1,
@@ -1020,6 +1027,40 @@ class RecommendationTrackerTests(unittest.TestCase):
             }], [], observed_at="2026-12-07T00:15:00+00:00")["records"][0]
             self.assertTrue(second["security_alert_pending"])
             self.assertNotEqual(second["security_alert_pending_event_id"], first_event)
+
+    def test_acknowledgement_preserves_risk_added_after_delivery_snapshot(self):
+        import json
+        from meme_researcher.recommendation_tracker import acknowledge_security_alerts
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            first = update_recommendation_tracker(path, [{
+                "chain": "solana", "token_address": "MintConcurrentAck", "price_usd": 1,
+                "security_checked_at": "2026-12-07T01:00:00+00:00",
+                "security_complete": True,
+                "ave_risk_flags": ["原始风险A"],
+            }], [], observed_at="2026-12-07T01:00:00+00:00")["records"][0]
+            event_id = first["security_alert_pending_event_id"]
+            sent_snapshot = {
+                "chain": "solana", "token_address": "MintConcurrentAck",
+                "event_id": event_id,
+                "pending_reasons": first["security_alert_pending_reasons"],
+                "observed_risks": first["security_alert_pending_observed_risks"],
+            }
+            # Simulate another scan adding evidence after Telegram captured its
+            # message snapshot but before the acknowledgement reaches disk.
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            row = saved["recommendations"][0]
+            row["security_alert_pending_reasons"].append("并发新增原因")
+            row["security_alert_pending_observed_risks"].append("并发新增风险B")
+            path.write_text(json.dumps(saved, ensure_ascii=False), encoding="utf-8")
+
+            acknowledged = acknowledge_security_alerts(path, [sent_snapshot])
+            self.assertEqual(acknowledged, 1)
+            persisted = json.loads(path.read_text(encoding="utf-8"))["recommendations"][0]
+            self.assertTrue(persisted["security_alert_pending"])
+            self.assertEqual(persisted["security_alert_pending_event_id"], event_id)
+            self.assertEqual(persisted["security_alert_pending_reasons"], ["并发新增原因"])
+            self.assertEqual(persisted["security_alert_pending_observed_risks"], ["并发新增风险B"])
 
     def test_pending_security_alert_survives_beyond_500_recent_history_rows(self):
         import json
