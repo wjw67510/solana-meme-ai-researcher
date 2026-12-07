@@ -3,6 +3,39 @@ from datetime import datetime, timezone
 
 from meme_researcher.pipeline import analyze_pair, render_markdown
 
+    def test_boolean_market_fields_are_not_accepted_as_numeric_evidence(self):
+        result = analyze_pair({
+            "baseToken": {"address": "MINT", "name": "Bool", "symbol": "BOOL"},
+            "liquidity": {"usd": True},
+            "volume": {"h24": True},
+            "txns": {"h1": {"buys": True, "sells": False},
+                     "h24": {"buys": True, "sells": False}},
+            "priceChange": {"h1": True, "h24": False},
+            "fdv": True,
+            "pairCreatedAt": True,
+            "priceUsd": True,
+        })
+        self.assertIsNone(result["liquidity_usd"])
+        self.assertIsNone(result["volume_24h_usd"])
+        self.assertIsNone(result["buys_1h"])
+        self.assertIsNone(result["sells_1h"])
+        self.assertIsNone(result["buys_24h"])
+        self.assertIsNone(result["sells_24h"])
+        self.assertIsNone(result["price_change_1h_pct"])
+        self.assertIsNone(result["price_change_24h_pct"])
+        self.assertIsNone(result["fdv_usd"])
+        self.assertIsNone(result["pool_created_at_unix"])
+        self.assertIsNone(result["pool_age_hours"])
+        self.assertIsNone(result["price_usd"])
+
+    def test_boolean_liquidity_cannot_create_false_drain_observation(self):
+        from meme_researcher.pipeline import _append_liquidity_observation
+        observations = []
+        self.assertFalse(_append_liquidity_observation(observations, True, 123.0))
+        self.assertFalse(_append_liquidity_observation(observations, False, 124.0))
+        self.assertEqual(observations, [])
+
+
 
 class PipelineTests(unittest.TestCase):
     def test_provider_boolean_parser_rejects_false_strings_and_non_one_numbers(self):
