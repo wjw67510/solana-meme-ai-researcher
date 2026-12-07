@@ -864,6 +864,69 @@ class RecommendationTrackerTests(unittest.TestCase):
                 "RugCheck 高风险：Mint Authority can be changed by an external owner"
             ])
 
+    def test_rugcheck_generic_authority_recovery_does_not_duplicate_rpc_alert(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            update_recommendation_tracker(path, [], [{
+                "chain": "solana", "token_address": "MintAuthorityRecovery", "price_usd": 1,
+                "security_checked_at": "2026-12-07T00:00:00+00:00",
+                "security_complete": True,
+                "ave_risk_flags": [
+                    "Solana RPC 镜像确认 Mint Authority 仍存在",
+                    "Solana RPC 镜像确认 Freeze Authority 仍存在",
+                ],
+            }], observed_at="2026-12-07T00:00:00+00:00")
+            changed = update_recommendation_tracker(path, [{
+                "chain": "solana", "token_address": "MintAuthorityRecovery", "price_usd": 1,
+                "security_checked_at": "2026-12-07T00:05:00+00:00",
+                "security_complete": True,
+                "ave_risk_flags": [
+                    "Solana RPC 镜像确认 Mint Authority 仍存在",
+                    "Solana RPC 镜像确认 Freeze Authority 仍存在",
+                    "RugCheck：Mint Authority 仍存在，代币增发权限未撤销",
+                    "RugCheck：Freeze Authority 仍存在，账户冻结权限未撤销",
+                ],
+            }], [], observed_at="2026-12-07T00:05:00+00:00")
+            row = changed["records"][0]
+            self.assertFalse(row["security_alert_this_run"])
+            self.assertEqual(row["security_new_risk_flags"], [])
+
+    def test_legacy_snapshot_without_raw_flags_rebases_once_with_data_quality_alert(self):
+        import json
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            update_recommendation_tracker(path, [], [{
+                "chain": "solana", "token_address": "MintLegacyNoRawFlags", "price_usd": 1,
+                "security_checked_at": "2026-12-07T00:00:00+00:00",
+                "security_complete": True,
+                "ave_risk_flags": ["GoPlus Solana 风险信号：mintable=True"],
+            }], observed_at="2026-12-07T00:00:00+00:00")
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            legacy = saved["recommendations"][0]["security_review"]
+            legacy.pop("risk_flags", None)
+            legacy["risk_flag_ids"] = ["goplus solana 风险信号"]
+            path.write_text(json.dumps(saved, ensure_ascii=False), encoding="utf-8")
+
+            rebased = update_recommendation_tracker(path, [{
+                "chain": "solana", "token_address": "MintLegacyNoRawFlags", "price_usd": 1,
+                "security_checked_at": "2026-12-07T00:05:00+00:00",
+                "security_complete": True,
+                "ave_risk_flags": ["GoPlus Solana 风险信号：mintable=True"],
+            }], [], observed_at="2026-12-07T00:05:00+00:00")
+            first = rebased["records"][0]
+            self.assertTrue(first["security_alert_this_run"])
+            self.assertEqual(first["security_new_risk_flags"], [])
+            self.assertTrue(any("历史安全快照缺少原始风险标记" in reason
+                                for reason in first["security_alert_reasons"]))
+
+            stable = update_recommendation_tracker(path, [{
+                "chain": "solana", "token_address": "MintLegacyNoRawFlags", "price_usd": 1,
+                "security_checked_at": "2026-12-07T00:10:00+00:00",
+                "security_complete": True,
+                "ave_risk_flags": ["GoPlus Solana 风险信号：mintable=True"],
+            }], [], observed_at="2026-12-07T00:10:00+00:00")
+            self.assertFalse(stable["records"][0]["security_alert_this_run"])
+
     def test_honeypot_dynamic_risk_score_does_not_replay_but_new_risk_alerts(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "recommendations.json"
