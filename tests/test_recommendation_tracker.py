@@ -839,5 +839,77 @@ class RecommendationTrackerTests(unittest.TestCase):
             ])
 
 
+
+    def test_distinct_rugcheck_names_with_same_authority_keyword_alert_separately(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            update_recommendation_tracker(path, [], [{
+                "chain": "solana", "token_address": "MintRugAuthorityNames", "price_usd": 1,
+                "security_checked_at": "2026-12-07T00:00:00+00:00",
+                "security_complete": True,
+                "ave_risk_flags": ["RugCheck 高风险：Mint Authority still enabled"],
+            }], observed_at="2026-12-07T00:00:00+00:00")
+            changed = update_recommendation_tracker(path, [{
+                "chain": "solana", "token_address": "MintRugAuthorityNames", "price_usd": 1,
+                "security_checked_at": "2026-12-07T00:05:00+00:00",
+                "security_complete": True,
+                "ave_risk_flags": [
+                    "RugCheck 警告：Mint Authority still enabled",
+                    "RugCheck 高风险：Mint Authority can be changed by an external owner",
+                ],
+            }], [], observed_at="2026-12-07T00:05:00+00:00")
+            row = changed["records"][0]
+            self.assertTrue(row["security_alert_this_run"])
+            self.assertEqual(row["security_new_risk_flags"], [
+                "RugCheck 高风险：Mint Authority can be changed by an external owner"
+            ])
+
+    def test_honeypot_dynamic_risk_score_does_not_replay_but_new_risk_alerts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            update_recommendation_tracker(path, [], [{
+                "chain": "base", "token_address": "0xHoneypotScore", "price_usd": 1,
+                "security_checked_at": "2026-12-07T00:00:00+00:00",
+                "security_complete": True,
+                "ave_risk_flags": ["Honeypot.is 综合风险等级偏高：High / 70"],
+            }], observed_at="2026-12-07T00:00:00+00:00")
+            changed = update_recommendation_tracker(path, [{
+                "chain": "base", "token_address": "0xHoneypotScore", "price_usd": 1,
+                "security_checked_at": "2026-12-07T00:05:00+00:00",
+                "security_complete": True,
+                "ave_risk_flags": [
+                    "Honeypot.is 综合风险等级偏高：High / 71",
+                    "Honeypot.is 卖出税偏高：20%",
+                ],
+            }], [], observed_at="2026-12-07T00:05:00+00:00")
+            row = changed["records"][0]
+            self.assertTrue(row["security_alert_this_run"])
+            self.assertEqual(row["security_new_risk_flags"], ["Honeypot.is 卖出税偏高：20%"])
+
+    def test_legacy_generic_risk_ids_are_recomputed_from_saved_source_flags(self):
+        import json
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            update_recommendation_tracker(path, [], [{
+                "chain": "solana", "token_address": "MintLegacyRiskIds", "price_usd": 1,
+                "security_checked_at": "2026-12-07T00:00:00+00:00",
+                "security_complete": True,
+                "ave_risk_flags": ["GoPlus Solana 风险信号：mintable=True"],
+            }], observed_at="2026-12-07T00:00:00+00:00")
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            saved["records"][0]["security_review"]["risk_flag_ids"] = [
+                "goplus solana 风险信号"
+            ]
+            path.write_text(json.dumps(saved, ensure_ascii=False), encoding="utf-8")
+            changed = update_recommendation_tracker(path, [{
+                "chain": "solana", "token_address": "MintLegacyRiskIds", "price_usd": 1,
+                "security_checked_at": "2026-12-07T00:05:00+00:00",
+                "security_complete": True,
+                "ave_risk_flags": ["GoPlus Solana 风险信号：mintable=True"],
+            }], [], observed_at="2026-12-07T00:05:00+00:00")
+            row = changed["records"][0]
+            self.assertFalse(row["security_alert_this_run"])
+            self.assertEqual(row["security_new_risk_flags"], [])
+
 if __name__ == "__main__":
     unittest.main()
