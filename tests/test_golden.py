@@ -155,7 +155,7 @@ class GoldenTrackerTests(unittest.TestCase):
                     "forward_checkpoints": {
                         "1h": {"return_pct": True},
                         "6h": {"return_pct": "nan"},
-                        "24h": {"return_pct": -100}
+                        "24h": {"return_pct": -100, "observed_at": "2026-12-07T00:00:00Z"}
                     }
                 }
             }}), encoding="utf-8")
