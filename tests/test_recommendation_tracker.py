@@ -65,6 +65,67 @@ class RecommendationTrackerTests(unittest.TestCase):
             self.assertEqual(row["current_price_usd"], 0.1)
             self.assertEqual(row["current_multiple"], 1.0)
 
+    def test_new_security_risk_flag_is_detected_and_persisted(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            update_recommendation_tracker(path, [], [{
+                "chain": "solana", "token_address": "MintSecurity", "price_usd": 1,
+                "liquidity_usd": 10000, "security_checked_at": "2026-12-07T00:00:00+00:00",
+                "security_complete": True, "security_provider": "RugCheck + SolanaRPC",
+                "contract_source_status": "verified_open_source", "ave_risk_flags": [],
+            }], observed_at="2026-12-07T00:00:00+00:00")
+            changed = update_recommendation_tracker(path, [{
+                "chain": "solana", "token_address": "MintSecurity", "price_usd": 1,
+                "liquidity_usd": 10000, "security_checked_at": "2026-12-07T00:05:00+00:00",
+                "security_complete": True, "security_provider": "RugCheck + SolanaRPC",
+                "contract_source_status": "verified_open_source",
+                "ave_risk_flags": ["Mint authority active"],
+            }], [], observed_at="2026-12-07T00:05:00+00:00")
+            row = changed["records"][0]
+            self.assertTrue(row["security_alert_this_run"])
+            self.assertEqual(row["security_new_risk_flags"], ["Mint authority active"])
+            self.assertIn("Mint authority active", row["security_alert_reasons"][0])
+
+    def test_stale_security_evidence_does_not_overwrite_last_fresh_review(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            update_recommendation_tracker(path, [], [{
+                "chain": "solana", "token_address": "MintStale", "price_usd": 1,
+                "security_checked_at": "2026-12-07T00:00:00+00:00",
+                "security_complete": True, "ave_risk_flags": ["known flag"],
+            }], observed_at="2026-12-07T00:00:00+00:00")
+            stale = update_recommendation_tracker(path, [{
+                "chain": "solana", "token_address": "MintStale", "price_usd": 1,
+                "security_checked_at": "2026-12-06T23:00:00+00:00",
+                "security_complete": False, "ave_risk_flags": [],
+            }], [], observed_at="2026-12-07T00:05:00+00:00")
+            row = stale["records"][0]
+            self.assertFalse(row["security_review_checked_this_run"])
+            self.assertEqual(row["security_review"]["risk_flags"], ["known flag"])
+            self.assertFalse(row["security_alert_this_run"])
+
+    def test_previous_run_security_alert_is_not_replayed_when_token_disappears(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            update_recommendation_tracker(path, [], [{
+                "chain": "solana", "token_address": "MintAlertReset", "price_usd": 1,
+                "security_checked_at": "2026-12-07T00:00:00+00:00",
+                "security_complete": True, "ave_risk_flags": [],
+            }], observed_at="2026-12-07T00:00:00+00:00")
+            flagged = update_recommendation_tracker(path, [{
+                "chain": "solana", "token_address": "MintAlertReset", "price_usd": 1,
+                "security_checked_at": "2026-12-07T00:05:00+00:00",
+                "security_complete": True, "ave_risk_flags": ["New risk"],
+            }], [], observed_at="2026-12-07T00:05:00+00:00")
+            self.assertTrue(flagged["records"][0]["security_alert_this_run"])
+            missing = update_recommendation_tracker(
+                path, [], [], observed_at="2026-12-07T00:10:00+00:00"
+            )
+            row = missing["records"][0]
+            self.assertFalse(row["security_alert_this_run"])
+            self.assertEqual(row["security_alert_reasons"], [])
+            self.assertIn("不代表当前安全", row["security_review_status"])
+
     def test_same_address_on_different_chains_is_not_mixed(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "recommendations.json"
@@ -161,6 +222,30 @@ class RecommendationTrackerTests(unittest.TestCase):
             message = sender.call_args.args[2]
             self.assertIn("本轮行情未取得", message)
             self.assertIn("本轮未取得数据", message)
+
+    def test_telegram_sends_security_change_even_without_price_drop(self):
+        import os
+        from unittest.mock import patch
+        from meme_researcher.telegram import send_recommendation_followup_alerts
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "alerts.json"
+            summary = {"records": [{
+                "chain": "solana", "token_address": "MintRisk", "token_symbol": "RISK",
+                "checked_this_run": False, "attempted_this_run": False,
+                "security_alert_this_run": True,
+                "security_alert_reasons": ["新增安全风险标记：Mint authority active"],
+                "security_review": {"status": "权限风险", "complete": False},
+                "status": "上涨", "entry_price_usd": 1, "current_price_usd": 1,
+                "current_multiple": 1.0, "max_multiple": 1.0,
+                "max_drawdown_pct": 0.0, "liquidity_change_pct": 0.0,
+            }]}
+            with patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "test-chat"}):
+                with patch("meme_researcher.telegram._send_text", return_value={"status": "sent"}) as sender:
+                    result = send_recommendation_followup_alerts(summary, path)
+            self.assertEqual(result["sent"], 1)
+            message = sender.call_args.args[2]
+            self.assertIn("新增安全风险标记", message)
+            self.assertIn("Mint authority active", message)
 
     def test_targets_are_bounded(self):
         with tempfile.TemporaryDirectory() as folder:
