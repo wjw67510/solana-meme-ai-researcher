@@ -138,10 +138,6 @@ class GeckoNewPoolTests(unittest.TestCase):
         self.assertEqual({row["token_address"] for row in rows}, {"A" * 32, "a" * 32})
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
     def test_future_pool_creation_time_is_not_used_as_zero_age(self):
         from datetime import datetime, timedelta, timezone
         future = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
@@ -213,3 +209,30 @@ if __name__ == "__main__":
         rows = fetch_gecko_pool_trades(lambda _: payload, "solana", "PoolA")
         self.assertEqual(len(rows), 1)
         self.assertIsNone(rows[0]["volume_usd"])
+
+    def test_boolean_token_amount_is_rejected(self):
+        payload = {"data": [{"id": "bool-amount", "attributes": {
+            "kind": "buy", "tx_from_address": "BuyerA",
+            "block_timestamp": "2026-12-06T10:00:01Z",
+            "to_token_amount": True,
+        }}]}
+        self.assertEqual(fetch_gecko_pool_trades(lambda _: payload, "solana", "PoolA"), [])
+
+    def test_non_string_wallet_address_is_rejected(self):
+        payload = {"data": [
+            {"id": "numeric-wallet", "attributes": {
+                "kind": "buy", "tx_from_address": 12345,
+                "block_timestamp": "2026-12-06T10:00:01Z",
+                "to_token_amount": "10",
+            }},
+            {"id": "object-wallet", "attributes": {
+                "kind": "buy", "tx_from_address": {"wallet": "fake"},
+                "block_timestamp": "2026-12-06T10:00:02Z",
+                "to_token_amount": "10",
+            }},
+        ]}
+        self.assertEqual(fetch_gecko_pool_trades(lambda _: payload, "solana", "PoolA"), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
