@@ -668,6 +668,21 @@ class TurnoverMetricConsistencyTests(unittest.TestCase):
 
 
 class TurnoverRoundingBoundaryTests(unittest.TestCase):
+    def test_rounded_zero_net_flow_does_not_create_direction_conflict(self):
+        from meme_researcher.wallet_flow import assess_turnover_quality
+        window = {
+            "transactions": 18, "buy_transactions": 12, "sell_transactions": 6,
+            "independent_buyers": 9, "independent_sellers": 4,
+            "wallets": [f"wallet-{i}" for i in range(10)],
+            "repeat_buyers": 1, "repeat_buy_transactions": 3,
+            "repeat_buyer_rate_pct": 11.11,
+            "token_amount_concentration": {"top1_share_pct": 18},
+            "net_buy_token_amount": 0.0, "buy_sell_amount_ratio": 1.0001,
+        }
+        result = assess_turnover_quality(window)
+        self.assertEqual(result["status"], "MIXED")
+        self.assertFalse(any("方向存在异常" in flag for flag in result["flags"]))
+
     def test_small_negative_net_flow_with_ratio_rounded_to_one_is_mixed_not_unknown(self):
         from meme_researcher.wallet_flow import analyze_early_wallet_flow
         rows = [
