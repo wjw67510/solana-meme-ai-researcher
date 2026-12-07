@@ -33,7 +33,7 @@ jobs:
           BSC_RPC_HTTP: https://bsc-rpc.publicnode.com
         run: python -m meme_researcher.fourmeme_launch_stream
       - name: Persist Four.Meme event ledger
-        if: always() && steps.scan.outcome == 'success'
+        if: always()
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
