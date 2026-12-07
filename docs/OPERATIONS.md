@@ -177,3 +177,6 @@ A separate public BSC JSON-RPC scanner reads logs from the official TokenManager
 - 若所选成交窗口提供代币数量集中度，Top1 买入占比达到70%或Top3达到90%时抑制提醒，避免把单一大额钱包主导误读为广泛买盘。
 - 若同一窗口提供买卖代币数量比且低于0.80，视为明显卖压并抑制提醒。
 - 集中度/数量比缺失仍为未知，不伪造为零或安全结论；活跃提醒仍不等于安全或买入建议。
+
+- 若上游钱包流质量模块已给出结论，雷达必须要求 `evidence_complete=true)，并抑制 `INSUFFICIENT_EVIDENCE`、`SELL_PRESSURE`、`CONCENTRATED_BUYS`；单一买家代币数量份额达到50%也抑制提醒。
+- 只有完整买卖证据且没有明确卖压/集中买入结论时，才允许通过这道质量检查；该检查不替代合约安全、LP锁定、持仓集中度等其他风控。
