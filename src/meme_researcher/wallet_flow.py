@@ -265,16 +265,23 @@ def _build_risk_timeline(
     }
 
 def assess_turnover_quality(window: dict[str, Any]) -> dict[str, Any]:
-    """Flag low-diversity turnover patterns; never claim wash trading as fact."""
+    """Flag low-diversity turnover patterns; malformed evidence stays unknown."""
+    if not isinstance(window, dict):
+        return {"status": "UNKNOWN", "transactions": None, "unique_wallets": None,
+                "transactions_per_wallet": None, "flags": ["交易窗口格式无效，无法判断换手质量"],
+                "note": "不完整或畸形数据不得视为安全。"}
+
     def count(key: str) -> int | None:
         value = window.get(key)
         if value is None or isinstance(value, bool):
             return None
         try:
-            parsed = int(value)
+            parsed_float = float(value)
         except (TypeError, ValueError, OverflowError):
             return None
-        return parsed if parsed >= 0 else None
+        if not parsed_float.is_integer() or parsed_float < 0 or not _number(parsed_float) == parsed_float:
+            return None
+        return int(parsed_float)
 
     transactions = count("transactions")
     buys = count("buy_transactions")
@@ -282,24 +289,30 @@ def assess_turnover_quality(window: dict[str, Any]) -> dict[str, Any]:
     buyers = count("independent_buyers")
     sellers = count("independent_sellers")
     repeat_rate = _number(window.get("repeat_buyer_rate_pct"))
-    top_share = _number((window.get("token_amount_concentration") or {}).get("top1_share_pct"))
+    concentration = window.get("token_amount_concentration")
+    top_share = _number(concentration.get("top1_share_pct")) if isinstance(concentration, dict) else None
     net_buy = _number(window.get("net_buy_token_amount"))
-    ratio = window.get("buy_sell_amount_ratio")
-    wallets = window.get("wallets")
-    unique_wallets = len(set(wallets)) if isinstance(wallets, list) and wallets else None
+    ratio = _number(window.get("buy_sell_amount_ratio"))
+    raw_wallets = window.get("wallets")
+    wallets = (
+        {item.strip().lower() for item in raw_wallets if isinstance(item, str) and item.strip()}
+        if isinstance(raw_wallets, list) else set()
+    )
+    unique_wallets = len(wallets) if wallets else None
     tx_per_wallet = round(transactions / unique_wallets, 2) if transactions is not None and unique_wallets else None
+
     if None in (transactions, buys, sells, buyers, sellers):
         return {"status": "UNKNOWN", "transactions": transactions, "unique_wallets": unique_wallets,
-                "transactions_per_wallet": tx_per_wallet, "flags": ["交易或独立钱包数据不完整，无法判断换手质量"],
+                "transactions_per_wallet": tx_per_wallet, "flags": ["交易或独立钱包数据不完整/格式异常，无法判断换手质量"],
                 "note": "交易笔数和成交额不能单独证明真实活跃；重复成交也可能来自机器人或同一批钱包。"}
     flags = []
     if transactions >= 20 and unique_wallets is not None and unique_wallets <= 3:
         flags.append("交易笔数较多但独立钱包极少，存在循环交易/刷量调查线索")
-    if repeat_rate is not None and repeat_rate >= 50:
+    if repeat_rate is not None and 0 <= repeat_rate <= 100 and repeat_rate >= 50:
         flags.append("重复买家比例偏高，新增参与者不足")
-    if top_share is not None and top_share >= 50:
+    if top_share is not None and 0 <= top_share <= 100 and top_share >= 50:
         flags.append("买入代币数量高度集中，换手广度不足")
-    if isinstance(ratio, (int, float)) and not isinstance(ratio, bool) and ratio < 0.8:
+    if ratio is not None and ratio < 0.8:
         flags.append("卖出代币数量明显超过买入，成交活跃但资金方向偏空")
     if net_buy is not None and net_buy <= 0:
         flags.append("可观察窗口净买入代币量不为正")
@@ -316,7 +329,7 @@ def assess_turnover_quality(window: dict[str, Any]) -> dict[str, Any]:
             "sell_transactions": sells, "independent_buyers": buyers, "independent_sellers": sellers,
             "unique_wallets": unique_wallets, "transactions_per_wallet": tx_per_wallet,
             "repeat_buyer_rate_pct": repeat_rate, "top_buyer_token_share_pct": top_share,
-            "net_buy_token_amount": net_buy, "flags": flags,
+            "net_buy_token_amount": net_buy, "buy_sell_amount_ratio": ratio, "flags": flags,
             "note": "高交易笔数/成交额只代表成交活跃，不代表有机需求；循环交易线索需要结合钱包资金来源、交易对手和时间序列进一步核验。此状态不单独触发买入。"}
 
 def analyze_early_wallet_flow(
