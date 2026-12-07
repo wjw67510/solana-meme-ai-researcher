@@ -100,7 +100,7 @@ class GeckoNewPoolTests(unittest.TestCase):
         }
         seen = []
         rows = fetch_gecko_pool_trades(lambda url: (seen.append(url) or payload), "solana", "PoolA")
-        self.assertEqual(len(rows), 2)
+        self.assertEqual(len(rows), 3)
         self.assertEqual(rows[0]["buyer_wallet"], "BuyerA")
         self.assertEqual(rows[0]["side"], "buy")
         self.assertEqual(rows[0]["token_delta"], 125.5)
@@ -108,6 +108,7 @@ class GeckoNewPoolTests(unittest.TestCase):
         self.assertEqual(rows[1]["seller_wallet"], "SellerB")
         self.assertEqual(rows[1]["side"], "sell")
         self.assertEqual(rows[1]["token_delta"], 99.0)
+        self.assertEqual(rows[2]["_invalid_trade_rows"], 1)
         self.assertIn("/networks/solana/pools/PoolA/trades", seen[0])
 
     def test_unsupported_chain_is_empty_without_request(self):
