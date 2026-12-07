@@ -373,8 +373,26 @@ def send_growth_alerts(tracker: dict[str, Any], state_path: Path) -> dict[str, A
     except (OSError, ValueError):
         state = {}
 
+    # Growth alerts must use a fresh snapshot and a genuinely recent discovery.
+    now = datetime.now(timezone.utc)
+    snapshot_at = _dt(tracker.get("updated_at"))
+    if snapshot_at is None:
+        return {"status": "stale_data", "sent": 0, "reason": "missing_or_invalid_tracker_timestamp"}
+    snapshot_age = (now - snapshot_at).total_seconds()
+    if snapshot_age < -300 or snapshot_age > 30 * 60:
+        return {"status": "stale_data", "sent": 0, "reason": "tracker_snapshot_outside_30m_freshness_window"}
+
     messages = []
+    stale_rows = 0
     for key, row in (tracker.get("tokens") or {}).items():
+        first_seen = _dt(row.get("first_seen_at")) if isinstance(row, dict) else None
+        if first_seen is None:
+            stale_rows += 1
+            continue
+        first_seen_age = (now - first_seen).total_seconds()
+        if first_seen_age < -300 or first_seen_age > 6 * 3600:
+            stale_rows += 1
+            continue
         current = float(row.get("current_multiple") or 0)
         peak = float(row.get("peak_multiple") or 0)
         drawdown = float(row.get("drawdown_from_peak_pct") or 0)
@@ -409,7 +427,7 @@ def send_growth_alerts(tracker: dict[str, Any], state_path: Path) -> dict[str, A
             continue
         chart, explorer = _token_links(chain, address)
         alert_lines.extend([
-            "🟠 行情观察警报｜仅跟踪涨跌与回撤，不是安全审查或买入推荐",
+            "🟠 短时行情观察｜非新币发现、非安全审查、非买入推荐",
             f"🪙 ${symbol}（{chain.upper()}）",
             f"时间：{_display_time(tracker.get('updated_at'))}（北京时间）",
             f"首次发现：{_display_time(row.get('first_seen_at'))}",
@@ -423,7 +441,8 @@ def send_growth_alerts(tracker: dict[str, Any], state_path: Path) -> dict[str, A
         messages.append("\n".join(alert_lines))
 
     if not messages:
-        return {"status": "no_new_signal", "sent": 0}
+        return {"status": "stale_data" if stale_rows else "no_new_signal",
+                "sent": 0, "stale_rows_skipped": stale_rows}
     sent = 0
     for message in messages:
         result = _send_text(token, chat_id, message, parse_mode="HTML")
