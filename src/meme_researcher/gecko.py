@@ -192,7 +192,10 @@ def fetch_gecko_pool_trades(
         side = str(attrs.get("kind") or "").strip().lower()
         if side not in {"buy", "sell"}:
             continue
-        wallet = str(attrs.get("tx_from_address") or "").strip()
+        raw_wallet = attrs.get("tx_from_address")
+        if not isinstance(raw_wallet, str):
+            continue
+        wallet = raw_wallet.strip()
         timestamp_raw = attrs.get("block_timestamp")
         if not wallet or not timestamp_raw:
             continue
@@ -207,7 +210,10 @@ def fetch_gecko_pool_trades(
             continue
         # GeckoTerminal kind is the explicit pool-side direction. The token
         # amount is "to" on buys and "from" on sells.
-        amount = _optional_num(attrs.get("to_token_amount") if side == "buy" else attrs.get("from_token_amount"))
+        raw_amount = attrs.get("to_token_amount") if side == "buy" else attrs.get("from_token_amount")
+        if isinstance(raw_amount, bool):
+            continue
+        amount = _optional_num(raw_amount)
         if amount is None or amount <= 0:
             continue
         raw_volume_usd = attrs.get("volume_in_usd")
