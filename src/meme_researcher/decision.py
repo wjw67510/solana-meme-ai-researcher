@@ -62,6 +62,8 @@ def _critical_security_blockers(x: dict[str, Any]) -> list[str]:
     if hp.get("is_honeypot") is True or _truthy(x.get("ave_honeypot")) or _truthy(x.get("gmgn_is_honeypot")):
         blockers.append("安全硬拦截：至少一个来源明确检测到 Honeypot")
     permissions = x.get("ave_permissions") if isinstance(x.get("ave_permissions"), dict) else {}
+    if _truthy(x.get("evm_proxy_detected")) and not _truthy(x.get("evm_proxy_implementation_verified")):
+        blockers.append("安全硬拦截：检测到 EVM 代理合约，但代理实现与管理员权限尚未独立验证")
     permission_labels = {
         "cannot_buy": "合约标记无法买入",
         "cannot_sell_all": "合约标记无法全部卖出",
@@ -86,7 +88,7 @@ def _critical_security_blockers(x: dict[str, Any]) -> list[str]:
     danger_terms = (
         "honeypot", "cannot sell", "cannot buy", "cannot_sell", "cannot_buy",
         "无法卖", "不能卖", "无法买", "不能买", "黑名单", "blacklist",
-        "不可转让", "non-transferable", "non_transferable", "transfer_hook_upgradable", "privilege_withdraw", "selfdestruct", "self-destruct",
+        "不可转让", "non-transferable", "non_transferable", "transfer_hook_upgradable", "transfer hook", "permanent delegate", "defaultaccountstate 为 frozen", "pausable 扩展", "privilege_withdraw", "selfdestruct", "self-destruct",
         "隐藏所有者", "hidden owner", "夺回所有权", "take back ownership",
         "mint authority 仍存在", "freeze authority 仍存在",
         "未验证合约源码", "未验证源码开放状态",
