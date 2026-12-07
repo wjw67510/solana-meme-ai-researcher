@@ -192,6 +192,54 @@ class SolanaLaunchStreamTests(unittest.TestCase):
         edges = fetch_direct_funding_edges(["BUYER"], 2000, rpc_call=fake_rpc)
         self.assertEqual(edges, {})
 
+    def test_funding_lookup_reports_rpc_failures_instead_of_silent_empty_history(self):
+        diagnostics = {}
+        def fake_rpc(method, params):
+            raise RuntimeError("provider unavailable")
+        edges = fetch_direct_funding_edges(
+            ["BUYER"], 2000, rpc_call=fake_rpc, diagnostics=diagnostics,
+        )
+        self.assertEqual(edges, {})
+        self.assertEqual(diagnostics["wallets_requested"], 1)
+        self.assertEqual(diagnostics["signature_lookup_failures"], 1)
+        self.assertEqual(diagnostics["status"], "partial")
+        self.assertEqual(diagnostics["coverage_status"], "bounded_recent_sample_not_complete")
+        self.assertTrue(diagnostics["errors"])
+
+    def test_funding_lookup_marks_signature_page_limit_as_truncated_sample(self):
+        diagnostics = {}
+        def fake_rpc(method, params):
+            if method == "getSignaturesForAddress":
+                return [
+                    {"signature": "sig-1", "blockTime": 1500, "err": None},
+                    {"signature": "sig-2", "blockTime": 1400, "err": None},
+                ]
+            return {"meta": {"err": None}, "transaction": {"message": {"instructions": []}}}
+        edges = fetch_direct_funding_edges(
+            ["BUYER"], 2000, rpc_call=fake_rpc,
+            max_signatures_per_wallet=2, diagnostics=diagnostics,
+        )
+        self.assertEqual(edges, {})
+        self.assertEqual(diagnostics["truncated_signature_pages"], 1)
+        self.assertEqual(diagnostics["status"], "sampled")
+        self.assertEqual(diagnostics["transactions_requested"], 2)
+
+    def test_funding_lookup_counts_malformed_transaction_and_onchain_failure(self):
+        diagnostics = {}
+        def fake_rpc(method, params):
+            if method == "getSignaturesForAddress":
+                return [
+                    {"signature": "malformed", "blockTime": 1500, "err": None},
+                    {"signature": "failed", "blockTime": 1501, "err": None},
+                ]
+            if params[0] == "malformed":
+                return {"meta": None}
+            return {"meta": {"err": {"InstructionError": [0, "Custom"]}}}
+        fetch_direct_funding_edges(["BUYER"], 2000, rpc_call=fake_rpc, diagnostics=diagnostics)
+        self.assertEqual(diagnostics["invalid_transaction_responses"], 1)
+        self.assertEqual(diagnostics["failed_onchain_transactions"], 1)
+        self.assertEqual(diagnostics["status"], "partial")
+
     def test_event_ledger_deduplicates_and_persists(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "events.json"
