@@ -399,12 +399,18 @@ def assess_turnover_quality(window: dict[str, Any]) -> dict[str, Any]:
                 "flags": ["买入集中度数值无效或超出0至100范围"]}
     net_buy = finite(window.get("net_buy_token_amount"))
     ratio = finite(window.get("buy_sell_amount_ratio"))
-    if ((repeat_rate is not None and not 0 <= repeat_rate <= 100)
-            or (top_share is not None and not 0 <= top_share <= 100)
-            or (ratio is not None and ratio < 0)
-            or (net_buy is not None and net_buy < 0 and ratio is not None and ratio >= 1)
-            or (net_buy is not None and net_buy > 0 and ratio is not None and ratio < 1)
-            or (net_buy == 0 and ratio is not None and ratio != 1)):
+    # The producer rounds buy/sell ratio to 4 decimals and net token
+    # difference to 12 decimals. Treat only direction disagreements outside
+    # those rounding intervals as contradictions; tiny net flows remain MIXED.
+    ratio_rounding_tolerance = 0.00005
+    direction_conflict = (
+        net_buy is not None and ratio is not None and (
+            (net_buy < 0 and ratio > 1 + ratio_rounding_tolerance)
+            or (net_buy > 0 and ratio < 1 - ratio_rounding_tolerance)
+            or (net_buy == 0 and abs(ratio - 1) > ratio_rounding_tolerance)
+        )
+    )
+    if ((ratio is not None and ratio < 0) or direction_conflict):
         return {**unknown, "transactions": transactions,
                 "flags": ["比例、净买入与买卖金额方向存在异常或矛盾，拒绝正面分类"]}
 
@@ -420,9 +426,9 @@ def assess_turnover_quality(window: dict[str, Any]) -> dict[str, Any]:
     # Solana base58 addresses are case-sensitive; never lowercase wallet identities.
     wallets = {item.strip() for item in raw_wallets}
     unique_wallets = len(wallets) if wallets is not None else None
-    if unique_wallets is not None and unique_wallets < max(buyers, sellers):
+    if unique_wallets < max(buyers, sellers) or unique_wallets > buyers + sellers:
         return {**unknown, "transactions": transactions, "unique_wallets": unique_wallets,
-                "flags": ["钱包地址数量少于独立买家/卖家计数，证据互相矛盾"]}
+                "flags": ["钱包地址并集数量超出独立买家/卖家计数的可能范围，证据互相矛盾"]}
 
     tx_per_wallet = round(transactions / unique_wallets, 2) if unique_wallets else None
     flags = []
