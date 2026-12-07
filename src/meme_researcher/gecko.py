@@ -171,6 +171,7 @@ def fetch_gecko_pool_trades(
     post_json: Callable[..., Any] | None = None,
     rpc_urls: list[str] | None = None,
     max_rpc_signatures: int = 20,
+    rpc_request_budget: dict[str, int] | None = None,
 ) -> list[dict[str, Any]]:
     """Fetch public recent pool trades; retain only provider-classified buy/sell swaps."""
     network = GECKO_NETWORKS.get(chain)
@@ -253,5 +254,6 @@ def fetch_gecko_pool_trades(
         rows = attach_raydium_clmm_event_ids(
             rows, pool_address, post_json, rpc_urls=rpc_urls,
             max_signatures=max_rpc_signatures,
+            request_budget=rpc_request_budget,
         )
     return rows
