@@ -475,5 +475,50 @@ class RecommendationTrackerTests(unittest.TestCase):
             self.assertIn("Honeypot 检测明确返回是", message)
 
 
+    def test_revoked_identity_remains_excluded_after_display_record_is_pruned(self):
+        import json
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            update_recommendation_tracker(path, [], [{
+                "chain": "base", "token_address": "0xPersist", "price_usd": 1,
+                "security_checked_at": "2026-12-07T00:00:00+00:00",
+                "honeypot_is_result": {"is_honeypot": False},
+            }], observed_at="2026-12-07T00:00:00+00:00")
+            revoked = update_recommendation_tracker(path, [{
+                "chain": "base", "token_address": "0xPersist", "price_usd": 0.01,
+                "security_checked_at": "2026-12-07T00:05:00+00:00",
+                "honeypot_is_result": {"is_honeypot": True},
+            }], [], observed_at="2026-12-07T00:05:00+00:00")
+            self.assertEqual(revoked["revoked_count"], 1)
+
+            # Simulate bounded display-history pruning: durable identity ledger remains.
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            saved["recommendations"] = []
+            path.write_text(json.dumps(saved), encoding="utf-8")
+
+            later = update_recommendation_tracker(path, [], [{
+                "chain": "base", "token_address": "0xPersist", "price_usd": 1.2,
+                "security_checked_at": "2026-12-07T00:10:00+00:00",
+                "honeypot_is_result": {"is_honeypot": False},
+            }], observed_at="2026-12-07T00:10:00+00:00")
+            self.assertEqual(later["newly_tracked_count"], 0)
+            self.assertEqual(later["records"], [])
+            self.assertEqual(later["revoked_identities"], [
+                {"chain": "base", "token_address": "0xpersist"}
+            ])
+
+    def test_revoked_candidate_filter_is_chain_scoped_and_case_normalized(self):
+        from meme_researcher.recommendation_tracker import filter_revoked_candidates
+        revoked = {("base", "0xdead")}
+        rows = [
+            {"chain": "base", "token_address": "0xDEAD", "token_symbol": "BAD"},
+            {"chain": "ethereum", "token_address": "0xDEAD", "token_symbol": "OTHER"},
+            {"chain": "base", "token_address": "0xgood", "token_symbol": "GOOD"},
+        ]
+        kept, excluded = filter_revoked_candidates(rows, revoked)
+        self.assertEqual(excluded, 1)
+        self.assertEqual([row["token_symbol"] for row in kept], ["OTHER", "GOOD"])
+
+
 if __name__ == "__main__":
     unittest.main()
