@@ -259,7 +259,7 @@ def send_recommendation_followup_alerts(
         if state.get(key) == signature:
             continue
         message = "\n".join([
-            "🔁 上一轮研究跟踪回验结果" if include_all and row.get("status") not in {"疑似跑路/严重崩盘", "严重回撤/风险升高"} else "🔁 研究跟踪代币回验警报",
+            "🔁 上一轮推荐回验结果（研究跟踪，不代表Telegram提醒已发送）" if include_all and row.get("status") not in {"疑似跑路/严重崩盘", "严重回撤/风险升高"} else "🔁 已推荐代币回验警报（研究跟踪，不代表Telegram提醒已发送）",
             f"【{str(row.get('chain') or '').upper()}】${row.get('token_symbol') or '未知'}",
             f"回验结论：{row.get('status')}",
             "本轮行情未取得，价格倍数为上次有效观察" if not row.get("checked_this_run") else "本轮已取得新的行情观察",
