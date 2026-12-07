@@ -263,5 +263,71 @@ class GoldenTrackerTests(unittest.TestCase):
             self.assertEqual(row["discovery_lag_source"], "derived_from_provider_pool_age")
 
 
+    def test_later_pool_created_after_first_observation_is_not_backfilled_as_first_pool(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "golden.json"
+            update_golden_tracker(path, [{
+                "chain": "ethereum", "token_address": "0xLatePool",
+                "market_cap_usd": 1000,
+            }], "2026-12-07T00:15:30+00:00")
+            result = update_golden_tracker(path, [{
+                "chain": "ethereum", "token_address": "0xLatePool",
+                "market_cap_usd": 1100, "pool_created_at_unix": 1796631503,
+            }], "2026-12-07T10:28:02+00:00")
+            row = result["tokens"]["ethereum:0xlatepool"]
+            self.assertEqual(row["first_seen_at"], "2026-12-07T00:15:30+00:00")
+            self.assertIsNone(row["pool_created_at"])
+            self.assertIsNone(row["pool_age_hours_at_first_observation"])
+            self.assertIsNone(row["discovery_lag_seconds"])
+            self.assertEqual(
+                row["discovery_lag_source"],
+                "unknown_pool_created_after_first_observation",
+            )
+
+    def test_pool_created_before_first_observation_keeps_positive_first_seen_lag(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "golden.json"
+            update_golden_tracker(path, [{
+                "chain": "ethereum", "token_address": "0xKnownLag",
+                "market_cap_usd": 1000,
+            }], "2026-12-07T06:00:00+00:00")
+            result = update_golden_tracker(path, [{
+                "chain": "ethereum", "token_address": "0xKnownLag",
+                "market_cap_usd": 1100, "pool_created_at_unix": 1796619600,
+            }], "2026-12-07T10:00:00+00:00")
+            row = result["tokens"]["ethereum:0xknownlag"]
+            self.assertEqual(row["pool_created_at"], "2026-12-07T05:00:00+00:00")
+            self.assertEqual(row["pool_age_hours_at_first_observation"], 1.0)
+            self.assertEqual(row["discovery_lag_seconds"], 3600.0)
+            self.assertEqual(row["discovery_lag_source"], "provider_pool_created_at")
+
+    def test_stale_pool_timing_is_cleared_even_when_token_is_absent_from_scan(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "golden.json"
+            path.write_text(json.dumps({"tokens": {
+                "ethereum:0xexisting": {
+                    "chain": "ethereum", "address": "0xExisting",
+                    "first_seen_at": "2026-12-07T00:15:30+00:00",
+                    "last_seen_at": "2026-12-07T10:28:02+00:00",
+                    "initial_market_cap_usd": 1000,
+                    "peak_market_cap_usd": 1100,
+                    "metric": "market_cap", "observations": 15,
+                    "forward_checkpoints": {},
+                    "pool_created_at": "2026-12-07T08:18:23+00:00",
+                    "pool_age_hours_at_first_observation": 2.1608,
+                    "discovery_lag_seconds": 7779.0,
+                    "discovery_lag_source": "provider_pool_created_at",
+                }
+            }}), encoding="utf-8")
+            result = update_golden_tracker(path, [], "2026-12-07T10:30:00+00:00")
+            row = result["tokens"]["ethereum:0xexisting"]
+            self.assertIsNone(row["pool_created_at"])
+            self.assertIsNone(row["pool_age_hours_at_first_observation"])
+            self.assertIsNone(row["discovery_lag_seconds"])
+            self.assertEqual(
+                row["discovery_lag_source"],
+                "unknown_pool_created_after_first_observation",
+            )
+
 if __name__ == "__main__":
     unittest.main()
