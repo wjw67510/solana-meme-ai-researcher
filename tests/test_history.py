@@ -256,5 +256,23 @@ class HistoryEvidenceValidationTests(unittest.TestCase):
         self.assertEqual(result["average_forward_return_pct"], 75.0)
 
 
+    def test_history_readers_ignore_malformed_results_containers(self):
+        from meme_researcher.history import review_history
+        now = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
+        for malformed in (None, "not-a-list", {"token_address": "Mint"}):
+            with self.subTest(results=repr(malformed)), tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "history.jsonl"
+                row = {"generated_at": now.isoformat(), "results": malformed}
+                path.write_text(json.dumps(row) + "\n", encoding="utf-8")
+                self.assertEqual(load_liquidity_observations(path, "solana", "Mint", now=now), [])
+                self.assertEqual(load_price_observations(path, "solana", "Mint", now=now), [])
+                recheck = compare_candidate_rechecks(
+                    path, [{"chain": "solana", "token_address": "Mint", "liquidity_usd": 10}],
+                    now=now,
+                )
+                self.assertEqual(recheck["first_observation_count"], 1)
+                self.assertEqual(review_history(path, now=now)["sample_count"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()
