@@ -139,7 +139,7 @@ class EarlyWalletFlowTests(unittest.TestCase):
                 self.assertIn("decoded_native_transfers", result["missing"])
 
     def test_malformed_funding_timestamps_are_rejected(self):
-        for transfer_ts in (float("nan"), float("inf"), float("-inf"), "not-a-time"):
+        for transfer_ts in (float("nan"), float("inf"), float("-inf"), "not-a-time", 10 ** 400):
             with self.subTest(transfer_timestamp=transfer_ts):
                 result = analyze_early_wallet_flow([
                     {"timestamp": 100000, "wallet_address": "A", "side": "buy", "token_delta": 1,
