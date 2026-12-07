@@ -395,6 +395,7 @@ class EarlyTokenDecisionTests(unittest.TestCase):
                         "source_rows_received": 7,
                         "valid_swap_rows_before_dedup": 7,
                         "unique_swap_rows_counted": 7,
+                        "duplicate_swap_events_removed": 0,
                     },
                     "flow_quality": {"evidence_complete": True},
                     "windows": {"5m": {
