@@ -688,3 +688,25 @@ class RadarIntegratedFlowQualityTests(unittest.TestCase):
         result, mocked = self._send(row)
         self.assertEqual(result["status"], "sent")
         self.assertEqual(mocked.call_count, 2)
+
+
+    def test_growth_alert_explains_first_observed_multiple_baseline_and_pool_lag(self):
+        from datetime import datetime, timezone
+        now = datetime.now(timezone.utc)
+        tracker = {"updated_at": now.isoformat(), "tokens": {
+            "bsc:si": {"chain": "bsc", "symbol": "SI", "address": "0xabc",
+                "current_multiple": 1.21, "peak_multiple": 1.21, "drawdown_from_peak_pct": 0,
+                "first_seen_at": now.isoformat(), "peak_at": now.isoformat(),
+                "initial_market_cap_usd": 70000000, "metric": "market_cap",
+                "pool_age_hours_at_first_observation": 17.0, "discovery_lag_seconds": 61200,
+                "liquidity_usd": 100000, "volume_24h_usd": 1000000}
+        }}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"
+        }), patch("meme_researcher.telegram._send_text", return_value={"status": "sent"}) as mocked:
+            result = send_growth_alerts(tracker, Path(folder) / "growth.json")
+        self.assertEqual(result["status"], "sent")
+        message = mocked.call_args.args[2]
+        self.assertIn("首次观测基准市值", message)
+        self.assertIn("不是开盘价、发行价或历史最低价", message)
+        self.assertIn("首次观测时池龄：17.00小时", message)
