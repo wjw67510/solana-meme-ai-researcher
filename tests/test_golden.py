@@ -159,7 +159,7 @@ class GoldenTrackerTests(unittest.TestCase):
                     }
                 }
             }}), encoding="utf-8")
-            result = update_golden_tracker(path, [], "2026-12-06T03:00:00Z")
+            result = update_golden_tracker(path, [], "2026-12-07T03:00:00Z")
             one_hour = result["forward_performance_24h_cohort"]["1h"]
             six_hour = result["forward_performance_24h_cohort"]["6h"]
             twenty_four = result["forward_performance_24h_cohort"]["24h"]
