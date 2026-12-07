@@ -78,6 +78,8 @@ def discover_market_tokens(limit_per_chain: int = 50) -> tuple[list[dict[str, An
                 continue
             key = (chain, normalize_chain_address(chain, address))
             created = row.get("created_at") or row.get("launch_at")
+            price_change_24h_raw = row.get("token_price_change_24h") if row.get("token_price_change_24h") is not None else row.get("price_change_24h")
+            price_change_24h_value = _strict_num(price_change_24h_raw)
             item = merged.get(key)
             if item is None:
                 item = {
@@ -91,7 +93,8 @@ def discover_market_tokens(limit_per_chain: int = 50) -> tuple[list[dict[str, An
                     "buys_24h": _strict_count(row.get("token_buy_tx_count_24h") if row.get("token_buy_tx_count_24h") is not None else row.get("buy_tx_count_24h")),
                     "sells_24h": _strict_count(row.get("token_sell_tx_count_24h") if row.get("token_sell_tx_count_24h") is not None else row.get("sell_tx_count_24h")),
                     "price_change_1h_pct": _strict_num(row.get("token_price_change_1h") if row.get("token_price_change_1h") is not None else row.get("price_change_1h")),
-                    "price_change_24h_pct": _strict_num(row.get("token_price_change_24h") if row.get("token_price_change_24h") is not None else row.get("price_change_24h")),
+                    "price_change_24h_pct": price_change_24h_value,
+                    "ave_price_change_24h_invalid": price_change_24h_raw is not None and price_change_24h_value is None,
                     "fdv_usd": _strict_num(row.get("fdv")),
                     "market_cap_usd": _strict_num(row.get("market_cap") if row.get("market_cap") is not None else row.get("market_cap_usd")),
                     "pool_age_hours": _age_hours(created),
@@ -110,11 +113,16 @@ def discover_market_tokens(limit_per_chain: int = 50) -> tuple[list[dict[str, An
                 ("price_usd", _strict_num(row.get("current_price_usd") if row.get("current_price_usd") is not None else row.get("price"))),
                 ("liquidity_usd", _strict_num(row.get("main_pair_tvl") if row.get("main_pair_tvl") is not None else row.get("tvl"))),
                 ("volume_24h_usd", _strict_num(row.get("token_tx_volume_usd_24h") if row.get("token_tx_volume_usd_24h") is not None else row.get("tx_volume_u_24h"))),
-                ("price_change_24h_pct", _strict_num(row.get("token_price_change_24h") if row.get("token_price_change_24h") is not None else row.get("price_change_24h"))),
+                ("price_change_24h_pct", price_change_24h_value),
                 ("market_cap_usd", _strict_num(row.get("market_cap") if row.get("market_cap") is not None else row.get("market_cap_usd"))),
             ):
                 if value is not None:
                     item[field] = value
+            if price_change_24h_raw is not None:
+                if price_change_24h_value is not None:
+                    item["ave_price_change_24h_invalid"] = False
+                else:
+                    item.setdefault("ave_price_change_24h_invalid", True)
             counts[chain] += 1
     return list(merged.values()), errors
 
