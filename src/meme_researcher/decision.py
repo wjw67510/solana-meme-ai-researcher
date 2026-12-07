@@ -109,6 +109,54 @@ def _critical_security_blockers(x: dict[str, Any]) -> list[str]:
     return blockers
 
 
+
+def _liquidity_exit_control_blockers(x: dict[str, Any]) -> list[str]:
+    """Require explicit evidence that the pool's LP position is not freely withdrawable."""
+    blockers: list[str] = []
+    chain = str(x.get("chain") or "").lower()
+    if chain == "solana":
+        raw = x.get("rugcheck_lp_locked_pct")
+        try:
+            locked_pct = float(raw) if raw not in (None, "") else None
+        except (TypeError, ValueError, OverflowError):
+            locked_pct = None
+        if locked_pct is None or not math.isfinite(locked_pct) or not 0 <= locked_pct <= 100:
+            blockers.append("流动性硬拦截：Solana LP 锁仓比例未知/无效，无法排除创建者撤池风险")
+        elif locked_pct < 90:
+            blockers.append(f"流动性硬拦截：Solana LP 锁仓比例仅 {locked_pct:.1f}%，低于90%严格门槛")
+    elif chain in {"bsc", "base", "ethereum"}:
+        analysis = x.get("goplus_lp_holder_analysis")
+        analysis = analysis if isinstance(analysis, dict) else {}
+        raw = analysis.get("locked_lp_share_pct")
+        try:
+            locked_pct = float(raw) if raw not in (None, "") else None
+        except (TypeError, ValueError, OverflowError):
+            locked_pct = None
+        coverage_complete = analysis.get("lock_coverage_complete") is True
+        if not coverage_complete or locked_pct is None or not math.isfinite(locked_pct) or not 0 <= locked_pct <= 100:
+            blockers.append("流动性硬拦截：EVM LP 持有人锁仓覆盖不完整或比例未知，无法排除撤池风险")
+        elif locked_pct < 90:
+            blockers.append(f"流动性硬拦截：EVM 已确认锁定的 LP 份额仅 {locked_pct:.1f}%，低于90%严格门槛")
+    else:
+        blockers.append("流动性硬拦截：链类型未知，无法验证 LP 提取控制权")
+
+    creator_pct = x.get("ave_creator_percent")
+    try:
+        creator_pct = float(creator_pct) if creator_pct not in (None, "") else None
+    except (TypeError, ValueError, OverflowError):
+        creator_pct = None
+    if creator_pct is not None and math.isfinite(creator_pct) and creator_pct >= 10:
+        blockers.append(f"持仓集中度硬拦截：创建者持仓达到 {creator_pct:.1f}%（门槛10%）")
+
+    top10_pct = x.get("ave_top10_holder_percent")
+    try:
+        top10_pct = float(top10_pct) if top10_pct not in (None, "") else None
+    except (TypeError, ValueError, OverflowError):
+        top10_pct = None
+    if top10_pct is not None and math.isfinite(top10_pct) and top10_pct >= 60:
+        blockers.append(f"持仓集中度硬拦截：前10持有人合计达到 {top10_pct:.1f}%（门槛60%）")
+    return blockers
+
 def _blocker_categories(objections: list[str]) -> list[str]:
     """Group blocker explanations for diagnostics; counts are token counts, not probabilities."""
     rules = (
@@ -143,7 +191,7 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     change_1h = abs(_num(x.get("price_change_1h_pct")))
     flags = list(x.get("risk_flags") or [])
     reasons: list[str] = []
-    objections: list[str] = _critical_security_blockers(x)
+    objections: list[str] = _critical_security_blockers(x) + _liquidity_exit_control_blockers(x)
     points = 0
 
     # EVM source verification is a mandatory gate, not a soft score.
