@@ -1314,6 +1314,7 @@ def main() -> int:
         report["recommendation_followup_alerts"] = send_recommendation_followup_alerts(
             report.get("recommendation_followup") or {},
             history_path.parent / "recommendation_followup_alerts.json",
+            include_all=bool((report.get("recommendation_followup") or {}).get("newly_tracked_count")),
         )
     else:
         report["recommendation_followup_alerts"] = {"status": "test_mode", "sent": 0}
