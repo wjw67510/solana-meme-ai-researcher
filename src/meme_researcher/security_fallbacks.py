@@ -126,6 +126,7 @@ def fetch_goplus_security(chain: str, address: str, get_json) -> dict[str, Any]:
         "hidden_owner": _first(row, "hidden_owner"),
         "can_take_back_ownership": _first(row, "can_take_back_ownership"),
         "is_open_source": _first(row, "is_open_source"),
+        "is_proxy": _first(row, "is_proxy"),
         "creator_percent": creator_percent,
         "token_holders_rank": normalized_holders,
         "lp_holder_analysis": lp_analysis,
