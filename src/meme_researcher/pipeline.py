@@ -22,13 +22,14 @@ from meme_researcher.genius_launch_stream import load_recent_genius_launches
 from meme_researcher.early_flow import track_early_flow
 from meme_researcher.launchpad_sources import discover_launchpad_tokens
 from meme_researcher.decision import build_decisions, classify_radar, build_radar_summary
-from meme_researcher.telegram import send_candidate_alerts, send_test_message, send_growth_alerts, send_radar_activity_alerts, send_golden_leaderboard, send_no_recommendation_digest
+from meme_researcher.telegram import send_candidate_alerts, send_test_message, send_growth_alerts, send_radar_activity_alerts, send_golden_leaderboard, send_no_recommendation_digest, send_recommendation_followup_alerts
 from meme_researcher.socials import summarize_social_presence
 from meme_researcher.x_social import collect_x_mentions, update_x_post_performance, load_x_followup_targets
 from meme_researcher.wallets import monitor_smart_wallets, append_wallet_snapshot, compare_wallet_history
 from meme_researcher.team import run_team_review
 from meme_researcher.public_wallets import monitor_public_wallets, append_public_wallet_snapshot
 from meme_researcher.cross_token_wallets import record_cross_token_early_buyers, update_wallet_forward_performance, build_cross_token_association_graph
+from meme_researcher.recommendation_tracker import load_recommendation_targets, update_recommendation_tracker
 from meme_researcher.identity import normalize_chain_address, token_identity
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -1035,6 +1036,23 @@ def render_markdown(report: dict[str, Any]) -> str:
             "- 最常见拦截原因：" + ("；".join(f"{item.get('reason')}（{item.get('count')}）" for item in diag.get("top_blockers", [])[:6]) or "暂无"),
             "",
         ])
+    recommendation_followup = report.get("recommendation_followup") or {}
+    lines.extend(["", "## 已推荐代币逐轮回验（先复查旧推荐，再发新推荐）", "",
+                  f"- 正在跟踪：{recommendation_followup.get('active_count', 0)} 个；本轮复查：{recommendation_followup.get('checked_count', 0)} 个；新建推荐基准：{recommendation_followup.get('newly_tracked_count', 0)} 个",
+                  "- 涨跌倍数以首次推荐时记录的价格为基准；最高倍数和最大回撤分别计算。缺失价格/流动性不会伪装成零。",
+                  "- “疑似跑路/崩盘”只是价格或流动性异常预警，不是链上定论；必须结合池子、交易和权限证据人工核实。"])
+    for item in (recommendation_followup.get("records") or [])[:30]:
+        lines.append(
+            f"- [{item.get('chain')}] ${item.get('token_symbol') or '未知'} {item.get('token_address')}: "
+            f"状态={item.get('status')}；推荐基准价={item.get('entry_price_usd', '未知')}；"
+            f"当前价={item.get('current_price_usd', '未知')}；当前倍数={item.get('current_multiple', '未知')}x；"
+            f"最高={item.get('max_multiple', '未知')}x；最大回撤={item.get('max_drawdown_pct', '未知')}%；"
+            f"流动性变化={item.get('liquidity_change_pct', '未知')}%；"
+            f"复查时间={item.get('last_checked_at', '未知')}"
+        )
+    for error in recommendation_followup.get("lookup_errors", [])[:10]:
+        lines.append(f"- 回验数据不可用：{error}")
+    lines.append("")
     rechecks = report.get("candidate_rechecks") or {}
     lines.extend(["", "## 候选币持续复查（同链同合约历史比较）", "",
                   f"- 本轮复查：{rechecks.get('checked_count', 0)} 个；首次观察：{rechecks.get('first_observation_count', 0)} 个；风险升级：{rechecks.get('risk_escalation_count', 0)} 个",
@@ -1226,6 +1244,53 @@ def main() -> int:
     history_path = output.parent / "data" / "snapshots.jsonl"
     report["creator_history_review"] = analyze_creator_history(report.get("results", []), history_path)
     report["candidate_rechecks"] = compare_candidate_rechecks(history_path, report.get("results", []))
+    recommendation_tracker_path = history_path.parent / "recommendation_tracker.json"
+    tracked_targets = load_recommendation_targets(recommendation_tracker_path, limit=20)
+    current_rows_by_id = {
+        token_identity(row.get("chain"), row.get("token_address")): row
+        for row in report.get("results", [])
+        if row.get("chain") and row.get("token_address")
+    }
+    current_ids = set(current_rows_by_id)
+    followup_rows = list(report.get("results", []))
+    followup_lookup_errors = []
+    for tracked in tracked_targets:
+        identity = token_identity(tracked.get("chain"), tracked.get("token_address"))
+        current_row = current_rows_by_id.get(identity)
+        has_price = current_row is not None and _number(current_row.get("price_usd")) > 0
+        has_liquidity = current_row is not None and current_row.get("liquidity_usd") is not None
+        if has_price and has_liquidity:
+            continue
+        try:
+            pairs = fetch_token_pairs(tracked["token_address"], tracked["chain"])
+            analyzed = [analyze_pair(pair, tracked["chain"]) for pair in pairs]
+            # DexScreener may return pools where the requested mint is the quote token.
+            # Never use the other side's price as this recommendation's outcome.
+            analyzed = [
+                row for row in analyzed
+                if token_identity(row.get("chain") or tracked["chain"], row.get("token_address")) == identity
+            ]
+            if analyzed:
+                best = max(analyzed, key=_pair_rank_key)
+                best["chain"] = tracked["chain"]
+                followup_rows.append(best)
+                current_ids.add(identity)
+            else:
+                followup_lookup_errors.append(f"{tracked['chain']}:{tracked['token_address'][:8]}… no current public pool data")
+        except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError, KeyError, TypeError) as exc:
+            followup_lookup_errors.append(f"{tracked['chain']}:{tracked['token_address'][:8]}… follow-up: {type(exc).__name__}: {str(exc)[:120]}")
+    report["recommendation_followup"] = update_recommendation_tracker(
+        recommendation_tracker_path,
+        followup_rows,
+        (report.get("decision_summary") or {}).get("top_candidates") or [],
+        observed_at=report.get("generated_at"),
+        attempted_identities=[
+            token_identity(item.get("chain"), item.get("token_address"))
+            for item in tracked_targets
+        ],
+    )
+    report["recommendation_followup"]["lookup_errors"] = followup_lookup_errors
+    report.setdefault("errors", []).extend(followup_lookup_errors)
     append_snapshot(history_path, report)
     report["historical_review"] = review_history(history_path)
     report["golden_tracker"] = update_golden_tracker(history_path.parent / "golden_tracker.json", report.get("results", []), report.get("generated_at"))
@@ -1245,6 +1310,14 @@ def main() -> int:
     report["wallet_watch_history"] = compare_wallet_history(wallet_history_path, report.get("wallet_watch") or {})
     append_wallet_snapshot(wallet_history_path, report.get("wallet_watch") or {})
     sent_path = history_path.parent / "telegram_sent.json"
+    if os.getenv('TELEGRAM_TEST_MESSAGE', '').strip().lower() != 'true':
+        report["recommendation_followup_alerts"] = send_recommendation_followup_alerts(
+            report.get("recommendation_followup") or {},
+            history_path.parent / "recommendation_followup_alerts.json",
+            include_all=bool((report.get("recommendation_followup") or {}).get("newly_tracked_count")),
+        )
+    else:
+        report["recommendation_followup_alerts"] = {"status": "test_mode", "sent": 0}
     notification = send_test_message() if os.getenv('TELEGRAM_TEST_MESSAGE', '').strip().lower() == 'true' else send_candidate_alerts(report, sent_path)
     if os.getenv('TELEGRAM_TEST_MESSAGE', '').strip().lower() != 'true':
         tracker = report.get('golden_tracker') or {}
@@ -1260,6 +1333,7 @@ def main() -> int:
     report["telegram_notification"] = notification
     report["notification_audit"] = {
         "candidate_alerts": notification,
+        "recommendation_followup_alerts": report.get("recommendation_followup_alerts", {"status": "not_run"}),
         "golden_leaderboard": report.get("golden_telegram", {"status": "not_run"}),
         "growth_alerts": report.get("growth_alerts", {"status": "not_run"}),
         "radar_activity_alerts": report.get("radar_activity_alerts", {"status": "not_run"}),
@@ -1278,6 +1352,9 @@ def main() -> int:
     for chain, decision in (report.get("decision_summary", {}).get("by_chain") or {}).items():
         print(f"Decision {chain}: status={decision.get('status')}; shortlist={decision.get('shortlist_count', 0)}; strong_watch={decision.get('strong_watch_count', 0)}")
     print(f"Telegram candidate alerts: {notification.get('status')} (tokens={notification.get('sent', 0)}, messages={notification.get('messages_sent', 0)})")
+    followup = report.get("recommendation_followup") or {}
+    print(f"Recommendation follow-up: checked={followup.get('checked_count', 0)} active={followup.get('active_count', 0)} new={followup.get('newly_tracked_count', 0)}")
+    print(f"Telegram recommendation follow-up alerts: {(report.get('recommendation_followup_alerts') or {}).get('status', 'not_run')}")
     public_watch = report.get("public_wallet_watch") or {}
     print(f"Public wallet watch: {public_watch.get('status')} (configured={public_watch.get('wallet_count', 0)}, observed={public_watch.get('observed_count', 0)})")
     for channel in ("golden_telegram", "growth_alerts", "radar_activity_alerts"):

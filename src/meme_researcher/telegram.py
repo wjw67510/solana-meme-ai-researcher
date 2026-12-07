@@ -156,6 +156,60 @@ def send_candidate_alerts(report: dict[str, Any], state_path: Path) -> dict[str,
             "message": "Telegram candidate detail and copyable address delivered"}
 
 
+def send_recommendation_followup_alerts(
+    summary: dict[str, Any], state_path: Path, include_all: bool = False
+) -> dict[str, Any]:
+    """Send deduplicated outcome alerts for previously recommended tokens."""
+    token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+    chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
+    if not token or not chat_id:
+        return {"status": "not_configured", "sent": 0}
+    records = summary.get("records") or []
+    urgent = [
+        row for row in records
+        if (row.get("checked_this_run") or (include_all and row.get("attempted_this_run"))) and (
+            include_all
+            or row.get("status") == "疑似跑路/严重崩盘"
+            or (row.get("max_drawdown_pct") is not None and row["max_drawdown_pct"] <= -30)
+            or (row.get("liquidity_change_pct") is not None and row["liquidity_change_pct"] <= -50)
+        )
+    ]
+    if not urgent:
+        return {"status": "no_material_change", "sent": 0}
+    try:
+        state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
+        if not isinstance(state, dict):
+            state = {}
+    except (OSError, ValueError):
+        state = {}
+    sent = 0
+    for row in urgent[:10]:
+        key = f"{row.get('chain')}:{row.get('token_address')}"
+        signature = f"{row.get('status')}|{row.get('current_multiple')}|{row.get('liquidity_change_pct')}"
+        if state.get(key) == signature:
+            continue
+        message = "\n".join([
+            "🔁 上一轮推荐回验结果" if include_all and row.get("status") not in {"疑似跑路/严重崩盘", "严重回撤/风险升高"} else "🔁 已推荐代币回验警报",
+            f"【{str(row.get('chain') or '').upper()}】${row.get('token_symbol') or '未知'}",
+            f"回验结论：{row.get('status')}",
+            "本轮行情未取得，价格倍数为上次有效观察" if not row.get("checked_this_run") else "本轮已取得新的行情观察",
+            f"推荐基准价：{row.get('entry_price_usd') if row.get('entry_price_usd') is not None else '未知'}",
+            f"最近有效价格：{row.get('current_price_usd') if row.get('current_price_usd') is not None else '未知'}",
+            f"当前倍数：{row.get('current_multiple') if row.get('current_multiple') is not None else '未知'}x；历史最高：{row.get('max_multiple') if row.get('max_multiple') is not None else '未知'}x",
+            f"最大回撤：{row.get('max_drawdown_pct') if row.get('max_drawdown_pct') is not None else '未知'}%；流动性变化：{row.get('liquidity_change_pct') if row.get('liquidity_change_pct') is not None else '未知'}%",
+            f"合约：{row.get('token_address')}",
+            "说明：疑似跑路为风险预警，不等于已链上确认；数据缺失不会视为安全。",
+        ])
+        result = _send_text(token, chat_id, message)
+        if result.get("status") != "sent":
+            return {"status": "partial_or_failed", "sent": sent, "message": result.get("message", "Telegram follow-up alert failed")}
+        state[key] = signature
+        sent += 1
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    return {"status": "sent" if sent else "already_sent", "sent": sent}
+
+
 def send_no_recommendation_digest(report: dict[str, Any], state_path: Path, cooldown_hours: int = 6) -> dict[str, Any]:
     """Send a rate-limited explanation when strict recommendation gates produce no picks."""
     token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()

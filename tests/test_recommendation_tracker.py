@@ -1,0 +1,176 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from meme_researcher.recommendation_tracker import (
+    load_recommendation_targets,
+    update_recommendation_tracker,
+)
+
+
+class RecommendationTrackerTests(unittest.TestCase):
+    def test_registers_recommendation_and_tracks_multiples_and_drawdown(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            first = update_recommendation_tracker(
+                path, [],
+                [{"chain": "solana", "token_address": "MintA", "token_symbol": "AAA",
+                  "price_usd": "0.01", "liquidity_usd": 100000}],
+                observed_at="2026-12-07T00:00:00+00:00",
+            )
+            self.assertEqual(first["newly_tracked_count"], 1)
+            second = update_recommendation_tracker(
+                path,
+                [{"chain": "solana", "token_address": "MintA", "price_usd": "0.03",
+                  "liquidity_usd": 120000}],
+                [],
+                observed_at="2026-12-07T00:05:00+00:00",
+            )
+            row = second["records"][0]
+            self.assertEqual(row["current_multiple"], 3.0)
+            self.assertEqual(row["max_multiple"], 3.0)
+            self.assertEqual(row["status"], "上涨")
+            third = update_recommendation_tracker(
+                path,
+                [{"chain": "solana", "token_address": "MintA", "price_usd": "0.015",
+                  "liquidity_usd": 90000}],
+                [],
+                observed_at="2026-12-07T00:10:00+00:00",
+            )
+            row = third["records"][0]
+            self.assertEqual(row["current_multiple"], 1.5)
+            self.assertEqual(row["max_multiple"], 3.0)
+            self.assertEqual(row["max_drawdown_pct"], -50.0)
+
+    def test_flags_severe_price_collapse_or_liquidity_drain_as_suspected_not_confirmed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            update_recommendation_tracker(path, [], [
+                {"chain": "solana", "token_address": "MintB", "price_usd": 1, "liquidity_usd": 10000}
+            ])
+            result = update_recommendation_tracker(path, [
+                {"chain": "solana", "token_address": "MintB", "price_usd": 0.05, "liquidity_usd": 500}
+            ], [])
+            self.assertEqual(result["records"][0]["status"], "疑似跑路/严重崩盘")
+
+    def test_missing_market_data_is_not_zero_or_confirmed_rug(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            update_recommendation_tracker(path, [], [
+                {"chain": "solana", "token_address": "MintC", "price_usd": 0.1, "liquidity_usd": 1000}
+            ])
+            result = update_recommendation_tracker(path, [], [])
+            row = result["records"][0]
+            self.assertEqual(row["status"], "本轮未取得数据")
+            self.assertEqual(row["current_price_usd"], 0.1)
+            self.assertEqual(row["current_multiple"], 1.0)
+
+    def test_same_address_on_different_chains_is_not_mixed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            update_recommendation_tracker(path, [], [
+                {"chain": "solana", "token_address": "Same", "price_usd": 1, "liquidity_usd": 100}
+            ])
+            result = update_recommendation_tracker(path, [
+                {"chain": "bsc", "token_address": "Same", "price_usd": 10, "liquidity_usd": 100}
+            ], [])
+            self.assertEqual(len(result["records"]), 1)
+            self.assertEqual(result["records"][0]["chain"], "solana")
+            self.assertEqual(result["records"][0]["current_multiple"], 1.0)
+
+    def test_newest_recommendation_is_always_first_recheck_target(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            update_recommendation_tracker(path, [], [
+                {"chain": "solana", "token_address": "Older", "price_usd": 1}
+            ], observed_at="2026-12-07T00:00:00+00:00")
+            update_recommendation_tracker(path, [], [
+                {"chain": "solana", "token_address": "Newest", "price_usd": 2}
+            ], observed_at="2026-12-07T00:05:00+00:00")
+            target = load_recommendation_targets(path, limit=1)[0]
+            self.assertEqual(target["token_address"], "Newest")
+            update_recommendation_tracker(
+                path, [], [], observed_at="2026-12-07T00:10:00+00:00",
+                attempted_identities=[("solana", "Newest")],
+            )
+            next_target = load_recommendation_targets(path, limit=1)[0]
+            self.assertEqual(next_target["token_address"], "Older")
+
+    def test_unavailable_attempts_rotate_to_other_recommendations(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            update_recommendation_tracker(path, [], [
+                {"chain": "solana", "token_address": f"Mint{i}", "price_usd": 1}
+                for i in range(15)
+            ], observed_at="2026-12-07T00:00:00+00:00")
+            first_batch = load_recommendation_targets(path, limit=5)
+            attempted = [
+                (item["chain"], item["token_address"]) for item in first_batch
+            ]
+            update_recommendation_tracker(
+                path, [], [], observed_at="2026-12-07T00:05:00+00:00",
+                attempted_identities=attempted,
+            )
+            second_batch = load_recommendation_targets(path, limit=5)
+            self.assertFalse(set(attempted) & {
+                (item["chain"], item["token_address"]) for item in second_batch
+            })
+
+    def test_telegram_followup_digest_includes_previous_recommendation_before_new_pick(self):
+        import os
+        from unittest.mock import patch
+        from meme_researcher.telegram import send_recommendation_followup_alerts
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "alerts.json"
+            summary = {"records": [
+                {"chain": "solana", "token_address": "NEW", "checked_this_run": False,
+                 "status": "刚推荐/等待下轮回验"},
+                {"chain": "solana", "token_address": "OLD", "token_symbol": "OLD",
+                 "checked_this_run": True, "status": "上涨", "entry_price_usd": 0.01,
+                 "current_price_usd": 0.025, "current_multiple": 2.5,
+                 "max_multiple": 3.0, "max_drawdown_pct": -16.7,
+                 "liquidity_change_pct": 10.0},
+            ]}
+            with patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "test-chat"}):
+                with patch("meme_researcher.telegram._send_text", return_value={"status": "sent"}) as sender:
+                    result = send_recommendation_followup_alerts(summary, path, include_all=True)
+            self.assertEqual(result["sent"], 1)
+            message = sender.call_args.args[2]
+            self.assertIn("上一轮推荐回验结果", message)
+            self.assertIn("2.5x", message)
+            self.assertIn("上涨", message)
+
+    def test_telegram_digest_reports_unavailable_previous_coin_instead_of_silence(self):
+        import os
+        from unittest.mock import patch
+        from meme_researcher.telegram import send_recommendation_followup_alerts
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "alerts.json"
+            summary = {"records": [
+                {"chain": "solana", "token_address": "OLD", "token_symbol": "OLD",
+                 "attempted_this_run": True, "checked_this_run": False,
+                 "status": "本轮未取得数据", "entry_price_usd": 0.01,
+                 "current_price_usd": 0.02, "current_multiple": 2.0,
+                 "max_multiple": 2.0, "max_drawdown_pct": 0.0,
+                 "liquidity_change_pct": 0.0},
+            ]}
+            with patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "test-chat"}):
+                with patch("meme_researcher.telegram._send_text", return_value={"status": "sent"}) as sender:
+                    result = send_recommendation_followup_alerts(summary, path, include_all=True)
+            self.assertEqual(result["sent"], 1)
+            message = sender.call_args.args[2]
+            self.assertIn("本轮行情未取得", message)
+            self.assertIn("本轮未取得数据", message)
+
+    def test_targets_are_bounded(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            update_recommendation_tracker(path, [], [
+                {"chain": "solana", "token_address": f"Mint{i}", "price_usd": 1}
+                for i in range(25)
+            ])
+            self.assertEqual(len(load_recommendation_targets(path, limit=7)), 7)
+
+
+if __name__ == "__main__":
+    unittest.main()
