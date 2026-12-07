@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import math
 import os
+import time
 from collections import defaultdict
 from typing import Any, Callable
 
@@ -236,6 +237,21 @@ def _fetch_transaction(
             request_budget["remaining"] = remaining - 1
             used = request_budget.get("used", 0)
             request_budget["used"] = (used if isinstance(used, int) and not isinstance(used, bool) and used >= 0 else 0) + 1
+        timeout = 15.0
+        if request_budget is not None:
+            deadline = request_budget.get("deadline_monotonic")
+            clock = request_budget.get("monotonic")
+            current_time = clock() if callable(clock) else time.monotonic()
+            if deadline is not None:
+                if (isinstance(deadline, bool) or not isinstance(deadline, (int, float))
+                        or not math.isfinite(float(deadline))):
+                    request_budget["remaining"] = 0
+                    break
+                remaining_seconds = float(deadline) - current_time
+                if not math.isfinite(remaining_seconds) or remaining_seconds <= 0:
+                    request_budget["remaining"] = 0
+                    break
+                timeout = min(timeout, remaining_seconds)
         try:
             payload = post_json(endpoint, {
                 "jsonrpc": "2.0",
@@ -249,7 +265,7 @@ def _fetch_transaction(
                         "maxSupportedTransactionVersion": 0,
                     },
                 ],
-            }, timeout=15)
+            }, timeout=timeout)
         except Exception:
             continue
         if not isinstance(payload, dict) or payload.get("error"):
