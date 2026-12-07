@@ -78,6 +78,24 @@ class RecommendationTrackerTests(unittest.TestCase):
             self.assertEqual(result["records"][0]["chain"], "solana")
             self.assertEqual(result["records"][0]["current_multiple"], 1.0)
 
+    def test_newest_recommendation_is_always_first_recheck_target(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            update_recommendation_tracker(path, [], [
+                {"chain": "solana", "token_address": "Older", "price_usd": 1}
+            ], observed_at="2026-12-07T00:00:00+00:00")
+            update_recommendation_tracker(path, [], [
+                {"chain": "solana", "token_address": "Newest", "price_usd": 2}
+            ], observed_at="2026-12-07T00:05:00+00:00")
+            target = load_recommendation_targets(path, limit=1)[0]
+            self.assertEqual(target["token_address"], "Newest")
+            update_recommendation_tracker(
+                path, [], [], observed_at="2026-12-07T00:10:00+00:00",
+                attempted_identities=[("solana", "Newest")],
+            )
+            next_target = load_recommendation_targets(path, limit=1)[0]
+            self.assertEqual(next_target["token_address"], "Older")
+
     def test_unavailable_attempts_rotate_to_other_recommendations(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "recommendations.json"
