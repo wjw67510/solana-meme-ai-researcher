@@ -185,11 +185,36 @@ def update_golden_tracker(
             tokens[key] = row
             new_count += 1
 
-        # Enrich old records once when a source later supplies pool timing.
+        # Enrich old records when a source later supplies pool timing, but
+        # always calculate age/lag at the immutable first_seen_at timestamp.
         if row.get("pool_created_at") is None:
             timing = _pool_timing(item, now)
             if timing.get("pool_created_at") is not None:
-                row.update(timing)
+                row["pool_created_at"] = timing["pool_created_at"]
+                row["discovery_lag_source"] = timing["discovery_lag_source"]
+
+        pool_created = _dt(row.get("pool_created_at"))
+        first_observed = _dt(row.get("first_seen_at"))
+        if pool_created is not None and first_observed is not None:
+            first_observation_lag = (first_observed - pool_created).total_seconds()
+            if first_observation_lag < 0:
+                # The pool appears to have been created after the token's first
+                # observation. Keep the provider creation time, but never publish
+                # a fabricated negative lag or age derived from a later refresh.
+                row["pool_age_hours_at_first_observation"] = None
+                row["discovery_lag_seconds"] = None
+                row["discovery_lag_source"] = "unknown_pool_created_after_first_observation"
+            else:
+                row["pool_age_hours_at_first_observation"] = round(first_observation_lag / 3600, 4)
+                row["discovery_lag_seconds"] = round(first_observation_lag, 1)
+                if row.get("discovery_lag_source") not in {
+                    "provider_pool_created_at", "derived_from_provider_pool_age"
+                }:
+                    row["discovery_lag_source"] = "unknown_pool_creation_source"
+        else:
+            row["pool_age_hours_at_first_observation"] = None
+            row["discovery_lag_seconds"] = None
+            row["discovery_lag_source"] = "unknown"
 
         # Never mix market-cap observations with FDV proxies for the same token.
         if row.get("metric") != metric_name:
