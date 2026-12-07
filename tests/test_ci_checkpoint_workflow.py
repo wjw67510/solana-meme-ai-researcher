@@ -18,6 +18,8 @@ class DurableCheckpointWorkflowTests(unittest.TestCase):
         self.assertNotIn("|| true", restore)
         self.assertIn('echo "checkpoint_ready=true" >> "$GITHUB_OUTPUT"', restore)
         self.assertIn("git diff --quiet", restore)
+        self.assertIn("git merge-base --is-ancestor", restore)
+        self.assertIn("exit 1", restore)
         self.assertIn("gh run download", restore)
         self.assertNotIn("|| true", restore)
 
