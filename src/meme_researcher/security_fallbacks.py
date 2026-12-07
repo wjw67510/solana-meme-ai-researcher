@@ -468,7 +468,10 @@ def _decode_token_2022_mint_extensions(raw: bytes) -> dict[str, Any]:
     }
 
 
-def fetch_solana_mint_authority_rpc(address: str, post_json, rpc_urls: list[str] | None = None) -> dict[str, Any]:
+def fetch_solana_mint_authority_rpc(
+    address: str, post_json, rpc_urls: list[str] | None = None,
+    request_budget: dict[str, int] | None = None,
+) -> dict[str, Any]:
     """Read SPL/Token-2022 mint authority directly from public Solana RPC, with endpoint mirrors."""
     import os
 
@@ -484,6 +487,15 @@ def fetch_solana_mint_authority_rpc(address: str, post_json, rpc_urls: list[str]
         "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
     }
     for endpoint in endpoints:
+        if request_budget is not None:
+            remaining = request_budget.get("remaining")
+            if isinstance(remaining, bool) or not isinstance(remaining, int) or remaining <= 0:
+                break
+            request_budget["remaining"] = remaining - 1
+            used = request_budget.get("used", 0)
+            request_budget["used"] = (
+                used if isinstance(used, int) and not isinstance(used, bool) and used >= 0 else 0
+            ) + 1
         try:
             payload = post_json(endpoint, {
                 "jsonrpc": "2.0",
