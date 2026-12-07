@@ -168,7 +168,8 @@ class GeckoNewPoolTests(unittest.TestCase):
                 "volume_in_usd": "50",
             },
         }]}
-        self.assertEqual(fetch_gecko_pool_trades(lambda _: payload, "solana", "PoolA"), [])
+        rows = fetch_gecko_pool_trades(lambda _: payload, "solana", "PoolA")
+        self.assertEqual(rows, [{"_invalid_trade_rows": 1, "source": "GeckoTerminal"}])
 
     def test_gecko_new_pool_limit_must_be_bounded_integer(self):
         for limit in (True, 0, -1, 201, 1.5, "10"):
@@ -177,8 +178,8 @@ class GeckoNewPoolTests(unittest.TestCase):
                     discover_gecko_new_pools(lambda _: {}, "solana", limit=limit)
 
     def test_gecko_trade_feed_ignores_non_object_attributes_and_data(self):
-        self.assertEqual(fetch_gecko_pool_trades(lambda _: {"data": [{"attributes": []}, None]}, "solana", "PoolA"), [])
-        self.assertEqual(fetch_gecko_pool_trades(lambda _: {"data": {}}, "solana", "PoolA"), [])
+        self.assertEqual(fetch_gecko_pool_trades(lambda _: {"data": [{"attributes": []}, None]}, "solana", "PoolA"), [{"_invalid_trade_rows": 2, "source": "GeckoTerminal"}])
+        self.assertEqual(fetch_gecko_pool_trades(lambda _: {"data": {}}, "solana", "PoolA"), [{"_invalid_trade_rows": 1, "source": "GeckoTerminal"}])
 
 
     def test_recent_trade_feed_rejects_non_positive_or_invalid_usd_volume(self):
@@ -216,7 +217,8 @@ class GeckoNewPoolTests(unittest.TestCase):
             "block_timestamp": "2026-12-06T10:00:01Z",
             "to_token_amount": True,
         }}]}
-        self.assertEqual(fetch_gecko_pool_trades(lambda _: payload, "solana", "PoolA"), [])
+        rows = fetch_gecko_pool_trades(lambda _: payload, "solana", "PoolA")
+        self.assertEqual(rows, [{"_invalid_trade_rows": 1, "source": "GeckoTerminal"}])
 
     def test_malformed_sell_row_is_preserved_as_incomplete_evidence(self):
         payload = {"data": [
@@ -248,7 +250,8 @@ class GeckoNewPoolTests(unittest.TestCase):
                 "to_token_amount": "10",
             }},
         ]}
-        self.assertEqual(fetch_gecko_pool_trades(lambda _: payload, "solana", "PoolA"), [])
+        rows = fetch_gecko_pool_trades(lambda _: payload, "solana", "PoolA")
+        self.assertEqual(rows, [{"_invalid_trade_rows": 2, "source": "GeckoTerminal"}])
 
 
 if __name__ == "__main__":
