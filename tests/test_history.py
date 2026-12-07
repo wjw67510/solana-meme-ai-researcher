@@ -168,8 +168,8 @@ class HistoryEvidenceValidationTests(unittest.TestCase):
                     "generated_at": timestamp,
                     "results": [{"chain": "solana", "token_address": "Mint", "price_usd": index}],
                 })
-            liquidity_path.write_text("".join(json.dumps(row) + "\\n" for row in liquidity_rows), encoding="utf-8")
-            price_path.write_text("".join(json.dumps(row) + "\\n" for row in price_rows), encoding="utf-8")
+            liquidity_path.write_text("".join(json.dumps(row) + "\n" for row in liquidity_rows), encoding="utf-8")
+            price_path.write_text("".join(json.dumps(row) + "\n" for row in price_rows), encoding="utf-8")
             liquidity = load_liquidity_observations(liquidity_path, "solana", "Mint", now=now)
             prices = load_price_observations(price_path, "solana", "Mint", now=now)
         self.assertEqual([row["liquidity_usd"] for row in liquidity], [300])
@@ -193,7 +193,7 @@ class HistoryEvidenceValidationTests(unittest.TestCase):
         ]
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "history.jsonl"
-            path.write_text("".join(json.dumps(row) + "\\n" for row in rows), encoding="utf-8")
+            path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
             result = review_history(path, now=now)
         self.assertEqual(result["sample_count"], 1)
         self.assertEqual(result["average_forward_return_pct"], 100.0)
