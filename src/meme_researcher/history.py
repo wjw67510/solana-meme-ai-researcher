@@ -1,12 +1,33 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 import math
 
 from meme_researcher.identity import token_identity
+
+
+def _aware_timestamp(value: Any, now: datetime | None = None) -> float | None:
+    """Parse an ISO timestamp only when timezone-aware, finite, positive and not future-dated."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            return None
+        timestamp = parsed.timestamp()
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+    if not math.isfinite(timestamp) or timestamp <= 0:
+        return None
+    reference = now or datetime.now(timezone.utc)
+    if reference.tzinfo is None or reference.utcoffset() is None:
+        return None
+    if timestamp > reference.timestamp() + 300:
+        return None
+    return timestamp
 
 
 def append_snapshot(path: Path, report: dict[str, Any]) -> None:
@@ -61,9 +82,8 @@ def load_liquidity_observations(
         if not isinstance(snapshot, dict):
             continue
         generated_at = snapshot.get("generated_at")
-        try:
-            timestamp = datetime.fromisoformat(str(generated_at).replace("Z", "+00:00")).timestamp()
-        except (TypeError, ValueError, OverflowError):
+        timestamp = _aware_timestamp(generated_at)
+        if timestamp is None:
             continue
         for item in snapshot.get("results", []):
             if not isinstance(item, dict):
@@ -71,11 +91,14 @@ def load_liquidity_observations(
             identity = token_identity(item.get("chain") or "solana", item.get("token_address"))
             if identity != target:
                 continue
-            try:
-                liquidity = float(item.get("liquidity_usd"))
-            except (TypeError, ValueError):
+            raw_liquidity = item.get("liquidity_usd")
+            if isinstance(raw_liquidity, bool) or raw_liquidity in (None, ""):
                 continue
-            if liquidity < 0 or liquidity != liquidity or liquidity == float("inf"):
+            try:
+                liquidity = float(raw_liquidity)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if not math.isfinite(liquidity) or liquidity < 0:
                 continue
             observations.append({
                 "timestamp": timestamp,
@@ -148,6 +171,7 @@ def _positive(value: Any) -> bool:
 def compare_candidate_rechecks(
     path: Path,
     current_results: list[dict[str, Any]],
+    now: datetime | None = None,
 ) -> dict[str, Any]:
     """Compare current candidates with their latest prior persisted observation."""
     previous_by_identity: dict[tuple[str, str], dict[str, Any]] = {}
@@ -163,6 +187,9 @@ def compare_candidate_rechecks(
                 continue
             if not isinstance(snapshot, dict):
                 continue
+            snapshot_timestamp = _aware_timestamp(snapshot.get("generated_at"), now=now)
+            if snapshot_timestamp is None:
+                continue
             for item in snapshot.get("results", []):
                 if not isinstance(item, dict) or not item.get("token_address"):
                     continue
@@ -170,7 +197,9 @@ def compare_candidate_rechecks(
                     str(item.get("chain") or "solana").lower(),
                     token_identity(item.get("chain") or "solana", item.get("token_address"))[1],
                 )
-                previous_by_identity[key] = item
+                prior = previous_by_identity.get(key)
+                if prior is None or snapshot_timestamp > prior["_snapshot_timestamp"]:
+                    previous_by_identity[key] = {**item, "_snapshot_timestamp": snapshot_timestamp}
 
     checked: list[dict[str, Any]] = []
     for item in current_results:
@@ -239,13 +268,13 @@ def compare_candidate_rechecks(
 
 
 def _finite_number(value: Any) -> float | None:
+    if value is None or value == "" or isinstance(value, bool):
+        return None
     try:
         number = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
-    if number != number or number in (float("inf"), float("-inf")):
-        return None
-    return number
+    return number if math.isfinite(number) else None
 
 
 def review_history(path: Path) -> dict[str, Any]:
