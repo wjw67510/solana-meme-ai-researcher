@@ -477,3 +477,42 @@ class SwapEventDeduplicationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+class WalletFlowSamplingTests(unittest.TestCase):
+    def test_sampling_covers_liquidity_freshness_and_early_activity(self):
+        from meme_researcher.wallet_flow import select_wallet_flow_targets
+        rows = [
+            {"chain": "solana", "token_address": "deep", "liquidity_usd": 500000,
+             "pool_age_hours": 1.0, "buyers_5m": 2, "buys_5m": 3},
+            {"chain": "solana", "token_address": "fresh", "liquidity_usd": 8000,
+             "pool_age_hours": 0.02, "buyers_5m": 1, "buys_5m": 1},
+            {"chain": "solana", "token_address": "active", "liquidity_usd": 12000,
+             "pool_age_hours": 0.5, "buyers_5m": 35, "buys_5m": 60},
+            {"chain": "solana", "token_address": "middle", "liquidity_usd": 20000,
+             "pool_age_hours": 0.8, "buyers_5m": 4, "buys_5m": 5},
+        ]
+        selected = select_wallet_flow_targets(rows, limit=3)
+        self.assertEqual({row["token_address"] for row in selected}, {"deep", "fresh", "active"})
+
+    def test_sampling_deduplicates_chain_address_and_ignores_invalid_metrics(self):
+        from meme_researcher.wallet_flow import select_wallet_flow_targets
+        rows = [
+            {"chain": "solana", "token_address": "MintA", "liquidity_usd": True,
+             "pool_age_hours": float("nan"), "buyers_5m": True},
+            {"chain": "solana", "token_address": "minta", "liquidity_usd": 1000,
+             "pool_age_hours": 0.5, "buyers_5m": 2},
+            {"chain": "bsc", "token_address": "0xA", "liquidity_usd": 2000,
+             "pool_age_hours": 0.7, "buyers_5m": 3},
+        ]
+        selected = select_wallet_flow_targets(rows, limit=3)
+        self.assertEqual(len(selected), 2)
+        self.assertEqual(len({(row["chain"], row["token_address"].lower()) for row in selected}), 2)
+
+    def test_sampling_limit_rejects_boolean_and_out_of_range_values(self):
+        from meme_researcher.wallet_flow import select_wallet_flow_targets
+        for invalid in (True, 0, 21, 1.5):
+            with self.subTest(invalid=invalid):
+                with self.assertRaises(ValueError):
+                    select_wallet_flow_targets([], limit=invalid)

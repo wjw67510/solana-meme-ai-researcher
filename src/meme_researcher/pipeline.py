@@ -15,7 +15,7 @@ from meme_researcher.ave import discover_market_tokens, fetch_contract_risk, sum
 from meme_researcher.security_fallbacks import fetch_goplus_security, fetch_goplus_solana_security, fetch_rugcheck_security, fetch_honeypot_is_security, fetch_solana_mint_authority_rpc
 from meme_researcher.gmgn import enrich_with_gmgn
 from meme_researcher.gecko import discover_gecko_new_pools, fetch_gecko_pool_trades
-from meme_researcher.wallet_flow import analyze_early_wallet_flow
+from meme_researcher.wallet_flow import analyze_early_wallet_flow, select_wallet_flow_targets
 from meme_researcher.solana_launch_stream import fetch_direct_funding_edges
 from meme_researcher.zora_launch_stream import load_recent_zora_launches
 from meme_researcher.genius_launch_stream import load_recent_genius_launches
@@ -579,8 +579,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             and item.get("pool_age_hours") is not None
             and 0 <= _number(item.get("pool_age_hours")) <= 2
         ]
-        flow_targets.sort(key=lambda item: _number(item.get("liquidity_usd")), reverse=True)
-        selected_flow_targets = flow_targets[:3]
+        selected_flow_targets = select_wallet_flow_targets(flow_targets, limit=3)
         wallet_flow_eligible += len(selected_flow_targets)
         for target_index, target in enumerate(selected_flow_targets):
             if gecko_trade_rate_limited:

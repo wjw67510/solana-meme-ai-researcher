@@ -12,6 +12,88 @@ def _number(value: Any) -> float | None:
         return None
 
 
+def select_wallet_flow_targets(
+    candidates: list[dict[str, Any]],
+    limit: int = 3,
+) -> list[dict[str, Any]]:
+    """Diversify expensive wallet-flow sampling across liquidity, freshness and activity.
+
+    This selects evidence-collection targets only; it never changes recommendation scores.
+    Missing/invalid metrics rank below observed values and booleans are not numbers.
+    """
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 20:
+        raise ValueError("limit must be an integer between 1 and 20")
+
+    def metric(row: dict[str, Any], key: str) -> float | None:
+        value = row.get(key)
+        if value is None or value == "" or isinstance(value, bool):
+            return None
+        try:
+            number = float(value)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if number != number or abs(number) == float("inf") or number < 0:
+            return None
+        return number
+
+    rows = []
+    seen = set()
+    for row in candidates:
+        if not isinstance(row, dict):
+            continue
+        chain = str(row.get("chain") or "").strip().lower()
+        address = str(row.get("token_address") or "").strip()
+        if not chain or not address:
+            continue
+        identity = (chain, address.lower())
+        if identity in seen:
+            continue
+        seen.add(identity)
+        rows.append(row)
+
+    def ranked(key: str, lower_is_better: bool = False, secondary: str | None = None):
+        def sort_key(row: dict[str, Any]):
+            primary = metric(row, key)
+            secondary_value = metric(row, secondary) if secondary else None
+            primary_rank = (-primary if lower_is_better else primary) if primary is not None else float("-inf")
+            secondary_rank = secondary_value if secondary_value is not None else float("-inf")
+            return (primary_rank, secondary_rank, str(row.get("token_address") or "").lower())
+        return sorted(rows, key=sort_key, reverse=True)
+
+    # Reserve one slot for each independent discovery lens before filling the rest.
+    ranked_sets = [
+        ranked("liquidity_usd", secondary="volume_24h_usd"),
+        ranked("pool_age_hours", lower_is_better=True, secondary="liquidity_usd"),
+        ranked("buyers_5m", secondary="buys_5m"),
+    ]
+    selected = []
+    selected_ids = set()
+    for group in ranked_sets:
+        for row in group:
+            identity = (
+                str(row.get("chain") or "").strip().lower(),
+                str(row.get("token_address") or "").strip().lower(),
+            )
+            if identity not in selected_ids:
+                selected.append(row)
+                selected_ids.add(identity)
+                break
+        if len(selected) >= limit:
+            return selected[:limit]
+
+    for row in ranked("buyers_5m", secondary="volume_5m_usd"):
+        identity = (
+            str(row.get("chain") or "").strip().lower(),
+            str(row.get("token_address") or "").strip().lower(),
+        )
+        if identity not in selected_ids:
+            selected.append(row)
+            selected_ids.add(identity)
+        if len(selected) >= limit:
+            break
+    return selected[:limit]
+
+
 def _liquidity_horizon_diagnostics(
     observations: list[dict[str, float]], launch_ts: float
 ) -> dict[str, Any]:
