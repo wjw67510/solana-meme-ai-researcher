@@ -128,6 +128,10 @@ class FlapWorkflowPersistenceTests(unittest.TestCase):
         self.assertLess(persist.index("git fetch origin main"), persist.index("git rebase origin/main"))
         self.assertLess(persist.index("git rebase origin/main"), persist.index("git push origin HEAD:main"))
         self.assertIn("for attempt in 1 2 3", persist)
+        self.assertIn("if ! git fetch origin main", persist)
+        self.assertIn("if ! git rebase origin/main", persist)
+        self.assertIn("git rebase --abort || true", persist)
+        self.assertIn("Failed to push workflow state after three rebase attempts", persist)
 
 if __name__ == "__main__":
     unittest.main()
