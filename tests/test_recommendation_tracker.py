@@ -548,5 +548,75 @@ class RecommendationTrackerTests(unittest.TestCase):
         self.assertEqual([row["token_symbol"] for row in kept], ["OTHER", "GOOD"])
 
 
+    def test_fixed_horizon_outcomes_are_recorded_once_at_5m_and_15m(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            update_recommendation_tracker(path, [], [{
+                "chain": "solana", "token_address": "MintHorizons", "price_usd": 1.0,
+            }], observed_at="2026-12-07T00:00:00+00:00")
+
+            five = update_recommendation_tracker(path, [{
+                "chain": "solana", "token_address": "MintHorizons", "price_usd": 1.5,
+            }], [], observed_at="2026-12-07T00:06:00+00:00")
+            row = five["records"][0]
+            self.assertEqual(row["forward_horizons"]["5m"]["status"], "observed")
+            self.assertEqual(row["forward_horizons"]["5m"]["return_pct"], 50.0)
+            self.assertEqual(row["forward_horizons"]["15m"]["status"], "pending")
+            self.assertEqual(five["forward_performance"]["5m"]["observed_count"], 1)
+            self.assertEqual(five["forward_performance"]["5m"]["positive_rate_pct"], 100.0)
+
+            fifteen = update_recommendation_tracker(path, [{
+                "chain": "solana", "token_address": "MintHorizons", "price_usd": 0.8,
+            }], [], observed_at="2026-12-07T00:16:00+00:00")
+            row = fifteen["records"][0]
+            self.assertEqual(row["forward_horizons"]["5m"]["return_pct"], 50.0)
+            self.assertEqual(row["forward_horizons"]["15m"]["status"], "observed")
+            self.assertEqual(row["forward_horizons"]["15m"]["return_pct"], -20.0)
+            self.assertEqual(fifteen["forward_performance"]["15m"]["negative_count"], 1)
+            self.assertEqual(
+                row["forward_horizons"]["15m"]["measure"],
+                "pool_price_proxy_not_wallet_pnl",
+            )
+
+    def test_missed_fixed_horizon_is_counted_without_fabricating_a_return(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            update_recommendation_tracker(path, [], [{
+                "chain": "solana", "token_address": "MintMissedWindow", "price_usd": 2.0,
+            }], observed_at="2026-12-07T00:00:00+00:00")
+            result = update_recommendation_tracker(path, [{
+                "chain": "solana", "token_address": "MintMissedWindow", "price_usd": 1.0,
+            }], [], observed_at="2026-12-07T00:11:00+00:00")
+            outcome = result["records"][0]["forward_horizons"]["5m"]
+            self.assertEqual(outcome["status"], "missed_window")
+            self.assertNotIn("return_pct", outcome)
+            self.assertEqual(result["forward_performance"]["5m"]["observed_count"], 0)
+            self.assertEqual(result["forward_performance"]["5m"]["missed_window_count"], 1)
+
+    def test_fixed_horizon_waits_for_valid_price_and_never_uses_missing_as_zero(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            update_recommendation_tracker(path, [], [{
+                "chain": "solana", "token_address": "MintNoPrice", "price_usd": 1.0,
+            }], observed_at="2026-12-07T00:00:00+00:00")
+            result = update_recommendation_tracker(path, [{
+                "chain": "solana", "token_address": "MintNoPrice", "price_usd": None,
+            }], [], observed_at="2026-12-07T00:06:00+00:00")
+            outcome = result["records"][0]["forward_horizons"]["5m"]
+            self.assertEqual(outcome["status"], "pending")
+            self.assertNotIn("return_pct", outcome)
+            self.assertEqual(result["forward_performance"]["5m"]["observed_count"], 0)
+
+    def test_security_complete_false_string_is_not_snapshotted_as_true(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            result = update_recommendation_tracker(path, [], [{
+                "chain": "solana", "token_address": "MintFalseAudit", "price_usd": 1.0,
+                "security_checked_at": "2026-12-07T00:00:00+00:00",
+                "security_complete": "false",
+            }], observed_at="2026-12-07T00:00:00+00:00")
+            self.assertIs(result["records"][0]["security_review"]["complete"], False)
+
+
 if __name__ == "__main__":
     unittest.main()

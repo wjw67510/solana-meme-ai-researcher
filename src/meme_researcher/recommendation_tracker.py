@@ -72,7 +72,7 @@ def _security_snapshot(row: dict[str, Any], observed_at: str) -> dict[str, Any] 
     return {
         "checked_at": checked_at,
         "provider": row.get("security_provider"),
-        "complete": bool(complete),
+        "complete": _provider_bool(complete),
         "status": row.get("security_status") or row.get("ave_security_status"),
         "contract_source_status": row.get("contract_source_status"),
         "ave_risk_score_pct": row.get("ave_risk_score_pct"),
@@ -81,6 +81,114 @@ def _security_snapshot(row: dict[str, Any], observed_at: str) -> dict[str, Any] 
         "permissions": permissions,
     }
 
+
+
+def _provider_bool(value: Any) -> bool:
+    """Accept only explicit affirmative provider values; never use Python truthiness."""
+    if value is True:
+        return True
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return math.isfinite(float(value)) and float(value) == 1.0
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "y"}
+    return False
+
+
+def _parse_utc(value: Any) -> datetime | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed.astimezone(timezone.utc)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _update_forward_horizons(item: dict[str, Any], price: float | None, observed_at: str) -> None:
+    """Record one price-proxy outcome inside each fixed post-recommendation window."""
+    recommended_at = _parse_utc(item.get("recommended_at"))
+    observed_time = _parse_utc(observed_at)
+    entry = _finite(item.get("entry_price_usd"))
+    if recommended_at is None or observed_time is None:
+        return
+    elapsed = (observed_time - recommended_at).total_seconds()
+    if elapsed < 0:
+        return
+    horizons = item.get("forward_horizons")
+    if not isinstance(horizons, dict):
+        horizons = {}
+    windows = {
+        "5m": (300, 300),
+        "15m": (900, 900),
+        "1h": (3600, 1800),
+        "6h": (21600, 7200),
+    }
+    for label, (seconds, grace) in windows.items():
+        existing = horizons.get(label)
+        if isinstance(existing, dict) and existing.get("status") in {"observed", "missed_window"}:
+            continue
+        if elapsed > seconds + grace:
+            horizons[label] = {
+                "status": "missed_window",
+                "target_seconds": seconds,
+                "grace_seconds": grace,
+                "elapsed_seconds": round(elapsed, 1),
+                "note": "未在固定观察窗口内取得有效价格；不补零、不补造结果",
+            }
+            continue
+        if elapsed >= seconds and price is not None and price > 0 and entry is not None and entry > 0:
+            return_pct = (price / entry - 1.0) * 100.0
+            if math.isfinite(return_pct):
+                horizons[label] = {
+                    "status": "observed",
+                    "target_seconds": seconds,
+                    "elapsed_seconds": round(elapsed, 1),
+                    "observed_at": observed_at,
+                    "price_usd": price,
+                    "multiple": round(price / entry, 6),
+                    "return_pct": round(return_pct, 4),
+                    "measure": "pool_price_proxy_not_wallet_pnl",
+                }
+        elif label not in horizons:
+            horizons[label] = {
+                "status": "pending",
+                "target_seconds": seconds,
+                "grace_seconds": grace,
+            }
+    item["forward_horizons"] = horizons
+
+
+def _forward_horizon_summary(records: list[dict[str, Any]]) -> dict[str, Any]:
+    """Aggregate only actually observed fixed-window outcomes."""
+    summary: dict[str, Any] = {}
+    for label in ("5m", "15m", "1h", "6h"):
+        values: list[float] = []
+        missed = pending = 0
+        for item in records:
+            horizons = item.get("forward_horizons")
+            outcome = horizons.get(label) if isinstance(horizons, dict) else None
+            if not isinstance(outcome, dict):
+                continue
+            if outcome.get("status") == "observed":
+                value = _finite(outcome.get("return_pct"))
+                if value is not None:
+                    values.append(value)
+            elif outcome.get("status") == "missed_window":
+                missed += 1
+            elif outcome.get("status") == "pending":
+                pending += 1
+        summary[label] = {
+            "observed_count": len(values),
+            "positive_count": sum(value > 0 for value in values),
+            "negative_count": sum(value < 0 for value in values),
+            "flat_count": sum(value == 0 for value in values),
+            "positive_rate_pct": round(sum(value > 0 for value in values) / len(values) * 100, 2) if values else None,
+            "average_return_pct": round(sum(values) / len(values), 4) if values else None,
+            "missed_window_count": missed,
+            "pending_count": pending,
+            "measure": "pool_price_proxy_not_wallet_pnl",
+        }
+    return summary
 
 def _critical_security_revocation_reasons(snapshot: dict[str, Any] | None) -> list[str]:
     """Return only explicit, high-confidence sellability/contract danger evidence."""
@@ -323,6 +431,7 @@ def update_recommendation_tracker(
                     if previous_security else "尚无有效安全基线"
                 )
             price = _finite(row.get("price_usd"))
+            _update_forward_horizons(item, price if price is not None and price > 0 else None, timestamp)
             liquidity = _finite(row.get("liquidity_usd"))
             if price is not None and price > 0:
                 item["current_price_usd"] = price
@@ -438,6 +547,7 @@ def update_recommendation_tracker(
             "max_drawdown_pct": 0.0 if price is not None and price > 0 else None,
             "liquidity_change_pct": 0.0 if liquidity is not None and liquidity > 0 else None,
             "status": "刚推荐/等待下轮回验",
+            "forward_horizons": {},
             "security_review": _security_snapshot(candidate, timestamp),
             "security_review_checked_this_run": _security_snapshot(candidate, timestamp) is not None,
             "security_review_status": (
@@ -499,5 +609,6 @@ def update_recommendation_tracker(
             for chain, address in sorted(revoked_identities)
         ],
         "records": records_for_report,
-        "note": "每轮先回验既有推荐，再登记本轮新推荐；倍数以推荐时首个有效价格为基准。缺失行情不视为归零，疑似跑路仅为风险预警。",
+        "forward_performance": _forward_horizon_summary(output),
+        "note": "固定期限结果只统计窗口内真实取得的池价代理；错过窗口单独计数，缺失不补零。它不是钱包真实成交盈亏，也不代表可复制收益。",
     }
