@@ -217,10 +217,10 @@ def update_wallet_forward_performance(
     by_wallet: dict[str, dict[str, list[float]]] = {}
     seen_performance: set[tuple[str, str, str, str]] = set()
     for row in rows:
-        wallet = str(row.get("wallet_address") or "")
+        chain = str(row.get("chain") or "").strip().lower()
+        wallet = _wallet_identity(chain, row.get("wallet_address"))
         if not wallet:
             continue
-        chain = str(row.get("chain") or "").lower()
         token = normalize_chain_address(chain, row.get("token_address"))
         for label in horizons:
             sample_key = (wallet, chain, token, label)
@@ -274,7 +274,10 @@ def build_cross_token_association_graph(
         if not chain or not token or not wallet:
             continue
         by_token.setdefault((chain, token), set()).add(wallet)
-        for funder in row.get("direct_funders") or []:
+        direct_funders = row.get("direct_funders")
+        if not isinstance(direct_funders, list):
+            direct_funders = []
+        for funder in direct_funders:
             funder = normalize_chain_address(chain, funder)
             if funder and funder != wallet:
                 by_funder.setdefault((chain, funder), set()).add(wallet)
@@ -299,10 +302,13 @@ def build_cross_token_association_graph(
         for row in observations:
             if str(row.get("chain") or "").lower() != chain or normalize_chain_address(chain, row.get("token_address")) != token:
                 continue
-            wallet = normalize_chain_address(chain, row.get("wallet_address"))
+            wallet = _wallet_identity(chain, row.get("wallet_address"))
             if not wallet:
                 continue
-            for funder in row.get("direct_funders") or []:
+            direct_funders = row.get("direct_funders")
+            if not isinstance(direct_funders, list):
+                direct_funders = []
+            for funder in direct_funders:
                 normalized_funder = normalize_chain_address(chain, funder)
                 if normalized_funder:
                     funders_for_token.setdefault(normalized_funder, set()).add(wallet)
