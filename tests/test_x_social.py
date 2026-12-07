@@ -273,5 +273,25 @@ class XSocialTests(unittest.TestCase):
         self.assertEqual(quality["disclosure_scope"], "all_matching_posts_in_current_monitoring_window")
 
 
+    def test_all_feed_failures_are_unknown_not_zero_and_differ_from_empty_success(self):
+        feeds = [{"handle": "example", "feed_url": "https://rss.example/feed"}]
+        failed_candidate = {"chain": "solana", "token_address": MINT}
+        failed = collect_x_mentions(
+            [failed_candidate], feeds=feeds,
+            fetcher=lambda _: (_ for _ in ()).throw(RuntimeError("HTTP 503")),
+        )
+        self.assertEqual(failed_candidate["x_mention_quality"]["status"], "source_unavailable")
+        self.assertEqual(failed_candidate["x_mention_quality"]["source_status"], "unavailable")
+        self.assertIsNone(failed_candidate["x_mention_count"])
+        self.assertIsNone(failed_candidate["x_mention_quality"]["matched_watchlist_accounts"])
+
+        empty_candidate = {"chain": "solana", "token_address": MINT}
+        empty = collect_x_mentions([empty_candidate], feeds=feeds, fetcher=lambda _: "<rss><channel /></rss>")
+        self.assertEqual(empty_candidate["x_mention_quality"]["status"], "no_exact_contract_mention")
+        self.assertEqual(empty_candidate["x_mention_quality"]["source_status"], "active")
+        self.assertEqual(empty_candidate["x_mention_count"], 0)
+        self.assertNotEqual(failed_candidate["x_mention_quality"]["status"], empty_candidate["x_mention_quality"]["status"])
+
+
 if __name__ == "__main__":
     unittest.main()
