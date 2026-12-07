@@ -918,6 +918,9 @@ class RecommendationTrackerTests(unittest.TestCase):
             self.assertEqual(first["security_new_risk_flags"], [])
             self.assertTrue(any("历史安全快照缺少原始风险标记" in reason
                                 for reason in first["security_alert_reasons"]))
+            self.assertTrue(first["security_alert_pending"])
+            self.assertIn("GoPlus Solana 风险信号：mintable=True",
+                          first["security_alert_pending_observed_risks"])
 
             stable = update_recommendation_tracker(path, [{
                 "chain": "solana", "token_address": "MintLegacyNoRawFlags", "price_usd": 1,
@@ -926,6 +929,45 @@ class RecommendationTrackerTests(unittest.TestCase):
                 "ave_risk_flags": ["GoPlus Solana 风险信号：mintable=True"],
             }], [], observed_at="2026-12-07T00:10:00+00:00")
             self.assertFalse(stable["records"][0]["security_alert_this_run"])
+            self.assertTrue(stable["records"][0]["security_alert_pending"])
+            from meme_researcher.recommendation_tracker import acknowledge_security_alerts
+            from meme_researcher.identity import token_identity
+            acknowledged = acknowledge_security_alerts(
+                path, [token_identity("solana", "MintLegacyNoRawFlags")]
+            )
+            self.assertEqual(acknowledged, 1)
+            persisted = json.loads(path.read_text(encoding="utf-8"))
+            self.assertFalse(persisted["recommendations"][0]["security_alert_pending"])
+
+    def test_legacy_snapshot_missing_both_raw_flags_and_ids_emits_rebaseline_warning(self):
+        import json
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            update_recommendation_tracker(path, [], [{
+                "chain": "solana", "token_address": "MintLegacyNoIds", "price_usd": 1,
+                "security_checked_at": "2026-12-07T00:00:00+00:00",
+                "security_complete": True,
+                "ave_risk_flags": ["RugCheck 高风险：LP unlocked"],
+            }], observed_at="2026-12-07T00:00:00+00:00")
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            legacy = saved["recommendations"][0]["security_review"]
+            legacy.pop("risk_flags", None)
+            legacy.pop("risk_flag_ids", None)
+            path.write_text(json.dumps(saved, ensure_ascii=False), encoding="utf-8")
+
+            result = update_recommendation_tracker(path, [{
+                "chain": "solana", "token_address": "MintLegacyNoIds", "price_usd": 1,
+                "security_checked_at": "2026-12-07T00:05:00+00:00",
+                "security_complete": True,
+                "ave_risk_flags": ["RugCheck 高风险：LP unlocked"],
+            }], [], observed_at="2026-12-07T00:05:00+00:00")
+            row = result["records"][0]
+            self.assertTrue(row["security_alert_pending"])
+            self.assertEqual(row["security_new_risk_flags"], [])
+            self.assertIn("RugCheck 高风险：LP unlocked",
+                          row["security_alert_pending_observed_risks"])
+            self.assertTrue(any("历史安全快照缺少原始风险标记" in reason
+                                for reason in row["security_alert_pending_reasons"]))
 
     def test_honeypot_dynamic_risk_score_does_not_replay_but_new_risk_alerts(self):
         with tempfile.TemporaryDirectory() as folder:
