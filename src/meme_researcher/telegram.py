@@ -6,7 +6,7 @@ import os
 from datetime import datetime, timezone, timedelta
 from html import escape
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from meme_researcher.identity import normalize_chain_address, token_identity
 from urllib.error import HTTPError, URLError
@@ -105,7 +105,10 @@ def _candidate_report_is_fresh(report: dict[str, Any], now: datetime | None = No
     return True, "fresh"
 
 
-def send_candidate_alerts(report: dict[str, Any], state_path: Path) -> dict[str, Any]:
+def send_candidate_alerts(
+    report: dict[str, Any], state_path: Path,
+    now_provider: Callable[[], datetime] | None = None,
+) -> dict[str, Any]:
     token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
     if not token or not chat_id:
@@ -131,7 +134,8 @@ def send_candidate_alerts(report: dict[str, Any], state_path: Path) -> dict[str,
             "rejected_non_strict_count": len(raw_candidates),
         }
 
-    fresh, freshness_reason = _candidate_report_is_fresh(report)
+    clock = now_provider or (lambda: datetime.now(timezone.utc))
+    fresh, freshness_reason = _candidate_report_is_fresh(report, now=clock())
     if not fresh:
         return {
             "status": "stale_data",
@@ -161,6 +165,16 @@ def send_candidate_alerts(report: dict[str, Any], state_path: Path) -> dict[str,
     sent_tokens = 0
     sent_messages = 0
     for key, item in pending:
+        # A long batch (or slow Telegram response) must not let a later
+        # candidate start after this scan has crossed the freshness window.
+        fresh, freshness_reason = _candidate_report_is_fresh(report, now=clock())
+        if not fresh:
+            return {
+                "status": "stale_data",
+                "sent": sent_tokens,
+                "messages_sent": sent_messages,
+                "message": f"停止发送后续候选提醒：{freshness_reason}",
+            }
         chain = str(item.get("chain") or "unknown").lower()
         address = str(item.get("token_address") or "").strip()
         signal = item.get("short_window_signal") or {}
