@@ -298,5 +298,30 @@ class GoldenTrackerTests(unittest.TestCase):
             self.assertEqual(row["discovery_lag_source"], "derived_from_provider_pool_age")
 
 
+    def test_later_pool_does_not_rewrite_first_discovery_pool_timing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "golden.json"
+            first = update_golden_tracker(path, [{
+                "chain": "ethereum", "token_address": "0xLaterPool",
+                "market_cap_usd": 1000,
+            }], "2026-12-07T00:15:30+00:00")
+            original_first_seen = first["tokens"]["ethereum:0xlaterpool"]["first_seen_at"]
+
+            refreshed = update_golden_tracker(path, [{
+                "chain": "ethereum", "token_address": "0xLaterPool",
+                "market_cap_usd": 1100,
+                "pool_created_at_unix": 1796717903,
+            }], "2026-12-07T10:28:02+00:00")
+            row = refreshed["tokens"]["ethereum:0xlaterpool"]
+            self.assertEqual(row["first_seen_at"], original_first_seen)
+            self.assertIsNone(row["pool_created_at"])
+            self.assertIsNone(row["pool_age_hours_at_first_observation"])
+            self.assertIsNone(row["discovery_lag_seconds"])
+            self.assertEqual(
+                row["discovery_lag_source"],
+                "unknown_pool_created_after_first_observation",
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
