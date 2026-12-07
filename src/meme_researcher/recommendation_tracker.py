@@ -897,9 +897,19 @@ def update_recommendation_tracker(
         "note": "固定期限结果只统计窗口内真实取得的池价代理；错过窗口单独计数，缺失不补零。它不是钱包真实成交盈亏，也不代表可复制收益。",
     }
 
-def acknowledge_security_alerts(path: Path, sent_identities: list[str] | set[str]) -> int:
+def acknowledge_security_alerts(path: Path, sent_identities: list[Any] | set[Any]) -> int:
     """Clear durable security alerts only after Telegram confirms delivery."""
-    identities = {value for value in sent_identities if isinstance(value, str) and value}
+    identities = set()
+    for value in sent_identities:
+        if (isinstance(value, tuple) and len(value) == 2
+                and all(isinstance(part, str) and part for part in value)):
+            identities.add((value[0].strip().lower(), value[1].strip()))
+        elif isinstance(value, str) and value:
+            # Accept an explicitly serialized chain:address identity for callers
+            # that cannot preserve tuple values across a transport boundary.
+            chain, separator, address = value.partition(":")
+            if separator and chain.strip() and address.strip():
+                identities.add(token_identity(chain, address))
     if not identities:
         return 0
     state = _load(path)
