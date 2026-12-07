@@ -969,6 +969,64 @@ class RecommendationTrackerTests(unittest.TestCase):
             self.assertTrue(any("历史安全快照缺少原始风险标记" in reason
                                 for reason in row["security_alert_pending_reasons"]))
 
+    def test_security_alert_episode_gets_new_event_id_after_resolve_and_recur(self):
+        from meme_researcher.recommendation_tracker import acknowledge_security_alerts
+        from meme_researcher.identity import token_identity
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            update_recommendation_tracker(path, [], [{
+                "chain": "solana", "token_address": "MintRiskEpisode", "price_usd": 1,
+                "security_checked_at": "2026-12-07T00:00:00+00:00",
+                "security_complete": True, "ave_risk_flags": [],
+            }], observed_at="2026-12-07T00:00:00+00:00")
+            first = update_recommendation_tracker(path, [{
+                "chain": "solana", "token_address": "MintRiskEpisode", "price_usd": 1,
+                "security_checked_at": "2026-12-07T00:05:00+00:00",
+                "security_complete": True,
+                "ave_risk_flags": ["GoPlus Solana 风险信号：mintable=True"],
+            }], [], observed_at="2026-12-07T00:05:00+00:00")["records"][0]
+            first_event = first["security_alert_pending_event_id"]
+            self.assertTrue(first_event)
+            self.assertEqual(acknowledge_security_alerts(
+                path, [token_identity("solana", "MintRiskEpisode")]
+            ), 1)
+
+            update_recommendation_tracker(path, [{
+                "chain": "solana", "token_address": "MintRiskEpisode", "price_usd": 1,
+                "security_checked_at": "2026-12-07T00:10:00+00:00",
+                "security_complete": True, "ave_risk_flags": [],
+            }], [], observed_at="2026-12-07T00:10:00+00:00")
+            second = update_recommendation_tracker(path, [{
+                "chain": "solana", "token_address": "MintRiskEpisode", "price_usd": 1,
+                "security_checked_at": "2026-12-07T00:15:00+00:00",
+                "security_complete": True,
+                "ave_risk_flags": ["GoPlus Solana 风险信号：mintable=True"],
+            }], [], observed_at="2026-12-07T00:15:00+00:00")["records"][0]
+            self.assertTrue(second["security_alert_pending"])
+            self.assertNotEqual(second["security_alert_pending_event_id"], first_event)
+
+    def test_pending_security_alert_survives_beyond_500_recent_history_rows(self):
+        import json
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            rows = [{
+                "chain": "solana", "token_address": f"MintHistory{i}",
+                "security_alert_pending": i == 0,
+                "security_alert_pending_reasons": ["必须送达的历史告警"] if i == 0 else [],
+                "security_alert_pending_observed_risks": ["观察风险"] if i == 0 else [],
+            } for i in range(501)]
+            path.write_text(json.dumps({"recommendations": rows}), encoding="utf-8")
+            result = update_recommendation_tracker(path, [], [], observed_at="2026-12-07T00:20:00+00:00")
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            pending = [
+                row for row in saved["recommendations"]
+                if row.get("security_alert_pending")
+            ]
+            self.assertEqual(len(saved["recommendations"]), 501)
+            self.assertEqual(len(pending), 1)
+            self.assertEqual(pending[0]["token_address"], "MintHistory0")
+            self.assertTrue(pending[0]["security_alert_pending"])
+
     def test_honeypot_dynamic_risk_score_does_not_replay_but_new_risk_alerts(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "recommendations.json"
