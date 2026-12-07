@@ -674,10 +674,15 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         objections.append("合约风险数据不完整，关键权限/持仓字段未知" + (f"：{','.join(missing)}" if missing else ""))
     allowed_missing = (
         "缺少5分钟/15分钟独立买家数据，短线买盘未确认",
+        "深度池内成交钱包流未通过独立交叉验证（缺失、覆盖不足或买卖/钱包指标不一致），暂不进入严格强推荐",
     )
     passed = not [item for item in objections if item not in allowed_missing and not item.startswith("当前仅由")]
     gem_score = max(0, min(100, points))
-    strong = passed and security_checked and security_fresh and security_complete and gem_score >= 70 and short["positive"] and source_count >= 2
+    strong = (
+        passed and security_checked and security_fresh and security_complete
+        and wallet_flow_confirmation["passed"]
+        and gem_score >= 70 and short["positive"] and source_count >= 2
+    )
     if strong:
         grade, label = "STRONG_WATCH", "严格条件通过"
         trade_action = "可考虑买入"
