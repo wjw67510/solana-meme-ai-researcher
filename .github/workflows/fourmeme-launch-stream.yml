@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: launchpad-event-ledger-persistence
+  group: launchpad-fourmeme-event-ledger
   cancel-in-progress: false
 
 jobs:
