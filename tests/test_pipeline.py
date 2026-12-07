@@ -1,5 +1,5 @@
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 
 from meme_researcher.pipeline import analyze_pair, render_markdown
 
@@ -302,11 +302,13 @@ class HistoryTests(unittest.TestCase):
         from meme_researcher.history import append_snapshot, review_history
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "snapshots.jsonl"
-            append_snapshot(path, {"generated_at": "t1", "results": [
+            first_time = datetime.now(timezone.utc).replace(microsecond=0)
+            second_time = first_time + timedelta(seconds=1)
+            append_snapshot(path, {"generated_at": first_time.isoformat(), "results": [
                 {"token_address": "A", "price_usd": "2", "research_score": 70}]})
-            append_snapshot(path, {"generated_at": "t2", "results": [
+            append_snapshot(path, {"generated_at": second_time.isoformat(), "results": [
                 {"token_address": "A", "price_usd": "3", "research_score": 80}]})
-            result = review_history(path)
+            result = review_history(path, now=second_time + timedelta(minutes=1))
             self.assertEqual(result["sample_count"], 1)
             self.assertEqual(result["average_forward_return_pct"], 50.0)
             self.assertEqual(result["positive_rate_pct"], 100.0)
