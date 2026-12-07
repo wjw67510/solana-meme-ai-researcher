@@ -12,6 +12,18 @@ ANCHOR_EVENT_CPI_TAG = bytes.fromhex("e445a52e51cb9a1d")
 _BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 
 
+def _positive_finite_timestamp(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        number = float(value)
+    except (OverflowError, TypeError, ValueError):
+        return None
+    if not math.isfinite(number) or number <= 0:
+        return None
+    return number
+
+
 def _base58_encode(raw: bytes) -> str:
     zeroes = len(raw) - len(raw.lstrip(b"\x00"))
     number = int.from_bytes(raw, "big")
@@ -106,13 +118,36 @@ def _raydium_events_from_logs(log_messages: Any) -> list[dict[str, Any]]:
     return events
 
 
-def _raydium_events_from_inner_instructions(meta: Any) -> list[dict[str, Any]]:
-    """Decode Anchor event-CPI payloads from RPC innerInstructions, not log text."""
+def _raydium_events_from_inner_instructions(
+    meta: Any, transaction: Any = None
+) -> list[dict[str, Any]]:
+    """Decode Anchor event-CPI payloads using RPC programId or programIdIndex."""
     if not isinstance(meta, dict):
         return []
     groups = meta.get("innerInstructions")
     if not isinstance(groups, list):
         return []
+    message = (
+        ((transaction.get("transaction") or {}).get("message") or {})
+        if isinstance(transaction, dict) else {}
+    )
+    static_keys = message.get("accountKeys") if isinstance(message, dict) else []
+    account_keys: list[str] = []
+    if isinstance(static_keys, list):
+        for key in static_keys:
+            if isinstance(key, str):
+                account_keys.append(key)
+            elif isinstance(key, dict) and isinstance(key.get("pubkey"), str):
+                account_keys.append(key["pubkey"])
+            else:
+                account_keys.append("")
+    loaded = meta.get("loadedAddresses")
+    if isinstance(loaded, dict):
+        for section in ("writable", "readonly"):
+            values = loaded.get(section)
+            if isinstance(values, list):
+                account_keys.extend(value if isinstance(value, str) else "" for value in values)
+
     events: list[dict[str, Any]] = []
     for group in groups:
         if not isinstance(group, dict) or not isinstance(group.get("instructions"), list):
@@ -123,7 +158,14 @@ def _raydium_events_from_inner_instructions(meta: Any) -> list[dict[str, Any]]:
         for inner_index, instruction in enumerate(group["instructions"]):
             if not isinstance(instruction, dict):
                 continue
-            if instruction.get("programId") != RAYDIUM_CLMM_PROGRAM_ID:
+            program_id = instruction.get("programId")
+            if not isinstance(program_id, str):
+                program_index = instruction.get("programIdIndex")
+                if (isinstance(program_index, bool) or not isinstance(program_index, int)
+                        or program_index < 0 or program_index >= len(account_keys)):
+                    continue
+                program_id = account_keys[program_index]
+            if program_id != RAYDIUM_CLMM_PROGRAM_ID:
                 continue
             raw = _base58_decode(instruction.get("data"))
             if raw is None or not raw.startswith(ANCHOR_EVENT_CPI_TAG):
@@ -225,13 +267,20 @@ def attach_raydium_clmm_event_ids(
         if transaction is None:
             continue
         block_time = transaction.get("blockTime")
-        if (isinstance(block_time, bool) or not isinstance(block_time, (int, float))
-                or not math.isfinite(float(block_time)) or block_time <= 0):
+        block_time_value = _positive_finite_timestamp(block_time)
+        if block_time_value is None:
             continue
         meta = transaction.get("meta")
-        events = _raydium_events_from_logs(meta.get("logMessages") if isinstance(meta, dict) else None)
-        if not events:
-            events = _raydium_events_from_inner_instructions(meta)
+        log_messages = meta.get("logMessages") if isinstance(meta, dict) else None
+        truncated_logs = (
+            isinstance(log_messages, list)
+            and any(isinstance(line, str) and "log truncated" in line.lower() for line in log_messages)
+        )
+        log_events = [] if truncated_logs else _raydium_events_from_logs(log_messages)
+        cpi_events = _raydium_events_from_inner_instructions(meta, transaction)
+        # If both event channels contain data, we cannot prove they are a
+        # duplicate view of the same swaps. Treat the transaction as ambiguous.
+        events = [] if truncated_logs or (log_events and cpi_events) else (log_events or cpi_events)
         pool_events = [
             event for event in events
             if event.get("pool_state") == pool_address and isinstance(event.get("sender"), str)
@@ -261,9 +310,8 @@ def attach_raydium_clmm_event_ids(
                 continue
             row = trades[row_group[0]]
             timestamp = row.get("timestamp")
-            if (isinstance(timestamp, bool) or not isinstance(timestamp, (int, float))
-                    or not math.isfinite(float(timestamp)) or timestamp <= 0
-                    or abs(float(timestamp) - float(block_time)) > 10):
+            timestamp_value = _positive_finite_timestamp(timestamp)
+            if timestamp_value is None or abs(timestamp_value - block_time_value) > 10:
                 continue
             event = event_group[0]
             row["signature"] = signature
