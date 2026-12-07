@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: genius-launch-radar
+  group: launchpad-event-ledger-persistence
   cancel-in-progress: false
 
 jobs:
@@ -32,7 +32,7 @@ jobs:
           BSC_RPC_HTTP: https://bsc-rpc.publicnode.com
         run: python -m meme_researcher.genius_launch_stream
       - name: Persist Genius.fun launch event ledger
-        if: always()
+        if: success()
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
