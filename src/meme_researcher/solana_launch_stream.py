@@ -38,10 +38,22 @@ def _rpc_ws_endpoints() -> list[str]:
     return list(dict.fromkeys(value for value in candidates if value))
 
 
-def _rpc(method: str, params: list[Any], timeout: int = 12) -> Any:
+def _rpc(
+    method: str, params: list[Any], timeout: int = 12,
+    request_budget: dict[str, int] | None = None,
+) -> Any:
     body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode()
     errors = []
     for endpoint in _rpc_http_endpoints():
+        if request_budget is not None:
+            remaining = request_budget.get("remaining")
+            if isinstance(remaining, bool) or not isinstance(remaining, int) or remaining <= 0:
+                break
+            request_budget["remaining"] = remaining - 1
+            used = request_budget.get("used", 0)
+            request_budget["used"] = (
+                used if isinstance(used, int) and not isinstance(used, bool) and used >= 0 else 0
+            ) + 1
         try:
             request = Request(endpoint, data=body, headers={"Content-Type": "application/json", "User-Agent": "meme-researcher/1.0"})
             with urlopen(request, timeout=timeout) as response:
@@ -99,6 +111,7 @@ def fetch_direct_funding_edges(
     max_wallets: int = 5,
     max_signatures_per_wallet: int = 12,
     lookback_seconds: int = 86400,
+    rpc_request_budget: dict[str, int] | None = None,
 ) -> dict[str, list[dict[str, Any]]]:
     """Find explicit inbound SOL transfers shortly before launch; bounded public-RPC lookups."""
     try:
@@ -108,9 +121,13 @@ def fetch_direct_funding_edges(
     if not (cutoff > 0):
         return {}
     result: dict[str, list[dict[str, Any]]] = {}
+    call_rpc = (
+        (lambda method, params: _rpc(method, params, request_budget=rpc_request_budget))
+        if rpc_request_budget is not None and rpc_call is _rpc else rpc_call
+    )
     for wallet in list(dict.fromkeys(str(x).strip() for x in wallet_addresses if str(x).strip()))[:max_wallets]:
         try:
-            signatures = rpc_call("getSignaturesForAddress", [
+            signatures = call_rpc("getSignaturesForAddress", [
                 wallet, {"limit": max_signatures_per_wallet, "before": None, "until": None, "commitment": "confirmed"},
             ]) or []
         except Exception:
@@ -126,7 +143,7 @@ def fetch_direct_funding_edges(
             if not signature:
                 continue
             try:
-                tx = rpc_call("getTransaction", [
+                tx = call_rpc("getTransaction", [
                     signature,
                     {"encoding": "jsonParsed", "commitment": "confirmed", "maxSupportedTransactionVersion": 0},
                 ])
