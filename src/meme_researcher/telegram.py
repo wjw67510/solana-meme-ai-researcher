@@ -32,6 +32,7 @@ def _message(report: dict[str, Any], candidates: list[dict[str, Any]]) -> str:
             f"最终结论：{'🟢 可考虑买入' if item.get('trade_action') == '可考虑买入' else '🔴 不买'}",
             f"原因：{item.get('trade_action_reason') or item.get('decision', '关键证据不足')}",
             f"社区情况：{item.get('community_activity_status') or '未核验社区实际活动'}",
+            f"重复社区入口：{item.get('community_link_reuse_status') or '未分析'}",
             f"社区入口：X={item.get('x_url') or '无'}；TG={item.get('telegram_url') or '无'}；Discord={item.get('discord_url') or '无'}；GitHub={item.get('github_url') or '无'}；官网={item.get('website_url') or '无'}",
             f"X粉丝：{item.get('x_followers_status') or '未查询'}；创建者历史：{item.get('creator_history_status') or '未知'}",
             f"推广标记：Boost={item.get('dexscreener_boosted', False)}；社区接管={item.get('community_takeover', False)}",
