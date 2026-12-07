@@ -5,7 +5,6 @@ from unittest.mock import patch
 from meme_researcher.ave import _strict_count, discover_market_tokens, discover_new_tokens, summarize_contract_risk
 from meme_researcher.security_fallbacks import fetch_goplus_security
 from meme_researcher.pipeline import _merge_ave_market_metrics
-from meme_researcher.decision import _invalid_numeric_observations
 
 
 class AveTests(unittest.TestCase):
