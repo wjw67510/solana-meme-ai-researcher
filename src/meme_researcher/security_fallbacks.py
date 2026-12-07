@@ -37,11 +37,12 @@ def fetch_goplus_security(chain: str, address: str, get_json) -> dict[str, Any]:
     result = payload.get("result")
     if not isinstance(result, dict):
         raise RuntimeError("GoPlus response has no result object")
-    row = result.get(address) or result.get(address.lower()) or result.get(address.upper())
-    if not isinstance(row, dict) and len(result) == 1:
-        row = next(iter(result.values()))
+    # EVM addresses are case-insensitive, but a single unrelated result is never a match.
+    row = next((value for key, value in result.items()
+                if isinstance(key, str) and key.lower() == address.lower()
+                and isinstance(value, dict)), None)
     if not isinstance(row, dict):
-        raise RuntimeError("GoPlus response did not contain this contract address")
+        raise RuntimeError("GoPlus response did not contain this exact contract address")
 
     holders = _first(row, "holders", "token_holders_rank")
     normalized_holders = None
@@ -268,11 +269,10 @@ def fetch_goplus_solana_security(address: str, get_json) -> dict[str, Any]:
     result = payload.get("result")
     if not isinstance(result, dict):
         raise RuntimeError("GoPlus Solana response has no result object")
+    # Solana mint addresses are case-sensitive; never borrow another row.
     row = result.get(address)
-    if not isinstance(row, dict) and len(result) == 1:
-        row = next(iter(result.values()))
     if not isinstance(row, dict):
-        raise RuntimeError("GoPlus Solana response did not contain this mint")
+        raise RuntimeError("GoPlus Solana response did not contain this exact mint")
 
     def status_value(key: str) -> Any:
         value = row.get(key)
