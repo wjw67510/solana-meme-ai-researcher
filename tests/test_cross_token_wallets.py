@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from meme_researcher.cross_token_wallets import record_cross_token_early_buyers
+from meme_researcher.cross_token_wallets import build_cross_token_association_graph, record_cross_token_early_buyers
 
 
 class CrossTokenWalletTests(unittest.TestCase):
@@ -101,6 +101,73 @@ class CrossTokenWalletTests(unittest.TestCase):
             }])
             self.assertEqual(result["repeat_wallet_count"], 1)
             self.assertEqual(result["repeat_wallets"][0]["distinct_launch_count"], 2)
+
+
+    def test_evm_wallet_case_variants_are_one_repeat_identity(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "wallets.jsonl"
+            record_cross_token_early_buyers(path, [{
+                "scan_id": "scan-1", "chain": "ethereum", "token_address": "0xAAA",
+                "wallet_address": "0xAbCd", "first_buy_timestamp": 100,
+            }])
+            result = record_cross_token_early_buyers(path, [{
+                "scan_id": "scan-2", "chain": "ethereum", "token_address": "0xBBB",
+                "wallet_address": "0xaBcD", "first_buy_timestamp": 200,
+            }])
+            self.assertEqual(result["repeat_wallet_count"], 1)
+            self.assertEqual(result["repeat_wallets"][0]["wallet_address"], "0xabcd")
+
+    def test_solana_wallet_case_remains_distinct(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "wallets.jsonl"
+            record_cross_token_early_buyers(path, [{
+                "scan_id": "scan-1", "chain": "solana", "token_address": "TOKEN-A",
+                "wallet_address": "WalletCase", "first_buy_timestamp": 100,
+            }])
+            result = record_cross_token_early_buyers(path, [{
+                "scan_id": "scan-2", "chain": "solana", "token_address": "TOKEN-B",
+                "wallet_address": "walletcase", "first_buy_timestamp": 200,
+            }])
+            self.assertEqual(result["repeat_wallet_count"], 0)
+
+    def test_malformed_history_line_does_not_discard_valid_history(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "wallets.jsonl"
+            record_cross_token_early_buyers(path, [{
+                "scan_id": "scan-1", "chain": "solana", "token_address": "TOKEN-A",
+                "wallet_address": "WALLET", "first_buy_timestamp": 100,
+            }])
+            with path.open("a", encoding="utf-8") as stream:
+                stream.write("{broken json\\n")
+            result = record_cross_token_early_buyers(path, [{
+                "scan_id": "scan-2", "chain": "solana", "token_address": "TOKEN-B",
+                "wallet_address": "WALLET", "first_buy_timestamp": 200,
+            }])
+            self.assertEqual(result["repeat_wallet_count"], 1)
+            self.assertEqual(result["new_wallet_observations"], 1)
+
+    def test_non_finite_timestamps_are_rejected(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "wallets.jsonl"
+            result = record_cross_token_early_buyers(path, [
+                {"scan_id": "s1", "chain": "solana", "token_address": "A",
+                 "wallet_address": "W", "first_buy_timestamp": float("nan")},
+                {"scan_id": "s2", "chain": "solana", "token_address": "B",
+                 "wallet_address": "W", "first_buy_timestamp": float("inf")},
+            ])
+            self.assertEqual(result["current_early_buyer_wallets"], 0)
+            self.assertFalse(path.exists())
+
+    def test_funding_graph_normalizes_evm_wallet_and_funder_addresses(self):
+        result = build_cross_token_association_graph([
+            {"chain": "ethereum", "token_address": "0xTOKEN", "wallet_address": "0xAa",
+             "direct_funders": ["0xFf"]},
+            {"chain": "ethereum", "token_address": "0xTOKEN", "wallet_address": "0xaa",
+             "direct_funders": ["0xff"]},
+        ])
+        self.assertEqual(result["cluster_count"], 1)
+        self.assertEqual(result["direct_funder_clusters"][0]["funder_wallet"], "0xff")
+        self.assertEqual(result["direct_funder_clusters"][0]["recipient_wallet_count"], 1)
 
 
 if __name__ == "__main__":
