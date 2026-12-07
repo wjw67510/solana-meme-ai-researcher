@@ -84,7 +84,8 @@ jobs:
                   fi
                 done
               else
-                echo "Skipping checkpoint from non-ancestor commit $previous_sha"
+                echo "Refusing checkpoint from non-ancestor commit $previous_sha; cannot prove state ordering"
+                exit 1
               fi
             else
               echo "No durable recommendation-state artifact on the latest completed run; using committed Git state"
