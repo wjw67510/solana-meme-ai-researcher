@@ -33,7 +33,7 @@ def _base58_decode(value: str) -> bytes | None:
         return None
     zeroes = len(value) - len(value.lstrip("1"))
     body = number.to_bytes((number.bit_length() + 7) // 8, "big") if number else b""
-    return (b"\\x00" * zeroes) + body
+    return (b"\x00" * zeroes) + body
 
 
 def _decode_raydium_clmm_swap_event_bytes(raw: bytes) -> dict[str, Any] | None:
