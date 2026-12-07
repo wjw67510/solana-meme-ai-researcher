@@ -278,7 +278,7 @@ def _finite_number(value: Any) -> float | None:
     return number if math.isfinite(number) else None
 
 
-def review_history(path: Path) -> dict[str, Any]:
+def review_history(path: Path, now: datetime | None = None) -> dict[str, Any]:
     """Compare only adjacent snapshots: earlier score vs later observed price."""
     if not path.exists():
         return {"sample_count": 0, "average_forward_return_pct": None, "positive_rate_pct": None, "note": "尚无历史快照"}
@@ -290,7 +290,7 @@ def review_history(path: Path) -> dict[str, Any]:
             continue
         if not isinstance(row, dict):
             continue
-        timestamp = _aware_timestamp(row.get("generated_at"))
+        timestamp = _aware_timestamp(row.get("generated_at"), now=now)
         if timestamp is None:
             continue
         rows.append((timestamp, row))
