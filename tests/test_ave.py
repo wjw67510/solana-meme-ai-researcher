@@ -111,6 +111,33 @@ class AveTests(unittest.TestCase):
         self.assertTrue(any("token_holders_rank.percent" in item for item in result["ave_security_missing_fields"]))
         self.assertIn("token_holders_rank.percent", result["ave_security_invalid_fields"])
 
+    def test_short_valid_holder_list_is_incomplete_not_malformed(self):
+        payload = {
+            "is_honeypot": False, "cannot_buy": False, "cannot_sell_all": False,
+            "has_black_method": False, "has_mint_method": False,
+            "hidden_owner": False, "can_take_back_ownership": False,
+            "creator_percent": 1.2,
+            "token_holders_rank": [{"percent": 0.01} for _ in range(5)],
+            "err_code": "0",
+        }
+        result = summarize_contract_risk(payload)
+        self.assertFalse(result["ave_security_complete"])
+        self.assertTrue(any("不足10条" in item for item in result["ave_security_missing_fields"]))
+        self.assertNotIn("token_holders_rank.percent", result["ave_security_invalid_fields"])
+
+    def test_invalid_creator_percent_is_preserved_as_invalid_evidence(self):
+        payload = {
+            "is_honeypot": False, "cannot_buy": False, "cannot_sell_all": False,
+            "has_black_method": False, "has_mint_method": False,
+            "hidden_owner": False, "can_take_back_ownership": False,
+            "creator_percent": 101,
+            "token_holders_rank": [{"percent": 0.01} for _ in range(10)],
+            "err_code": "0",
+        }
+        result = summarize_contract_risk(payload)
+        self.assertIn("creator_percent", result["ave_security_invalid_fields"])
+        self.assertFalse(result["ave_security_complete"])
+
     def test_boolean_creator_percent_is_not_normalized_to_zero(self):
         payload = {
             "is_honeypot": False, "cannot_buy": False, "cannot_sell_all": False,
