@@ -140,6 +140,28 @@ class RecommendationTrackerTests(unittest.TestCase):
             self.assertIn("2.5x", message)
             self.assertIn("上涨", message)
 
+    def test_telegram_digest_reports_unavailable_previous_coin_instead_of_silence(self):
+        import os
+        from unittest.mock import patch
+        from meme_researcher.telegram import send_recommendation_followup_alerts
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "alerts.json"
+            summary = {"records": [
+                {"chain": "solana", "token_address": "OLD", "token_symbol": "OLD",
+                 "attempted_this_run": True, "checked_this_run": False,
+                 "status": "本轮未取得数据", "entry_price_usd": 0.01,
+                 "current_price_usd": 0.02, "current_multiple": 2.0,
+                 "max_multiple": 2.0, "max_drawdown_pct": 0.0,
+                 "liquidity_change_pct": 0.0},
+            ]}
+            with patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "test-chat"}):
+                with patch("meme_researcher.telegram._send_text", return_value={"status": "sent"}) as sender:
+                    result = send_recommendation_followup_alerts(summary, path, include_all=True)
+            self.assertEqual(result["sent"], 1)
+            message = sender.call_args.args[2]
+            self.assertIn("本轮行情未取得", message)
+            self.assertIn("本轮未取得数据", message)
+
     def test_targets_are_bounded(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "recommendations.json"
