@@ -242,14 +242,12 @@ class GoldenTrackerTests(unittest.TestCase):
                     "discovery_lag_source": "provider_pool_created_at",
                 }
             }}), encoding="utf-8")
-            result = update_golden_tracker(path, [{
-                "chain": "ethereum", "token_address": "0xExisting",
-                "market_cap_usd": 1200,
-                "pool_created_at_unix": 1796631503,
-            }], "2026-12-07T10:30:00+00:00")
+            # Even if the token is absent from this scan, the persisted
+            # tracker must repair its stale first-observation metadata.
+            result = update_golden_tracker(path, [], "2026-12-07T10:30:00+00:00")
             row = result["tokens"]["ethereum:0xexisting"]
             self.assertEqual(row["first_seen_at"], "2026-12-07T00:15:30+00:00")
-            self.assertIsNone(row["pool_created_at"])
+            self.assertEqual(row["pool_created_at"], "2026-12-07T08:18:23+00:00")
             self.assertIsNone(row["pool_age_hours_at_first_observation"])
             self.assertIsNone(row["discovery_lag_seconds"])
             self.assertEqual(
