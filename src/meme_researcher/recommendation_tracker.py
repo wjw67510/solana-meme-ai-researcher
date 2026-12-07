@@ -984,6 +984,6 @@ def acknowledge_security_alerts(path: Path, sent_identities: list[Any] | set[Any
     if acknowledged:
         state["updated_at"] = sent_at
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+        _atomic_write_json(path, state)
     return acknowledged
 
