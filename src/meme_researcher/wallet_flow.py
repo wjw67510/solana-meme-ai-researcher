@@ -288,11 +288,14 @@ def assess_turnover_quality(window: dict[str, Any]) -> dict[str, Any]:
     sells = count("sell_transactions")
     buyers = count("independent_buyers")
     sellers = count("independent_sellers")
-    repeat_rate = _number(window.get("repeat_buyer_rate_pct"))
+    def metric(value: Any) -> float | None:
+        return None if isinstance(value, bool) else _number(value)
+
+    repeat_rate = metric(window.get("repeat_buyer_rate_pct"))
     concentration = window.get("token_amount_concentration")
-    top_share = _number(concentration.get("top1_share_pct")) if isinstance(concentration, dict) else None
-    net_buy = _number(window.get("net_buy_token_amount"))
-    ratio = _number(window.get("buy_sell_amount_ratio"))
+    top_share = metric(concentration.get("top1_share_pct")) if isinstance(concentration, dict) else None
+    net_buy = metric(window.get("net_buy_token_amount"))
+    ratio = metric(window.get("buy_sell_amount_ratio"))
     raw_wallets = window.get("wallets")
     wallets = (
         {item.strip().lower() for item in raw_wallets if isinstance(item, str) and item.strip()}
