@@ -531,6 +531,11 @@ class TurnoverEvidenceConsistencyTests(unittest.TestCase):
         })
         self.assertEqual(result["status"], "UNKNOWN")
 
+    def test_shared_numeric_parser_rejects_overflow_without_crashing(self):
+        from meme_researcher.wallet_flow import _number
+        self.assertIsNone(_number(10 ** 10000))
+        self.assertIsNone(_number("9" * 10000))
+
     def test_overflowing_numeric_metric_is_unknown_not_a_crash(self):
         from meme_researcher.wallet_flow import assess_turnover_quality
         result = assess_turnover_quality({
