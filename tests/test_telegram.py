@@ -1033,6 +1033,50 @@ class RadarIntegratedFlowQualityTests(unittest.TestCase):
             for risk in risks:
                 self.assertIn(risk, combined)
 
+    def test_completed_event_ignores_market_changes_but_appends_new_risk_evidence(self):
+        from meme_researcher.telegram import send_recommendation_followup_alerts
+        base = {
+            "chain": "solana", "token_address": "MintStableEvent", "token_symbol": "STABLE",
+            "status": "数据不足", "security_alert_pending": True,
+            "security_alert_pending_event_id": "episode-stable",
+            "security_alert_pending_reasons": ["初始风险"],
+            "security_alert_pending_observed_risks": ["初始观察风险"],
+        }
+        env = {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
+            state = Path(folder) / "followups.json"
+            with patch("meme_researcher.telegram._send_text", return_value={"status": "sent"}) as mocked:
+                first = send_recommendation_followup_alerts({"records": [base]}, state)
+            self.assertEqual(first["sent"], 1)
+            self.assertEqual(mocked.call_count, 1)
+
+            changed_market = {**base, "status": "严重回撤/风险升高",
+                              "current_multiple": 0.2, "liquidity_change_pct": -90}
+            with patch("meme_researcher.telegram._send_text") as mocked:
+                unchanged_event = send_recommendation_followup_alerts(
+                    {"records": [changed_market]}, state
+                )
+            self.assertEqual(unchanged_event["sent"], 0)
+            mocked.assert_not_called()
+
+            added_evidence = {
+                **changed_market,
+                "security_alert_pending_observed_risks": [
+                    "初始观察风险", "后来新增的风险观察"
+                ],
+                "security_alert_pending_reasons": ["初始风险", "后来新增的变化"],
+            }
+            messages = []
+            with patch("meme_researcher.telegram._send_text",
+                       side_effect=lambda *args, **kwargs: (messages.append(args[2]) or {"status": "sent"})):
+                appended = send_recommendation_followup_alerts(
+                    {"records": [added_evidence]}, state
+                )
+            self.assertEqual(appended["sent"], 1)
+            self.assertEqual(len(messages), 1)
+            self.assertIn("后来新增的风险观察", messages[0])
+            self.assertNotIn("0.2x", messages[0])
+
     def test_atomic_state_write_keeps_previous_file_when_replace_fails(self):
         import json
         from pathlib import Path
