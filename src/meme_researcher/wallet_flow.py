@@ -542,9 +542,13 @@ def analyze_early_wallet_flow(
             if edge_key in seen_native_transfer_edges:
                 continue
             seen_native_transfer_edges.add(edge_key)
-            funder_to_buyers[source].add(destination)
+            # Normalize to the same identity used by the observed swap rows.
+            # EVM address case-insensitivity is only for matching; downstream
+            # cohort joins must use row["_wallet"], not the provider's raw casing.
+            matched_buyer = row["_wallet"]
+            funder_to_buyers[source].add(matched_buyer)
             if creator_wallet and _same_wallet_address(source, creator_wallet):
-                creator_funded.add(destination)
+                creator_funded.add(matched_buyer)
 
     shared_funders = {
         funder: sorted(wallets) for funder, wallets in funder_to_buyers.items()
