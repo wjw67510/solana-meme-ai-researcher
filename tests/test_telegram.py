@@ -1072,6 +1072,77 @@ class RadarIntegratedFlowQualityTests(unittest.TestCase):
             for risk in risks:
                 self.assertIn(risk, combined)
 
+    def test_liquidity_alert_is_appended_after_failed_frozen_security_message(self):
+        from meme_researcher.recommendation_tracker import (
+            update_recommendation_tracker, acknowledge_security_alerts,
+        )
+        from meme_researcher.telegram import send_recommendation_followup_alerts
+
+        env = {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
+            tracker = Path(folder) / "recommendations.json"
+            sender_state = Path(folder) / "followups.json"
+            update_recommendation_tracker(tracker, [], [{
+                "chain": "solana", "token_address": "MintLiquidityContinuation",
+                "token_symbol": "LIQ", "price_usd": 1, "liquidity_usd": 10000,
+                "security_checked_at": "2026-12-07T00:00:00+00:00",
+                "security_complete": True, "ave_risk_flags": [],
+            }], observed_at="2026-12-07T00:00:00+00:00")
+            security_update = update_recommendation_tracker(tracker, [{
+                "chain": "solana", "token_address": "MintLiquidityContinuation",
+                "token_symbol": "LIQ", "price_usd": 1, "liquidity_usd": 10000,
+                "security_checked_at": "2026-12-07T00:05:00+00:00",
+                "security_complete": True,
+                "ave_risk_flags": ["RugCheck 警告：LP unlocked"],
+            }], [], observed_at="2026-12-07T00:05:00+00:00")
+            first_row = security_update["records"][0]
+            event_id = first_row["security_alert_pending_event_id"]
+            self.assertTrue(event_id)
+
+            first_attempt = []
+            with patch("meme_researcher.telegram._send_text",
+                       side_effect=lambda *args, **kwargs: (
+                           first_attempt.append(args[2]) or {"status": "failed", "message": "temporary"}
+                       )):
+                failed = send_recommendation_followup_alerts(
+                    {"records": [first_row]}, sender_state
+                )
+            self.assertEqual(failed["status"], "partial_or_failed")
+            self.assertEqual(failed["sent_events"], [])
+            self.assertEqual(len(first_attempt), 1)
+
+            liquidity_update = update_recommendation_tracker(tracker, [{
+                "chain": "solana", "token_address": "MintLiquidityContinuation",
+                "token_symbol": "LIQ", "price_usd": 1, "liquidity_usd": 6000,
+                "security_checked_at": "2026-12-07T00:10:00+00:00",
+                "security_complete": True,
+                "ave_risk_flags": ["RugCheck 警告：LP unlocked"],
+            }], [], observed_at="2026-12-07T00:10:00+00:00")
+            second_row = liquidity_update["records"][0]
+            self.assertTrue(second_row["liquidity_alert_this_run"])
+            self.assertEqual(second_row["security_alert_pending_event_id"], event_id)
+            self.assertTrue(any(
+                "独立流动性事件" in reason
+                for reason in second_row["security_alert_pending_reasons"]
+            ))
+
+            retry_messages = []
+            with patch("meme_researcher.telegram._send_text",
+                       side_effect=lambda *args, **kwargs: (
+                           retry_messages.append(args[2]) or {"status": "sent"}
+                       )):
+                sent = send_recommendation_followup_alerts(
+                    {"records": [second_row]}, sender_state
+                )
+            self.assertEqual(sent["status"], "sent")
+            self.assertEqual(retry_messages[0], first_attempt[0])
+            self.assertTrue(any(
+                "独立流动性事件" in message for message in retry_messages[1:]
+            ))
+            self.assertEqual(len(sent["sent_events"]), 1)
+            self.assertEqual(sent["sent_events"][0]["event_id"], event_id)
+            self.assertEqual(acknowledge_security_alerts(tracker, sent["sent_events"]), 1)
+
     def test_completed_event_ignores_market_changes_but_appends_new_risk_evidence(self):
         from meme_researcher.telegram import send_recommendation_followup_alerts
         base = {
