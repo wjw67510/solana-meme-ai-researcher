@@ -523,5 +523,26 @@ class StrictGoldenGateTests(unittest.TestCase):
 
 
 
+undefined
+
+    def test_high_gmgn_creator_hold_rate_blocks_strong_watch(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["gmgn_creator_hold_rate"] = 0.08
+        result = assess_token(candidate)
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+        self.assertTrue(any("GMGN 创建者持仓比例偏高" in item for item in result["objections"]))
+
+    def test_malformed_gmgn_creator_hold_rate_hard_blocks(self):
+        for value in (True, "unknown", "NaN", -0.01, 1.01):
+            with self.subTest(value=value):
+                candidate = strong_candidate(security_checked=True)
+                candidate["gmgn_creator_hold_rate"] = value
+                result = assess_token(candidate)
+                self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+                self.assertTrue(any("GMGN创建者持仓比例" in item and "数据质量硬拦截" in item
+                                    for item in result["objections"]))
+
+
+
 if __name__ == "__main__":
     unittest.main()
