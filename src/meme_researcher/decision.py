@@ -1,4 +1,5 @@
 from typing import Any
+from datetime import datetime, timezone
 import math
 
 
@@ -386,8 +387,24 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     # Unknown security is a hard blocker; missing data is never interpreted as safe.
     security_checked = bool(x.get("ave_risk_checked"))
     security_complete = bool(x.get("ave_security_complete"))
+    # Security evidence is only valid for a short window. A previous scan must
+    # never keep a candidate eligible after its provider report has gone stale.
+    checked_at_raw = x.get("security_checked_at")
+    security_age_seconds = None
+    security_fresh = False
+    if isinstance(checked_at_raw, str) and checked_at_raw.strip():
+        try:
+            checked_at = datetime.fromisoformat(checked_at_raw.replace("Z", "+00:00"))
+            if checked_at.tzinfo is None:
+                checked_at = checked_at.replace(tzinfo=timezone.utc)
+            security_age_seconds = (datetime.now(timezone.utc) - checked_at.astimezone(timezone.utc)).total_seconds()
+            security_fresh = -60 <= security_age_seconds <= 900
+        except (TypeError, ValueError, OverflowError):
+            security_fresh = False
     if not security_checked:
         objections.append("未完成独立合约风险检查（权限、蜜罐与持仓风险未知）")
+    elif not security_fresh:
+        objections.append("合约安全报告缺少有效时间戳、时间戳异常或已超过15分钟，必须重新检查")
     elif not security_complete:
         missing = list(x.get("ave_security_missing_fields") or [])
         objections.append("合约风险数据不完整，关键权限/持仓字段未知" + (f"：{','.join(missing)}" if missing else ""))
@@ -396,7 +413,7 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     )
     passed = not [item for item in objections if item not in allowed_missing and not item.startswith("当前仅由")]
     gem_score = max(0, min(100, points))
-    strong = passed and security_checked and security_complete and gem_score >= 70 and short["positive"] and source_count >= 2
+    strong = passed and security_checked and security_fresh and security_complete and gem_score >= 70 and short["positive"] and source_count >= 2
     if strong:
         grade, label = "STRONG_WATCH", "重点关注候选（多源买盘共振，非买入指令）"
     elif passed:
@@ -420,6 +437,9 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         "objections": objections + (["合约安全尚未验证"] if passed else []),
         "security_status": x.get("ave_security_status") or "未验证：未完成权限、持仓集中度及 honeypot 审查",
         "security_checked": security_checked,
+        "security_fresh": security_fresh,
+        "security_age_seconds": round(security_age_seconds, 1) if security_age_seconds is not None else None,
+        "security_checked_at": checked_at_raw,
         "security_complete": security_complete,
         "invalidation_conditions": ["流动性快速下降", "买盘转弱或卖压增加", "发现权限、持仓集中或 honeypot 风险"],
     }
