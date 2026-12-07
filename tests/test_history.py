@@ -61,6 +61,19 @@ class HistoryEvidenceValidationTests(unittest.TestCase):
         self.assertEqual(len(observations), 1)
         self.assertEqual(observations[0]["price_usd"], 2)
 
+    def test_price_history_rejects_each_invalid_value_independently(self):
+        now = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
+        for invalid in (True, False, float("inf"), float("nan"), 0, -1, "not-a-number"):
+            with self.subTest(invalid=repr(invalid)), tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "history.jsonl"
+                row = {"generated_at": now.isoformat(), "results": [
+                    {"chain": "solana", "token_address": "Mint", "price_usd": invalid}
+                ]}
+                path.write_text(json.dumps(row) + "\\n", encoding="utf-8")
+                self.assertEqual(
+                    load_price_observations(path, "solana", "Mint", now=now), []
+                )
+
     def test_recheck_uses_latest_timestamp_not_last_file_line(self):
         now = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
         newer = {
