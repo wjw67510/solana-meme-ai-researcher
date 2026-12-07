@@ -12,6 +12,68 @@ def _number(value: Any) -> float | None:
         return None
 
 
+def _liquidity_horizon_diagnostics(
+    observations: list[dict[str, float]], launch_ts: float
+) -> dict[str, Any]:
+    """Summarize observed liquidity drawdown at fixed post-launch horizons.
+
+    The baseline is the first valid post-launch snapshot, not a claimed launch-time
+    reserve. A horizon is observed only when a real snapshot falls inside its grace
+    window; missing windows are never filled with zero.
+    """
+    windows = {"5m": (300, 300), "15m": (900, 600), "1h": (3600, 1800), "6h": (21600, 3600)}
+    if not observations:
+        return {
+            label: {
+                "status": "pending",
+                "target_seconds": target,
+                "grace_seconds": grace,
+                "baseline_status": "missing",
+                "note": "缺少有效流动性快照；不补零、不推断流动性安全",
+            }
+            for label, (target, grace) in windows.items()
+        }
+    baseline_amount = observations[0]["liquidity_usd"]
+    diagnostics: dict[str, Any] = {}
+    for label, (target, grace) in windows.items():
+        deadline = launch_ts + target + grace
+        candidate = next(
+            (row for row in observations if launch_ts + target <= row["timestamp"] <= deadline),
+            None,
+        )
+        if candidate is None:
+            latest = observations[-1]["timestamp"]
+            diagnostics[label] = {
+                "status": "missed_window" if latest > deadline else "pending",
+                "target_seconds": target,
+                "grace_seconds": grace,
+                "observed_through_seconds": round(latest - launch_ts, 1),
+                "baseline_liquidity_usd": baseline_amount,
+                "note": "未取得该固定窗口内的有效快照；不补零、不将缺失解释为安全",
+            }
+            continue
+        elapsed_rows = [row for row in observations if launch_ts <= row["timestamp"] <= candidate["timestamp"]]
+        peak = max(row["liquidity_usd"] for row in elapsed_rows)
+        trough = min(row["liquidity_usd"] for row in elapsed_rows)
+        current = candidate["liquidity_usd"]
+        diagnostics[label] = {
+            "status": "observed",
+            "target_seconds": target,
+            "grace_seconds": grace,
+            "elapsed_seconds": round(candidate["timestamp"] - launch_ts, 1),
+            "observed_at_timestamp": candidate["timestamp"],
+            "baseline_liquidity_usd": baseline_amount,
+            "observed_liquidity_usd": current,
+            "change_from_first_observation_pct": round((current / baseline_amount - 1) * 100, 2) if baseline_amount > 0 else None,
+            "max_peak_to_trough_drawdown_pct": round((trough / peak - 1) * 100, 2) if peak > 0 else None,
+            "peak_liquidity_usd": peak,
+            "trough_liquidity_usd": trough,
+            "measure": "observed_pool_liquidity_not_withdrawable_owner_balance",
+            "note": "基准为首次有效快照而非真实开盘储备；池流动性变化不单独证明撤池或恶意行为",
+        }
+    return diagnostics
+
+
 def analyze_early_wallet_flow(
     transactions: list[dict[str, Any]],
     launch_timestamp: int | float,
@@ -352,6 +414,8 @@ def analyze_early_wallet_flow(
                 and 0 <= liquidity_interval_minutes <= 15
             )
 
+    liquidity_horizon_diagnostics = _liquidity_horizon_diagnostics(liquidity, launch_ts)
+
     windows = {"1m": window(60), "3m": window(180), "5m": window(300)}
     one, three, five = windows["1m"], windows["3m"], windows["5m"]
     def _share(value: Any) -> float | None:
@@ -425,6 +489,7 @@ def analyze_early_wallet_flow(
         "wallet_behavior": wallet_behavior,
         "wallet_linkage_note": "仅依据已解码的直接原生币转账建立关联；同区块出现或相似行为不等于同一控制人",
         "liquidity_observations": liquidity,
+        "liquidity_horizon_diagnostics": liquidity_horizon_diagnostics,
         "liquidity_change_pct": liquidity_change,
         "liquidity_last_interval_change_pct": liquidity_interval_change,
         "liquidity_last_interval_minutes": liquidity_interval_minutes,
