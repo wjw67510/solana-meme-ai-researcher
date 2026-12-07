@@ -501,14 +501,28 @@ def analyze_early_wallet_flow(
             source = str(transfer.get("source") or "").strip()
             destination = str(transfer.get("destination") or "").strip()
             amount = _number(transfer.get("amount"))
-            if not source or destination != row["_wallet"] or amount is None or amount <= 0:
-                continue
+            transfer_timestamp = _number(transfer.get("timestamp"))
             signature = str(transfer.get("signature") or "").strip()
+            # Funding edges are security evidence only when they are traceable
+            # to a transaction and demonstrably precede the associated buy.
+            # The Solana RPC adapter supplies both fields; incomplete fixture or
+            # provider payloads must not create creator/shared-funder links.
+            if (
+                not source
+                or destination != row["_wallet"]
+                or amount is None
+                or amount <= 0
+                or transfer_timestamp is None
+                or transfer_timestamp > row["_ts"]
+                or transfer_timestamp < row["_ts"] - 86400
+                or not signature
+            ):
+                continue
             edge_key = (
                 signature, source, destination,
                 str(transfer.get("lamports") or ""),
                 round(amount, 12),
-                _number(transfer.get("timestamp")),
+                transfer_timestamp,
             )
             if edge_key in seen_native_transfer_edges:
                 continue
