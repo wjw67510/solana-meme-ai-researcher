@@ -394,7 +394,14 @@ class StrictGoldenGateTests(unittest.TestCase):
 
     def test_wallet_flow_count_or_coverage_conflict_blocks_strong(self):
         candidate = strong_candidate(security_checked=True)
-        candidate["wallet_flow"]["windows"]["5m"]["transactions"] = 8
+        five = candidate["wallet_flow"]["windows"]["5m"]
+        five["transactions"] = 8
+        five["buy_transactions"] = 6
+        five["independent_buyers"] = 5
+        coverage = candidate["wallet_flow"]["observation_coverage"]
+        coverage["source_rows_received"] = 8
+        coverage["valid_swap_rows_before_dedup"] = 8
+        coverage["unique_swap_rows_counted"] = 8
         result = assess_token(candidate)
         self.assertFalse(result["wallet_flow_confirmation"]["passed"])
         self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
@@ -409,6 +416,16 @@ class StrictGoldenGateTests(unittest.TestCase):
                 coverage["valid_swap_rows_before_dedup"] = valid_rows
                 coverage["unique_swap_rows_counted"] = unique_rows
                 coverage["duplicate_swap_events_removed"] = 0
+                rejected = assess_token(candidate)
+                self.assertFalse(rejected["wallet_flow_confirmation"]["passed"])
+                self.assertEqual(rejected["gem_grade"], "WATCH")
+                self.assertEqual(build_decisions([candidate])["shortlist_count"], 0)
+
+        for key, invalid in (("source_rows_received", None), ("valid_swap_rows_before_dedup", True),
+                             ("unique_swap_rows_counted", float("inf"))):
+            with self.subTest(key=key, invalid=invalid):
+                candidate = strong_candidate(security_checked=True)
+                candidate["wallet_flow"]["observation_coverage"][key] = invalid
                 rejected = assess_token(candidate)
                 self.assertFalse(rejected["wallet_flow_confirmation"]["passed"])
                 self.assertEqual(rejected["gem_grade"], "WATCH")
@@ -439,6 +456,11 @@ class StrictGoldenGateTests(unittest.TestCase):
         five["transactions"] = 8
         five["repeat_buy_transactions"] = 1
         five["repeat_buyers"] = 0
+        five["repeat_buyer_rate_pct"] = 0
+        coverage = candidate["wallet_flow"]["observation_coverage"]
+        coverage["source_rows_received"] = 8
+        coverage["valid_swap_rows_before_dedup"] = 8
+        coverage["unique_swap_rows_counted"] = 8
         result = assess_token(candidate)
         self.assertFalse(result["wallet_flow_confirmation"]["passed"])
         self.assertEqual(result["gem_grade"], "WATCH")
@@ -447,11 +469,18 @@ class StrictGoldenGateTests(unittest.TestCase):
     def test_wallet_flow_raw_amounts_must_match_derived_net_and_ratio(self):
         candidate = strong_candidate(security_checked=True)
         five = candidate["wallet_flow"]["windows"]["5m"]
-        five["buy_token_amount"] = 300
+        five["buy_token_amount"] = 100
+        five["sell_token_amount"] = 150
+        five["net_buy_token_amount"] = 125
+        five["buy_sell_amount_ratio"] = 1.8
         result = assess_token(candidate)
         self.assertFalse(result["wallet_flow_confirmation"]["passed"])
         self.assertEqual(result["gem_grade"], "WATCH")
         self.assertEqual(build_decisions([candidate])["shortlist_count"], 0)
+
+        valid = strong_candidate(security_checked=True)
+        valid_result = assess_token(valid)
+        self.assertTrue(valid_result["wallet_flow_confirmation"]["passed"])
 
     def test_wallet_flow_negative_net_buy_alone_blocks_strong(self):
         candidate = strong_candidate(security_checked=True)
