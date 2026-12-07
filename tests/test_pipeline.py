@@ -237,6 +237,7 @@ class PipelineTests(unittest.TestCase):
                 "pool_trade_feeds_failed": 1,
                 "pool_trade_feeds_skipped_by_request_budget": 0,
                 "pool_trade_feeds_skipped_after_rate_limit": 4,
+                "coverage_attestation_status": "unattested_recent_trades_sample",
                 "provider_errors": 1,
                 "pools_with_verified_buy_wallets": 2,
                 "funding_wallets_checked": 0,
@@ -248,6 +249,8 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("实际请求/成功/失败：4/3/1 个", text)
         self.assertIn("因429限流跳过：4 个", text)
         self.assertIn("本轮状态：rate_limited", text)
+        self.assertIn("成交覆盖证明：unattested_recent_trades_sample", text)
+        self.assertIn("近期样本不等于完整窗口", text)
 
     def test_markdown_reports_early_buyer_sell_followup_statuses_by_horizon(self):
         text = render_markdown({
