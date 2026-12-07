@@ -224,6 +224,39 @@ class GoldenTrackerTests(unittest.TestCase):
                 "unknown_pool_created_after_first_observation",
             )
 
+    def test_existing_late_pool_metadata_is_rebased_to_first_seen_or_unknown(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "golden.json"
+            path.write_text(json.dumps({"tokens": {
+                "ethereum:0xexisting": {
+                    "chain": "ethereum", "address": "0xExisting",
+                    "first_seen_at": "2026-12-07T00:15:30+00:00",
+                    "last_seen_at": "2026-12-07T10:28:02+00:00",
+                    "initial_market_cap_usd": 1000,
+                    "peak_market_cap_usd": 1100,
+                    "metric": "market_cap", "observations": 15,
+                    "forward_checkpoints": {},
+                    "pool_created_at": "2026-12-07T08:18:23+00:00",
+                    "pool_age_hours_at_first_observation": 2.1608,
+                    "discovery_lag_seconds": 7779.0,
+                    "discovery_lag_source": "provider_pool_created_at",
+                }
+            }}), encoding="utf-8")
+            result = update_golden_tracker(path, [{
+                "chain": "ethereum", "token_address": "0xExisting",
+                "market_cap_usd": 1200,
+                "pool_created_at_unix": 1796631503,
+            }], "2026-12-07T10:30:00+00:00")
+            row = result["tokens"]["ethereum:0xexisting"]
+            self.assertEqual(row["first_seen_at"], "2026-12-07T00:15:30+00:00")
+            self.assertEqual(row["pool_created_at"], "2026-12-07T08:18:23+00:00")
+            self.assertIsNone(row["pool_age_hours_at_first_observation"])
+            self.assertIsNone(row["discovery_lag_seconds"])
+            self.assertEqual(
+                row["discovery_lag_source"],
+                "unknown_pool_created_after_first_observation",
+            )
+
     def test_late_pool_timing_is_rebased_to_immutable_first_seen_time(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "golden.json"
