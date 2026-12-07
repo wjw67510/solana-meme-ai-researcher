@@ -156,7 +156,9 @@ def send_candidate_alerts(report: dict[str, Any], state_path: Path) -> dict[str,
             "message": "Telegram candidate detail and copyable address delivered"}
 
 
-def send_recommendation_followup_alerts(summary: dict[str, Any], state_path: Path) -> dict[str, Any]:
+def send_recommendation_followup_alerts(
+    summary: dict[str, Any], state_path: Path, include_all: bool = False
+) -> dict[str, Any]:
     """Send deduplicated outcome alerts for previously recommended tokens."""
     token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
@@ -166,7 +168,8 @@ def send_recommendation_followup_alerts(summary: dict[str, Any], state_path: Pat
     urgent = [
         row for row in records
         if row.get("checked_this_run") and (
-            row.get("status") == "疑似跑路/严重崩盘"
+            include_all
+            or row.get("status") == "疑似跑路/严重崩盘"
             or (row.get("max_drawdown_pct") is not None and row["max_drawdown_pct"] <= -30)
             or (row.get("liquidity_change_pct") is not None and row["liquidity_change_pct"] <= -50)
         )
@@ -186,7 +189,7 @@ def send_recommendation_followup_alerts(summary: dict[str, Any], state_path: Pat
         if state.get(key) == signature:
             continue
         message = "\n".join([
-            "🔁 已推荐代币回验警报",
+            "🔁 上一轮推荐回验结果" if include_all and row.get("status") not in {"疑似跑路/严重崩盘", "严重回撤/风险升高"} else "🔁 已推荐代币回验警报",
             f"【{str(row.get('chain') or '').upper()}】${row.get('token_symbol') or '未知'}",
             f"回验结论：{row.get('status')}",
             f"推荐基准价：{row.get('entry_price_usd') if row.get('entry_price_usd') is not None else '未知'}",
