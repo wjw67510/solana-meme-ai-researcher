@@ -62,6 +62,8 @@ class PipelineTests(unittest.TestCase):
             {"liquidity_usd": 2000, "volume_24h_usd": None},
         ]
         self.assertEqual(max(rows, key=_pair_rank_key)["liquidity_usd"], 2000)
+        # Launchpad pair selection must tolerate provider fields that are unknown.
+        self.assertEqual(max([{"liquidity_usd": None, "volume_24h_usd": 9000}, {"liquidity_usd": 500, "volume_24h_usd": None}], key=_pair_rank_key)["liquidity_usd"], 500)
 
     def test_missing_liquidity_is_unknown_not_zero(self):
         result = analyze_pair({
