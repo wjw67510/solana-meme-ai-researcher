@@ -211,6 +211,14 @@ def attach_raydium_clmm_event_ids(
             by_signature[signature.strip()].append(index)
 
     for signature, row_indexes in list(by_signature.items())[:max_signatures]:
+        if request_budget is not None:
+            remaining = request_budget.get("remaining")
+            if isinstance(remaining, bool) or not isinstance(remaining, int) or remaining <= 0:
+                break
+            attempted = request_budget.get("signatures_attempted", 0)
+            request_budget["signatures_attempted"] = (
+                attempted if isinstance(attempted, int) and not isinstance(attempted, bool) and attempted >= 0 else 0
+            ) + 1
         transaction = _fetch_transaction(
             signature, post_json, rpc_urls=rpc_urls, request_budget=request_budget
         )
