@@ -270,7 +270,8 @@ def compare_candidate_rechecks(
             checked.append({
                 "chain": chain, "token_address": address,
                 "status": "FIRST_OBSERVATION", "signals": [],
-                "note": "首次记录，没有历史基线",
+                "buy_pressure_delta_pct": None, "buy_pressure_evaluated": False,
+                "note": "首次记录，没有历史基线；买卖压力尚无可比较基线",
             })
             continue
 
