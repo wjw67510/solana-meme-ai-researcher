@@ -574,7 +574,7 @@ async def run_listener(state_path: Path, seconds: int = 210) -> dict[str, Any]:
 
 
 def main() -> int:
-    seconds = int(os.getenv("SOLANA_LAUNCH_STREAM_SECONDS", "210"))
+    seconds = int(os.getenv("SOLANA_LAUNCH_STREAM_SECONDS", "270"))
     path = Path(os.getenv("SOLANA_LAUNCH_STATE", "data/solana_launch_events.json"))
     result = asyncio.run(run_listener(path, seconds))
     print(json.dumps(result, ensure_ascii=False))
