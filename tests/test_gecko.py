@@ -218,6 +218,23 @@ class GeckoNewPoolTests(unittest.TestCase):
         }}]}
         self.assertEqual(fetch_gecko_pool_trades(lambda _: payload, "solana", "PoolA"), [])
 
+    def test_malformed_sell_row_is_preserved_as_incomplete_evidence(self):
+        payload = {"data": [
+            {"id": "valid-buy", "attributes": {
+                "kind": "buy", "tx_from_address": "BuyerA",
+                "block_timestamp": "2026-12-06T10:00:01Z",
+                "to_token_amount": "10",
+            }},
+            {"id": "malformed-sell", "attributes": {
+                "kind": "sell", "tx_from_address": 12345,
+                "block_timestamp": "2026-12-06T10:00:02Z",
+                "from_token_amount": "100",
+            }},
+        ]}
+        rows = fetch_gecko_pool_trades(lambda _: payload, "solana", "PoolA")
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[-1]["_invalid_trade_rows"], 1)
+
     def test_non_string_wallet_address_is_rejected(self):
         payload = {"data": [
             {"id": "numeric-wallet", "attributes": {
