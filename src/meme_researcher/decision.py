@@ -473,8 +473,8 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
 
     # A strong candidate must have a successful contract-risk response.
     # Unknown security is a hard blocker; missing data is never interpreted as safe.
-    security_checked = bool(x.get("ave_risk_checked"))
-    security_complete = bool(x.get("ave_security_complete"))
+    security_checked = _truthy(x.get("ave_risk_checked"))
+    security_complete = _truthy(x.get("ave_security_complete"))
     # Security evidence is only valid for a short window. A previous scan must
     # never keep a candidate eligible after its provider report has gone stale.
     checked_at_raw = x.get("security_checked_at")
