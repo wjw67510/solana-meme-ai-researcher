@@ -249,5 +249,29 @@ class XSocialTests(unittest.TestCase):
         self.assertEqual(summary["status"], "unavailable")
         self.assertEqual(summary["feeds_succeeded"], 0)
 
+    def test_disclosure_is_aggregated_across_older_posts_for_same_account(self):
+        xml = f"""<rss><channel>
+        <item><title>Sponsored research about {MINT}</title>
+        <link>https://x.com/example/status/paid</link>
+        <pubDate>Sun, 06 Dec 2026 15:55:00 GMT</pubDate></item>
+        <item><title>Unmarked later post about {MINT}</title>
+        <link>https://x.com/example/status/latest</link>
+        <pubDate>Sun, 06 Dec 2026 16:00:00 GMT</pubDate></item>
+        </channel></rss>"""
+        candidate = {"chain": "solana", "token_address": MINT}
+        collect_x_mentions(
+            [candidate],
+            feeds=[{"handle": "example", "feed_url": "https://rss.example/feed"}],
+            fetcher=lambda _: xml,
+            now=datetime(2026, 12, 6, 16, 5, tzinfo=timezone.utc),
+        )
+        quality = candidate["x_mention_quality"]
+        self.assertEqual(candidate["x_mention_posts"][0]["url"], "https://x.com/example/status/latest")
+        self.assertEqual(quality["disclosure_flagged_handles"], ["example"])
+        self.assertEqual(quality["unmarked_handles"], [])
+        self.assertEqual(quality["latest_post_unmarked_handles"], ["example"])
+        self.assertEqual(quality["disclosure_scope"], "all_matching_posts_in_current_monitoring_window")
+
+
 if __name__ == "__main__":
     unittest.main()
