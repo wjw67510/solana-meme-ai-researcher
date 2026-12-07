@@ -471,5 +471,51 @@ class StrictGoldenGateTests(unittest.TestCase):
         self.assertTrue(any("GMGN Rug风险比例超出有效范围" in item for item in result["objections"]))
 
 
+    def test_malformed_creator_holder_and_lp_percentages_hard_block(self):
+        cases = (
+            ("ave_creator_percent", "NaN", "AVE创建者持仓比例"),
+            ("ave_creator_percent", True, "AVE创建者持仓比例"),
+            ("ave_creator_percent", 101, "AVE创建者持仓比例"),
+            ("ave_top10_holder_percent", "unknown", "AVE前10持有人比例"),
+            ("ave_top10_holder_percent", -0.1, "AVE前10持有人比例"),
+            ("rugcheck_lp_locked_pct", "not-reported", "RugCheck LP锁仓比例"),
+            ("rugcheck_lp_locked_pct", float("inf"), "RugCheck LP锁仓比例"),
+            ("rugcheck_lp_locked_pct", 100.1, "RugCheck LP锁仓比例"),
+        )
+        for key, value, label in cases:
+            with self.subTest(key=key, value=value):
+                candidate = strong_candidate(security_checked=True)
+                candidate[key] = value
+                result = assess_token(candidate)
+                self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+                self.assertTrue(any(label in item and "数据质量硬拦截" in item for item in result["objections"]))
+
+    def test_malformed_goplus_lp_share_hard_blocks_even_with_complete_coverage(self):
+        for value in ("NaN", True, -1, 100.01):
+            with self.subTest(value=value):
+                candidate = strong_candidate(security_checked=True)
+                candidate["chain"] = "base"
+                candidate["goplus_lp_holder_analysis"] = {
+                    "lock_coverage_complete": True,
+                    "locked_lp_share_pct": value,
+                }
+                result = assess_token(candidate)
+                self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+                self.assertTrue(any("GoPlus LP锁定份额" in item for item in result["objections"]))
+
+    def test_valid_boundary_holder_and_lp_percentages_remain_numeric(self):
+        for key in ("ave_creator_percent", "ave_top10_holder_percent", "rugcheck_lp_locked_pct"):
+            for value in (0, 100):
+                with self.subTest(key=key, value=value):
+                    candidate = strong_candidate(security_checked=True)
+                    candidate[key] = value
+                    result = assess_token(candidate)
+                    if key == "rugcheck_lp_locked_pct":
+                        self.assertEqual(result["gem_grade"], "STRONG_WATCH")
+                    else:
+                        self.assertEqual(result["gem_grade"], "STRONG_WATCH")
+
+
+
 if __name__ == "__main__":
     unittest.main()
