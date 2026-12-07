@@ -20,6 +20,18 @@ class LaunchStreamWorkflowPersistenceTests(unittest.TestCase):
                 self.assertRegex(content, r"(?m)^\s+if: always\(\)\s*$")
                 self.assertNotIn("steps.scan.outcome == 'success'", content)
 
+    def test_launch_scan_queues_are_bounded_and_independent(self):
+        groups = []
+        for workflow in WORKFLOWS:
+            with self.subTest(workflow=workflow):
+                content = (Path(__file__).resolve().parents[1] / workflow).read_text(encoding="utf-8")
+                match = re.search(r"(?m)^  group: ([^\\n]+)$", content)
+                self.assertIsNotNone(match)
+                groups.append(match.group(1))
+                self.assertIn("  cancel-in-progress: false", content)
+                self.assertIn("  queue: max", content)
+        self.assertEqual(len(groups), len(set(groups)))
+
     def test_all_launch_ledgers_retry_fetch_rebase_and_push(self):
         for workflow in WORKFLOWS:
             with self.subTest(workflow=workflow):
