@@ -182,22 +182,27 @@ def fetch_gecko_pool_trades(
     if not isinstance(payload, dict):
         return []
     rows = []
+    invalid_source_rows = 0
     data = payload.get("data")
     if not isinstance(data, list):
         return []
     now_unix = datetime.now(timezone.utc).timestamp()
     for item in data:
         if not isinstance(item, dict):
+            invalid_source_rows += 1
             continue
         attrs = item.get("attributes")
         if not isinstance(attrs, dict):
+            invalid_source_rows += 1
             continue
         side = str(attrs.get("kind") or "").strip().lower()
         if side not in {"buy", "sell"}:
+            invalid_source_rows += 1
             continue
         wallet = str(attrs.get("tx_from_address") or "").strip()
         timestamp_raw = attrs.get("block_timestamp")
         if not wallet or not timestamp_raw:
+            invalid_source_rows += 1
             continue
         try:
             timestamp = datetime.fromisoformat(str(timestamp_raw).replace("Z", "+00:00"))
@@ -205,13 +210,16 @@ def fetch_gecko_pool_trades(
                 timestamp = timestamp.replace(tzinfo=timezone.utc)
             timestamp_unix = timestamp.timestamp()
         except (TypeError, ValueError, OverflowError):
+            invalid_source_rows += 1
             continue
         if timestamp_unix > now_unix:
+            invalid_source_rows += 1
             continue
         # GeckoTerminal kind is the explicit pool-side direction. The token
         # amount is "to" on buys and "from" on sells.
         amount = _optional_num(attrs.get("to_token_amount") if side == "buy" else attrs.get("from_token_amount"))
         if amount is None or amount <= 0:
+            invalid_source_rows += 1
             continue
         raw_volume_usd = attrs.get("volume_in_usd")
         volume_usd = None if isinstance(raw_volume_usd, bool) else _optional_num(raw_volume_usd)
@@ -234,6 +242,12 @@ def fetch_gecko_pool_trades(
             "volume_usd": volume_usd,
             "source": "GeckoTerminal",
         })
+    # Preserve source completeness metadata on every usable row. The strict
+    # wallet-flow gate rejects a batch containing malformed provider rows instead
+    # of silently promoting the remaining subset as complete evidence.
+    for row in rows:
+        row["provider_source_rows_received"] = len(data)
+        row["provider_invalid_rows_count"] = invalid_source_rows
     if chain == "solana" and callable(post_json) and rows:
         from meme_researcher.solana_swap_events import attach_raydium_clmm_event_ids
         rows = attach_raydium_clmm_event_ids(
