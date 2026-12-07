@@ -37,15 +37,17 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git fetch origin main
-          git rebase origin/main
           if [ -f data/solana_launch_events.json ]; then
             git add data/solana_launch_events.json
           fi
+          changed=false
           if ! git diff --cached --quiet; then
             git commit -m "data: persist Solana launchpad creation events"
+            changed=true
             pushed=false
             for attempt in 1 2 3; do
+              git fetch origin main
+              git rebase origin/main
               if git push origin HEAD:main; then
                 pushed=true
                 break
@@ -53,7 +55,7 @@ jobs:
               git fetch origin main
               git rebase origin/main
             done
-            if [ "$pushed" != "true" ]; then
+            if [ "$changed" = "true" ] && [ "$pushed" != "true" ]; then
               echo "Failed to push workflow state after three rebase attempts"
               exit 1
             fi
