@@ -109,6 +109,31 @@ def _critical_security_blockers(x: dict[str, Any]) -> list[str]:
     return blockers
 
 
+def _blocker_categories(objections: list[str]) -> list[str]:
+    """Group blocker explanations for diagnostics; counts are token counts, not probabilities."""
+    rules = (
+        ("security", ("安全", "合约", "权限", "honeypot", "源码", "authority", "token-2022", "holder")),
+        ("pool_age", ("池龄", "交易池", "早期新币", "超过2小时", "15分钟")),
+        ("liquidity", ("流动性",)),
+        ("volume", ("成交量", "成交额", "换手")),
+        ("trading_activity", ("交易活跃", "买卖", "笔数")),
+        ("short_window", ("5分钟", "15分钟", "独立买家", "买盘")),
+        ("sell_pressure", ("卖压", "卖出", "卖家", "抛售")),
+        ("volatility", ("价格波动", "回撤", "崩盘", "过热", "下跌")),
+        ("wallet_flow", ("钱包", "创建者", "资金来源", "早期买家")),
+        ("multi_source", ("多源", "来源交叉", "数据源")),
+    )
+    found = set()
+    for objection in objections:
+        message = str(objection or "").lower()
+        for category, terms in rules:
+            if any(term in message for term in terms):
+                found.add(category)
+    if objections and not found:
+        found.add("other")
+    return sorted(found)
+
+
 def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     """Research shortlist: verified 15m–2h pool age plus liquidity/activity and transparent momentum evidence."""
     age = x.get("pool_age_hours")
@@ -496,6 +521,11 @@ def build_decisions(results: list[dict[str, Any]]) -> dict[str, Any]:
         for item in results
         for reason in (item.get("objections") or [])
     )
+    blocker_category_counts = Counter(
+        category
+        for item in results
+        for category in _blocker_categories(list(item.get("objections") or []))
+    )
     security_checked_count = sum(1 for item in results if item.get("security_checked"))
     security_complete_count = sum(1 for item in results if item.get("security_complete"))
     short_signal_count = sum(1 for item in results if (item.get("short_window_signal") or {}).get("available"))
@@ -561,6 +591,8 @@ def build_decisions(results: list[dict[str, Any]]) -> dict[str, Any]:
             "watch_count": sum(1 for item in results if item.get("gem_grade") == "WATCH"),
             "no_recommendation_count": sum(1 for item in results if item.get("gem_grade") == "NO_RECOMMENDATION"),
             "top_blockers": [{"reason": reason, "count": count} for reason, count in blocker_counts.most_common(12)],
+            "blocker_category_counts": dict(sorted(blocker_category_counts.items())),
+            "blocker_count_semantics": "每个类别按至少命中一条该类拦截原因的代币计数；同一代币可计入多个类别；不是概率或独立事件数。",
         },
         "top_candidates": candidates,
         "near_misses": near_misses,
