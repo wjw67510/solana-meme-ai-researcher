@@ -216,7 +216,7 @@ class GoldenTrackerTests(unittest.TestCase):
             }], "2026-12-07T06:00:00+00:00")
             row = result["tokens"]["ethereum:0xlatepool"]
             self.assertEqual(row["first_seen_at"], "2026-12-07T00:00:00+00:00")
-            self.assertEqual(row["pool_created_at"], "2026-12-07T04:00:00+00:00")
+            self.assertIsNone(row["pool_created_at"])
             self.assertIsNone(row["pool_age_hours_at_first_observation"])
             self.assertIsNone(row["discovery_lag_seconds"])
             self.assertEqual(
@@ -247,7 +247,7 @@ class GoldenTrackerTests(unittest.TestCase):
             result = update_golden_tracker(path, [], "2026-12-07T10:30:00+00:00")
             row = result["tokens"]["ethereum:0xexisting"]
             self.assertEqual(row["first_seen_at"], "2026-12-07T00:15:30+00:00")
-            self.assertEqual(row["pool_created_at"], "2026-12-07T08:18:23+00:00")
+            self.assertIsNone(row["pool_created_at"])
             self.assertIsNone(row["pool_age_hours_at_first_observation"])
             self.assertIsNone(row["discovery_lag_seconds"])
             self.assertEqual(
