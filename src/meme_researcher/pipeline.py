@@ -1513,24 +1513,20 @@ def main() -> int:
     append_wallet_snapshot(wallet_history_path, report.get("wallet_watch") or {})
     sent_path = history_path.parent / "telegram_sent.json"
     if os.getenv('TELEGRAM_TEST_MESSAGE', '').strip().lower() != 'true':
+        # Only send risk follow-ups for tokens that were previously recommended.
+        # New discoveries, growth milestones and radar activity are not recommendations.
         report["recommendation_followup_alerts"] = send_recommendation_followup_alerts(
             report.get("recommendation_followup") or {},
             history_path.parent / "recommendation_followup_alerts.json",
-            include_all=bool((report.get("recommendation_followup") or {}).get("newly_tracked_count")),
+            include_all=False,
         )
     else:
         report["recommendation_followup_alerts"] = {"status": "test_mode", "sent": 0}
     notification = send_test_message() if os.getenv('TELEGRAM_TEST_MESSAGE', '').strip().lower() == 'true' else send_candidate_alerts(report, sent_path)
-    if os.getenv('TELEGRAM_TEST_MESSAGE', '').strip().lower() != 'true':
-        tracker = report.get('golden_tracker') or {}
-        report['golden_telegram'] = send_golden_leaderboard(tracker, history_path.parent / 'golden_telegram_state.json')
-        report['growth_alerts'] = send_growth_alerts(tracker, history_path.parent / 'growth_alert_state.json')
-        report['radar_activity_alerts'] = send_radar_activity_alerts(report.get('results', []), history_path.parent / 'radar_activity_alert_state.json')
-    no_recommendation_digest = (
-        {"status": "test_mode", "sent": 0}
-        if os.getenv('TELEGRAM_TEST_MESSAGE', '').strip().lower() == 'true'
-        else send_no_recommendation_digest(report, history_path.parent / "no_recommendation_digest_state.json", cooldown_hours=6)
-    )
+    report["golden_telegram"] = {"status": "disabled_recommendation_only_mode", "sent": 0}
+    report["growth_alerts"] = {"status": "disabled_recommendation_only_mode", "sent": 0}
+    report["radar_activity_alerts"] = {"status": "disabled_recommendation_only_mode", "sent": 0}
+    no_recommendation_digest = {"status": "disabled_recommendation_only_mode", "sent": 0}
     report["no_recommendation_digest"] = no_recommendation_digest
     report["telegram_notification"] = notification
     report["notification_audit"] = {
