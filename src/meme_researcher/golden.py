@@ -141,6 +141,7 @@ def update_golden_tracker(
             continue
         first_observation_lag = (first_observed - pool_created).total_seconds()
         if first_observation_lag < 0:
+            saved_row["pool_created_at"] = None
             saved_row["pool_age_hours_at_first_observation"] = None
             saved_row["discovery_lag_seconds"] = None
             saved_row["discovery_lag_source"] = "unknown_pool_created_after_first_observation"
