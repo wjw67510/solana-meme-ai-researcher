@@ -29,7 +29,7 @@ from meme_researcher.wallets import monitor_smart_wallets, append_wallet_snapsho
 from meme_researcher.team import run_team_review
 from meme_researcher.public_wallets import monitor_public_wallets, append_public_wallet_snapshot
 from meme_researcher.cross_token_wallets import record_cross_token_early_buyers, update_wallet_forward_performance, build_cross_token_association_graph, load_cross_token_wallet_history
-from meme_researcher.recommendation_tracker import filter_revoked_candidates, load_recommendation_targets, update_recommendation_tracker
+from meme_researcher.recommendation_tracker import exclude_revoked_from_decision_summary, load_recommendation_targets, update_recommendation_tracker
 from meme_researcher.identity import normalize_chain_address, token_identity
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -1410,17 +1410,7 @@ def main() -> int:
     }
     if revoked:
         summary = report.get("decision_summary") or {}
-        original_top = summary.get("top_candidates") or []
-        summary["top_candidates"], excluded_count = filter_revoked_candidates(original_top, revoked)
-        summary["revoked_excluded_count"] = excluded_count
-        summary["status"] = "STRONG_CANDIDATES_AVAILABLE" if summary["top_candidates"] else "NO_STRONG_CANDIDATES"
-        for chain, chain_decision in (summary.get("by_chain") or {}).items():
-            candidates = chain_decision.get("top_candidates") or []
-            chain_decision["top_candidates"], chain_excluded = filter_revoked_candidates(candidates, revoked, default_chain=chain)
-            if "shortlist_count" in chain_decision:
-                chain_decision["shortlist_count"] = max(
-                    0, int(chain_decision.get("shortlist_count") or 0) - chain_excluded
-                )
+        exclude_revoked_from_decision_summary(summary, revoked)
         if isinstance(report.get("scan_audit"), dict):
             report["scan_audit"]["recommendation_count"] = sum(
                 int(item.get("shortlist_count") or 0)
