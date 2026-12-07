@@ -285,5 +285,45 @@ class CrossTokenWalletTests(unittest.TestCase):
 
 
 
+
+
+    def test_funding_graph_excludes_self_funding_edges(self):
+        result = build_cross_token_association_graph([
+            {"chain": "ethereum", "token_address": "0xTOKEN", "wallet_address": "0xAa",
+             "direct_funders": ["0xaa", "0xFf"]},
+            {"chain": "ethereum", "token_address": "0xTOKEN", "wallet_address": "0xBb",
+             "direct_funders": ["0xff"]},
+        ])
+        self.assertEqual(result["cluster_count"], 1)
+        self.assertEqual(result["same_token_group_count"], 1)
+        group = result["same_token_early_buyer_groups"][0]
+        self.assertEqual(group["wallet_count"], 2)
+        self.assertEqual(group["funder_wallet"], "0xff")
+        self.assertEqual(group["wallets"], ["0xaa", "0xbb"])
+        self.assertEqual(result["direct_funder_clusters"][0]["funder_wallet"], "0xff")
+
+    def test_funding_graph_skips_non_object_observations(self):
+        result = build_cross_token_association_graph([
+            None,
+            "not-a-row",
+            {"chain": "ethereum", "token_address": "0xTOKEN", "wallet_address": "0xAa",
+             "direct_funders": ["0xFf"]},
+            {"chain": "ethereum", "token_address": "0xTOKEN", "wallet_address": "0xBb",
+             "direct_funders": ["0xff"]},
+        ])
+        self.assertEqual(result["cluster_count"], 1)
+        self.assertEqual(result["invalid_observation_rows"], 2)
+
+    def test_funding_graph_rejects_unsafe_threshold_arguments(self):
+        for value in (True, 1, 0, -1, 2.5):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    build_cross_token_association_graph([], minimum_wallets_per_funder=value)
+        for value in (True, 0, -1, 501, 2.5):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    build_cross_token_association_graph([], maximum_clusters=value)
+
+
 if __name__ == "__main__":
     unittest.main()
