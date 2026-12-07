@@ -975,6 +975,7 @@ class RadarIntegratedFlowQualityTests(unittest.TestCase):
             "chain": "solana", "token_address": "MintPendingRetry", "token_symbol": "PEND",
             "status": "数据不足", "security_alert_pending": True,
             "security_alert_this_run": False,
+            "security_alert_pending_event_id": "legacy-pending-episode",
             "security_alert_pending_reasons": ["历史安全快照缺少原始风险标记，已重建身份基线"],
             "security_alert_pending_observed_risks": ["RugCheck 高风险：LP unlocked"],
             "security_review": {"status": "partial", "complete": False},
@@ -987,6 +988,7 @@ class RadarIntegratedFlowQualityTests(unittest.TestCase):
             self.assertEqual(failed["status"], "partial_or_failed")
             self.assertEqual(failed["sent"], 0)
             self.assertEqual(failed["sent_identities"], [])
+            self.assertEqual(failed["sent_events"], [])
             # Failed sends retain an incomplete checkpoint so the next run can
             # resume the same alert without losing the pending security evidence.
             self.assertTrue(state.exists())
@@ -996,6 +998,16 @@ class RadarIntegratedFlowQualityTests(unittest.TestCase):
             self.assertEqual(sent["status"], "sent")
             self.assertEqual(sent["sent"], 1)
             self.assertEqual(sent["sent_identities"], [token_identity("solana", "MintPendingRetry")])
+            self.assertEqual(len(sent["sent_events"]), 1)
+            self.assertEqual(sent["sent_events"][0]["event_id"], "legacy-pending-episode")
+            self.assertEqual(
+                sent["sent_events"][0]["pending_reasons"],
+                ["历史安全快照缺少原始风险标记，已重建身份基线"],
+            )
+            self.assertEqual(
+                sent["sent_events"][0]["observed_risks"],
+                ["RugCheck 高风险：LP unlocked"],
+            )
             message = mocked.call_args.args[2]
             self.assertIn("本轮观察到的风险（不代表已确认新增；", message)
             self.assertIn("RugCheck 高风险：LP unlocked", message)
