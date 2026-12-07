@@ -538,5 +538,48 @@ class SecurityFallbackTests(unittest.TestCase):
         self.assertFalse(result["complete"])
         self.assertIn("token_holders_rank.percent", result["normalized"]["invalid_fields"])
 
+
+    def test_goplus_unknown_lp_lock_state_cannot_count_as_covered(self):
+        address = "0xlp-unknown-lock"
+        row = {
+            "is_honeypot": "0", "cannot_buy": "0", "cannot_sell_all": "0",
+            "is_blacklisted": "0", "is_mintable": "0", "hidden_owner": "0",
+            "can_take_back_ownership": "0", "is_open_source": "1",
+            "creator_percent": "0.01",
+            "holders": [{"percent": "0.01"} for _ in range(10)],
+            "lp_holders": [
+                {"percent": "0.95", "is_locked": "1"},
+                {"percent": "0.05", "is_locked": "unknown"},
+            ],
+        }
+        result = fetch_goplus_security("base", address, lambda url, timeout=20: {
+            "code": 1, "result": {address: row}
+        })
+        analysis = result["normalized"]["lp_holder_analysis"]
+        self.assertFalse(analysis["lock_coverage_complete"])
+        self.assertEqual(analysis["invalid_lock_state_rows"], 1)
+        self.assertIsNone(analysis["locked_lp_share_pct"])
+
+    def test_goplus_lp_holder_aggregate_above_100_percent_is_incomplete(self):
+        address = "0xlp-overallocated"
+        row = {
+            "is_honeypot": "0", "cannot_buy": "0", "cannot_sell_all": "0",
+            "is_blacklisted": "0", "is_mintable": "0", "hidden_owner": "0",
+            "can_take_back_ownership": "0", "is_open_source": "1",
+            "creator_percent": "0.01",
+            "holders": [{"percent": "0.01"} for _ in range(10)],
+            "lp_holders": [
+                {"percent": "0.95", "is_locked": "1"},
+                {"percent": "0.80", "is_locked": "0"},
+            ],
+        }
+        result = fetch_goplus_security("base", address, lambda url, timeout=20: {
+            "code": 1, "result": {address: row}
+        })
+        analysis = result["normalized"]["lp_holder_analysis"]
+        self.assertTrue(analysis["invalid_aggregate_total"])
+        self.assertFalse(analysis["lock_coverage_complete"])
+        self.assertIsNone(analysis["locked_lp_share_pct"])
+
 if __name__ == "__main__":
     unittest.main()
