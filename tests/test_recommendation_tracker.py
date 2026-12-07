@@ -432,6 +432,7 @@ class RecommendationTrackerTests(unittest.TestCase):
             self.assertTrue(row["recommendation_revoked"])
             self.assertFalse(row["recommendation_revoked_this_run"])
             self.assertEqual(row["status"], "已撤销推荐资格")
+            self.assertIn("Honeypot", row["recommendation_revoked_reason"])
 
     def test_revocation_does_not_trigger_from_incomplete_or_noncritical_risk_only(self):
         with tempfile.TemporaryDirectory() as folder:
