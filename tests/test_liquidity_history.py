@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from meme_researcher.history import append_snapshot, load_liquidity_observations
+from meme_researcher.history import append_snapshot, load_liquidity_observations, load_price_observations
 from meme_researcher.wallet_flow import analyze_early_wallet_flow
 
 
@@ -121,6 +121,25 @@ class LiquidityHistoryTests(unittest.TestCase):
         self.assertEqual(horizon["status"], "observed")
         self.assertIsNone(horizon["change_from_first_observation_pct"])
         self.assertIn("首次有效快照", horizon["note"])
+
+
+    def test_load_price_observations_is_token_scoped_and_rejects_invalid_values(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "snapshots.jsonl"
+            path.write_text("\\n".join([
+                json.dumps({"generated_at": "2026-12-06T10:00:00+00:00", "results": [
+                    {"chain": "solana", "token_address": "A" * 32, "price_usd": 0.5},
+                    {"chain": "solana", "token_address": "a" * 32, "price_usd": 1.5},
+                    {"chain": "solana", "token_address": "B" * 32, "price_usd": "NaN"},
+                ]}),
+                json.dumps({"generated_at": "2026-12-06T10:01:00+00:00", "results": [
+                    {"chain": "solana", "token_address": "A" * 32, "price_usd": 0},
+                ]}),
+            ]), encoding="utf-8")
+            upper = load_price_observations(path, "solana", "A" * 32)
+            lower = load_price_observations(path, "solana", "a" * 32)
+            self.assertEqual([row["price_usd"] for row in upper], [0.5])
+            self.assertEqual([row["price_usd"] for row in lower], [1.5])
 
 
 if __name__ == "__main__":
