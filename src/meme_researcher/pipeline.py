@@ -798,10 +798,15 @@ def run_research(limit: int = 30) -> dict[str, Any]:
                 })
             elif ave:
                 candidate.update({key: value for key, value in ave.items() if key.startswith("ave_")})
+            candidate["evm_proxy_detected"] = (
+                gp_normalized.get("is_proxy") in (1, "1", True)
+                or hp.get("contract_is_proxy") is True
+            )
             candidate["honeypot_is_result"] = {
                 "is_honeypot": hp.get("is_honeypot"),
                 "buy_tax": hp.get("buy_tax"), "sell_tax": hp.get("sell_tax"),
                 "simulation_success": hp.get("simulation_success"),
+                "contract_is_proxy": hp.get("contract_is_proxy"),
             }
             candidate["risk_flags"].extend(candidate["ave_risk_flags"])
             if hp.get("is_honeypot") is True:
@@ -845,6 +850,10 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             candidate["rugcheck_metadata_mutable"] = rug.get("metadata_mutable")
             candidate["goplus_solana_beta_fields"] = gp.get("fields") or {}
             candidate["goplus_solana_beta_top_holders"] = gp.get("top_holders") or []
+            candidate["solana_token_program"] = rpc.get("token_program_kind")
+            candidate["token_2022_extensions_checked"] = rpc.get("token_2022_extensions_checked")
+            candidate["token_2022_extensions"] = rpc.get("token_2022_extensions") or []
+            candidate["unknown_token_2022_extension_types"] = rpc.get("unknown_token_2022_extension_types") or []
             candidate["risk_flags"].extend(candidate["ave_risk_flags"])
         for detail in provider_errors:
             security_check_errors.append(f"{chain}:{address[:8]}… {detail}")
