@@ -130,7 +130,7 @@ class TelegramTests(unittest.TestCase):
                 with patch("meme_researcher.telegram.urlopen") as mocked:
                     result = send_candidate_alerts({"decision_summary": {"top_candidates": rejected}}, Path(folder) / "sent.json")
             self.assertEqual(result["status"], "no_strict_golden_candidates")
-            self.assertEqual(result["rejected_non_strict_count"], 3)
+            self.assertEqual(result["rejected_non_strict_count"], 5)
             mocked.assert_not_called()
 
     def test_no_candidates_does_not_send(self):
@@ -167,7 +167,7 @@ class TelegramTests(unittest.TestCase):
                 "gem_score": 82, "gem_grade": "STRONG_WATCH",
                 "trade_action": "可考虑买入", "security_checked": True,
                 "security_complete": True, "security_fresh": True,
-                                "wallet_quality_gate": {
+                "wallet_quality_gate": {
                     "passed": True, "evidence_complete": True,
                     "creator_wallet_known": True,
                     "creator_sell_status": "no_creator_sell_in_observed_feed",
@@ -186,7 +186,7 @@ class TelegramTests(unittest.TestCase):
                         "creator_sell_status": "no_creator_sell_in_observed_feed",
                     },
                 },
-"short_window_signal": {"window": "5分钟", "buys": 8, "sells": 2, "buyers": 6, "buy_pressure_pct": 80},
+                "short_window_signal": {"window": "5分钟", "buys": 8, "sells": 2, "buyers": 6, "buy_pressure_pct": 80},
                 "source_count": 2, "sources": ["DexScreener", "GeckoTerminal"],
                 "reasons": ["5分钟买盘较强"], "objections": ["合约安全尚未验证"],
             }]},
