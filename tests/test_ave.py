@@ -4,6 +4,8 @@ from unittest.mock import patch
 
 from meme_researcher.ave import _strict_count, discover_market_tokens, discover_new_tokens, summarize_contract_risk
 from meme_researcher.security_fallbacks import fetch_goplus_security
+from meme_researcher.pipeline import _merge_ave_market_metrics
+from meme_researcher.decision import _invalid_numeric_observations
 
 
 class AveTests(unittest.TestCase):
@@ -12,6 +14,8 @@ class AveTests(unittest.TestCase):
         self.assertEqual(_strict_count("100"), 100)
         self.assertEqual(_strict_count(0), 0)
         self.assertEqual(_strict_count("0"), 0)
+        self.assertEqual(_strict_count("1e3"), 1000)
+        self.assertIsNone(_strict_count("1e1000000000"))
 
     def test_goplus_invalid_boolean_holder_percent_makes_report_incomplete(self):
         address = "0xabc"
@@ -115,6 +119,7 @@ class AveTests(unittest.TestCase):
         for field in ("price_usd", "liquidity_usd", "volume_24h_usd", "buys_24h",
                       "sells_24h", "price_change_24h_pct", "fdv_usd", "market_cap_usd", "holders"):
             self.assertIsNone(row[field], field)
+        self.assertTrue(row["ave_price_change_24h_invalid"])
 
     def test_contract_risk_malformed_creator_and_holder_percentages_are_incomplete(self):
         payload = {
@@ -143,6 +148,43 @@ class AveTests(unittest.TestCase):
         self.assertEqual(rows[0]["volume_24h_usd"], 0.0)
         self.assertEqual(rows[0]["buys_24h"], 0)
         self.assertEqual(rows[0]["sells_24h"], 0)
+
+    def test_ave_merge_preserves_observed_zero_but_replaces_launchpad_placeholders(self):
+        observed = {
+            "dex": "raydium", "sources": ["DexScreener"],
+            "liquidity_usd": 0, "volume_24h_usd": 0, "buys_24h": 0,
+            "sells_24h": 0, "price_usd": None,
+        }
+        _merge_ave_market_metrics(observed, {
+            "liquidity_usd": 50000, "volume_24h_usd": 12000,
+            "buys_24h": 80, "sells_24h": 20, "price_usd": 0.01,
+        })
+        self.assertEqual(observed["liquidity_usd"], 0)
+        self.assertEqual(observed["volume_24h_usd"], 0)
+        self.assertEqual(observed["buys_24h"], 0)
+        self.assertEqual(observed["sells_24h"], 0)
+        self.assertEqual(observed["price_usd"], 0.01)
+
+        placeholder = {
+            "dex": "unindexed_launchpad", "liquidity_usd": 0,
+            "volume_24h_usd": 0, "buys_24h": 0, "sells_24h": 0,
+        }
+        _merge_ave_market_metrics(placeholder, {
+            "liquidity_usd": 50000, "volume_24h_usd": 12000,
+            "buys_24h": 80, "sells_24h": 20,
+        })
+        self.assertEqual(placeholder["liquidity_usd"], 50000)
+        self.assertEqual(placeholder["volume_24h_usd"], 12000)
+        self.assertEqual(placeholder["buys_24h"], 80)
+        self.assertEqual(placeholder["sells_24h"], 20)
+
+    def test_invalid_ave_change_observation_remains_a_decision_blocker(self):
+        from meme_researcher.decision import assess_token
+        result = assess_token({
+            "chain": "solana", "price_change_24h_pct": 8.0,
+            "ave_price_change_24h_invalid": True,
+        })
+        self.assertTrue(any("AVE 曾返回格式无效" in item for item in result.get("objections", [])))
 
     def test_market_discovery_sweeps_and_deduplicates_topics(self):
         calls = []
