@@ -385,14 +385,21 @@ def send_no_recommendation_digest(report: dict[str, Any], state_path: Path, cool
                 lines.append(f"  合约：{item['token_address']}")
     errors = report.get("errors") or []
     if errors:
-        lines.extend(["", "数据源异常："] + [f"• {str(error)[:180]}" for error in errors[:3]])
+        lines.extend(["", "数据源异常："] + [f"• {_safe_diagnostic_text(error, '未知数据源异常', 160)}" for error in errors[:3]])
     lines.extend(["", "说明：未通过完整安全与买盘验证的币不会冒充金狗推荐；观察名单不代表安全或买入建议。"])
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    # Persist an attempt marker before the external side effect. The workflow's
+    # always-run state saver publishes this cooldown even if a later step fails.
+    state["last_attempt_at"] = now.isoformat()
+    state["last_status"] = "no_recommendation_send_attempted"
+    state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
     result = _send_text(token, chat_id, "\n".join(lines)[:3900])
     if result.get("status") != "sent":
+        state["last_status"] = "no_recommendation_send_failed_or_unknown"
+        state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
         return {"status": "send_failed", "sent": 0, "message": result.get("message", "Telegram send failed")}
     state["last_sent_at"] = now.isoformat()
     state["last_status"] = "no_strict_candidates"
-    state_path.parent.mkdir(parents=True, exist_ok=True)
     state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
     return {"status": "sent", "sent": 1}
 
