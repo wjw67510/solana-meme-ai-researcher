@@ -123,7 +123,7 @@ def _fetch_transaction(
         meta = result.get("meta")
         transaction = result.get("transaction")
         signatures = transaction.get("signatures") if isinstance(transaction, dict) else None
-        if not isinstance(meta, dict) or meta.get("err") is not None:
+        if not isinstance(meta, dict) or "err" not in meta or meta.get("err") is not None:
             continue
         if not isinstance(signatures, list) or not signatures or signatures[0] != signature:
             continue
