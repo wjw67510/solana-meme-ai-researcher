@@ -108,6 +108,7 @@ class SecurityFallbackTests(unittest.TestCase):
             "hidden_owner": "0",
             "can_take_back_ownership": "0",
             "is_open_source": "1",
+            "is_proxy": "1",
             "creator_percent": "0.02",
             "holders": [{"percent": "0.01", "is_locked": 0} for _ in range(10)],
             "buy_tax": "0.12",
@@ -126,6 +127,7 @@ class SecurityFallbackTests(unittest.TestCase):
         self.assertEqual(len(result["normalized"]["token_holders_rank"]), 10)
         self.assertEqual(result["normalized"]["buy_tax"], 12.0)
         self.assertEqual(result["normalized"]["sell_tax"], 3.0)
+        self.assertEqual(result["normalized"]["is_proxy"], "1")
 
     def test_goplus_integer_zero_open_source_is_flagged(self):
         address = "0xclosedsource"
