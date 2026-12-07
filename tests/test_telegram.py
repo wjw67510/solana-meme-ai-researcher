@@ -129,6 +129,7 @@ class TelegramTests(unittest.TestCase):
                 "gem_score": 82, "gem_grade": "STRONG_WATCH",
                 "trade_action": "可考虑买入", "security_checked": True,
                 "security_complete": True, "security_fresh": True,
+                "security_checked_at": datetime.now(timezone.utc).isoformat(),
                 "short_window_signal": {"window": "5分钟", "buys": 8, "sells": 2, "buyers": 6, "buy_pressure_pct": 80},
                 "source_count": 2, "sources": ["DexScreener", "GeckoTerminal"],
                 "reasons": ["5分钟买盘较强"], "objections": ["合约安全尚未验证"],
@@ -447,6 +448,7 @@ class NoRecommendationDigestTests(unittest.TestCase):
             "chain": "solana", "gem_grade": "STRONG_WATCH",
             "trade_action": "可考虑买入", "security_checked": True,
             "security_complete": True, "security_fresh": True,
+            "security_checked_at": generated.isoformat(),
         }
         report = {
             "generated_at": generated.isoformat(),
@@ -482,6 +484,50 @@ class NoRecommendationDigestTests(unittest.TestCase):
         self.assertEqual(sent[1], "MintOne")
         self.assertIn("solana:MintOne", state)
         self.assertNotIn("solana:MintTwo", state)
+
+    def test_candidate_alert_rejects_stale_security_evidence_even_when_scan_is_fresh(self):
+        from datetime import datetime, timezone, timedelta
+        from pathlib import Path
+        from meme_researcher.telegram import send_candidate_alerts
+        now = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
+        candidate = {
+            "chain": "solana", "token_address": "MintStaleSecurity",
+            "gem_grade": "STRONG_WATCH", "trade_action": "可考虑买入",
+            "security_checked": True, "security_complete": True, "security_fresh": True,
+            "security_checked_at": (now - timedelta(minutes=16)).isoformat(),
+        }
+        report = {"generated_at": now.isoformat(),
+                  "decision_summary": {"top_candidates": [candidate]}}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"
+        }), patch("meme_researcher.telegram._send_text") as mocked:
+            result = send_candidate_alerts(
+                report, Path(folder) / "sent.json", now_provider=lambda: now
+            )
+        self.assertEqual(result["status"], "stale_security_evidence")
+        self.assertEqual(result["sent"], 0)
+        mocked.assert_not_called()
+
+    def test_candidate_alert_rejects_missing_security_timestamp(self):
+        from datetime import datetime, timezone
+        from pathlib import Path
+        from meme_researcher.telegram import send_candidate_alerts
+        now = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
+        candidate = {
+            "chain": "solana", "token_address": "MintNoSecurityTime",
+            "gem_grade": "STRONG_WATCH", "trade_action": "可考虑买入",
+            "security_checked": True, "security_complete": True, "security_fresh": True,
+        }
+        report = {"generated_at": now.isoformat(),
+                  "decision_summary": {"top_candidates": [candidate]}}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"
+        }), patch("meme_researcher.telegram._send_text") as mocked:
+            result = send_candidate_alerts(
+                report, Path(folder) / "sent.json", now_provider=lambda: now
+            )
+        self.assertEqual(result["status"], "stale_security_evidence")
+        mocked.assert_not_called()
 
     def test_candidate_alert_accepts_recent_timezone_aware_scan_timestamp(self):
         from datetime import datetime, timezone
