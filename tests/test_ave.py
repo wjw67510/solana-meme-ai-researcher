@@ -2,10 +2,32 @@ import os
 import unittest
 from unittest.mock import patch
 
-from meme_researcher.ave import discover_market_tokens, discover_new_tokens, summarize_contract_risk
+from meme_researcher.ave import _strict_count, discover_market_tokens, discover_new_tokens, summarize_contract_risk
+from meme_researcher.security_fallbacks import fetch_goplus_security
 
 
 class AveTests(unittest.TestCase):
+    def test_strict_count_rejects_fractional_decimal_before_float_rounding(self):
+        self.assertIsNone(_strict_count("99.99999999999999999"))
+        self.assertEqual(_strict_count("100"), 100)
+        self.assertEqual(_strict_count(0), 0)
+        self.assertEqual(_strict_count("0"), 0)
+
+    def test_goplus_invalid_boolean_holder_percent_makes_report_incomplete(self):
+        address = "0xabc"
+        row = {
+            "is_honeypot": "0", "cannot_buy": "0", "cannot_sell_all": "0",
+            "is_blacklisted": "0", "is_mintable": "0", "hidden_owner": "0",
+            "can_take_back_ownership": "0", "is_open_source": "1",
+            "creator_percent": "0.01",
+            "holders": [{"percent": True}] + [{"percent": "0.01"} for _ in range(9)],
+        }
+        def get_json(_url, timeout=15):
+            return {"code": 1, "result": {address: row}}
+        result = fetch_goplus_security("bsc", address, get_json)
+        self.assertFalse(result["complete"])
+        self.assertTrue(any("比例不完整" in field for field in result["missing_fields"]))
+
     def test_missing_key_skips_ave_without_network_call(self):
         with patch.dict(os.environ, {}, clear=True):
             rows, errors = discover_new_tokens()
