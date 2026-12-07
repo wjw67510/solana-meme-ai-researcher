@@ -40,7 +40,7 @@ def rpc_result(signature, block_time, log_messages, slot=999):
             "slot": slot,
             "blockTime": block_time,
             "transaction": {"signatures": [signature], "message": {}},
-            "meta": {"err": None, "logMessages": log_messages},
+            "meta": {"err": None, "logMessages": log_messages, "innerInstructions": []},
         }
     }
 
@@ -302,6 +302,45 @@ class RaydiumClmmSwapEventTests(unittest.TestCase):
         events = _raydium_events_from_inner_instructions(meta, transaction)
         self.assertEqual(len(events), 1)
         self.assertEqual(events[0]["pool_state"], self.pool)
+
+    def test_missing_null_or_malformed_event_channel_keeps_trade_unkeyed(self):
+        signature = "transaction-signature-missing-channel"
+        encoded = make_swap_event(self.pool_bytes, self.sender_bytes)
+        cases = [
+            {"err": None, "logMessages": logs_for(encoded), "innerInstructions": None},
+            {"err": None, "logMessages": logs_for(encoded)},
+            {"err": None, "logMessages": "not-a-list", "innerInstructions": []},
+            {"err": None, "logMessages": [], "innerInstructions": "not-a-list"},
+        ]
+        for meta in cases:
+            row = {"timestamp": 1001, "wallet_address": self.sender, "tx_hash": signature,
+                   "side": "buy", "token_delta": 10}
+            payload = {"result": {
+                "slot": 1, "blockTime": 1001,
+                "transaction": {
+                    "signatures": [signature],
+                    "message": {"accountKeys": [RAYDIUM_CLMM_PROGRAM_ID]},
+                },
+                "meta": meta,
+            }}
+            attached = attach_raydium_clmm_event_ids(
+                [row], self.pool, lambda *_args, _payload=payload, **_kwargs: _payload,
+                rpc_urls=["https://rpc.example"],
+            )
+            self.assertNotIn("event_id", attached[0])
+
+    def test_explicit_empty_event_channels_allow_log_event_matching(self):
+        signature = "transaction-signature-explicit-empty-inner"
+        encoded = make_swap_event(self.pool_bytes, self.sender_bytes)
+        result = rpc_result(signature, 1001, logs_for(encoded))
+        self.assertEqual(result["result"]["meta"]["innerInstructions"], [])
+        row = {"timestamp": 1001, "wallet_address": self.sender, "tx_hash": signature,
+               "side": "buy", "token_delta": 10}
+        attached = attach_raydium_clmm_event_ids(
+            [row], self.pool, lambda *_args, **_kwargs: result,
+            rpc_urls=["https://rpc.example"],
+        )
+        self.assertIn("event_id", attached[0])
 
     def test_truncated_logs_or_mixed_log_and_cpi_channels_never_assign_event_id(self):
         import base64
