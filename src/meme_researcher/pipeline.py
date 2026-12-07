@@ -38,6 +38,18 @@ DEX_BASE = "https://api.dexscreener.com"
 USER_AGENT = "solana-meme-ai-researcher/0.2 (+https://github.com/wjw67510/solana-meme-ai-researcher)"
 
 
+def update_rpc_http_budget_summary(
+    summary: dict[str, Any], budget: dict[str, Any], limit: int = 40
+) -> dict[str, Any]:
+    used = budget.get("used")
+    if isinstance(used, int) and not isinstance(used, bool) and used >= 0:
+        summary["rpc_http_requests_attempted"] = used
+    else:
+        summary["rpc_http_requests_attempted"] = None
+    summary["rpc_http_request_budget"] = limit
+    return summary
+
+
 def _is_http_429(exc: Exception) -> bool:
     """Recognize an explicit provider rate-limit response; do not infer from message text."""
     return isinstance(exc, HTTPError) and exc.code == 429
@@ -1029,6 +1041,9 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         )
         errors.extend(security_check_errors)
     total_security_checks = sum(security_checks_by_provider.values())
+    # Security mint-authority checks run after the wallet-flow summary is first built.
+    # Refresh the reported total only after every shared-budget RPC path has finished.
+    update_rpc_http_budget_summary(wallet_flow_summary, rpc_http_request_budget, limit=40)
     gmgn_summary = enrich_with_gmgn(results)
     errors.extend(gmgn_summary.get('errors', []))
     x_social_summary = collect_x_mentions(results)
