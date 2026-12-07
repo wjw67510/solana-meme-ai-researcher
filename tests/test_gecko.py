@@ -140,3 +140,46 @@ class GeckoNewPoolTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_future_pool_creation_time_is_not_used_as_zero_age(self):
+        from datetime import datetime, timedelta, timezone
+        future = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
+        payload = {
+            "data": [{
+                "type": "pool",
+                "attributes": {"address": "future-pool", "pool_created_at": future},
+                "relationships": {"base_token": {"data": {"id": "solana_FUTURE"}}},
+            }],
+            "included": [{
+                "type": "token", "id": "solana_FUTURE",
+                "attributes": {"address": "FutureMint"},
+            }],
+        }
+        row = discover_gecko_new_pools(lambda _: payload, "solana")[0]
+        self.assertIsNone(row["pool_age_hours"])
+        self.assertIsNone(row["pool_created_at_unix"])
+        self.assertTrue(any("位于未来" in flag for flag in row["risk_flags"]))
+
+    def test_future_pool_trade_is_rejected(self):
+        from datetime import datetime, timedelta, timezone
+        future = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
+        payload = {"data": [{
+            "id": "future-tx",
+            "attributes": {
+                "kind": "buy", "tx_from_address": "Buyer",
+                "block_timestamp": future, "to_token_amount": "100",
+                "volume_in_usd": "50",
+            },
+        }]}
+        self.assertEqual(fetch_gecko_pool_trades(lambda _: payload, "solana", "PoolA"), [])
+
+    def test_gecko_new_pool_limit_must_be_bounded_integer(self):
+        for limit in (True, 0, -1, 201, 1.5, "10"):
+            with self.subTest(limit=limit):
+                with self.assertRaises(ValueError):
+                    discover_gecko_new_pools(lambda _: {}, "solana", limit=limit)
+
+    def test_gecko_trade_feed_ignores_non_object_attributes_and_data(self):
+        self.assertEqual(fetch_gecko_pool_trades(lambda _: {"data": [{"attributes": []}, None]}, "solana", "PoolA"), [])
+        self.assertEqual(fetch_gecko_pool_trades(lambda _: {"data": {}}, "solana", "PoolA"), [])
