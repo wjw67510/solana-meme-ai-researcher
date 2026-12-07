@@ -295,6 +295,15 @@ class PipelineTests(unittest.TestCase):
 
 
 
+    def test_rpc_budget_summary_includes_late_mint_authority_requests(self):
+        from meme_researcher.pipeline import update_rpc_http_budget_summary
+        summary = {"rpc_http_requests_attempted": 10, "rpc_http_request_budget": 40}
+        budget = {"remaining": 28, "used": 12, "signatures_attempted": 4}
+        update_rpc_http_budget_summary(summary, budget, limit=40)
+        self.assertEqual(summary["rpc_http_requests_attempted"], 12)
+        self.assertEqual(summary["rpc_http_request_budget"], 40)
+
+
 class HistoryTests(unittest.TestCase):
     def test_adjacent_snapshots_measure_forward_change(self):
         import tempfile
