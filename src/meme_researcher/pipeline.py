@@ -596,14 +596,15 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             existing['sources'] = sorted(set(existing.get('sources', ['DexScreener']) + ['AVE']))
             existing['ave_source_topics'] = sorted(set(existing.get('ave_source_topics', []) + candidate.get('ave_source_topics', [])))
             existing['ave_price_change_24h_pct'] = candidate.get('price_change_24h_pct')
+            existing['ave_price_change_24h_invalid'] = bool(candidate.get('ave_price_change_24h_invalid'))
             existing['holders'] = candidate.get('holders')
             existing['ave_url'] = candidate.get('url')
             existing['ave_created_at'] = candidate.get('ave_created_at')
             _merge_ave_market_fields(existing, candidate)
         else:
             candidate['sources'] = ['AVE']
-            candidate['price_change_24h_pct'] = float(candidate.get('price_change_24h_pct') or 0)
-            candidate['ave_price_change_24h_pct'] = candidate['price_change_24h_pct']
+            candidate['price_change_24h_pct'] = candidate.get('price_change_24h_pct')
+            candidate['ave_price_change_24h_pct'] = candidate.get('price_change_24h_pct')
             candidate['pool_age_hours'] = None
             liq = float(candidate.get('liquidity_usd') or 0)
             vol = float(candidate.get('volume_24h_usd') or 0)
