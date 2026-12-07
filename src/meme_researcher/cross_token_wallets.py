@@ -325,22 +325,35 @@ def build_cross_token_association_graph(
     A funder-to-wallet edge is evidence of a transfer, not proof of common control.
     Clusters are scoped by exact chain and token to avoid cross-chain/address mixing.
     """
+    if isinstance(minimum_wallets_per_funder, bool) or not isinstance(minimum_wallets_per_funder, int) or minimum_wallets_per_funder < 2:
+        raise ValueError("minimum_wallets_per_funder must be an integer >= 2")
+    if isinstance(maximum_clusters, bool) or not isinstance(maximum_clusters, int) or not 1 <= maximum_clusters <= 500:
+        raise ValueError("maximum_clusters must be an integer between 1 and 500")
+
+    valid_rows = [row for row in observations if isinstance(row, dict)]
     by_funder: dict[tuple[str, str], set[str]] = {}
     by_token: dict[tuple[str, str], set[str]] = {}
-    for row in observations:
+    token_funders: dict[tuple[str, str], dict[str, set[str]]] = {}
+
+    for row in valid_rows:
         chain = str(row.get("chain") or "").strip().lower()
         token = normalize_chain_address(chain, row.get("token_address"))
         wallet = _wallet_identity(chain, row.get("wallet_address"))
         if not chain or not token or not wallet:
             continue
-        by_token.setdefault((chain, token), set()).add(wallet)
+        token_key = (chain, token)
+        by_token.setdefault(token_key, set()).add(wallet)
         direct_funders = row.get("direct_funders")
         if not isinstance(direct_funders, list):
-            direct_funders = []
-        for funder in direct_funders:
-            funder = normalize_chain_address(chain, funder)
-            if funder and funder != wallet:
-                by_funder.setdefault((chain, funder), set()).add(wallet)
+            continue
+        for raw_funder in direct_funders:
+            funder = normalize_chain_address(chain, raw_funder)
+            # Self-funding is not a relationship edge. Exclude it consistently
+            # from both cross-token clusters and same-token co-buyer groups.
+            if not funder or funder == wallet:
+                continue
+            by_funder.setdefault((chain, funder), set()).add(wallet)
+            token_funders.setdefault(token_key, {}).setdefault(funder, set()).add(wallet)
 
     clusters = []
     for (chain, funder), wallets in by_funder.items():
@@ -355,38 +368,27 @@ def build_cross_token_association_graph(
             "interpretation": "共同直接资金来源；不证明钱包由同一人控制，也不证明存在操纵",
         })
     clusters.sort(key=lambda x: (-x["recipient_wallet_count"], x["chain"], x["funder_wallet"]))
+
     repeated_co_buy_groups = []
-    for (chain, token), wallets in by_token.items():
-        # Shared funders must be present in the observed launch records for this token.
-        funders_for_token: dict[str, set[str]] = {}
-        for row in observations:
-            if str(row.get("chain") or "").lower() != chain or normalize_chain_address(chain, row.get("token_address")) != token:
+    for (chain, token), funders in token_funders.items():
+        for funder, recipients in funders.items():
+            if len(recipients) < minimum_wallets_per_funder:
                 continue
-            wallet = _wallet_identity(chain, row.get("wallet_address"))
-            if not wallet:
-                continue
-            direct_funders = row.get("direct_funders")
-            if not isinstance(direct_funders, list):
-                direct_funders = []
-            for funder in direct_funders:
-                normalized_funder = normalize_chain_address(chain, funder)
-                if normalized_funder:
-                    funders_for_token.setdefault(normalized_funder, set()).add(wallet)
-        for funder, recipients in funders_for_token.items():
-            if len(recipients) >= minimum_wallets_per_funder:
-                repeated_co_buy_groups.append({
-                    "chain": chain, "token_address": token,
-                    "funder_wallet": funder,
-                    "wallets": sorted(recipients)[:25],
-                    "wallet_count": len(recipients),
-                    "evidence": "same_explicit_funder_and_same_token_early_buyer_cohort",
-                })
-    repeated_co_buy_groups.sort(key=lambda x: (-x["wallet_count"], x["chain"], x["token_address"]))
+            repeated_co_buy_groups.append({
+                "chain": chain,
+                "token_address": token,
+                "funder_wallet": funder,
+                "wallets": sorted(recipients)[:25],
+                "wallet_count": len(recipients),
+                "evidence": "same_explicit_funder_and_same_token_early_buyer_cohort",
+            })
+    repeated_co_buy_groups.sort(key=lambda x: (-x["wallet_count"], x["chain"], x["token_address"], x["funder_wallet"]))
     return {
         "status": "observed" if clusters or repeated_co_buy_groups else "no_verified_shared_funding_links",
         "direct_funder_clusters": clusters[:maximum_clusters],
         "same_token_early_buyer_groups": repeated_co_buy_groups[:maximum_clusters],
         "cluster_count": len(clusters),
         "same_token_group_count": len(repeated_co_buy_groups),
+        "invalid_observation_rows": len(observations) - len(valid_rows),
         "note": "只使用明确解码的直接原生币转账作为资金边；未追踪多跳资金路径。共同资金来源仅是链上关联线索，不等于共同控制、团队身份或恶意协同行为。时间相近、金额相似不会自动建立关系。",
     }
