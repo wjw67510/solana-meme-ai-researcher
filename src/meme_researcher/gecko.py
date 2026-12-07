@@ -210,6 +210,9 @@ def fetch_gecko_pool_trades(
         amount = _optional_num(attrs.get("to_token_amount") if side == "buy" else attrs.get("from_token_amount"))
         if amount is None or amount <= 0:
             continue
+        volume_usd = _optional_num(attrs.get("volume_in_usd"))
+        if volume_usd is not None and volume_usd <= 0:
+            volume_usd = None
         slot = attrs.get("block_number")
         try:
             slot = int(slot) if slot is not None else None
@@ -224,7 +227,7 @@ def fetch_gecko_pool_trades(
             "side": side,
             "token_delta": amount,
             "tx_hash": attrs.get("tx_hash") or item.get("id"),
-            "volume_usd": _optional_num(attrs.get("volume_in_usd")),
+            "volume_usd": volume_usd,
             "source": "GeckoTerminal",
         })
     return rows
