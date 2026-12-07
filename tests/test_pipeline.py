@@ -390,7 +390,19 @@ class EarlyTokenDecisionTests(unittest.TestCase):
                 "ave_risk_checked": True, "security_checked_at": datetime.now(timezone.utc).isoformat(), "ave_security_complete": True,
                 "ave_security_missing_fields": [], "ave_security_status": "关键风险字段齐全",
                 "rugcheck_lp_locked_pct": 100,
-                "goplus_lp_holder_analysis": {"lock_coverage_complete": True, "locked_lp_share_pct": 100}}
+                "goplus_lp_holder_analysis": {"lock_coverage_complete": True, "locked_lp_share_pct": 100},
+                "wallet_flow": {
+                    "status": "observed",
+                    "flow_quality": {
+                        "status": "BUY_SIDE_BUILDING", "evidence_complete": True,
+                        "unique_buyers_5m": 5, "buy_sell_amount_ratio_5m": 1.8,
+                        "top_buyer_token_share_5m_pct": 25,
+                    },
+                    "wallet_behavior": {
+                        "creator_wallet": "CREATOR",
+                        "creator_sell_status": "no_creator_sell_in_observed_feed",
+                    },
+                }}
 
     def test_fresh_active_token_can_be_recommended_for_research(self):
         from meme_researcher.decision import assess_token
@@ -401,6 +413,48 @@ class EarlyTokenDecisionTests(unittest.TestCase):
         self.assertEqual(result["gem_grade"], "STRONG_WATCH")
         self.assertGreaterEqual(result["gem_score"], 70)
 
+
+    def test_missing_independent_wallet_flow_never_reaches_strong_watch(self):
+        from meme_researcher.decision import assess_token
+        x = self.candidate(1.0)
+        x.pop("wallet_flow")
+        result = assess_token(x)
+        self.assertEqual(result["gem_grade"], "WATCH")
+        self.assertEqual(result["trade_action"], "不买")
+        self.assertFalse(result["wallet_quality_gate"]["passed"])
+        self.assertTrue(any("独立钱包成交尚未核验" in item for item in result["wallet_quality_gate"]["blockers"]))
+
+    def test_incomplete_wallet_flow_sell_coverage_never_reaches_strong_watch(self):
+        from meme_researcher.decision import assess_token
+        x = self.candidate(1.0)
+        x["wallet_flow"]["flow_quality"]["evidence_complete"] = False
+        result = assess_token(x)
+        self.assertEqual(result["gem_grade"], "WATCH")
+        self.assertTrue(any("成交覆盖不完整" in item for item in result["wallet_quality_gate"]["blockers"]))
+
+    def test_wallet_flow_sell_pressure_never_reaches_strong_watch(self):
+        from meme_researcher.decision import assess_token
+        x = self.candidate(1.0)
+        x["wallet_flow"]["flow_quality"]["status"] = "SELL_PRESSURE"
+        result = assess_token(x)
+        self.assertEqual(result["gem_grade"], "WATCH")
+        self.assertTrue(any("未形成健康买盘" in item for item in result["wallet_quality_gate"]["blockers"]))
+
+    def test_creator_wallet_unknown_never_reaches_strong_watch(self):
+        from meme_researcher.decision import assess_token
+        x = self.candidate(1.0)
+        x["wallet_flow"]["wallet_behavior"].pop("creator_wallet")
+        result = assess_token(x)
+        self.assertEqual(result["gem_grade"], "WATCH")
+        self.assertTrue(any("创建者钱包地址未知" in item for item in result["wallet_quality_gate"]["blockers"]))
+
+    def test_concentrated_early_buyer_never_reaches_strong_watch(self):
+        from meme_researcher.decision import assess_token
+        x = self.candidate(1.0)
+        x["wallet_flow"]["flow_quality"]["top_buyer_token_share_5m_pct"] = 65
+        result = assess_token(x)
+        self.assertEqual(result["gem_grade"], "WATCH")
+        self.assertTrue(any("买入过度集中" in item for item in result["wallet_quality_gate"]["blockers"]))
 
     def test_short_window_sell_pressure_blocks_recommendation(self):
         from meme_researcher.decision import assess_token
