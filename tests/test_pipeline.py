@@ -485,6 +485,46 @@ class EarlyTokenDecisionTests(unittest.TestCase):
         self.assertFalse(result["wallet_flow_confirmation"]["passed"])
         self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
 
+    def test_gecko_rows_without_decoded_event_ids_never_enter_strong_shortlist(self):
+        from datetime import datetime, timezone, timedelta
+        from meme_researcher.gecko import fetch_gecko_pool_trades
+        from meme_researcher.wallet_flow import analyze_early_wallet_flow
+        from meme_researcher.decision import build_decisions
+
+        now = datetime.now(timezone.utc)
+        data = []
+        for index in range(7):
+            side = "buy" if index < 5 else "sell"
+            wallet = f"wallet-{index}"
+            data.append({
+                "id": f"gecko-row-{index}",
+                "attributes": {
+                    "kind": side,
+                    "tx_from_address": wallet,
+                    "block_timestamp": (now - timedelta(seconds=60 - index)).isoformat(),
+                    "to_token_amount": "10" if side == "buy" else None,
+                    "from_token_amount": "10" if side == "sell" else None,
+                    "volume_in_usd": "100",
+                    "tx_hash": f"transaction-{index}",
+                },
+            })
+        trades = fetch_gecko_pool_trades(
+            lambda _url: {"data": data}, "solana", "RaydiumUnsupportedPool",
+        )
+        self.assertEqual(len(trades), 7)
+        self.assertTrue(all("event_id" not in row for row in trades))
+        flow = analyze_early_wallet_flow(trades, (now - timedelta(seconds=120)).timestamp())
+        self.assertEqual(
+            flow["observation_coverage"]["valid_rows_without_stable_event_id_retained"], 7
+        )
+
+        candidate = self.candidate(1.0)
+        candidate["wallet_flow"] = flow
+        result = build_decisions([candidate])
+        self.assertFalse(candidate["wallet_flow_confirmation"]["passed"])
+        self.assertEqual(result["shortlist_count"], 0)
+        self.assertEqual(result["status"], "NO_RECOMMENDATION")
+
     def test_fresh_active_token_can_be_recommended_for_research(self):
         from meme_researcher.decision import assess_token
         result = assess_token(self.candidate(1.0))
