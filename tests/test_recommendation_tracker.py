@@ -971,6 +971,7 @@ class RecommendationTrackerTests(unittest.TestCase):
 
     def test_tracker_atomic_write_keeps_previous_state_on_replace_failure(self):
         import json
+        from unittest.mock import patch
         from meme_researcher.recommendation_tracker import _atomic_write_json
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "tracker.json"
