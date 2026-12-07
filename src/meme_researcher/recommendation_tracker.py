@@ -352,6 +352,64 @@ def _outcome_attribution(records: list[dict[str, Any]], min_sample: int = 5) -> 
     return result
 
 
+
+
+def _adverse_outcome_diagnostics(records: list[dict[str, Any]], min_sample: int = 5) -> dict[str, Any]:
+    """Bucket fixed-horizon price-proxy returns to expose failure frequency without ranking tokens."""
+    report: dict[str, Any] = {
+        "minimum_sample_for_pattern": min_sample,
+        "horizons": {},
+        "note": "仅为推荐后池价代理表现分布；跌幅不等于已证实跑路，未观测数据不补零，也不构成买入信号。",
+    }
+    buckets = (
+        ("severe_loss_le_minus_50", lambda value: value <= -50.0),
+        ("loss_minus_50_to_minus_20", lambda value: -50.0 < value <= -20.0),
+        ("loss_minus_20_to_zero", lambda value: -20.0 < value < 0.0),
+        ("flat", lambda value: value == 0.0),
+        ("gain_zero_to_100", lambda value: 0.0 < value < 100.0),
+        ("gain_at_least_100", lambda value: value >= 100.0),
+    )
+    for horizon in ("5m", "15m", "1h", "6h"):
+        values: list[float] = []
+        pending = missed = invalid = 0
+        for record in records:
+            horizons = record.get("forward_horizons")
+            outcome = horizons.get(horizon) if isinstance(horizons, dict) else None
+            if not isinstance(outcome, dict):
+                pending += 1
+                continue
+            status = outcome.get("status")
+            if status == "pending":
+                pending += 1
+            elif status == "missed_window":
+                missed += 1
+            elif status == "observed":
+                value = _finite(outcome.get("return_pct"))
+                if value is None:
+                    invalid += 1
+                else:
+                    values.append(value)
+            else:
+                invalid += 1
+        count = len(values)
+        distribution = {}
+        for name, predicate in buckets:
+            matched = sum(predicate(value) for value in values)
+            distribution[name] = {
+                "count": matched,
+                "rate_pct": round(matched / count * 100, 2) if count else None,
+            }
+        report["horizons"][horizon] = {
+            "observed_count": count,
+            "pending_count": pending,
+            "missed_window_count": missed,
+            "invalid_count": invalid,
+            "distribution": distribution,
+            "sample_status": "达到最低观察数" if count >= min_sample else "样本不足，仅作记录",
+        }
+    return report
+
+
 def load_recommendation_targets(path: Path, limit: int = 20) -> list[dict[str, Any]]:
     """Return most recently checked recommendation identities for bounded price refresh."""
     state = _load(path)
@@ -710,5 +768,6 @@ def update_recommendation_tracker(
         "records": records_for_report,
         "forward_performance": _forward_horizon_summary(output),
         "outcome_attribution": _outcome_attribution(output),
+        "adverse_outcome_diagnostics": _adverse_outcome_diagnostics(output),
         "note": "固定期限结果只统计窗口内真实取得的池价代理；错过窗口单独计数，缺失不补零。它不是钱包真实成交盈亏，也不代表可复制收益。",
     }
