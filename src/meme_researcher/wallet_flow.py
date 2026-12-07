@@ -264,6 +264,61 @@ def _build_risk_timeline(
         "note": "仅对带时间戳的价格/流动性快照和明确分类的池内卖出做时间邻近检查；5分钟内同时出现不证明因果。缺失数据不代表没有风险或没有卖出。",
     }
 
+def assess_turnover_quality(window: dict[str, Any]) -> dict[str, Any]:
+    """Flag low-diversity turnover patterns; never claim wash trading as fact."""
+    def count(key: str) -> int | None:
+        value = window.get(key)
+        if value is None or isinstance(value, bool):
+            return None
+        try:
+            parsed = int(value)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        return parsed if parsed >= 0 else None
+
+    transactions = count("transactions")
+    buys = count("buy_transactions")
+    sells = count("sell_transactions")
+    buyers = count("independent_buyers")
+    sellers = count("independent_sellers")
+    repeat_rate = _number(window.get("repeat_buyer_rate_pct"))
+    top_share = _number((window.get("token_amount_concentration") or {}).get("top1_share_pct"))
+    net_buy = _number(window.get("net_buy_token_amount"))
+    ratio = window.get("buy_sell_amount_ratio")
+    wallets = window.get("wallets")
+    unique_wallets = len(set(wallets)) if isinstance(wallets, list) and wallets else None
+    tx_per_wallet = round(transactions / unique_wallets, 2) if transactions is not None and unique_wallets else None
+    if None in (transactions, buys, sells, buyers, sellers):
+        return {"status": "UNKNOWN", "transactions": transactions, "unique_wallets": unique_wallets,
+                "transactions_per_wallet": tx_per_wallet, "flags": ["交易或独立钱包数据不完整，无法判断换手质量"],
+                "note": "交易笔数和成交额不能单独证明真实活跃；重复成交也可能来自机器人或同一批钱包。"}
+    flags = []
+    if transactions >= 20 and unique_wallets is not None and unique_wallets <= 3:
+        flags.append("交易笔数较多但独立钱包极少，存在循环交易/刷量调查线索")
+    if repeat_rate is not None and repeat_rate >= 50:
+        flags.append("重复买家比例偏高，新增参与者不足")
+    if top_share is not None and top_share >= 50:
+        flags.append("买入代币数量高度集中，换手广度不足")
+    if isinstance(ratio, (int, float)) and not isinstance(ratio, bool) and ratio < 0.8:
+        flags.append("卖出代币数量明显超过买入，成交活跃但资金方向偏空")
+    if net_buy is not None and net_buy <= 0:
+        flags.append("可观察窗口净买入代币量不为正")
+    complete = transactions > 0 and buyers > 0 and sellers > 0 and buys > 0 and sells > 0 and net_buy is not None
+    if not complete:
+        status = "INCOMPLETE"
+    elif len(flags) >= 2:
+        status = "LOW_QUALITY_TURNOVER"
+    elif not flags and buyers >= 5 and sellers >= 2 and net_buy > 0:
+        status = "BROAD_PARTICIPATION"
+    else:
+        status = "MIXED"
+    return {"status": status, "transactions": transactions, "buy_transactions": buys,
+            "sell_transactions": sells, "independent_buyers": buyers, "independent_sellers": sellers,
+            "unique_wallets": unique_wallets, "transactions_per_wallet": tx_per_wallet,
+            "repeat_buyer_rate_pct": repeat_rate, "top_buyer_token_share_pct": top_share,
+            "net_buy_token_amount": net_buy, "flags": flags,
+            "note": "高交易笔数/成交额只代表成交活跃，不代表有机需求；循环交易线索需要结合钱包资金来源、交易对手和时间序列进一步核验。此状态不单独触发买入。"}
+
 def analyze_early_wallet_flow(
     transactions: list[dict[str, Any]],
     launch_timestamp: int | float,
@@ -697,8 +752,10 @@ def analyze_early_wallet_flow(
         flow_status = "BUY_SIDE_BUILDING"
     else:
         flow_status = "MIXED"
+    turnover_quality = assess_turnover_quality(five)
     flow_quality = {
         "status": flow_status,
+        "turnover_quality": turnover_quality,
         "unique_buyer_growth_1m_to_5m_pct": buyer_growth,
         "unique_buyers_1m": one["independent_buyers"],
         "unique_buyers_3m": three["independent_buyers"],
