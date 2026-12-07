@@ -157,8 +157,11 @@ def load_price_observations(
             identity = token_identity(item.get("chain") or "solana", item.get("token_address"))
             if identity != target:
                 continue
+            raw_price = item.get("price_usd")
+            if isinstance(raw_price, bool) or raw_price in (None, ""):
+                continue
             try:
-                price = float(item.get("price_usd"))
+                price = float(raw_price)
             except (TypeError, ValueError, OverflowError):
                 continue
             if not math.isfinite(price) or price <= 0:
