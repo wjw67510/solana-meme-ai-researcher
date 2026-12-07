@@ -85,6 +85,7 @@ class HistoryEvidenceValidationTests(unittest.TestCase):
 
     def test_performance_review_ignores_invalid_times_and_sorts_by_timestamp(self):
         from meme_researcher.history import review_history
+        now = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
         rows = [
             {"generated_at": "2026-12-07T11:00:00+00:00", "results": [
                 {"chain": "solana", "token_address": "Mint", "price_usd": 20}]},
