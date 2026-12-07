@@ -127,6 +127,27 @@ def filter_revoked_candidates(
     return kept, excluded
 
 
+def exclude_revoked_from_decision_summary(
+    summary: dict[str, Any],
+    revoked_identities: set[tuple[str, str]],
+) -> int:
+    """Apply the durable revocation ledger to global and per-chain alert shortlists."""
+    original_top = summary.get("top_candidates") or []
+    summary["top_candidates"], excluded = filter_revoked_candidates(original_top, revoked_identities)
+    summary["revoked_excluded_count"] = excluded
+    summary["status"] = "STRONG_CANDIDATES_AVAILABLE" if summary["top_candidates"] else "NO_STRONG_CANDIDATES"
+    for chain, chain_decision in (summary.get("by_chain") or {}).items():
+        candidates = chain_decision.get("top_candidates") or []
+        chain_decision["top_candidates"], chain_excluded = filter_revoked_candidates(
+            candidates, revoked_identities, default_chain=chain
+        )
+        if "shortlist_count" in chain_decision:
+            chain_decision["shortlist_count"] = max(
+                0, int(chain_decision.get("shortlist_count") or 0) - chain_excluded
+            )
+    return excluded
+
+
 def load_recommendation_targets(path: Path, limit: int = 20) -> list[dict[str, Any]]:
     """Return most recently checked recommendation identities for bounded price refresh."""
     state = _load(path)
