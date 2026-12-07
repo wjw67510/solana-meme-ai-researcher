@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 
 from meme_researcher.recommendation_tracker import (
+    acknowledge_security_alerts,
     load_recommendation_targets,
     update_recommendation_tracker,
 )
@@ -1137,6 +1138,64 @@ class RecommendationTrackerTests(unittest.TestCase):
             row = changed["records"][0]
             self.assertFalse(row["security_alert_this_run"])
             self.assertEqual(row["security_new_risk_flags"], [])
+
+    def test_same_revocation_evidence_does_not_requeue_after_successful_ack(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            update_recommendation_tracker(path, [], [{
+                "chain": "base", "token_address": "0xNoRepeatRevocation", "price_usd": 1,
+                "security_checked_at": "2026-12-07T00:00:00+00:00",
+                "honeypot_is_result": {"is_honeypot": False},
+            }], observed_at="2026-12-07T00:00:00+00:00")
+            revoked = update_recommendation_tracker(path, [{
+                "chain": "base", "token_address": "0xNoRepeatRevocation", "price_usd": 1,
+                "security_checked_at": "2026-12-07T00:05:00+00:00",
+                "honeypot_is_result": {"is_honeypot": True},
+            }], [], observed_at="2026-12-07T00:05:00+00:00")
+            row = revoked["records"][0]
+            self.assertTrue(row["security_alert_pending"])
+            event = {
+                "chain": "base", "token_address": "0xNoRepeatRevocation",
+                "event_id": row["security_alert_pending_event_id"],
+                "pending_reasons": row["security_alert_pending_reasons"],
+                "observed_risks": row["security_alert_pending_observed_risks"],
+            }
+            self.assertEqual(acknowledge_security_alerts(path, [event]), 1)
+            repeated = update_recommendation_tracker(path, [{
+                "chain": "base", "token_address": "0xNoRepeatRevocation", "price_usd": 1,
+                "security_checked_at": "2026-12-07T00:10:00+00:00",
+                "honeypot_is_result": {"is_honeypot": True},
+            }], [], observed_at="2026-12-07T00:10:00+00:00")
+            row = repeated["records"][0]
+            self.assertTrue(row["recommendation_revoked"])
+            self.assertFalse(row["recommendation_revoked_this_run"])
+            self.assertFalse(row["security_alert_this_run"])
+            self.assertFalse(row["security_alert_pending"])
+
+    def test_rugcheck_same_named_risk_severity_upgrade_alerts_once(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            update_recommendation_tracker(path, [], [{
+                "chain": "solana", "token_address": "MintSeverityUpgrade", "price_usd": 1,
+                "security_checked_at": "2026-12-07T00:00:00+00:00",
+                "security_complete": True, "ave_risk_flags": ["RugCheck 警告：LP unlocked"],
+            }], observed_at="2026-12-07T00:00:00+00:00")
+            upgraded = update_recommendation_tracker(path, [{
+                "chain": "solana", "token_address": "MintSeverityUpgrade", "price_usd": 1,
+                "security_checked_at": "2026-12-07T00:05:00+00:00",
+                "security_complete": True, "ave_risk_flags": ["RugCheck 高风险：LP unlocked"],
+            }], [], observed_at="2026-12-07T00:05:00+00:00")
+            self.assertTrue(upgraded["records"][0]["security_alert_this_run"])
+            self.assertEqual(upgraded["records"][0]["security_new_risk_flags"], [
+                "RugCheck 高风险：LP unlocked"
+            ])
+            unchanged = update_recommendation_tracker(path, [{
+                "chain": "solana", "token_address": "MintSeverityUpgrade", "price_usd": 1,
+                "security_checked_at": "2026-12-07T00:10:00+00:00",
+                "security_complete": True, "ave_risk_flags": ["RugCheck 高风险：LP unlocked"],
+            }], [], observed_at="2026-12-07T00:10:00+00:00")
+            self.assertFalse(unchanged["records"][0]["security_alert_this_run"])
+
 
 if __name__ == "__main__":
     unittest.main()
