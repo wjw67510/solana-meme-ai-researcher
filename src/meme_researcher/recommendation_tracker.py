@@ -3,11 +3,33 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from meme_researcher.identity import token_identity
+
+
+def _atomic_write_json(path: Path, value: dict[str, Any]) -> None:
+    """Atomically replace a JSON state file; a failed write leaves the old file intact."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent)
+    )
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            json.dump(value, stream, ensure_ascii=False, indent=2)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary_name, path)
+    except Exception:
+        try:
+            os.unlink(temporary_name)
+        except OSError:
+            pass
+        raise
 
 
 def _finite(value: Any) -> float | None:
@@ -896,8 +918,7 @@ def update_recommendation_tracker(
             for chain, address in sorted(revoked_identities)
         ],
     }
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    _atomic_write_json(path, state)
 
     records_for_report = []
     for item in reversed(output):
