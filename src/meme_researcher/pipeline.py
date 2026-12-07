@@ -806,11 +806,14 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             gp_summary = summarize_contract_risk(gp_normalized) if gp_normalized else {}
             candidate["security_provider"] = " + ".join(name for name, _ in provider_results) or "无可用安全源"
             candidate["security_provider_results"] = {
-                name: {"status": value.get("status") or value.get("ave_security_status") or ("complete" if value.get("ave_security_complete") else "partial"), "complete": _provider_bool(value.get("complete")) or _provider_bool(value.get("ave_security_complete")),
+                name: {"status": value.get("status") or value.get("ave_security_status") or ("complete" if _provider_bool(value.get("ave_security_complete")) else "partial"), "complete": _provider_bool(value.get("complete")) or _provider_bool(value.get("ave_security_complete")),
                        "missing_fields": value.get("missing_fields") or value.get("ave_security_missing_fields") or []}
                 for name, value in provider_results
             }
-            candidate["ave_risk_checked"] = bool(provider_results)
+            candidate["ave_risk_checked"] = any(
+                _provider_bool(value.get("checked")) or _provider_bool(value.get("ave_risk_checked"))
+                for _, value in provider_results
+            )
             candidate["ave_security_complete"] = (
                 _provider_bool(ave.get("ave_security_complete")) or _provider_bool(gp.get("complete"))
             )
