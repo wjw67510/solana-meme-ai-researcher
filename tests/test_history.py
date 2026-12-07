@@ -146,6 +146,58 @@ class HistoryEvidenceValidationTests(unittest.TestCase):
             result = review_history(path, now=now)
         self.assertEqual(result["sample_count"], 0)
 
+    def test_consumers_reject_future_timestamps_inside_parser_tolerance(self):
+        from datetime import timedelta
+        now = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
+        timestamps = [
+            (now + timedelta(seconds=1)).isoformat(),
+            (now + timedelta(seconds=300)).isoformat(),
+            now.isoformat(),
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            liquidity_path = Path(folder) / "liquidity.jsonl"
+            price_path = Path(folder) / "price.jsonl"
+            liquidity_rows = []
+            price_rows = []
+            for index, timestamp in enumerate(timestamps, start=1):
+                liquidity_rows.append({
+                    "generated_at": timestamp,
+                    "results": [{"chain": "solana", "token_address": "Mint", "liquidity_usd": index * 100}],
+                })
+                price_rows.append({
+                    "generated_at": timestamp,
+                    "results": [{"chain": "solana", "token_address": "Mint", "price_usd": index}],
+                })
+            liquidity_path.write_text("".join(json.dumps(row) + "\\n" for row in liquidity_rows), encoding="utf-8")
+            price_path.write_text("".join(json.dumps(row) + "\\n" for row in price_rows), encoding="utf-8")
+            liquidity = load_liquidity_observations(liquidity_path, "solana", "Mint", now=now)
+            prices = load_price_observations(price_path, "solana", "Mint", now=now)
+        self.assertEqual([row["liquidity_usd"] for row in liquidity], [300])
+        self.assertEqual([row["price_usd"] for row in prices], [3])
+
+    def test_parser_tolerance_and_history_review_consumer_boundary_are_distinct(self):
+        from datetime import timedelta
+        from meme_researcher.history import review_history
+        now = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
+        self.assertIsNotNone(_aware_timestamp((now + timedelta(seconds=300)).isoformat(), now=now))
+        self.assertIsNone(_aware_timestamp((now + timedelta(seconds=301)).isoformat(), now=now))
+        rows = [
+            {"generated_at": (now - timedelta(seconds=60)).isoformat(), "results": [
+                {"chain": "solana", "token_address": "Mint", "price_usd": 10}]},
+            {"generated_at": (now + timedelta(seconds=1)).isoformat(), "results": [
+                {"chain": "solana", "token_address": "Mint", "price_usd": 100}]},
+            {"generated_at": (now + timedelta(seconds=300)).isoformat(), "results": [
+                {"chain": "solana", "token_address": "Mint", "price_usd": 1000}]},
+            {"generated_at": now.isoformat(), "results": [
+                {"chain": "solana", "token_address": "Mint", "price_usd": 20}]},
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "history.jsonl"
+            path.write_text("".join(json.dumps(row) + "\\n" for row in rows), encoding="utf-8")
+            result = review_history(path, now=now)
+        self.assertEqual(result["sample_count"], 1)
+        self.assertEqual(result["average_forward_return_pct"], 100.0)
+
     def test_invalid_numeric_evidence_is_not_coerced_to_zero(self):
         for value in (True, False, "unknown", float("nan"), float("inf"), 10**10000):
             self.assertIsNone(_finite_number(value))
