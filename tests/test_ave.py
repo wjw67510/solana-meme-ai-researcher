@@ -76,6 +76,52 @@ class AveTests(unittest.TestCase):
         self.assertEqual(result["ave_top10_holder_percent"], 20.0)
         self.assertEqual(result["ave_creator_percent"], 1.2)
 
+
+    def test_market_discovery_preserves_malformed_numeric_fields_as_unknown(self):
+        payload = [{
+            "chain": "solana", "token": "MintMalformed", "name": "Malformed", "symbol": "BAD",
+            "price": "NaN", "tvl": "not-a-number", "tx_volume_u_24h": float("inf"),
+            "buy_tx_count_24h": True, "sell_tx_count_24h": "-2",
+            "price_change_24h": "unknown", "fdv": "-Infinity", "market_cap": "bad",
+            "holders": "many",
+        }]
+        with patch.dict(os.environ, {"AVE_API_KEY": "test-key"}):
+            with patch("meme_researcher.ave._request", side_effect=lambda path, params=None: payload if params and params.get("topic") == "new" else []):
+                rows, errors = discover_market_tokens()
+        self.assertEqual(errors, [])
+        row = rows[0]
+        for field in ("price_usd", "liquidity_usd", "volume_24h_usd", "buys_24h",
+                      "sells_24h", "price_change_24h_pct", "fdv_usd", "market_cap_usd", "holders"):
+            self.assertIsNone(row[field], field)
+
+    def test_contract_risk_malformed_creator_and_holder_percentages_are_incomplete(self):
+        payload = {
+            "is_honeypot": False, "cannot_buy": False, "cannot_sell_all": False,
+            "has_black_method": False, "has_mint_method": False,
+            "hidden_owner": False, "can_take_back_ownership": False,
+            "creator_percent": "NaN",
+            "token_holders_rank": [{"percent": "not-a-number", "is_lp": False}] +
+                                  [{"percent": 0.01, "is_lp": False} for _ in range(9)],
+            "err_code": "0",
+        }
+        result = summarize_contract_risk(payload)
+        self.assertFalse(result["ave_security_complete"])
+        self.assertIsNone(result["ave_creator_percent"])
+        self.assertIsNone(result["ave_top10_holder_percent"])
+        self.assertTrue(any("creator_percent" in field for field in result["ave_security_missing_fields"]))
+        self.assertTrue(any("token_holders_rank.percent" in field for field in result["ave_security_missing_fields"]))
+
+    def test_zero_is_a_valid_explicit_market_value(self):
+        payload = [{"chain": "solana", "token": "MintZero", "name": "Zero", "symbol": "ZERO",
+                    "tvl": 0, "tx_volume_u_24h": 0, "buy_tx_count_24h": 0, "sell_tx_count_24h": 0}]
+        with patch.dict(os.environ, {"AVE_API_KEY": "test-key"}):
+            with patch("meme_researcher.ave._request", side_effect=lambda path, params=None: payload if params and params.get("topic") == "new" else []):
+                rows, _ = discover_market_tokens()
+        self.assertEqual(rows[0]["liquidity_usd"], 0.0)
+        self.assertEqual(rows[0]["volume_24h_usd"], 0.0)
+        self.assertEqual(rows[0]["buys_24h"], 0)
+        self.assertEqual(rows[0]["sells_24h"], 0)
+
     def test_market_discovery_sweeps_and_deduplicates_topics(self):
         calls = []
         def fake_request(path, params=None):
