@@ -509,6 +509,7 @@ def send_recommendation_followup_alerts(
             "🚨 快速流动性撤出告警｜独立事件消息",
             token_label,
             "告警依据：" + "；".join(reasons),
+            f"流动性区间变化：{row.get('liquidity_interval_change_pct') if row.get('liquidity_interval_change_pct') is not None else '未知'}% / {row.get('liquidity_interval_minutes') if row.get('liquidity_interval_minutes') is not None else '未知'}分钟",
             f"最近有效流动性：{_money(row.get('current_liquidity_usd'))}",
             f"最近观察时间：{row.get('last_checked_at') or '未知'}",
             f"合约：{row.get('token_address')}",
