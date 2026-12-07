@@ -232,8 +232,17 @@ def collect_x_mentions(
                 unique[handle] = post
         ordered = sorted(unique.values(), key=lambda x: x.get("published_at") or "", reverse=True)
         matched += len(ordered)
-        disclosed_accounts = [post["handle"] for post in ordered if post.get("disclosure_flag") is True]
-        unmarked_accounts = [post["handle"] for post in ordered if post.get("disclosure_flag") is not True]
+        # Account-level disclosure is aggregated across every matching post in
+        # this monitoring window, not only the newest post retained for display.
+        disclosed_accounts = sorted({
+            post["handle"] for post in mentions if post.get("disclosure_flag") is True
+        })
+        latest_unmarked_accounts = [
+            post["handle"] for post in ordered if post.get("disclosure_flag") is not True
+        ]
+        unmarked_accounts = [
+            handle for handle in latest_unmarked_accounts if handle not in set(disclosed_accounts)
+        ]
         candidate["x_mention_count"] = len(ordered)
         candidate["x_mention_accounts"] = [post["handle"] for post in ordered]
         candidate["x_mention_posts"] = ordered[:5]
@@ -246,6 +255,8 @@ def collect_x_mentions(
             "accounts_without_detected_disclosure_marker": len(unmarked_accounts),
             "disclosure_flagged_handles": disclosed_accounts,
             "unmarked_handles": unmarked_accounts,
+            "latest_post_unmarked_handles": latest_unmarked_accounts,
+            "disclosure_scope": "all_matching_posts_in_current_monitoring_window",
             "community_activity_verified": False,
             "note": "只代表配置的公开监控账号发布过精确合约地址提及；未检测到广告标记不等于自然推荐，也不证明项目社区真实活跃或账号与项目方有关。",
         }
