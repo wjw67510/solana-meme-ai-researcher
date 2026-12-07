@@ -189,8 +189,11 @@ class SolanaLaunchStreamTests(unittest.TestCase):
             if method == "getSignaturesForAddress":
                 return [{"signature": "sig", "blockTime": 1500, "err": None}]
             return {"meta": {"err": None}, "transaction": {"message": {"instructions": []}}}
-        edges = fetch_direct_funding_edges(["BUYER"], 2000, rpc_call=fake_rpc)
+        diagnostics = {}
+        edges = fetch_direct_funding_edges(["BUYER"], 2000, rpc_call=fake_rpc, diagnostics=diagnostics)
         self.assertEqual(edges, {})
+        self.assertEqual(diagnostics["status"], "sampled_no_transfer_observed")
+        self.assertEqual(diagnostics["coverage_status"], "bounded_recent_sample_not_complete")
 
     def test_funding_lookup_reports_rpc_failures_instead_of_silent_empty_history(self):
         diagnostics = {}
@@ -221,7 +224,7 @@ class SolanaLaunchStreamTests(unittest.TestCase):
         )
         self.assertEqual(edges, {})
         self.assertEqual(diagnostics["truncated_signature_pages"], 1)
-        self.assertEqual(diagnostics["status"], "sampled")
+        self.assertEqual(diagnostics["status"], "partial")
         self.assertEqual(diagnostics["transactions_requested"], 2)
 
     def test_funding_lookup_counts_malformed_transaction_and_onchain_failure(self):
