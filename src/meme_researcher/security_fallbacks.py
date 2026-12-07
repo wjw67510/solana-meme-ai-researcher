@@ -370,6 +370,102 @@ def _base58_encode(raw: bytes) -> str:
     return "1" * zeros + encoded
 
 
+def _decode_token_2022_mint_extensions(raw: bytes) -> dict[str, Any]:
+    """Decode Token-2022 mint TLV extensions conservatively; malformed data stays unknown."""
+    if len(raw) == 82:
+        return {"checked": True, "extensions": [], "unknown_extension_types": [], "risk_flags": [], "missing_fields": []}
+    if len(raw) < 166:
+        raise ValueError("Token-2022 mint extension header is truncated")
+    if any(raw[82:165]):
+        raise ValueError("Token-2022 mint padding is not zeroed")
+    if raw[165] != 1:
+        raise ValueError("Token-2022 account type is not Mint")
+    names = {
+        1: "TransferFeeConfig",
+        3: "MintCloseAuthority",
+        4: "ConfidentialTransferMint",
+        6: "DefaultAccountState",
+        9: "NonTransferable",
+        10: "InterestBearingConfig",
+        12: "PermanentDelegate",
+        14: "TransferHook",
+        18: "MetadataPointer",
+        19: "TokenMetadata",
+        20: "GroupPointer",
+        21: "TokenGroup",
+        22: "GroupMemberPointer",
+        23: "TokenGroupMember",
+        25: "ScaledUiAmount",
+        26: "Pausable",
+    }
+    extensions = []
+    unknown = []
+    seen = set()
+    flags = []
+    offset = 166
+    while offset < len(raw):
+        remaining = len(raw) - offset
+        if remaining < 4:
+            if any(raw[offset:]):
+                raise ValueError("Token-2022 TLV header is truncated")
+            break
+        extension_type = int.from_bytes(raw[offset:offset + 2], "little")
+        length = int.from_bytes(raw[offset + 2:offset + 4], "little")
+        offset += 4
+        if extension_type == 0 and length == 0:
+            if any(raw[offset:]):
+                raise ValueError("Non-zero bytes follow Token-2022 TLV terminator")
+            break
+        if extension_type == 0 or extension_type in seen:
+            raise ValueError("Token-2022 TLV contains an invalid or duplicate extension")
+        if length > len(raw) - offset:
+            raise ValueError("Token-2022 TLV extension length exceeds account data")
+        payload = raw[offset:offset + length]
+        offset += length
+        seen.add(extension_type)
+        name = names.get(extension_type)
+        if name is None:
+            unknown.append(extension_type)
+            name = f"UnknownExtension({extension_type})"
+        entry = {"type": extension_type, "name": name, "length": length}
+        if extension_type == 6:
+            if length != 1:
+                raise ValueError("DefaultAccountState extension has invalid length")
+            state = payload[0]
+            entry["state"] = state
+            if state == 2:
+                flags.append("Token-2022 DefaultAccountState 为 Frozen，新账户默认冻结")
+            elif state not in (0, 1):
+                raise ValueError("DefaultAccountState contains an invalid account state")
+        if extension_type == 12:
+            if length != 32:
+                raise ValueError("PermanentDelegate extension has invalid length")
+            flags.append("Token-2022 存在 Permanent Delegate，第三方可代表持有人转移代币")
+        if extension_type == 14:
+            if length != 64:
+                raise ValueError("TransferHook extension has invalid length")
+            flags.append("Token-2022 存在 Transfer Hook，转账会执行外部程序逻辑")
+        if extension_type == 9:
+            if length != 0:
+                raise ValueError("NonTransferable extension has invalid length")
+            flags.append("Token-2022 标记为 NonTransferable，不可转让")
+        if extension_type == 26:
+            flags.append("Token-2022 存在 Pausable 扩展，代币转账可能被暂停")
+        if extension_type == 4:
+            flags.append("Token-2022 启用 Confidential Transfer，部分交易活动可能不可公开观察")
+        if extension_type == 1:
+            flags.append("Token-2022 配置 Transfer Fee，需核查费率与配置权限")
+        extensions.append(entry)
+    missing = [f"未知 Token-2022 扩展类型：{value}" for value in unknown]
+    return {
+        "checked": True,
+        "extensions": extensions,
+        "unknown_extension_types": unknown,
+        "risk_flags": flags,
+        "missing_fields": missing,
+    }
+
+
 def fetch_solana_mint_authority_rpc(address: str, post_json, rpc_urls: list[str] | None = None) -> dict[str, Any]:
     """Read SPL/Token-2022 mint authority directly from public Solana RPC, with endpoint mirrors."""
     import os
@@ -414,7 +510,12 @@ def fetch_solana_mint_authority_rpc(address: str, post_json, rpc_urls: list[str]
                 raise RuntimeError("mint authority option fields are invalid")
             mint_authority = _base58_encode(raw[4:36]) if mint_option == 1 else None
             freeze_authority = _base58_encode(raw[50:82]) if freeze_option == 1 else None
-            flags = []
+            is_token_2022 = owner == "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
+            extension_analysis = _decode_token_2022_mint_extensions(raw) if is_token_2022 else {
+                "checked": True, "extensions": [], "unknown_extension_types": [],
+                "risk_flags": [], "missing_fields": [],
+            }
+            flags = list(extension_analysis["risk_flags"])
             if mint_authority:
                 flags.append("Solana RPC 镜像确认 Mint Authority 仍存在")
             if freeze_authority:
@@ -425,13 +526,18 @@ def fetch_solana_mint_authority_rpc(address: str, post_json, rpc_urls: list[str]
                 "checked": True,
                 "complete": False,
                 "owner_program": owner,
+                "token_program_kind": "Token-2022" if is_token_2022 else "SPL Token",
+                "token_2022_extensions_checked": extension_analysis["checked"],
+                "token_2022_extensions": extension_analysis["extensions"],
+                "unknown_token_2022_extension_types": extension_analysis["unknown_extension_types"],
                 "mint_authority": mint_authority,
                 "freeze_authority": freeze_authority,
                 "mint_authority_revoked": mint_option == 0,
                 "freeze_authority_revoked": freeze_option == 0,
                 "risk_flags": flags,
                 "missing_fields": [
-                    "RPC 只读取 Mint 权限，不验证买卖模拟、蜜罐行为、持有人分布、LP 锁仓或 Token-2022 全部扩展",
+                    "RPC 不验证买卖模拟、蜜罐行为、持有人分布或 LP 锁仓",
+                    *extension_analysis["missing_fields"],
                 ],
                 "endpoint_kind": "public_rpc_or_mirror",
             }
