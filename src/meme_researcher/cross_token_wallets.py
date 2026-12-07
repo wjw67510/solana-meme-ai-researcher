@@ -1,10 +1,20 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 from typing import Any
 
-from meme_researcher.identity import normalize_chain_address
+from meme_researcher.identity import EVM_CHAINS, normalize_chain_address
+
+
+def _wallet_identity(chain: Any, address: Any) -> str:
+    """Normalize EVM hex wallet casing while preserving exact non-EVM address strings."""
+    chain_name = str(chain or "").strip().lower()
+    value = str(address or "").strip()
+    if chain_name in EVM_CHAINS and value.lower().startswith("0x"):
+        return value.lower()
+    return value
 
 
 def record_cross_token_early_buyers(
@@ -24,12 +34,14 @@ def record_cross_token_early_buyers(
     prior: list[dict[str, Any]] = []
     if path.exists():
         try:
-            prior = [
-                row for line in path.read_text(encoding="utf-8").splitlines()[-history_limit:]
-                for row in [json.loads(line)]
-                if isinstance(row, dict)
-            ]
-        except (OSError, json.JSONDecodeError):
+            for line in path.read_text(encoding="utf-8").splitlines()[-history_limit:]:
+                try:
+                    row = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(row, dict):
+                    prior.append(row)
+        except OSError:
             prior = []
 
     valid: list[dict[str, Any]] = []
@@ -47,10 +59,11 @@ def record_cross_token_early_buyers(
         scan = str(row.get("scan_id") or "").strip()
         try:
             timestamp = float(row.get("first_buy_timestamp"))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             continue
-        if not chain or not token or not wallet or not scan or timestamp <= 0:
+        if not chain or not token or not wallet or not scan or not math.isfinite(timestamp) or timestamp <= 0:
             continue
+        wallet = _wallet_identity(chain, wallet)
         key = (chain, token, wallet)
         if key in seen_current:
             continue
@@ -61,14 +74,22 @@ def record_cross_token_early_buyers(
             "launchpad": str(row.get("launchpad") or "") or None,
             "price_observed_at": _finite_positive(row.get("price_observed_at")),
             "entry_price_usd": _finite_positive(row.get("entry_price_usd")),
-            "direct_funders": sorted({str(x).strip() for x in (row.get("direct_funders") or []) if str(x).strip()}),
+            "direct_funders": sorted({
+                normalize_chain_address(chain, str(x).strip())
+                for x in (row.get("direct_funders") if isinstance(row.get("direct_funders"), list) else [])
+                if str(x).strip()
+            }),
         })
 
     # Deduplicate re-runs of the same scan/token/wallet; preserve prior observations.
     known = {
-        (str(row.get("chain")), str(row.get("token_address")),
-         str(row.get("wallet_address")))
+        (
+            str(row.get("chain") or "").strip().lower(),
+            normalize_chain_address(row.get("chain"), row.get("token_address")),
+            _wallet_identity(row.get("chain"), row.get("wallet_address")),
+        )
         for row in prior
+        if row.get("chain") and row.get("token_address") and row.get("wallet_address")
     }
     new_rows = [
         row for row in valid
@@ -83,8 +104,8 @@ def record_cross_token_early_buyers(
 
     by_wallet: dict[str, set[tuple[str, str]]] = {}
     for row in prior:
-        wallet = str(row.get("wallet_address") or "")
-        chain = str(row.get("chain") or "").lower()
+        chain = str(row.get("chain") or "").strip().lower()
+        wallet = _wallet_identity(chain, row.get("wallet_address"))
         token = normalize_chain_address(chain, row.get("token_address"))
         if wallet and chain and token:
             by_wallet.setdefault(wallet, set()).add((chain, token))
@@ -196,10 +217,10 @@ def update_wallet_forward_performance(
     by_wallet: dict[str, dict[str, list[float]]] = {}
     seen_performance: set[tuple[str, str, str, str]] = set()
     for row in rows:
-        wallet = str(row.get("wallet_address") or "")
+        chain = str(row.get("chain") or "").strip().lower()
+        wallet = _wallet_identity(chain, row.get("wallet_address"))
         if not wallet:
             continue
-        chain = str(row.get("chain") or "").lower()
         token = normalize_chain_address(chain, row.get("token_address"))
         for label in horizons:
             sample_key = (wallet, chain, token, label)
@@ -249,12 +270,15 @@ def build_cross_token_association_graph(
     for row in observations:
         chain = str(row.get("chain") or "").strip().lower()
         token = normalize_chain_address(chain, row.get("token_address"))
-        wallet = str(row.get("wallet_address") or "").strip()
+        wallet = _wallet_identity(chain, row.get("wallet_address"))
         if not chain or not token or not wallet:
             continue
         by_token.setdefault((chain, token), set()).add(wallet)
-        for funder in row.get("direct_funders") or []:
-            funder = str(funder or "").strip()
+        direct_funders = row.get("direct_funders")
+        if not isinstance(direct_funders, list):
+            direct_funders = []
+        for funder in direct_funders:
+            funder = normalize_chain_address(chain, funder)
             if funder and funder != wallet:
                 by_funder.setdefault((chain, funder), set()).add(wallet)
 
@@ -278,9 +302,16 @@ def build_cross_token_association_graph(
         for row in observations:
             if str(row.get("chain") or "").lower() != chain or normalize_chain_address(chain, row.get("token_address")) != token:
                 continue
-            wallet = str(row.get("wallet_address") or "").strip()
-            for funder in row.get("direct_funders") or []:
-                funders_for_token.setdefault(str(funder), set()).add(wallet)
+            wallet = _wallet_identity(chain, row.get("wallet_address"))
+            if not wallet:
+                continue
+            direct_funders = row.get("direct_funders")
+            if not isinstance(direct_funders, list):
+                direct_funders = []
+            for funder in direct_funders:
+                normalized_funder = normalize_chain_address(chain, funder)
+                if normalized_funder:
+                    funders_for_token.setdefault(normalized_funder, set()).add(wallet)
         for funder, recipients in funders_for_token.items():
             if len(recipients) >= minimum_wallets_per_funder:
                 repeated_co_buy_groups.append({
