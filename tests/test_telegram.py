@@ -915,6 +915,67 @@ class RadarIntegratedFlowQualityTests(unittest.TestCase):
             self.assertNotIn("新增安全风险标记：RugCheck 高风险：LP unlocked", message)
             self.assertTrue(state.exists())
 
+    def test_all_observed_risks_are_sent_in_resumable_chunks(self):
+        from meme_researcher.telegram import send_recommendation_followup_alerts
+        risks = [f"独立风险项目{i:02d}：" + ("风险描述" * 35) for i in range(25)]
+        summary = {"records": [{
+            "chain": "solana", "token_address": "MintManyRisks", "token_symbol": "MANY",
+            "status": "数据不足", "security_alert_pending": True,
+            "security_alert_pending_event_id": "episode-001",
+            "security_alert_pending_reasons": ["安全数据变化"],
+            "security_alert_pending_observed_risks": risks,
+            "security_review": {"status": "partial", "complete": False},
+        }]}
+        env = {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
+            state = Path(folder) / "followups.json"
+            sent_messages = []
+            def fake_send(token, chat_id, message, parse_mode=None):
+                sent_messages.append(message)
+                return {"status": "sent"}
+            with patch("meme_researcher.telegram._send_text", side_effect=fake_send):
+                result = send_recommendation_followup_alerts(summary, state)
+            self.assertEqual(result["status"], "sent")
+            self.assertGreater(len(sent_messages), 1)
+            combined = "\\n".join(sent_messages)
+            for risk in risks:
+                self.assertIn(risk, combined)
+            saved = json.loads(state.read_text(encoding="utf-8"))
+            self.assertTrue(saved["solana:MintManyRisks"]["complete"])
+
+    def test_followup_resumes_after_partial_risk_chunk_delivery(self):
+        from meme_researcher.telegram import send_recommendation_followup_alerts
+        risks = [f"风险项目{i:02d}：" + ("细节" * 500) for i in range(8)]
+        summary = {"records": [{
+            "chain": "solana", "token_address": "MintResumeChunks",
+            "status": "数据不足", "security_alert_pending": True,
+            "security_alert_pending_event_id": "episode-resume",
+            "security_alert_pending_reasons": ["风险变化"],
+            "security_alert_pending_observed_risks": risks,
+        }]}
+        env = {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
+            state = Path(folder) / "followups.json"
+            first_attempt = []
+            def fail_second(token, chat_id, message, parse_mode=None):
+                first_attempt.append(message)
+                return {"status": "failed" if len(first_attempt) == 2 else "sent",
+                        "message": "temporary"}
+            with patch("meme_researcher.telegram._send_text", side_effect=fail_second):
+                failed = send_recommendation_followup_alerts(summary, state)
+            self.assertEqual(failed["status"], "partial_or_failed")
+            self.assertEqual(len(first_attempt), 2)
+            retry_messages = []
+            with patch("meme_researcher.telegram._send_text",
+                       side_effect=lambda *args, **kwargs: (retry_messages.append(args[2]) or {"status": "sent"})):
+                sent = send_recommendation_followup_alerts(summary, state)
+            self.assertEqual(sent["status"], "sent")
+            self.assertEqual(len(retry_messages), 1)
+            self.assertNotEqual(retry_messages[0], first_attempt[0])
+            combined = first_attempt[0] + "\\n" + "\\n".join(retry_messages)
+            for risk in risks:
+                self.assertIn(risk, combined)
+
     def test_followup_send_limit_does_not_starve_pending_rows_after_first_ten(self):
         from meme_researcher.telegram import send_recommendation_followup_alerts
         records = [{
