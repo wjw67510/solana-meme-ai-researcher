@@ -374,6 +374,19 @@ class StrictGoldenGateTests(unittest.TestCase):
         self.assertTrue(summary["diagnostics"]["top_blockers"])
 
 
+    def test_wallet_only_blockers_appear_in_near_miss_and_top_diagnostics(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate.pop("wallet_flow")
+        summary = build_decisions([candidate])
+        self.assertEqual(summary["shortlist_count"], 0)
+        self.assertEqual(summary["top_candidates"], [])
+        wallet_reasons = summary["near_misses"][0]["blockers"]
+        self.assertTrue(any("独立钱包成交尚未核验" in reason for reason in wallet_reasons))
+        top_reasons = [item["reason"] for item in summary["diagnostics"]["top_blockers"]]
+        self.assertTrue(any("独立钱包成交尚未核验" in reason for reason in top_reasons))
+        self.assertFalse(any("合约安全尚未验证" in reason for reason in wallet_reasons))
+
+
     def test_non_finite_market_values_cannot_inflate_recommendation_score(self):
         candidate = strong_candidate(security_checked=True)
         candidate["liquidity_usd"] = float("nan")
