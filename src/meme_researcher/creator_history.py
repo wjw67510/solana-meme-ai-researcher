@@ -68,6 +68,10 @@ def analyze_creator_history(results: list[dict[str, Any]], snapshot_path: Path) 
         measured = [data for data in prior.values() if data["observations"] >= 2 and data["first_price"] > 0]
         returns = [(data["last_price"] / data["first_price"] - 1) * 100 for data in measured]
         drawdowns = [data["max_drawdown_pct"] for data in measured]
+        severe_drawdown_count = sum(value <= -80 for value in drawdowns)
+        # Require repeated, independently observed prior launches before applying
+        # a creator-level hard block; small samples remain diagnostic only.
+        creator_rug_pattern = len(drawdowns) >= 3 and severe_drawdown_count >= 2
         summary = {
             "status": "observed" if prior else "no_prior_observed_tokens",
             "chain": chain,
@@ -80,15 +84,24 @@ def analyze_creator_history(results: list[dict[str, Any]], snapshot_path: Path) 
             "prior_tokens_with_50pct_observed_drawdown": sum(value <= -50 for value in drawdowns) if drawdowns else None,
             "prior_tokens_with_80pct_observed_drawdown": sum(value <= -80 for value in drawdowns) if drawdowns else None,
             "drawdown_sample_count": len(drawdowns),
+            "prior_tokens_with_80pct_observed_drawdown": severe_drawdown_count,
+            "creator_rug_pattern_hard_block": creator_rug_pattern,
+            "creator_rug_pattern_rule": "至少3个有多次价格观察的历史代币，且其中至少2个出现观察到的峰值至后续价格回撤达到80%；样本不足只提示，不硬拦截。",
             "note": "回撤按本系统已记录的价格序列从此前观察峰值到后续观察价格计算；未观测到的盘中高低点不会补猜。样本不代表创建者完整发行清单，也不是未来收益预测。",
         }
         item["creator_history"] = summary
         item["creator_history_status"] = summary["status"]
+        item["creator_history_hard_block"] = creator_rug_pattern
+        item["creator_history_block_reason"] = (
+            f"创建者历史硬拦截：{len(drawdowns)}个可评估历史代币中有{severe_drawdown_count}个出现至少80%观察回撤"
+            if creator_rug_pattern else None
+        )
         by_creator[f"{chain}:{creator}"] = summary
 
     return {
         "creators_checked": len(by_creator),
         "creators_with_prior_observed_tokens": sum(1 for value in by_creator.values() if value["prior_observed_token_count"] > 0),
+        "creators_hard_blocked": sum(1 for value in by_creator.values() if value.get("creator_rug_pattern_hard_block")),
         "creator_summaries": by_creator,
         "note": "只使用此前快照；当前扫描不会被算作自己的历史。没有明确创建者地址、链标识或历史样本时保持未知。",
     }
