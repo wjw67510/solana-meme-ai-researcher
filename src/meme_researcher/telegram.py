@@ -678,6 +678,24 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
         else:
             continue
 
+        # If the upstream wallet-flow engine has a quality verdict, require
+        # complete buy+sell evidence and reject its explicit pressure/concentration
+        # states. Unknown/incomplete flow is not promoted as positive buying activity.
+        flow_quality = flow.get("flow_quality") if isinstance(flow.get("flow_quality"), dict) else None
+        if flow_quality is not None:
+            if flow_quality.get("evidence_complete") is not True:
+                continue
+            if str(flow_quality.get("status") or "").upper() in {
+                "INSUFFICIENT_EVIDENCE", "SELL_PRESSURE", "CONCENTRATED_BUYS"
+            }:
+                continue
+            try:
+                top_buyer_share = float(flow_quality.get("top_buyer_token_share_5m_pct"))
+            except (TypeError, ValueError, OverflowError):
+                top_buyer_share = None
+            if top_buyer_share is not None and math.isfinite(top_buyer_share) and top_buyer_share >= 50.0:
+                continue
+
         # When token-amount flow data is available, reject whale-dominated buying
         # and windows where observed sell volume materially exceeds buy volume.
         # Missing concentration/amount metrics remain unknown, not a positive signal.
@@ -691,7 +709,7 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
         concentration = selected_flow.get("token_amount_concentration")
         if isinstance(concentration, dict):
             whale_dominated = False
-            for field, limit in (("top1_share_pct", 70.0), ("top3_share_pct", 90.0)):
+            for field, limit in (("top1_share_pct", 50.0), ("top3_share_pct", 90.0)):
                 try:
                     share = float(concentration.get(field))
                 except (TypeError, ValueError, OverflowError):
