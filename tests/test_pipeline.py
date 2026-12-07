@@ -1,5 +1,5 @@
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 
 from meme_researcher.pipeline import analyze_pair, render_markdown
 
@@ -302,11 +302,13 @@ class HistoryTests(unittest.TestCase):
         from meme_researcher.history import append_snapshot, review_history
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "snapshots.jsonl"
-            append_snapshot(path, {"generated_at": "t1", "results": [
+            first_time = datetime.now(timezone.utc).replace(microsecond=0)
+            second_time = first_time + timedelta(seconds=1)
+            append_snapshot(path, {"generated_at": first_time.isoformat(), "results": [
                 {"token_address": "A", "price_usd": "2", "research_score": 70}]})
-            append_snapshot(path, {"generated_at": "t2", "results": [
+            append_snapshot(path, {"generated_at": second_time.isoformat(), "results": [
                 {"token_address": "A", "price_usd": "3", "research_score": 80}]})
-            result = review_history(path)
+            result = review_history(path, now=second_time + timedelta(minutes=1))
             self.assertEqual(result["sample_count"], 1)
             self.assertEqual(result["average_forward_return_pct"], 50.0)
             self.assertEqual(result["positive_rate_pct"], 100.0)
@@ -399,37 +401,6 @@ class EarlyTokenDecisionTests(unittest.TestCase):
         self.assertEqual(result["gem_grade"], "STRONG_WATCH")
         self.assertGreaterEqual(result["gem_score"], 70)
 
-
-    def test_invalid_security_evidence_survives_complete_fallback_provider(self):
-        from meme_researcher.pipeline import merge_security_invalid_fields
-        from meme_researcher.decision import assess_token
-
-        provider_cases = (
-            (
-                {"ave_security_invalid_fields": ["creator_percent"]},
-                {"complete": True, "invalid_fields": []},
-                "creator_percent",
-            ),
-            (
-                {"ave_security_invalid_fields": []},
-                {"complete": True, "invalid_fields": ["token_holders_rank.percent"]},
-                "token_holders_rank.percent",
-            ),
-        )
-        for ave, goplus, expected_field in provider_cases:
-            with self.subTest(expected_field=expected_field):
-                invalid_fields = merge_security_invalid_fields(ave, goplus)
-                candidate = self.candidate(1.0)
-                candidate["ave_security_invalid_fields"] = invalid_fields
-                result = assess_token(candidate)
-                self.assertIn(expected_field, invalid_fields)
-                self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
-                self.assertEqual(result["trade_action"], "不买")
-                self.assertTrue(any(
-                    expected_field in objection
-                    and "备用来源不能覆盖" in objection
-                    for objection in result["objections"]
-                ))
 
     def test_short_window_sell_pressure_blocks_recommendation(self):
         from meme_researcher.decision import assess_token
@@ -642,3 +613,34 @@ class EarlyRadarTests(unittest.TestCase):
         self.assertIsNone(result["volume_24h_usd"])
         self.assertIsNone(result["buys_1h"])
         self.assertIsNone(result["price_usd"])
+
+    def test_invalid_security_evidence_survives_complete_fallback_provider(self):
+        from meme_researcher.pipeline import merge_security_invalid_fields
+        from meme_researcher.decision import assess_token
+
+        provider_cases = (
+            (
+                {"ave_security_invalid_fields": ["creator_percent"]},
+                {"complete": True, "invalid_fields": []},
+                "creator_percent",
+            ),
+            (
+                {"ave_security_invalid_fields": []},
+                {"complete": True, "invalid_fields": ["token_holders_rank.percent"]},
+                "token_holders_rank.percent",
+            ),
+        )
+        for ave, goplus, expected_field in provider_cases:
+            with self.subTest(expected_field=expected_field):
+                invalid_fields = merge_security_invalid_fields(ave, goplus)
+                candidate = self.candidate(1.0)
+                candidate["ave_security_invalid_fields"] = invalid_fields
+                result = assess_token(candidate)
+                self.assertIn(expected_field, invalid_fields)
+                self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+                self.assertEqual(result["trade_action"], "不买")
+                self.assertTrue(any(
+                    expected_field in objection
+                    and "备用来源不能覆盖" in objection
+                    for objection in result["objections"]
+                ))
