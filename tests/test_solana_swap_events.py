@@ -260,6 +260,45 @@ class RaydiumClmmSwapEventTests(unittest.TestCase):
             )
             self.assertNotIn("event_id", attached[0])
 
+    def test_decodes_real_anchor_event_cpi_instruction_from_inner_instructions(self):
+        import base64
+        from meme_researcher.solana_swap_events import (
+            ANCHOR_EVENT_CPI_TAG, _raydium_events_from_inner_instructions,
+        )
+        raw_event = base64.b64decode(make_swap_event(self.pool_bytes, self.sender_bytes))
+        cpi_data = ANCHOR_EVENT_CPI_TAG + raw_event
+        meta = {"innerInstructions": [{
+            "index": 2,
+            "instructions": [{
+                "programId": RAYDIUM_CLMM_PROGRAM_ID,
+                "data": _base58_encode(cpi_data),
+            }],
+        }]}
+        events = _raydium_events_from_inner_instructions(meta)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["pool_state"], self.pool)
+        self.assertEqual(events[0]["sender"], self.sender)
+        self.assertEqual(events[0]["outer_instruction_index"], 2)
+        self.assertEqual(events[0]["inner_instruction_index"], 0)
+
+    def test_rpc_request_budget_caps_endpoint_fallback_http_attempts(self):
+        signature = "transaction-signature-http-budget"
+        calls = []
+        budget = {"remaining": 1, "used": 0}
+        def fake_post(url, payload, timeout=15):
+            calls.append(url)
+            raise RuntimeError("endpoint unavailable")
+        row = {"timestamp": 1001, "wallet_address": self.sender, "tx_hash": signature,
+               "side": "buy", "token_delta": 10}
+        attached = attach_raydium_clmm_event_ids(
+            [row], self.pool, fake_post,
+            rpc_urls=["https://rpc-one.example", "https://rpc-two.example"],
+            request_budget=budget,
+        )
+        self.assertNotIn("event_id", attached[0])
+        self.assertEqual(calls, ["https://rpc-one.example"])
+        self.assertEqual(budget, {"remaining": 0, "used": 1})
+
     def test_signature_lookup_budget_leaves_unqueried_rows_unkeyed(self):
         signature_a = "transaction-signature-budget-a"
         signature_b = "transaction-signature-budget-b"
