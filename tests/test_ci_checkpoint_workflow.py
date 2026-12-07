@@ -23,6 +23,22 @@ class DurableCheckpointWorkflowTests(unittest.TestCase):
         self.assertIn("gh run download", restore)
         self.assertNotIn("|| true", restore)
 
+    def test_research_checkout_fetches_history_for_checkpoint_ancestry(self):
+        workflow = (Path(__file__).parents[1] / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        research = workflow.split("  research:", 1)[1]
+        checkout = research.split("- uses: actions/checkout@v4", 1)[1].split("- uses: actions/setup-python@v5", 1)[0]
+        self.assertIn("fetch-depth: 0", checkout)
+
+    def test_checkpoint_publish_steps_are_individually_gated(self):
+        workflow = (Path(__file__).parents[1] / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        upload = workflow.split("- name: Upload durable recommendation state checkpoint", 1)[1].split("      - name:", 1)[0]
+        save = workflow.split("- name: Save long-term history", 1)[1].split("\n      - name:", 1)[0]
+        gate = "steps.restore_recommendation_state.outputs.checkpoint_ready == 'true'"
+        self.assertIn(gate, upload)
+        self.assertIn(gate, save)
+        self.assertIn("if: always()", upload)
+        self.assertIn("if: always()", save)
+
     def test_artifact_upload_and_state_commit_require_successful_restore(self):
         workflow = (Path(__file__).parents[1] / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
         self.assertGreaterEqual(
