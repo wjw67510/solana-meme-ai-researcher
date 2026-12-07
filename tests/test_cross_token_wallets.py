@@ -324,11 +324,7 @@ class CrossTokenWalletTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     build_cross_token_association_graph([], maximum_clusters=value)
 
-
-if __name__ == "__main__":
-    unittest.main()
-
-    def test_repeat_early_buyer_profiles_include_chain_scoped_historical_price_track_record(self):
+def test_repeat_early_buyer_profiles_include_chain_scoped_historical_price_track_record(self):
         repeat = [
             {"chain": "solana", "wallet_address": "WalletA", "distinct_launch_count": 3,
              "launches": [{"chain": "solana", "token_address": "A"}]},
@@ -359,3 +355,7 @@ if __name__ == "__main__":
         }}}})
         self.assertEqual(result[0]["historical_price_track_record_status"], "no_valid_horizon_history")
         self.assertEqual(result[0]["historical_price_track_record"], {})
+
+
+if __name__ == "__main__":
+    unittest.main()
