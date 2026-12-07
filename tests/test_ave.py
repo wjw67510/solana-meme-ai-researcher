@@ -10,8 +10,11 @@ class AveTests(unittest.TestCase):
     def test_strict_count_rejects_fractional_decimal_before_float_rounding(self):
         self.assertIsNone(_strict_count("99.99999999999999999"))
         self.assertEqual(_strict_count("100"), 100)
-        self.assertEqual(_strict_count(0), 0)
+        self.assertEqual(_strict_count("1e3"), 1000)
         self.assertEqual(_strict_count("0"), 0)
+        self.assertEqual(_strict_count(0), 0)
+        self.assertIsNone(_strict_count("1e1000000000"))
+        self.assertIsNone(_strict_count(10**16))
 
     def test_goplus_invalid_boolean_holder_percent_makes_report_incomplete(self):
         address = "0xabc"
@@ -133,9 +136,12 @@ class AveTests(unittest.TestCase):
         self.assertTrue(any("creator_percent" in field for field in result["ave_security_missing_fields"]))
         self.assertTrue(any("token_holders_rank.percent" in field for field in result["ave_security_missing_fields"]))
 
-    def test_zero_is_a_valid_explicit_market_value(self):
+    def test_zero_is_a_valid_explicit_market_value_and_primary_zero_wins(self):
         payload = [{"chain": "solana", "token": "MintZero", "name": "Zero", "symbol": "ZERO",
-                    "tvl": 0, "tx_volume_u_24h": 0, "buy_tx_count_24h": 0, "sell_tx_count_24h": 0}]
+                    "main_pair_tvl": 0, "tvl": 100000,
+                    "token_tx_volume_usd_24h": 0, "tx_volume_u_24h": 200000,
+                    "token_buy_tx_count_24h": 0, "buy_tx_count_24h": 500,
+                    "token_sell_tx_count_24h": 0, "sell_tx_count_24h": 500}]
         with patch.dict(os.environ, {"AVE_API_KEY": "test-key"}):
             with patch("meme_researcher.ave._request", side_effect=lambda path, params=None: payload if params and params.get("topic") == "new" else []):
                 rows, _ = discover_market_tokens()
