@@ -458,6 +458,7 @@ def _decode_token_2022_mint_extensions(raw: bytes) -> dict[str, Any]:
             flags.append("Token-2022 配置 Transfer Fee，需核查费率与配置权限")
         extensions.append(entry)
     missing = [f"未知 Token-2022 扩展类型：{value}" for value in unknown]
+    flags.extend(f"Token-2022 存在未知扩展类型 {value}，无法确认其权限与转账行为" for value in unknown)
     return {
         "checked": True,
         "extensions": extensions,
