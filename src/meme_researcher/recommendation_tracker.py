@@ -178,7 +178,6 @@ def update_recommendation_tracker(
         item["security_alert_this_run"] = False
         item["security_alert_reasons"] = []
         item["recommendation_revoked_this_run"] = False
-        item["recommendation_revoked_reason"] = None
         item["security_new_risk_flags"] = []
         item["liquidity_alert_this_run"] = False
         item["liquidity_alert_reason"] = None
