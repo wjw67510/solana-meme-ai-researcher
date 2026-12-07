@@ -1033,6 +1033,7 @@ def render_markdown(report: dict[str, Any]) -> str:
         if not flow_quality:
             continue
         flags = "；".join(flow_quality.get("flags") or []) or "暂无明确异常标记"
+        coverage = ((item.get("wallet_flow") or {}).get("observation_coverage") or {})
         lines.append(
             f"- [{item.get('chain')}] {item.get('token_symbol') or item.get('token_name')}: "
             f"{flow_quality.get('status', 'unknown')}；"
@@ -1040,7 +1041,12 @@ def render_markdown(report: dict[str, Any]) -> str:
             f"{flow_quality.get('unique_buyers_3m')}/{flow_quality.get('unique_buyers_5m')}；"
             f"买卖数量比={flow_quality.get('buy_sell_amount_ratio_5m')}；"
             f"最大买家份额={flow_quality.get('top_buyer_token_share_5m_pct')}%；"
-            f"提示：{flags}"
+            f"成交原始行/有效行/去重后={coverage.get('source_rows_received', '未知')}/"
+            f"{coverage.get('valid_swap_rows_before_dedup', '未知')}/"
+            f"{coverage.get('unique_swap_rows_counted', '未知')}；"
+            f"重复事件剔除={coverage.get('duplicate_swap_events_removed', '未知')}；"
+            f"观测跨度={coverage.get('observed_trade_span_seconds', '未知')}秒；"
+            f"提示：{flags}；成交覆盖说明：{coverage.get('coverage_note', '未知')}"
         )
     if not any((item.get("wallet_flow") or {}).get("flow_quality") for item in report.get("results", [])):
         lines.append("- 本轮没有可用的早期钱包成交质量数据。")
