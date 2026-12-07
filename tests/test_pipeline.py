@@ -1,9 +1,29 @@
 import unittest
 from datetime import datetime, timezone, timedelta
 
-from meme_researcher.pipeline import analyze_pair, render_markdown
+from meme_researcher.pipeline import analyze_pair, render_markdown, _dispatch_no_recommendation_digest
 
 class PipelineTests(unittest.TestCase):
+
+    def test_no_recommendation_digest_dispatches_diagnostic_outside_test_mode(self):
+        from pathlib import Path
+        from unittest.mock import patch
+        report = {"decision_summary": {"top_candidates": []}}
+        state = Path("tmp-digest-state.json")
+        expected = {"status": "sent", "sent": 1}
+        with patch("meme_researcher.pipeline.send_no_recommendation_digest", return_value=expected) as send:
+            result = _dispatch_no_recommendation_digest(report, state)
+        self.assertEqual(result, expected)
+        send.assert_called_once_with(report, state)
+
+    def test_no_recommendation_digest_is_suppressed_in_telegram_test_mode(self):
+        from pathlib import Path
+        from unittest.mock import patch
+        with patch("meme_researcher.pipeline.send_no_recommendation_digest") as send:
+            result = _dispatch_no_recommendation_digest({}, Path("tmp-digest-state.json"), test_mode=True)
+        self.assertEqual(result, {"status": "test_mode", "sent": 0})
+        send.assert_not_called()
+
     def test_boolean_market_fields_are_not_accepted_as_numeric_evidence(self):
         result = analyze_pair({
             "baseToken": {"address": "MINT", "name": "Bool", "symbol": "BOOL"},
