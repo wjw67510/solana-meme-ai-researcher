@@ -99,7 +99,7 @@ def discover_gecko_new_pools(
                 if dt.tzinfo is None:
                     dt = dt.replace(tzinfo=timezone.utc)
                 now = datetime.now(timezone.utc)
-                if dt > now.replace(microsecond=0) + timedelta(minutes=5):
+                if dt > now:
                     future_creation_timestamp = True
                 else:
                     created_unix = dt.timestamp()
