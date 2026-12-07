@@ -167,7 +167,7 @@ def send_recommendation_followup_alerts(
     records = summary.get("records") or []
     urgent = [
         row for row in records
-        if row.get("checked_this_run") and (
+        if (row.get("checked_this_run") or (include_all and row.get("attempted_this_run"))) and (
             include_all
             or row.get("status") == "疑似跑路/严重崩盘"
             or (row.get("max_drawdown_pct") is not None and row["max_drawdown_pct"] <= -30)
@@ -192,8 +192,9 @@ def send_recommendation_followup_alerts(
             "🔁 上一轮推荐回验结果" if include_all and row.get("status") not in {"疑似跑路/严重崩盘", "严重回撤/风险升高"} else "🔁 已推荐代币回验警报",
             f"【{str(row.get('chain') or '').upper()}】${row.get('token_symbol') or '未知'}",
             f"回验结论：{row.get('status')}",
+            "本轮行情未取得，价格倍数为上次有效观察" if not row.get("checked_this_run") else "本轮已取得新的行情观察",
             f"推荐基准价：{row.get('entry_price_usd') if row.get('entry_price_usd') is not None else '未知'}",
-            f"当前价格：{row.get('current_price_usd') if row.get('current_price_usd') is not None else '未知'}",
+            f"最近有效价格：{row.get('current_price_usd') if row.get('current_price_usd') is not None else '未知'}",
             f"当前倍数：{row.get('current_multiple') if row.get('current_multiple') is not None else '未知'}x；历史最高：{row.get('max_multiple') if row.get('max_multiple') is not None else '未知'}x",
             f"最大回撤：{row.get('max_drawdown_pct') if row.get('max_drawdown_pct') is not None else '未知'}%；流动性变化：{row.get('liquidity_change_pct') if row.get('liquidity_change_pct') is not None else '未知'}%",
             f"合约：{row.get('token_address')}",
