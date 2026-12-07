@@ -153,6 +153,10 @@ def update_recommendation_tracker(
         item["security_alert_this_run"] = False
         item["security_alert_reasons"] = []
         item["security_new_risk_flags"] = []
+        item["liquidity_alert_this_run"] = False
+        item["liquidity_alert_reason"] = None
+        item["liquidity_interval_change_pct"] = None
+        item["liquidity_interval_minutes"] = None
         item["security_review_checked_this_run"] = False
         if row is None:
             item["security_review_status"] = (
@@ -250,12 +254,32 @@ def update_recommendation_tracker(
                     round((price / peak - 1) * 100, 2) if peak and peak > 0 else None
                 )
             if liquidity is not None and liquidity >= 0:
+                previous_liquidity = _finite(item.get("current_liquidity_usd"))
+                previous_checked_at = item.get("last_checked_at")
                 item["current_liquidity_usd"] = liquidity
                 baseline_liquidity = _finite(item.get("entry_liquidity_usd"))
                 if baseline_liquidity is not None and baseline_liquidity > 0:
                     item["liquidity_change_pct"] = round((liquidity / baseline_liquidity - 1) * 100, 2)
                 else:
                     item["liquidity_change_pct"] = None
+                if previous_liquidity is not None and previous_liquidity > 0 and isinstance(previous_checked_at, str):
+                    try:
+                        previous_time = datetime.fromisoformat(previous_checked_at.replace("Z", "+00:00"))
+                        current_time = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+                        if previous_time.tzinfo is None:
+                            previous_time = previous_time.replace(tzinfo=timezone.utc)
+                        if current_time.tzinfo is None:
+                            current_time = current_time.replace(tzinfo=timezone.utc)
+                        interval_minutes = (current_time - previous_time).total_seconds() / 60
+                        if 0 < interval_minutes <= 15:
+                            interval_change = (liquidity / previous_liquidity - 1) * 100
+                            item["liquidity_interval_minutes"] = round(interval_minutes, 2)
+                            item["liquidity_interval_change_pct"] = round(interval_change, 2)
+                            if interval_change <= -30:
+                                item["liquidity_alert_this_run"] = True
+                                item["liquidity_alert_reason"] = f"短时间流动性下降{abs(interval_change):.1f}%（{interval_minutes:.1f}分钟内）"
+                    except (TypeError, ValueError, OverflowError):
+                        pass
             item["last_checked_at"] = timestamp
             item["checked_this_run"] = price is not None or liquidity is not None
             if item["checked_this_run"]:
@@ -271,6 +295,8 @@ def update_recommendation_tracker(
             )
             if drained or (ret is not None and ret <= -90) or (drawdown is not None and drawdown <= -90):
                 item["status"] = "疑似跑路/严重崩盘"
+            elif item.get("liquidity_alert_this_run"):
+                item["status"] = "流动性快速撤出预警"
             elif (ret is not None and ret <= -50) or (drawdown is not None and drawdown <= -60) or (liquidity_change is not None and liquidity_change <= -70):
                 item["status"] = "严重回撤/风险升高"
             elif ret is not None and ret > 0:
@@ -328,6 +354,10 @@ def update_recommendation_tracker(
             "security_alert_this_run": False,
             "security_alert_reasons": [],
             "security_new_risk_flags": [],
+            "liquidity_alert_this_run": False,
+            "liquidity_alert_reason": None,
+            "liquidity_interval_change_pct": None,
+            "liquidity_interval_minutes": None,
             "checked_this_run": False,
             "attempted_this_run": False,
             "last_checked_at": None,
