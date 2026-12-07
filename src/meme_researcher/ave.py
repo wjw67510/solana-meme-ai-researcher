@@ -191,6 +191,7 @@ def summarize_contract_risk(data: dict[str, Any]) -> dict[str, Any]:
     if sell_tax > 10:
         flags.append(f"卖出税偏高：{sell_tax:g}%")
     raw_creator_pct = data.get("creator_percent")
+    invalid_fields: list[str] = []
     creator_pct = None
     if raw_creator_pct is not None and not isinstance(raw_creator_pct, bool):
         try:
@@ -228,6 +229,7 @@ def summarize_contract_risk(data: dict[str, Any]) -> dict[str, Any]:
             missing_fields.append(key)
     if raw_creator_pct is not None and creator_pct is None:
         missing_fields.append("creator_percent（比例无效）")
+        invalid_fields.append("creator_percent")
 
     # Apply an explicit project policy to AVE's numeric risk score as well as
     # its categorical label. This is OUR conservative shortlist cutoff, not an
@@ -289,6 +291,16 @@ def summarize_contract_risk(data: dict[str, Any]) -> dict[str, Any]:
             for row in holder_rows[:10]
             if not row.get("is_lp")
         ), 2)
+    if isinstance(holders, list) and holders and (
+        len(holders) < 10 or any(
+            not isinstance(row, dict) or row.get("percent") is None
+            or isinstance(row.get("percent"), bool) or not _valid_ratio(row.get("percent"))
+            for row in holders[:10]
+        )
+    ):
+        invalid_fields.append("token_holders_rank.percent")
+    if isinstance(lp_rows, list) and lp_rows and lp_analysis.get("invalid_percentage_rows", 0):
+        invalid_fields.append("lp_holder_percentages")
     if data.get("err_code") not in (None, 0, "0"):
         status = "AVE 风险接口返回异常，未完成检查"
     elif not data:
@@ -301,6 +313,7 @@ def summarize_contract_risk(data: dict[str, Any]) -> dict[str, Any]:
         "ave_risk_checked": bool(data),
         "ave_security_complete": bool(data) and not missing_fields and data.get("err_code") in (None, 0, "0"),
         "ave_security_missing_fields": missing_fields,
+        "ave_security_invalid_fields": sorted(set(invalid_fields)),
         "ave_risk_score": data.get("risk_score"),
         "ave_risk_score_pct": round(risk_score_pct, 2) if risk_score_pct is not None else None,
         "ave_risk_score_block_threshold": score_block_threshold,
