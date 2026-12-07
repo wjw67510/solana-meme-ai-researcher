@@ -815,7 +815,8 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "max_pools_per_chain": 3,
         "funding_wallets_checked": funding_wallets_checked,
         "funding_wallet_lookup_cap": funding_wallet_lookup_cap,
-        "note": "每条链最多对流动性排名前三且池龄不超过2小时的池读取公开成交；每轮最多追查10个Solana早期买家钱包的直接SOL转账；首批观察买家不是恶意狙击证明。",
+        "coverage_attestation_status": "unattested_recent_trades_sample" if wallet_flow_checked else "not_observed",
+        "note": "每条链最多对流动性排名前三且池龄不超过2小时的池读取公开近期成交；GeckoTerminal近期成交接口未提供完整五分钟窗口覆盖证明，因此即使同时观察到买卖，也只标记为样本，不作为完整成交覆盖或放行严格推荐的依据。每轮最多追查10个Solana早期买家钱包的直接SOL转账；首批观察买家不是恶意狙击证明。",
     }
 
     # Multi-provider security pass: AVE is optional enrichment, never a single point of failure.
@@ -1235,6 +1236,7 @@ def render_markdown(report: dict[str, Any]) -> str:
                   f"- 实际请求/成功/失败：{flow.get('pool_trade_feeds_requested', '未知')}/{flow.get('pool_trade_feeds_successful', flow.get('pool_trade_feeds_checked', '未知'))}/{flow.get('pool_trade_feeds_failed', '未知')} 个",
                   f"- 因请求预算跳过：{flow.get('pool_trade_feeds_skipped_by_request_budget', '未知')} 个；因429限流跳过：{flow.get('pool_trade_feeds_skipped_after_rate_limit', 0)} 个",
                   f"- 本轮状态：{flow.get('status', 'unknown')}；发现可验证买家钱包的交易池：{flow.get('pools_with_verified_buy_wallets', 0)} 个",
+                  f"- 成交覆盖证明：{flow.get('coverage_attestation_status', 'unknown')}；近期样本不等于完整窗口。",
                   f"- 数据源错误：{flow.get('provider_errors', 0)}",
                   f"- Solana直接资金追查：{flow.get('funding_wallets_checked', 0)} / {flow.get('funding_wallet_lookup_cap', 10)} 个钱包",
                   f"- 说明：{flow.get('note', '尚未执行')}",
