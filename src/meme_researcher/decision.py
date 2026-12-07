@@ -273,6 +273,14 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         elif source_verified is not True:
             objections.append("安全硬拦截：EVM 合约源码验证状态未知，不能进入推荐")
 
+    # A pool younger than 15 minutes cannot support a pool-specific 15-minute price-change window.
+    # Treat this as a source/scope mismatch, not as momentum evidence.
+    price_change_15m_raw = x.get("price_change_15m_pct")
+    if age is not None and age < 0.25 and price_change_15m_raw is not None:
+        objections.append("数据口径冲突：交易池不足15分钟，却提供15分钟价格变化；该指标不能作为此池的有效动量证据")
+    if price_change_15m_raw is not None and abs(_num(price_change_15m_raw)) > 80:
+        objections.append(f"15分钟价格波动过热（{_num(price_change_15m_raw):.1f}%），禁止追逐异常拉升")
+
     if age is None:
         objections.append("缺少真实交易池创建时间，不能确认是否为早期新币")
     elif age < 0.25:
