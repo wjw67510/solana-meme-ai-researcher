@@ -1,0 +1,208 @@
+import base64
+import unittest
+
+from meme_researcher.solana_swap_events import (
+    ANCHOR_EVENT_CPI_TAG,
+    RAYDIUM_CLMM_PROGRAM_ID,
+    RAYDIUM_CLMM_SWAP_EVENT_DISCRIMINATOR,
+    _base58_encode,
+    _raydium_events_from_logs,
+    attach_raydium_clmm_event_ids,
+    decode_raydium_clmm_swap_event,
+)
+
+
+def make_swap_event(pool_bytes, sender_bytes, zero_for_one=1, cpi=False, extended=False):
+    raw = (
+        RAYDIUM_CLMM_SWAP_EVENT_DISCRIMINATOR
+        + pool_bytes
+        + sender_bytes
+        + (b"\x01" * 64)
+        + (123).to_bytes(8, "little")
+        + (0).to_bytes(8, "little")
+        + (456).to_bytes(8, "little")
+        + (0).to_bytes(8, "little")
+        + bytes([zero_for_one])
+        + (789).to_bytes(16, "little")
+        + (999).to_bytes(16, "little")
+        + (12).to_bytes(4, "little", signed=True)
+    )
+    if extended:
+        raw += (3).to_bytes(8, "little") + (4).to_bytes(8, "little")
+    if cpi:
+        raw = ANCHOR_EVENT_CPI_TAG + raw
+    return base64.b64encode(raw).decode("ascii")
+
+
+def rpc_result(signature, block_time, log_messages, slot=999):
+    return {
+        "result": {
+            "slot": slot,
+            "blockTime": block_time,
+            "transaction": {"signatures": [signature], "message": {}},
+            "meta": {"err": None, "logMessages": log_messages},
+        }
+    }
+
+
+def logs_for(*encoded_events):
+    logs = [f"Program {RAYDIUM_CLMM_PROGRAM_ID} invoke [1]"]
+    logs.extend(f"Program data: {encoded}" for encoded in encoded_events)
+    logs.append(f"Program {RAYDIUM_CLMM_PROGRAM_ID} success")
+    return logs
+
+
+class RaydiumClmmSwapEventTests(unittest.TestCase):
+    def setUp(self):
+        self.pool_bytes = bytes(range(1, 33))
+        self.sender_bytes = bytes(range(33, 65))
+        self.pool = _base58_encode(self.pool_bytes)
+        self.sender = _base58_encode(self.sender_bytes)
+
+    def test_decodes_swap_event_identity_and_direction(self):
+        encoded = make_swap_event(self.pool_bytes, self.sender_bytes, zero_for_one=1)
+        event = decode_raydium_clmm_swap_event(encoded)
+        self.assertEqual(event, {
+            "pool_state": self.pool,
+            "sender": self.sender,
+            "zero_for_one": True,
+        })
+
+    def test_decodes_current_extended_idl_and_anchor_cpi_event_layouts(self):
+        for encoded in (
+            make_swap_event(self.pool_bytes, self.sender_bytes, extended=True),
+            make_swap_event(self.pool_bytes, self.sender_bytes, cpi=True),
+        ):
+            with self.subTest(encoded=encoded[:20]):
+                self.assertEqual(
+                    decode_raydium_clmm_swap_event(encoded)["pool_state"], self.pool
+                )
+
+    def test_rejects_malformed_discriminator_length_and_boolean(self):
+        valid = base64.b64decode(make_swap_event(self.pool_bytes, self.sender_bytes))
+        self.assertIsNone(decode_raydium_clmm_swap_event("not-base64!"))
+        self.assertIsNone(decode_raydium_clmm_swap_event(base64.b64encode(b"bad").decode()))
+        self.assertIsNone(decode_raydium_clmm_swap_event(base64.b64encode(valid[:-1]).decode()))
+        invalid_bool = valid[:168] + b"\x02" + valid[169:]
+        self.assertIsNone(decode_raydium_clmm_swap_event(base64.b64encode(invalid_bool).decode()))
+
+    def test_only_program_data_emitted_by_raydium_is_decoded(self):
+        encoded = make_swap_event(self.pool_bytes, self.sender_bytes)
+        logs = [
+            "Program 11111111111111111111111111111111 invoke [1]",
+            f"Program data: {encoded}",
+            f"Program {RAYDIUM_CLMM_PROGRAM_ID} invoke [2]",
+            f"Program data: {encoded}",
+            f"Program {RAYDIUM_CLMM_PROGRAM_ID} success",
+            "Program 11111111111111111111111111111111 success",
+        ]
+        events = _raydium_events_from_logs(logs)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["event_ordinal"], 0)
+
+    def test_unique_gecko_row_gets_rpc_verified_event_id(self):
+        signature = "transaction-signature-1"
+        encoded = make_swap_event(self.pool_bytes, self.sender_bytes)
+        result = rpc_result(signature, 1001, logs_for(encoded))
+        calls = []
+
+        def fake_post(url, payload, timeout=15):
+            calls.append((url, payload, timeout))
+            return result
+
+        rows = [{
+            "timestamp": 1001, "wallet_address": self.sender, "side": "buy",
+            "token_delta": 12.5, "tx_hash": signature,
+        }]
+        attached = attach_raydium_clmm_event_ids(
+            rows, self.pool, fake_post, rpc_urls=["https://rpc.example"]
+        )
+        self.assertEqual(attached[0]["signature"], signature)
+        self.assertEqual(attached[0]["event_id"], f"{signature}:raydium-clmm:0")
+        self.assertEqual(attached[0]["event_index"], 0)
+        self.assertEqual(attached[0]["slot"], 999)
+        self.assertEqual(attached[0]["swap_event_source"], "solana_rpc_raydium_clmm_anchor_swap_event")
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][1]["method"], "getTransaction")
+
+    def test_multiple_senders_in_one_transaction_get_distinct_event_ids(self):
+        other_sender_bytes = bytes(range(65, 97))
+        other_sender = _base58_encode(other_sender_bytes)
+        signature = "transaction-signature-2"
+        encoded_a = make_swap_event(self.pool_bytes, self.sender_bytes)
+        encoded_b = make_swap_event(self.pool_bytes, other_sender_bytes, zero_for_one=0)
+        result = rpc_result(signature, 1001, logs_for(encoded_a, encoded_b))
+        rows = [
+            {"timestamp": 1001, "wallet_address": self.sender, "tx_hash": signature,
+             "side": "buy", "token_delta": 10},
+            {"timestamp": 1001, "wallet_address": other_sender, "tx_hash": signature,
+             "side": "sell", "token_delta": 20},
+        ]
+        attached = attach_raydium_clmm_event_ids(
+            rows, self.pool, lambda *_args, **_kwargs: result,
+            rpc_urls=["https://rpc.example"],
+        )
+        self.assertEqual(attached[0]["event_index"], 0)
+        self.assertEqual(attached[1]["event_index"], 1)
+        self.assertNotEqual(attached[0]["event_id"], attached[1]["event_id"])
+
+    def test_same_wallet_multiple_rows_or_events_remain_unkeyed(self):
+        signature = "transaction-signature-3"
+        encoded = make_swap_event(self.pool_bytes, self.sender_bytes)
+        result = rpc_result(signature, 1001, logs_for(encoded))
+        duplicate_rows = [
+            {"timestamp": 1001, "wallet_address": self.sender, "tx_hash": signature,
+             "side": "buy", "token_delta": 10},
+            {"timestamp": 1001, "wallet_address": self.sender, "tx_hash": signature,
+             "side": "buy", "token_delta": 11},
+        ]
+        attached_rows = attach_raydium_clmm_event_ids(
+            duplicate_rows, self.pool, lambda *_args, **_kwargs: result,
+            rpc_urls=["https://rpc.example"],
+        )
+        self.assertTrue(all("event_id" not in row for row in attached_rows))
+
+        two_events = logs_for(encoded, encoded)
+        result_two = rpc_result(signature, 1001, two_events)
+        single_row = [{"timestamp": 1001, "wallet_address": self.sender, "tx_hash": signature,
+                       "side": "buy", "token_delta": 10}]
+        attached_events = attach_raydium_clmm_event_ids(
+            single_row, self.pool, lambda *_args, **_kwargs: result_two,
+            rpc_urls=["https://rpc.example"],
+        )
+        self.assertNotIn("event_id", attached_events[0])
+
+    def test_mismatched_signature_pool_sender_or_timestamp_remains_unkeyed(self):
+        signature = "transaction-signature-4"
+        encoded = make_swap_event(self.pool_bytes, self.sender_bytes)
+        base_result = rpc_result(signature, 1001, logs_for(encoded))
+        cases = [
+            rpc_result("different-signature", 1001, logs_for(encoded)),
+            rpc_result(signature, 1001, logs_for(make_swap_event(bytes(range(2, 34)), self.sender_bytes))),
+            rpc_result(signature, 1001, logs_for(make_swap_event(self.pool_bytes, bytes(range(65, 97))))),
+            rpc_result(signature, 2000, logs_for(encoded)),
+        ]
+        for result in cases:
+            with self.subTest(result=result["result"]["blockTime"]):
+                row = {"timestamp": 1001, "wallet_address": self.sender, "tx_hash": signature,
+                       "side": "buy", "token_delta": 10}
+                attached = attach_raydium_clmm_event_ids(
+                    [row], self.pool, lambda *_args, _result=result, **_kwargs: _result,
+                    rpc_urls=["https://rpc.example"],
+                )
+                self.assertNotIn("event_id", attached[0])
+
+    def test_failed_or_unavailable_rpc_is_not_replaced_with_transaction_hash_identity(self):
+        signature = "transaction-signature-5"
+        row = {"timestamp": 1001, "wallet_address": self.sender, "tx_hash": signature,
+               "side": "buy", "token_delta": 10}
+        attached = attach_raydium_clmm_event_ids(
+            [row], self.pool, lambda *_args, **_kwargs: {"error": {"code": -1}},
+            rpc_urls=["https://rpc.example"],
+        )
+        self.assertNotIn("event_id", attached[0])
+        self.assertNotIn("signature", attached[0])
+
+    def test_signature_budget_is_bounded(self):
+        with self.assertRaises(ValueError):
+            attach_raydium_clmm_event_ids([], self.pool, lambda *_args: {}, max_signatures=True)
