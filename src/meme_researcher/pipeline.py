@@ -1623,18 +1623,50 @@ def main() -> int:
     append_wallet_snapshot(wallet_history_path, report.get("wallet_watch") or {})
     sent_path = history_path.parent / "telegram_sent.json"
     if os.getenv('TELEGRAM_TEST_MESSAGE', '').strip().lower() != 'true':
-        # Only send risk follow-ups for tokens that were previously recommended.
-        # New discoveries, growth milestones and radar activity are not recommendations.
-        report["recommendation_followup_alerts"] = send_recommendation_followup_alerts(
-            report.get("recommendation_followup") or {},
-            history_path.parent / "recommendation_followup_alerts.json",
-            include_all=False,
+        # On GitHub Actions main, checkpoint the pending tracker before sending and
+        # checkpoint every in-flight/delivered Telegram chunk through the Contents API.
+        checkpoint_required = (
+            os.getenv("GITHUB_ACTIONS", "").lower() == "true"
+            and os.getenv("GITHUB_REF") == "refs/heads/main"
         )
-        sent_security_events = report["recommendation_followup_alerts"].get("sent_events") or []
-        if sent_security_events:
-            report["recommendation_followup_alerts"]["pending_security_alerts_acknowledged"] = (
-                acknowledge_security_alerts(recommendation_tracker_path, sent_security_events)
+        checkpoint_callback = (
+            _checkpoint_json_to_github
+            if checkpoint_required and (os.getenv("GITHUB_TOKEN") or os.getenv("GH_TOKEN"))
+            else None
+        )
+        if checkpoint_required and checkpoint_callback is None:
+            report["recommendation_followup_alerts"] = {
+                "status": "checkpoint_unavailable", "sent": 0,
+                "message": "缺少 GitHub 写入凭据，已停止发送，避免丢失待发告警",
+            }
+        else:
+            tracker_state = json.loads(recommendation_tracker_path.read_text(encoding="utf-8"))
+            tracker_checkpoint_ok = (
+                checkpoint_callback(recommendation_tracker_path, tracker_state)
+                if checkpoint_callback else True
             )
+            if not tracker_checkpoint_ok:
+                report["recommendation_followup_alerts"] = {
+                    "status": "checkpoint_failed", "sent": 0,
+                    "message": "待发告警未能写入远程检查点，已停止发送",
+                }
+            else:
+                report["recommendation_followup_alerts"] = send_recommendation_followup_alerts(
+                    report.get("recommendation_followup") or {},
+                    history_path.parent / "recommendation_followup_alerts.json",
+                    include_all=False,
+                    checkpoint_callback=checkpoint_callback,
+                )
+                sent_security_events = report["recommendation_followup_alerts"].get("sent_events") or []
+                if sent_security_events:
+                    report["recommendation_followup_alerts"]["pending_security_alerts_acknowledged"] = (
+                        acknowledge_security_alerts(recommendation_tracker_path, sent_security_events)
+                    )
+                    if checkpoint_callback:
+                        tracker_state = json.loads(recommendation_tracker_path.read_text(encoding="utf-8"))
+                        report["recommendation_followup_alerts"]["tracker_ack_checkpointed"] = (
+                            checkpoint_callback(recommendation_tracker_path, tracker_state)
+                        )
     else:
         report["recommendation_followup_alerts"] = {"status": "test_mode", "sent": 0}
     notification = send_test_message() if os.getenv('TELEGRAM_TEST_MESSAGE', '').strip().lower() == 'true' else send_candidate_alerts(report, sent_path)
