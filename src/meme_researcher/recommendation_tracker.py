@@ -107,6 +107,26 @@ def _critical_security_revocation_reasons(snapshot: dict[str, Any] | None) -> li
     return reasons
 
 
+def filter_revoked_candidates(
+    candidates: list[dict[str, Any]],
+    revoked_identities: set[tuple[str, str]],
+    default_chain: str | None = None,
+) -> tuple[list[dict[str, Any]], int]:
+    """Remove permanently revoked chain-scoped token identities from a candidate list."""
+    kept: list[dict[str, Any]] = []
+    excluded = 0
+    for candidate in candidates or []:
+        if not isinstance(candidate, dict):
+            continue
+        chain = candidate.get("chain") or default_chain
+        address = candidate.get("token_address")
+        if chain and address and token_identity(chain, address) in revoked_identities:
+            excluded += 1
+            continue
+        kept.append(candidate)
+    return kept, excluded
+
+
 def load_recommendation_targets(path: Path, limit: int = 20) -> list[dict[str, Any]]:
     """Return most recently checked recommendation identities for bounded price refresh."""
     state = _load(path)
