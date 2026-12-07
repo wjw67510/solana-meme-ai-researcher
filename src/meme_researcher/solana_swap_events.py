@@ -22,14 +22,21 @@ def _base58_encode(raw: bytes) -> str:
     return ("1" * zeroes) + encoded
 
 
-def decode_raydium_clmm_swap_event(encoded: str) -> dict[str, Any] | None:
-    """Decode the stable identity fields from a Raydium CLMM Anchor SwapEvent."""
-    if not isinstance(encoded, str) or not encoded:
+def _base58_decode(value: str) -> bytes | None:
+    if not isinstance(value, str) or not value:
         return None
     try:
-        raw = base64.b64decode(encoded, validate=True)
-    except (ValueError, TypeError):
+        number = 0
+        for character in value:
+            number = number * 58 + _BASE58_ALPHABET.index(character)
+    except ValueError:
         return None
+    zeroes = len(value) - len(value.lstrip("1"))
+    body = number.to_bytes((number.bit_length() + 7) // 8, "big") if number else b""
+    return (b"\\x00" * zeroes) + body
+
+
+def _decode_raydium_clmm_swap_event_bytes(raw: bytes) -> dict[str, Any] | None:
     if raw.startswith(ANCHOR_EVENT_CPI_TAG):
         raw = raw[len(ANCHOR_EVENT_CPI_TAG):]
     if not raw.startswith(RAYDIUM_CLMM_SWAP_EVENT_DISCRIMINATOR):
@@ -46,6 +53,17 @@ def decode_raydium_clmm_swap_event(encoded: str) -> dict[str, Any] | None:
         "sender": _base58_encode(raw[40:72]),
         "zero_for_one": bool(zero_for_one),
     }
+
+
+def decode_raydium_clmm_swap_event(encoded: str) -> dict[str, Any] | None:
+    """Decode the stable identity fields from a Raydium CLMM Anchor SwapEvent."""
+    if not isinstance(encoded, str) or not encoded:
+        return None
+    try:
+        raw = base64.b64decode(encoded, validate=True)
+    except (ValueError, TypeError):
+        return None
+    return _decode_raydium_clmm_swap_event_bytes(raw)
 
 
 def _raydium_events_from_logs(log_messages: Any) -> list[dict[str, Any]]:
@@ -88,10 +106,43 @@ def _raydium_events_from_logs(log_messages: Any) -> list[dict[str, Any]]:
     return events
 
 
+def _raydium_events_from_inner_instructions(meta: Any) -> list[dict[str, Any]]:
+    """Decode Anchor event-CPI payloads from RPC innerInstructions, not log text."""
+    if not isinstance(meta, dict):
+        return []
+    groups = meta.get("innerInstructions")
+    if not isinstance(groups, list):
+        return []
+    events: list[dict[str, Any]] = []
+    for group in groups:
+        if not isinstance(group, dict) or not isinstance(group.get("instructions"), list):
+            continue
+        outer_index = group.get("index")
+        if isinstance(outer_index, bool) or not isinstance(outer_index, int) or outer_index < 0:
+            continue
+        for inner_index, instruction in enumerate(group["instructions"]):
+            if not isinstance(instruction, dict):
+                continue
+            if instruction.get("programId") != RAYDIUM_CLMM_PROGRAM_ID:
+                continue
+            raw = _base58_decode(instruction.get("data"))
+            if raw is None or not raw.startswith(ANCHOR_EVENT_CPI_TAG):
+                continue
+            event = _decode_raydium_clmm_swap_event_bytes(raw)
+            if event is None:
+                continue
+            event["event_ordinal"] = len(events)
+            event["outer_instruction_index"] = outer_index
+            event["inner_instruction_index"] = inner_index
+            events.append(event)
+    return events
+
+
 def _fetch_transaction(
     signature: str,
     post_json: Callable[..., Any],
     rpc_urls: list[str] | None = None,
+    request_budget: dict[str, int] | None = None,
 ) -> dict[str, Any] | None:
     endpoints = rpc_urls or [
         os.getenv("SOLANA_RPC_URL", "").strip(),
@@ -99,6 +150,13 @@ def _fetch_transaction(
         "https://solana-rpc.publicnode.com",
     ]
     for endpoint in dict.fromkeys(url for url in endpoints if isinstance(url, str) and url.startswith("https://")):
+        if request_budget is not None:
+            remaining = request_budget.get("remaining")
+            if isinstance(remaining, bool) or not isinstance(remaining, int) or remaining <= 0:
+                break
+            request_budget["remaining"] = remaining - 1
+            used = request_budget.get("used", 0)
+            request_budget["used"] = (used if isinstance(used, int) and not isinstance(used, bool) and used >= 0 else 0) + 1
         try:
             payload = post_json(endpoint, {
                 "jsonrpc": "2.0",
@@ -137,6 +195,7 @@ def attach_raydium_clmm_event_ids(
     post_json: Callable[..., Any],
     rpc_urls: list[str] | None = None,
     max_signatures: int = 20,
+    request_budget: dict[str, int] | None = None,
 ) -> list[dict[str, Any]]:
     """Attach IDs only when one Gecko row maps unambiguously to one on-chain CLMM event."""
     if isinstance(max_signatures, bool) or not isinstance(max_signatures, int) or not 1 <= max_signatures <= 100:
@@ -152,7 +211,9 @@ def attach_raydium_clmm_event_ids(
             by_signature[signature.strip()].append(index)
 
     for signature, row_indexes in list(by_signature.items())[:max_signatures]:
-        transaction = _fetch_transaction(signature, post_json, rpc_urls=rpc_urls)
+        transaction = _fetch_transaction(
+            signature, post_json, rpc_urls=rpc_urls, request_budget=request_budget
+        )
         if transaction is None:
             continue
         block_time = transaction.get("blockTime")
@@ -161,6 +222,8 @@ def attach_raydium_clmm_event_ids(
             continue
         meta = transaction.get("meta")
         events = _raydium_events_from_logs(meta.get("logMessages") if isinstance(meta, dict) else None)
+        if not events:
+            events = _raydium_events_from_inner_instructions(meta)
         pool_events = [
             event for event in events
             if event.get("pool_state") == pool_address and isinstance(event.get("sender"), str)
