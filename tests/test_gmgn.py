@@ -84,5 +84,18 @@ class GmgnTests(unittest.TestCase):
         self.assertEqual({row["address"] for row in rows}, {"A", "B"})
 
 
+
+    def test_token_diligence_preserves_creator_hold_rate_for_risk_gate(self):
+        payload = {"data": {"stat": {"creator_hold_rate": 0.08, "top_10_holder_rate": 0.25,
+                                      "dev_team_hold_rate": 0.02, "rug_ratio": 0.1},
+                            "is_honeypot": False}}
+        def runner(command, **kwargs):
+            return SimpleNamespace(returncode=0, stdout=json.dumps(payload), stderr="")
+        with patch.dict(os.environ, {"GMGN_API_KEY": "test-key"}):
+            details, errors = fetch_token_diligence(chain="solana", address="MintCreator", runner=runner)
+        self.assertEqual(details["gmgn_creator_hold_rate"], 0.08)
+        self.assertFalse(errors)
+
+
 if __name__ == "__main__":
     unittest.main()
