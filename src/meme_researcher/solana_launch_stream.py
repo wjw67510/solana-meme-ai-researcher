@@ -440,9 +440,11 @@ def queue_pending_launch_signature(
 
 def replay_pending_launch_signatures(
     state: dict[str, Any], programs: tuple[str, ...], max_per_program: int = 50,
-    extractor=extract_launches,
+    extractor=None,
 ) -> dict[str, Any]:
     """Retry exact failed launch transaction lookups independently of moving stream cursors."""
+    if extractor is None:
+        extractor = extract_launches
     pending = state.setdefault("pending_launch_signatures", {})
     if not isinstance(pending, dict):
         pending = state["pending_launch_signatures"] = {}
