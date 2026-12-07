@@ -92,6 +92,34 @@ def post_json(url: str, payload: dict[str, Any], timeout: int = 20) -> Any:
         return json.loads(response.read().decode("utf-8"))
 
 
+def _launch_timestamp_unix(value: Any) -> float | None:
+    """Normalize a provider/on-chain launch timestamp; reject malformed or future data."""
+    parsed: float | None = None
+    if isinstance(value, bool) or value in (None, ""):
+        return None
+    if isinstance(value, (int, float)):
+        parsed = float(value)
+        if parsed > 100_000_000_000:
+            parsed /= 1000.0
+    elif isinstance(value, str):
+        raw = value.strip()
+        try:
+            parsed = float(raw)
+            if parsed > 100_000_000_000:
+                parsed /= 1000.0
+        except (TypeError, ValueError, OverflowError):
+            try:
+                parsed = datetime.fromisoformat(raw.replace("Z", "+00:00")).replace(tzinfo=None).timestamp()
+            except (TypeError, ValueError, OverflowError, OSError):
+                return None
+    if parsed is None or not math.isfinite(parsed) or parsed <= 0:
+        return None
+    now = datetime.now(timezone.utc).timestamp()
+    if parsed > now + 300:
+        return None
+    return parsed
+
+
 def merge_launch_metadata(candidate: dict[str, Any], launch: dict[str, Any]) -> dict[str, Any]:
     """Merge launch metadata without losing prior source attribution."""
     launchpad = str(launch.get("launchpad") or "").strip()
@@ -109,8 +137,21 @@ def merge_launch_metadata(candidate: dict[str, Any], launch: dict[str, Any]) -> 
     if launchpad and not candidate.get("launchpad"):
         candidate["launchpad"] = launchpad
     candidate["launchpad_discovered"] = True
-    if launch.get("launchpad_created_at") is not None and candidate.get("launchpad_created_at") is None:
-        candidate["launchpad_created_at"] = launch["launchpad_created_at"]
+    raw_created = launch.get("launchpad_created_at")
+    if raw_created in (None, ""):
+        raw_created = launch.get("timestamp", launch.get("created_at"))
+    if raw_created not in (None, "") and candidate.get("launchpad_created_at") is None:
+        candidate["launchpad_created_at"] = raw_created
+    if candidate.get("token_created_at_unix") is None:
+        token_created = _launch_timestamp_unix(raw_created)
+        if token_created is not None:
+            candidate["token_created_at_unix"] = token_created
+            candidate["token_age_hours"] = round(max(0.0, (datetime.now(timezone.utc).timestamp() - token_created) / 3600), 4)
+            candidate["token_creation_time_status"] = "verified_launch_source_timestamp"
+            candidate["token_creation_time_source"] = launchpad or str(launch.get("source") or "launch_event")
+        else:
+            candidate["token_age_hours"] = None
+            candidate["token_creation_time_status"] = "unknown"
     for field in ("creator_address", "launch_wallet", "launch_signature", "launch_slot", "launch_protocol"):
         value = launch.get(field)
         if value not in (None, "") and candidate.get(field) in (None, ""):
