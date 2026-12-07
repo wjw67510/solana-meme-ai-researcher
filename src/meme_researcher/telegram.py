@@ -253,7 +253,7 @@ def send_candidate_alerts(
 def send_recommendation_followup_alerts(
     summary: dict[str, Any], state_path: Path, include_all: bool = False
 ) -> dict[str, Any]:
-    """Send durable, deduplicated alerts; pending rows remain queued until all chunks deliver."""
+    """Send durable, resumable alerts; freeze each security-event message until delivery."""
     token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
     if not token or not chat_id:
@@ -282,24 +282,49 @@ def send_recommendation_followup_alerts(
     except (OSError, ValueError):
         state = {}
 
+    def _identity(row: dict[str, Any]) -> tuple[str, str]:
+        return token_identity(row.get("chain"), row.get("token_address"))
+
+    def _last_sent(saved: Any) -> str:
+        return str(saved.get("sent_at") or "") if isinstance(saved, dict) else ""
+
+    # Security events take priority. Other alerts rotate by last successful send
+    # so changing market multiples cannot starve later records.
+    urgent.sort(key=lambda row: (
+        0 if row.get("security_alert_pending") or row.get("security_alert_this_run") else 1,
+        _last_sent(state.get(f"{_identity(row)[0]}:{_identity(row)[1]}")),
+        f"{_identity(row)[0]}:{_identity(row)[1]}",
+    ))
+
     pending_to_send = []
     sent_identity_set: set[tuple[str, str]] = set()
     for row in urgent:
-        identity = token_identity(row.get("chain"), row.get("token_address"))
+        identity = _identity(row)
         key = f"{identity[0]}:{identity[1]}"
-        pending_reasons = row.get("security_alert_pending_reasons") or row.get("security_alert_reasons") or []
-        observed_risks = row.get("security_alert_pending_observed_risks") or []
+        pending_reasons = [
+            str(value) for value in (
+                row.get("security_alert_pending_reasons") or row.get("security_alert_reasons") or []
+            ) if isinstance(value, str) and value
+        ]
+        observed_risks = [
+            str(value) for value in (row.get("security_alert_pending_observed_risks") or [])
+            if isinstance(value, str) and value
+        ]
         event_id = row.get("security_alert_pending_event_id")
         signature = (
-            f"{event_id or 'legacy'}|{row.get('status')}|{row.get('current_multiple')}|"
-            f"{row.get('liquidity_change_pct')}|{'；'.join(pending_reasons)}|"
-            f"{'；'.join(observed_risks)}|{row.get('liquidity_interval_change_pct')}|"
-            f"{row.get('liquidity_alert_reason')}"
+            f"security-event:{event_id}" if isinstance(event_id, str) and event_id
+            else f"{row.get('status')}|{row.get('current_multiple')}|{row.get('liquidity_change_pct')}|"
+                 f"{'；'.join(pending_reasons)}|{'；'.join(observed_risks)}|"
+                 f"{row.get('liquidity_interval_change_pct')}|{row.get('liquidity_alert_reason')}"
         )
         saved = state.get(key)
-        if saved == signature or (
-            isinstance(saved, dict)
-            and saved.get("signature") == signature
+        if isinstance(event_id, str) and event_id and isinstance(saved, dict):
+            if saved.get("event_id") == event_id and saved.get("complete") is True:
+                if identity[0] and identity[1]:
+                    sent_identity_set.add(identity)
+                continue
+        elif saved == signature or (
+            isinstance(saved, dict) and saved.get("signature") == signature
             and saved.get("complete") is True
         ):
             if identity[0] and identity[1]:
@@ -312,66 +337,97 @@ def send_recommendation_followup_alerts(
                 if isinstance(index, int) and not isinstance(index, bool) and index >= 0
             }
         pending_to_send.append((
-            row, key, identity, signature, pending_reasons, observed_risks, delivered_chunks
+            row, key, identity, signature, event_id, pending_reasons,
+            observed_risks, delivered_chunks, saved,
         ))
+
+    def _chunk_risks(risks: list[str]) -> list[list[str]]:
+        chunks: list[list[str]] = []
+        current: list[str] = []
+        length = 0
+        for risk in risks:
+            segments = [risk[index:index + 2200] for index in range(0, max(1, len(risk)), 2200)]
+            for segment in segments:
+                if current and length + len(segment) + 2 > 2600:
+                    chunks.append(current)
+                    current = []
+                    length = 0
+                current.append(segment)
+                length += len(segment) + 2
+        if current:
+            chunks.append(current)
+        return chunks
+
+    def _build_messages(
+        row: dict[str, Any], reasons: list[str], risks: list[str],
+        continuation: bool = False,
+    ) -> list[str]:
+        token_label = f"【{str(row.get('chain') or '').upper()}】" + "$" + str(row.get("token_symbol") or "未知")
+        if continuation:
+            base = [
+                f"🔎 安全风险续报｜{token_label}",
+                f"合约：{row.get('token_address')}",
+            ]
+            if reasons:
+                base.append("新增待处理变化：" + "；".join(reasons))
+        else:
+            base = [
+                "🔁 上一轮推荐回验结果（研究跟踪，不代表Telegram提醒已发送）" if include_all and row.get("status") not in {"疑似跑路/严重崩盘", "严重回撤/风险升高"} else "🔁 已推荐代币回验警报（研究跟踪，不代表Telegram提醒已发送）",
+                token_label,
+                f"回验结论：{row.get('status')}",
+                "本轮行情未取得，价格倍数为上次有效观察" if not row.get("checked_this_run") else "本轮已取得新的行情观察",
+                f"推荐基准价：{row.get('entry_price_usd') if row.get('entry_price_usd') is not None else '未知'}",
+                f"最近有效价格：{row.get('current_price_usd') if row.get('current_price_usd') is not None else '未知'}",
+                f"当前倍数：{row.get('current_multiple') if row.get('current_multiple') is not None else '未知'}x；历史最高：{row.get('max_multiple') if row.get('max_multiple') is not None else '未知'}x",
+                f"最大回撤：{row.get('max_drawdown_pct') if row.get('max_drawdown_pct') is not None else '未知'}%；相对推荐时流动性变化：{row.get('liquidity_change_pct') if row.get('liquidity_change_pct') is not None else '未知'}%",
+                f"短时流动性变化：{row.get('liquidity_interval_change_pct') if row.get('liquidity_interval_change_pct') is not None else '未知'}% / {row.get('liquidity_interval_minutes') if row.get('liquidity_interval_minutes') is not None else '未知'}分钟；警报：{row.get('liquidity_alert_reason') or '无'}",
+                f"合约：{row.get('token_address')}",
+                f"安全复核：{(row.get('security_review') or {}).get('status') or '未知'}；完整检查={((row.get('security_review') or {}).get('complete'))}",
+                f"本轮安全数据：{row.get('security_review_status') or ('已更新' if row.get('security_review_checked_this_run') else '未取得新复核')}",
+                f"安全变化：{'；'.join(reasons) or '无新增安全变化'}",
+                "说明：安全变化提醒表示数据/风险信号发生变化；历史资料缺失时列出的风险仅代表本轮观察，不等于确认本轮新出现。数据缺失不会视为安全。",
+            ]
+        chunks = _chunk_risks(risks)
+        if not chunks:
+            return ["\n".join(base)]
+        messages = []
+        for index, chunk in enumerate(chunks):
+            lines = list(base) if index == 0 else [
+                f"🔎 安全风险续报（第{index + 1}/{len(chunks)}段）",
+                token_label,
+                f"合约：{row.get('token_address')}",
+            ]
+            lines.append(f"本轮观察到的风险（不代表已确认新增；第{index + 1}/{len(chunks)}段）：")
+            lines.extend(f"- {risk}" for risk in chunk)
+            messages.append("\n".join(lines))
+        return messages
 
     sent = 0
     messages_sent = 0
-    # Apply the per-run token cap after deduplication; unfinished alerts stay queued.
     to_send = pending_to_send[:10]
-    for row, key, identity, signature, pending_reasons, observed_risks, delivered_chunks in to_send:
-        message_lines = [
-            "🔁 上一轮推荐回验结果（研究跟踪，不代表Telegram提醒已发送）" if include_all and row.get("status") not in {"疑似跑路/严重崩盘", "严重回撤/风险升高"} else "🔁 已推荐代币回验警报（研究跟踪，不代表Telegram提醒已发送）",
-            f"【{str(row.get('chain') or '').upper()}】${row.get('token_symbol') or '未知'}",
-            f"回验结论：{row.get('status')}",
-            "本轮行情未取得，价格倍数为上次有效观察" if not row.get("checked_this_run") else "本轮已取得新的行情观察",
-            f"推荐基准价：{row.get('entry_price_usd') if row.get('entry_price_usd') is not None else '未知'}",
-            f"最近有效价格：{row.get('current_price_usd') if row.get('current_price_usd') is not None else '未知'}",
-            f"当前倍数：{row.get('current_multiple') if row.get('current_multiple') is not None else '未知'}x；历史最高：{row.get('max_multiple') if row.get('max_multiple') is not None else '未知'}x",
-            f"最大回撤：{row.get('max_drawdown_pct') if row.get('max_drawdown_pct') is not None else '未知'}%；相对推荐时流动性变化：{row.get('liquidity_change_pct') if row.get('liquidity_change_pct') is not None else '未知'}%",
-            f"短时流动性变化：{row.get('liquidity_interval_change_pct') if row.get('liquidity_interval_change_pct') is not None else '未知'}% / {row.get('liquidity_interval_minutes') if row.get('liquidity_interval_minutes') is not None else '未知'}分钟；警报：{row.get('liquidity_alert_reason') or '无'}",
-            f"合约：{row.get('token_address')}",
-            f"安全复核：{(row.get('security_review') or {}).get('status') or '未知'}；完整检查={((row.get('security_review') or {}).get('complete'))}",
-            f"本轮安全数据：{row.get('security_review_status') or ('已更新' if row.get('security_review_checked_this_run') else '未取得新复核')}",
-            f"安全变化：{'；'.join(pending_reasons) or '无新增安全变化'}",
-        ]
-        message_lines.append(
-            "说明：安全变化提醒表示数据/风险信号发生变化；历史资料缺失时列出的风险仅代表本轮观察，不等于确认本轮新出现。数据缺失不会视为安全。"
-        )
-        # Telegram messages are limited in size. Split every observed risk into
-        # bounded continuation messages instead of silently dropping item 13+.
-        risk_chunks: list[list[str]] = []
-        current_chunk: list[str] = []
-        current_length = 0
-        for raw_risk in observed_risks:
-            risk = str(raw_risk)
-            segments = [risk[index:index + 2200] for index in range(0, max(1, len(risk)), 2200)]
-            for segment in segments:
-                if current_chunk and current_length + len(segment) + 2 > 2600:
-                    risk_chunks.append(current_chunk)
-                    current_chunk = []
-                    current_length = 0
-                current_chunk.append(segment)
-                current_length += len(segment) + 2
-        if current_chunk:
-            risk_chunks.append(current_chunk)
-
-        messages = []
-        if risk_chunks:
-            for chunk_index, chunk in enumerate(risk_chunks):
-                if chunk_index == 0:
-                    lines = list(message_lines)
-                    lines.append(f"本轮观察到的风险（不代表已确认新增；第1/{len(risk_chunks)}段）：")
-                else:
-                    lines = [
-                        f"🔎 安全风险续报（第{chunk_index + 1}/{len(risk_chunks)}段）",
-                        f"【{str(row.get('chain') or '').upper()}】${row.get('token_symbol') or '未知'}",
-                        f"合约：{row.get('token_address')}",
-                    ]
-                lines.extend(f"- {risk}" for risk in chunk)
-                messages.append("\n".join(lines))
+    for (row, key, identity, signature, event_id, pending_reasons,
+         observed_risks, delivered_chunks, saved) in to_send:
+        # A security event reuses its original text/progress. New evidence is
+        # appended as continuation messages without resetting delivered chunks.
+        if (isinstance(event_id, str) and event_id and isinstance(saved, dict)
+                and saved.get("event_id") == event_id
+                and isinstance(saved.get("messages"), list)):
+            messages = list(saved["messages"])
+            known_risks = set(saved.get("observed_risks") or [])
+            known_reasons = set(saved.get("pending_reasons") or [])
+            added_risks = [risk for risk in observed_risks if risk not in known_risks]
+            added_reasons = [reason for reason in pending_reasons if reason not in known_reasons]
+            if added_risks or added_reasons:
+                messages.extend(_build_messages(row, added_reasons, added_risks, continuation=True))
+            known_risks.update(observed_risks)
+            known_reasons.update(pending_reasons)
+            stored_risks = sorted(known_risks)
+            stored_reasons = sorted(known_reasons)
         else:
-            messages.append("\n".join(message_lines))
+            messages = _build_messages(row, pending_reasons, observed_risks)
+            stored_risks = sorted(set(observed_risks))
+            stored_reasons = sorted(set(pending_reasons))
+            delivered_chunks = set()
 
         delivered = set(delivered_chunks)
         for chunk_index, message in enumerate(messages):
@@ -388,13 +444,19 @@ def send_recommendation_followup_alerts(
                 }
             delivered.add(chunk_index)
             messages_sent += 1
-            # Persist progress after every delivered chunk. A retry resumes at the
-            # first missing chunk rather than silently losing later risk details.
+            complete = len(delivered) == len(messages)
             state[key] = {
                 "signature": signature,
+                "event_id": event_id if isinstance(event_id, str) else None,
+                "messages": messages,
                 "delivered_chunks": sorted(delivered),
-                "complete": len(delivered) == len(messages),
+                "complete": complete,
                 "expected_chunks": len(messages),
+                "observed_risks": stored_risks,
+                "pending_reasons": stored_reasons,
+                "sent_at": datetime.now(timezone.utc).isoformat() if complete else (
+                    saved.get("sent_at") if isinstance(saved, dict) else None
+                ),
             }
             state_path.parent.mkdir(parents=True, exist_ok=True)
             state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
