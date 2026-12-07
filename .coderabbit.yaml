@@ -1,0 +1,47 @@
+language: "zh-CN"
+
+reviews:
+  profile: "assertive"
+  request_changes_workflow: true
+  high_level_summary: true
+  review_status: true
+  collapse_walkthrough: false
+  auto_review:
+    enabled: true
+    drafts: false
+  path_instructions:
+    - path: "**/*.py"
+      instructions: |
+        Review as an independent adversarial security reviewer, not as the author.
+        Prioritize exploitable defects and false-positive token recommendations.
+        Trace data from provider adapters through normalization, scoring, decisions,
+        persistence, and Telegram delivery. Check missing, stale, malformed,
+        contradictory, future-dated, non-finite, and chain-mismatched evidence.
+        Never treat missing evidence as zero, false, safe, or a successful check.
+        Verify that BUY-candidate output requires complete, fresh, chain-correct
+        contract and liquidity evidence and that all notification paths enforce
+        the same strict gate. Look for bypasses around hard blockers.
+        Check wallet clustering claims for overstatement: common funding is a lead,
+        not proof of common control. Check USD volume provenance and prevent raw
+        token amounts from being labeled USD.
+        Check time-window boundaries, timezone handling, race conditions,
+        duplicate alerts, stale candidate expiry, and test coverage.
+        For each finding, provide severity, exact file/line, a concrete exploit
+        or failure scenario, impact, and a regression test. Do not report style
+        preferences as security defects. Do not invent provider fields or claim
+        live-chain verification unless the workflow actually ran.
+    - path: ".github/workflows/**"
+      instructions: |
+        Review workflow permissions using least privilege. Check secret exposure,
+        untrusted pull-request code execution, artifact handling, scheduled-job
+        coverage, skipped jobs, and whether CI can pass while required live-data
+        verification silently does not run. Never expose secret values.
+    - path: "tests/**"
+      instructions: |
+        Check that tests assert behavior and failure modes, not only implementation
+        details. Require regression coverage for missing, stale, malformed,
+        boundary, cross-chain, and adversarial inputs. Flag tests that can pass
+        while recommendation or alert delivery bypasses the strict safety gate.
+
+chat:
+  auto_reply: true
