@@ -523,3 +523,62 @@ class RadarWalletFlowFallbackTests(unittest.TestCase):
 
         self.assertEqual(result["status"], "no_new_signal")
         mocked.assert_not_called()
+
+class RadarDataQualityGateTests(unittest.TestCase):
+    def _send(self, row):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from meme_researcher.telegram import send_radar_activity_alerts
+        env = {"TELEGRAM_BOT_TOKEN": "test", "TELEGRAM_CHAT_ID": "chat"}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
+            with patch("meme_researcher.telegram._send_text") as mocked:
+                result = send_radar_activity_alerts([row], Path(folder) / "radar.json")
+        return result, mocked
+
+    def _base(self):
+        return {
+            "chain": "base", "token_address": "0xquality", "token_symbol": "QUALITY",
+            "pool_age_hours": 0.8, "liquidity_usd": 12000,
+            "buyers_5m": 8, "buys_5m": 9, "sells_5m": 3,
+            "price_change_5m_pct": 3.0, "price_change_15m_pct": 5.0,
+        }
+
+    def test_radar_rejects_non_finite_pool_age_and_liquidity(self):
+        for field, value in (("pool_age_hours", float("nan")),
+                             ("pool_age_hours", float("inf")),
+                             ("liquidity_usd", float("nan")),
+                             ("liquidity_usd", float("inf"))):
+            with self.subTest(field=field, value=value):
+                result, mocked = self._send({**self._base(), field: value})
+                self.assertEqual(result["status"], "no_new_signal")
+                mocked.assert_not_called()
+
+    def test_radar_rejects_whale_dominated_buy_amount_concentration(self):
+        row = self._base()
+        row["wallet_flow"] = {"windows": {"5m": {
+            "independent_buyers": 8, "buy_transactions": 9, "sell_transactions": 3,
+            "token_amount_concentration": {"top1_share_pct": 76.0, "top3_share_pct": 94.0},
+        }}}
+        result, mocked = self._send(row)
+        self.assertEqual(result["status"], "no_new_signal")
+        mocked.assert_not_called()
+
+    def test_radar_rejects_materially_sell_dominated_token_flow(self):
+        row = self._base()
+        row["wallet_flow"] = {"windows": {"5m": {
+            "independent_buyers": 8, "buy_transactions": 9, "sell_transactions": 3,
+            "buy_sell_amount_ratio": 0.62,
+        }}}
+        result, mocked = self._send(row)
+        self.assertEqual(result["status"], "no_new_signal")
+        mocked.assert_not_called()
+
+    def test_radar_keeps_unknown_concentration_as_unknown_not_zero(self):
+        row = self._base()
+        row["wallet_flow"] = {"windows": {"5m": {
+            "independent_buyers": 8, "buy_transactions": 9, "sell_transactions": 3,
+        }}}
+        result, mocked = self._send(row)
+        self.assertEqual(result["status"], "sent")
+        self.assertEqual(mocked.call_count, 2)
