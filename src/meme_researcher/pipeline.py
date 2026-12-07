@@ -1284,6 +1284,10 @@ def main() -> int:
         followup_rows,
         (report.get("decision_summary") or {}).get("top_candidates") or [],
         observed_at=report.get("generated_at"),
+        attempted_identities=[
+            token_identity(item.get("chain"), item.get("token_address"))
+            for item in tracked_targets
+        ],
     )
     report["recommendation_followup"]["lookup_errors"] = followup_lookup_errors
     report.setdefault("errors", []).extend(followup_lookup_errors)
