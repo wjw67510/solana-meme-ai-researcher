@@ -59,6 +59,22 @@ class SecurityFallbackTests(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertTrue(result["risk_flags"])
 
+    def test_mint_authority_rpc_respects_shared_http_request_budget(self):
+        calls = []
+        budget = {"remaining": 1, "used": 0}
+        def fake_post(url, payload, timeout=15):
+            calls.append(url)
+            raise RuntimeError("endpoint unavailable")
+        result = fetch_solana_mint_authority_rpc(
+            "MintBudget", fake_post,
+            ["https://first.example", "https://second.example"],
+            request_budget=budget,
+        )
+        self.assertFalse(result["checked"])
+        self.assertEqual(calls, ["https://first.example"])
+        self.assertEqual(budget["remaining"], 0)
+        self.assertEqual(budget["used"], 1)
+
     def test_token2022_rpc_decodes_dangerous_mint_extensions(self):
         raw = bytearray(166)
         raw[165] = 1  # Token-2022 Mint account type
