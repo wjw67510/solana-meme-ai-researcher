@@ -397,6 +397,7 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     # Thresholds are explicit heuristics, not proof of coordinated selling.
     flow = x.get("wallet_flow") if isinstance(x.get("wallet_flow"), dict) else {}
     behavior = flow.get("wallet_behavior") if isinstance(flow.get("wallet_behavior"), dict) else {}
+    flow_quality = flow.get("flow_quality") if isinstance(flow.get("flow_quality"), dict) else {}
     five_minute = (flow.get("windows") or {}).get("5m") or {}
     early_sell_rows = behavior.get("early_buyer_later_sells") or []
     early_buy_amount = sum(_num(row.get("early_buy_token_amount")) for row in early_sell_rows if isinstance(row, dict))
@@ -592,15 +593,47 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     )
     passed = not [item for item in objections if item not in allowed_missing and not item.startswith("当前仅由")]
     gem_score = max(0, min(100, points))
-    strong = passed and security_checked and security_fresh and security_complete and gem_score >= 70 and short["positive"] and source_count >= 2
+    # A high-confidence candidate must have independently observed pool swaps,
+    # balanced buy/sell coverage, distributed buyers, and a known creator wallet.
+    # Missing wallet-flow evidence is not interpreted as zero risk.
+    wallet_flow_observed = flow.get("status") == "observed"
+    flow_quality_status = str(flow_quality.get("status") or "unknown")
+    flow_quality_complete = flow_quality.get("evidence_complete") is True
+    flow_unique_buyers = _finite_number(flow_quality.get("unique_buyers_5m"))
+    flow_buy_sell_ratio = _finite_number(flow_quality.get("buy_sell_amount_ratio_5m"))
+    flow_top_buyer_share = _finite_number(flow_quality.get("top_buyer_token_share_5m_pct"))
+    wallet_quality_gate_blockers: list[str] = []
+    if not wallet_flow_observed:
+        wallet_quality_gate_blockers.append("独立钱包成交尚未核验：没有可用的池内买卖钱包记录")
+    elif not flow_quality_complete:
+        wallet_quality_gate_blockers.append("独立钱包成交覆盖不完整：缺少买入或卖出证据，不能把缺失当作安全")
+    if wallet_flow_observed and flow_quality_status != "BUY_SIDE_BUILDING":
+        wallet_quality_gate_blockers.append(f"独立钱包资金流未形成健康买盘（当前状态：{flow_quality_status}）")
+    if flow_unique_buyers is None or flow_unique_buyers < 3:
+        wallet_quality_gate_blockers.append("5分钟独立买家不足3个或数据未知")
+    if flow_buy_sell_ratio is None or flow_buy_sell_ratio <= 1:
+        wallet_quality_gate_blockers.append("5分钟可观察买入代币量没有明确超过卖出量")
+    if flow_top_buyer_share is None or not 0 <= flow_top_buyer_share < 50:
+        wallet_quality_gate_blockers.append("5分钟买入过度集中或缺少集中度数据（单一钱包必须低于50%）")
+    creator_wallet = str(behavior.get("creator_wallet") or "").strip()
+    if not creator_wallet:
+        wallet_quality_gate_blockers.append("创建者钱包地址未知，无法核验创建者是否在池内卖出")
+    elif creator_sell_status != "no_creator_sell_in_observed_feed":
+        wallet_quality_gate_blockers.append("创建者卖出状态未能确认安全：需要有效创建者地址且当前成交记录未见其卖出")
+
+    strong = (
+        passed and security_checked and security_fresh and security_complete
+        and gem_score >= 70 and short["positive"] and source_count >= 2
+        and not wallet_quality_gate_blockers
+    )
     if strong:
         grade, label = "STRONG_WATCH", "严格条件通过"
         trade_action = "可考虑买入"
-        trade_action_reason = "安全、流动性退出、短线买盘和多源交叉门槛均通过；仍不代表保证盈利"
+        trade_action_reason = "合约安全、退出流动性、独立钱包买卖、创建者卖出检查及多源交叉条件均通过；仍不代表保证盈利"
     elif passed:
         grade, label = "WATCH", "继续观察"
         trade_action = "不买"
-        trade_action_reason = "尚未同时满足严格候选条件，等待买盘与交叉证据"
+        trade_action_reason = wallet_quality_gate_blockers[0] if wallet_quality_gate_blockers else "尚未同时满足严格候选条件，等待买盘与交叉证据"
     else:
         grade, label = "NO_RECOMMENDATION", "拒绝"
         trade_action = "不买"
@@ -615,6 +648,18 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         "gem_grade": grade,
         "short_window_signal": short,
         "wallet_risk": wallet_risk,
+        "wallet_quality_gate": {
+            "passed": not wallet_quality_gate_blockers,
+            "blockers": wallet_quality_gate_blockers,
+            "flow_status": flow_quality_status,
+            "evidence_complete": flow_quality_complete,
+            "unique_buyers_5m": flow_unique_buyers,
+            "buy_sell_amount_ratio_5m": flow_buy_sell_ratio,
+            "top_buyer_token_share_5m_pct": flow_top_buyer_share,
+            "creator_wallet_known": bool(creator_wallet),
+            "creator_sell_status": creator_sell_status,
+            "note": "严格推荐要求真实池内买卖记录、至少3个独立买家、买入量超过卖出量、单一买家占比低于50%，并核验创建者钱包；缺失数据不会被视为安全。",
+        },
         "source_count": source_count,
         "volume_5m_usd": volume_5m if x.get("volume_5m_usd") is not None else None,
         "volume_15m_usd": volume_15m if x.get("volume_15m_usd") is not None else None,
