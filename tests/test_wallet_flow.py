@@ -782,6 +782,22 @@ class TxHashLogIndexIdentityTests(unittest.TestCase):
             self.assertEqual(result["observation_coverage"]["duplicate_swap_events_removed"], 1)
             self.assertEqual(result["observation_coverage"]["invalid_source_rows_rejected"], 0)
 
+    def test_invalid_row_with_same_event_identity_rejects_group_in_either_order(self):
+        valid = {
+            "timestamp": 1001, "wallet_address": "A", "side": "buy",
+            "token_delta": 10, "signature": "SIG", "event_id": "SIG:pool-event:1",
+        }
+        invalid = {
+            "timestamp": 1001, "wallet_address": "A", "side": "buy",
+            "token_delta": "malformed", "signature": "SIG", "event_id": "SIG:pool-event:1",
+        }
+        for rows in ([valid, invalid], [invalid, valid]):
+            with self.subTest(order=rows[0]["token_delta"]):
+                result = analyze_early_wallet_flow(rows, 1000)
+                self.assertEqual(result["windows"]["5m"]["buy_transactions"], 0)
+                self.assertEqual(result["observation_coverage"]["conflicting_swap_event_ids"], 1)
+                self.assertEqual(result["observation_coverage"]["conflicting_swap_rows_rejected"], 2)
+
     def test_conflicting_raydim_event_id_only_alias_rejects_the_whole_event(self):
         rows = [
             {"timestamp": 1001, "wallet_address": "A", "side": "buy",
