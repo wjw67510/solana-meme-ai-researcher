@@ -326,7 +326,7 @@ class HistoryTests(unittest.TestCase):
 
 class EarlyTokenDecisionTests(unittest.TestCase):
     def candidate(self, age):
-        return {"pool_age_hours": age, "liquidity_usd": 50000, "volume_24h_usd": 50000,
+        return {"chain": "solana", "pool_age_hours": age, "liquidity_usd": 50000, "volume_24h_usd": 50000,
                 "buys_24h": 300, "sells_24h": 250, "price_change_24h_pct": 12, "risk_flags": [],
                 "sources": ["DexScreener", "GeckoTerminal"], "buys_5m": 6, "sells_5m": 2,
                 "buyers_5m": 5, "sellers_5m": 2,
