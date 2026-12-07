@@ -336,7 +336,7 @@ class EarlyWalletFlowTests(unittest.TestCase):
             {"timestamp": 1004, "wallet_address": "D", "side": "sell", "token_delta": 40},
             {"timestamp": 1005, "wallet_address": "E", "side": "sell", "token_delta": 10},
         ]
-        quality = analyze_early_wallet_flow(rows, 1000)["flow_quality"]
+        quality = analyze_early_wallet_flow(rows, 1000, feed_coverage_complete=True)["flow_quality"]
         self.assertEqual(quality["status"], "SELL_PRESSURE")
         self.assertEqual(quality["buy_sell_amount_ratio_5m"], 0.5)
         self.assertTrue(quality["evidence_complete"])
@@ -361,7 +361,7 @@ class EarlyWalletFlowTests(unittest.TestCase):
             {"timestamp": 1003, "wallet_address": "C", "side": "buy", "token_delta": 10},
             {"timestamp": 1004, "wallet_address": "D", "side": "sell", "token_delta": 5},
         ]
-        quality = analyze_early_wallet_flow(rows, 1000)["flow_quality"]
+        quality = analyze_early_wallet_flow(rows, 1000, feed_coverage_complete=True)["flow_quality"]
         self.assertEqual(quality["status"], "CONCENTRATED_BUYS")
         self.assertEqual(quality["top_buyer_token_share_5m_pct"], 81.82)
 
