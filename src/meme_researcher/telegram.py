@@ -410,7 +410,15 @@ def send_growth_alerts(tracker: dict[str, Any], state_path: Path) -> dict[str, A
         alert_lines = []
         if crossed:
             level = max(crossed)
-            alert_lines.extend([f"🚨 涨幅阶段突破：达到 {level:g} 倍", f"当前：{current:.2f} 倍｜发现后最高：{peak:.2f} 倍"])
+            alert_lines.extend([
+                f"🚨 涨幅阶段突破：达到 {level:g} 倍",
+                f"当前：{current:.2f} 倍｜发现后最高：{peak:.2f} 倍",
+                f"首次观测基准市值：{_money(row.get('initial_market_cap_usd'))}（{ 'FDV代理值' if row.get('metric') == 'fdv_proxy' else '市值' }）",
+                "倍数口径：相对系统首次观测，不是开盘价、发行价或历史最低价",
+            ])
+            pool_age = row.get("pool_age_hours_at_first_observation")
+            if isinstance(pool_age, (int, float)) and not isinstance(pool_age, bool) and math.isfinite(float(pool_age)):
+                alert_lines.append(f"首次观测时池龄：{float(pool_age):.2f}小时｜发现滞后：{float(row.get('discovery_lag_seconds') or 0)/60:.1f}分钟")
             item_state["last_milestone"] = level
         h1 = row.get("price_change_1h_pct")
         try:
