@@ -9,27 +9,51 @@ from meme_researcher.telegram import send_candidate_alerts, send_test_message, _
 
 
 class TelegramTests(unittest.TestCase):
-    def test_growth_alert_uses_current_time_when_tracker_timestamp_is_missing(self):
-        import json
+    def test_growth_alert_rejects_missing_tracker_timestamp(self):
         tracker = {"updated_at": None, "tokens": {
             "solana:abc": {"chain": "solana", "symbol": "AAA", "address": "ABC123",
                 "current_multiple": 1.3, "peak_multiple": 1.3, "drawdown_from_peak_pct": 0,
                 "first_seen_at": "2026-12-06T08:00:00+00:00", "peak_at": "2026-12-06T08:30:00+00:00",
                 "liquidity_usd": 25000, "volume_24h_usd": 50000, "price_change_1h_pct": 40}
         }}
-        calls = []
-        def fake_send(token, chat_id, message, parse_mode=None):
-            calls.append(message)
-            return {"status": "sent", "sent": 1}
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
             "TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"
-        }), patch("meme_researcher.telegram._send_text", side_effect=fake_send):
+        }), patch("meme_researcher.telegram._send_text") as mocked:
             result = send_growth_alerts(tracker, Path(folder) / "growth.json")
-        self.assertEqual(result["status"], "sent")
-        self.assertTrue(calls)
-        self.assertIn("短时加速", calls[0])
-        self.assertIn("行情观察警报", calls[0])
-        self.assertIn("不是安全审查或买入推荐", calls[0])
+        self.assertEqual(result["status"], "stale_data")
+        mocked.assert_not_called()
+
+    def test_growth_alert_rejects_yesterdays_discovery_even_with_fresh_snapshot(self):
+        from datetime import datetime, timezone, timedelta
+        now = datetime.now(timezone.utc)
+        tracker = {"updated_at": now.isoformat(), "tokens": {
+            "bsc:pira": {"chain": "bsc", "symbol": "PIRA", "address": "0x25ac79cfb5f872d09edcaf95e2c69054a9046b48",
+                "current_multiple": 1.3, "peak_multiple": 1.3, "drawdown_from_peak_pct": 0,
+                "first_seen_at": (now - timedelta(hours=19)).isoformat(), "peak_at": now.isoformat(),
+                "liquidity_usd": 19800, "volume_24h_usd": 13600, "price_change_1h_pct": 106.6}
+        }}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"
+        }), patch("meme_researcher.telegram._send_text") as mocked:
+            result = send_growth_alerts(tracker, Path(folder) / "growth.json")
+        self.assertEqual(result["status"], "stale_data")
+        self.assertEqual(result["stale_rows_skipped"], 1)
+        mocked.assert_not_called()
+
+    def test_growth_alert_rejects_stale_tracker_snapshot(self):
+        from datetime import datetime, timezone, timedelta
+        now = datetime.now(timezone.utc)
+        tracker = {"updated_at": (now - timedelta(hours=1)).isoformat(), "tokens": {
+            "bsc:old": {"chain": "bsc", "symbol": "OLD", "address": "0xold",
+                "current_multiple": 1.3, "peak_multiple": 1.3, "drawdown_from_peak_pct": 0,
+                "first_seen_at": now.isoformat(), "peak_at": now.isoformat(), "price_change_1h_pct": 50}
+        }}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"
+        }), patch("meme_researcher.telegram._send_text") as mocked:
+            result = send_growth_alerts(tracker, Path(folder) / "growth.json")
+        self.assertEqual(result["status"], "stale_data")
+        mocked.assert_not_called()
 
     def test_missing_secrets_does_not_send(self):
         report = {"decision_summary": {"top_candidates": [{"chain": "solana", "token_address": "abc"}]}}
@@ -194,10 +218,12 @@ class TelegramTests(unittest.TestCase):
             def __enter__(self): return self
             def __exit__(self, *args): return False
             def read(self): return b'{"ok": true, "result": {"message_id": 10}}'
-        tracker = {"updated_at": "2026-12-06T08:30:00+00:00", "tokens": {
+        from datetime import datetime, timezone
+        now = datetime.now(timezone.utc)
+        tracker = {"updated_at": now.isoformat(), "tokens": {
             "solana:abc": {"chain": "solana", "symbol": "AAA", "address": "ABC123",
                 "current_multiple": 1.6, "peak_multiple": 1.6, "drawdown_from_peak_pct": 0,
-                "first_seen_at": "2026-12-06T08:00:00+00:00", "peak_at": "2026-12-06T08:30:00+00:00",
+                "first_seen_at": now.isoformat(), "peak_at": now.isoformat(),
                 "liquidity_usd": 25000, "volume_24h_usd": 50000, "price_change_1h_pct": 5}
         }}
         env = {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"}
