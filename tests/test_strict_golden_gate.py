@@ -1,4 +1,5 @@
 import unittest
+from datetime import datetime, timezone, timedelta
 
 from meme_researcher.decision import assess_token, build_decisions
 
@@ -26,6 +27,7 @@ def strong_candidate(security_checked=True):
         "sources": ["DexScreener", "GeckoTerminal"],
         "risk_flags": [],
         "ave_risk_checked": security_checked,
+        "security_checked_at": datetime.now(timezone.utc).isoformat() if security_checked else None,
         "ave_security_complete": security_checked,
         "ave_security_missing_fields": [] if security_checked else ["is_honeypot"],
         "ave_security_status": "已取得 AVE 合约风险报告；仍需人工复核" if security_checked else None,
@@ -45,6 +47,28 @@ class StrictGoldenGateTests(unittest.TestCase):
         result = assess_token(strong_candidate(security_checked=True))
         self.assertEqual(result["gem_grade"], "STRONG_WATCH")
         self.assertTrue(result["security_checked"])
+
+    def test_stale_security_report_blocks_strong_candidate(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["security_checked_at"] = (datetime.now(timezone.utc) - timedelta(minutes=16)).isoformat()
+        result = assess_token(candidate)
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+        self.assertFalse(result["security_fresh"])
+        self.assertTrue(any("超过15分钟" in item for item in result["objections"]))
+
+    def test_missing_security_timestamp_blocks_strong_candidate(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate.pop("security_checked_at")
+        result = assess_token(candidate)
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+        self.assertFalse(result["security_fresh"])
+
+    def test_future_security_timestamp_is_rejected(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["security_checked_at"] = (datetime.now(timezone.utc) + timedelta(minutes=3)).isoformat()
+        result = assess_token(candidate)
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+        self.assertFalse(result["security_fresh"])
 
     def test_partial_contract_audit_blocks_strong_candidate(self):
         candidate = strong_candidate(security_checked=True)
