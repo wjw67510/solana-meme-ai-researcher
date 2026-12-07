@@ -46,12 +46,23 @@ jobs:
             git commit -m "data: persist Solana launchpad creation events"
             pushed=false
             for attempt in 1 2 3; do
-              git fetch origin main
-              git rebase origin/main
+              if ! git fetch origin main; then
+                echo "Attempt ${attempt}: fetch failed; retrying"
+                sleep $((attempt * 2))
+                continue
+              fi
+              if ! git rebase origin/main; then
+                git rebase --abort || true
+                echo "Attempt ${attempt}: rebase failed; retrying from the saved commit"
+                sleep $((attempt * 2))
+                continue
+              fi
               if git push origin HEAD:main; then
                 pushed=true
                 break
               fi
+              echo "Attempt ${attempt}: push rejected; will fetch and rebase again"
+              sleep $((attempt * 2))
             done
             if [ "$pushed" != "true" ]; then
               echo "Failed to push workflow state after three rebase attempts"
