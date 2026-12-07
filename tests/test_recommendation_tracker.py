@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -1195,6 +1196,28 @@ class RecommendationTrackerTests(unittest.TestCase):
                 "security_complete": True, "ave_risk_flags": ["RugCheck 高风险：LP unlocked"],
             }], [], observed_at="2026-12-07T00:10:00+00:00")
             self.assertFalse(unchanged["records"][0]["security_alert_this_run"])
+
+
+    def test_legacy_pending_security_alert_gets_stable_event_id(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            path.write_text(json.dumps({
+                "schema_version": 2,
+                "recommendations": [{
+                    "chain": "solana", "token_address": "MintLegacyPending",
+                    "security_alert_pending": True,
+                    "security_alert_pending_reasons": ["旧版安全告警待发送"],
+                    "security_alert_pending_observed_risks": ["LP unlocked"],
+                    "security_review": {"risk_flags": ["LP unlocked"]},
+                }],
+                "revoked_identities": [],
+            }), encoding="utf-8")
+            first = update_recommendation_tracker(path, [], [], observed_at="2026-12-07T00:10:00+00:00")
+            first_id = first["records"][0]["security_alert_pending_event_id"]
+            second = update_recommendation_tracker(path, [], [], observed_at="2026-12-07T00:15:00+00:00")
+            self.assertTrue(first_id)
+            self.assertEqual(second["records"][0]["security_alert_pending_event_id"], first_id)
+            self.assertTrue(second["records"][0]["security_alert_pending"])
 
 
 if __name__ == "__main__":
