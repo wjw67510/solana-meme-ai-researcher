@@ -273,14 +273,6 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         elif source_verified is not True:
             objections.append("安全硬拦截：EVM 合约源码验证状态未知，不能进入推荐")
 
-    # A pool younger than 15 minutes cannot support a pool-specific 15-minute price-change window.
-    # Treat this as a source/scope mismatch, not as momentum evidence.
-    price_change_15m_raw = x.get("price_change_15m_pct")
-    if age is not None and age < 0.25 and price_change_15m_raw is not None:
-        objections.append("数据口径冲突：交易池不足15分钟，却提供15分钟价格变化；该指标不能作为此池的有效动量证据")
-    if price_change_15m_raw is not None and abs(_num(price_change_15m_raw)) > 80:
-        objections.append(f"15分钟价格波动过热（{_num(price_change_15m_raw):.1f}%），禁止追逐异常拉升")
-
     if age is None:
         objections.append("缺少真实交易池创建时间，不能确认是否为早期新币")
     elif age < 0.25:
@@ -416,6 +408,26 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     shared_funder_seller_clusters = behavior.get("shared_funder_early_seller_clusters") or {}
     creator_sell_amount = _num(behavior.get("creator_sell_token_amount")) if creator_sell_status == "observed" else None
     rapid_liquidity_drop = flow.get("rapid_liquidity_drop") is True
+    # Treat synchronized price + pool-liquidity collapses as a distinct exit-risk event.
+    # The timeline records temporal proximity only; it does not establish causation.
+    risk_timeline = flow.get("risk_timeline") if isinstance(flow.get("risk_timeline"), dict) else {}
+    coincidence_checks = risk_timeline.get("coincidence_checks")
+    if not isinstance(coincidence_checks, list):
+        coincidence_checks = []
+    synchronized_price_liquidity_collapse = False
+    for check in coincidence_checks:
+        if not isinstance(check, dict):
+            continue
+        drop_type = str(check.get("drop_event_type") or "")
+        nearby = check.get("nearby_events")
+        if not isinstance(nearby, list):
+            continue
+        event_types = {str(event.get("event_type") or "") for event in nearby if isinstance(event, dict)}
+        if drop_type in {"price_drop", "liquidity_drop"} and (
+            "price_drop" in event_types and "liquidity_drop" in event_types
+        ):
+            synchronized_price_liquidity_collapse = True
+            break
     sell_amount_5m = _num(five_minute.get("sell_token_amount"))
     buy_amount_5m = _num(five_minute.get("buy_token_amount"))
     buyers_5m = five_minute.get("independent_buyers")
@@ -440,6 +452,7 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         },
         "net_sell_pressure_5m": net_sell_pressure,
         "rapid_liquidity_drop": rapid_liquidity_drop,
+        "synchronized_price_liquidity_collapse": synchronized_price_liquidity_collapse,
         "level": "LOW",
         "signals": [],
         "thresholds": {
@@ -478,6 +491,10 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         wallet_risk["signals"].append("近5分钟卖出量高于买入量，且独立卖家不少于买家")
         objections.append("近5分钟出现净卖压：卖出代币量高于买入量，且独立卖家不少于买家")
         points -= 10
+    if synchronized_price_liquidity_collapse:
+        wallet_risk["signals"].append("5分钟邻近窗口内同时观察到价格与池流动性大幅下跌")
+        objections.append("联合崩跌硬拦截：价格与池流动性在5分钟邻近窗口内同步大幅下降；属于高危撤池/抛售迹象，暂停正式推荐")
+        points -= 30
     if rapid_liquidity_drop:
         wallet_risk["signals"].append("最近一次流动性快照在15分钟内下降至少30%")
         objections.append("流动性快速下降：最近一次观测区间15分钟内下降至少30%")

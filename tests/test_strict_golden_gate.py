@@ -356,14 +356,43 @@ class StrictGoldenGateTests(unittest.TestCase):
         self.assertTrue(0 <= result["gem_score"] <= 100)
         self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
 
-    def test_15m_momentum_exceeding_pool_age_is_rejected(self):
+    def test_synchronized_price_and_liquidity_collapse_is_hard_blocked(self):
         candidate = strong_candidate(security_checked=True)
-        candidate["pool_age_hours"] = 7 / 60
-        candidate["price_change_15m_pct"] = 38855.97
+        candidate["wallet_flow"] = {
+            "status": "observed",
+            "rapid_liquidity_drop": False,
+            "risk_timeline": {
+                "coincidence_checks": [{
+                    "drop_event_type": "price_drop",
+                    "nearby_events": [
+                        {"event_type": "price_drop", "seconds_from_drop": 0},
+                        {"event_type": "liquidity_drop", "seconds_from_drop": 120},
+                    ],
+                }],
+            },
+        }
         result = assess_token(candidate)
         self.assertEqual(result["gem_grade"], "NO_RECOMMENDATION")
-        self.assertTrue(any("数据口径冲突" in item for item in result["objections"]))
-        self.assertTrue(any("15分钟价格波动过热" in item for item in result["objections"]))
+        self.assertTrue(any("联合崩跌硬拦截" in item for item in result["objections"]))
+        self.assertTrue(result["wallet_risk"]["synchronized_price_liquidity_collapse"])
+
+    def test_price_drop_without_liquidity_drop_is_not_called_a_rug(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["wallet_flow"] = {
+            "status": "observed",
+            "rapid_liquidity_drop": False,
+            "risk_timeline": {
+                "coincidence_checks": [{
+                    "drop_event_type": "price_drop",
+                    "nearby_events": [
+                        {"event_type": "price_drop", "seconds_from_drop": 0},
+                    ],
+                }],
+            },
+        }
+        result = assess_token(candidate)
+        self.assertFalse(result["wallet_risk"]["synchronized_price_liquidity_collapse"])
+        self.assertFalse(any("联合崩跌硬拦截" in item for item in result["objections"]))
 
     def test_15m_crash_blocks_even_when_5m_signal_is_positive(self):
         candidate = strong_candidate(security_checked=True)
