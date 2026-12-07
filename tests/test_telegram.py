@@ -1012,24 +1012,48 @@ class RadarIntegratedFlowQualityTests(unittest.TestCase):
                 failed = send_recommendation_followup_alerts(summary, state)
             self.assertEqual(failed["status"], "partial_or_failed")
             self.assertEqual(len(first_attempt), 2)
+            changed_summary = {"records": [{
+                **summary["records"][0],
+                "status": "严重回撤/风险升高",
+                "current_multiple": 2.4,
+                "liquidity_change_pct": -55,
+                "security_alert_pending_reasons": ["风险变化", "下一轮新增风险说明"],
+                "security_alert_pending_observed_risks": risks + ["下一轮新发现的观察风险"],
+            }]}
             retry_messages = []
             with patch("meme_researcher.telegram._send_text",
                        side_effect=lambda *args, **kwargs: (retry_messages.append(args[2]) or {"status": "sent"})):
-                sent = send_recommendation_followup_alerts(summary, state)
+                sent = send_recommendation_followup_alerts(changed_summary, state)
             self.assertEqual(sent["status"], "sent")
-            self.assertEqual(len(retry_messages), 3)
+            self.assertEqual(len(retry_messages), 4)
             self.assertNotEqual(retry_messages[0], first_attempt[0])
+            self.assertIn("下一轮新发现的观察风险", "\\n".join(retry_messages))
+            self.assertNotIn("2.4x", "\\n".join(retry_messages))
             combined = first_attempt[0] + "\\n" + "\\n".join(retry_messages)
             for risk in risks:
                 self.assertIn(risk, combined)
 
-    def test_followup_send_limit_does_not_starve_pending_rows_after_first_ten(self):
+    def test_atomic_state_write_keeps_previous_file_when_replace_fails(self):
+        import json
+        from pathlib import Path
+        from meme_researcher.telegram import _atomic_write_json
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "state.json"
+            path.write_text('{"preserved": true}', encoding="utf-8")
+            with patch("meme_researcher.telegram.os.replace", side_effect=OSError("simulated interruption")):
+                with self.assertRaises(OSError):
+                    _atomic_write_json(path, {"new": True})
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8")), {"preserved": True})
+            self.assertEqual(list(Path(folder).glob(".state.json.*.tmp")), [])
+
+    def test_followup_send_limit_rotates_market_alerts_when_values_change(self):
         from meme_researcher.telegram import send_recommendation_followup_alerts
         records = [{
             "chain": "solana", "token_address": f"MintPending{i}", "token_symbol": f"P{i}",
-            "status": "数据不足", "security_alert_pending": True,
-            "security_alert_pending_reasons": [f"风险变化{i}"],
-            "security_alert_pending_observed_risks": [f"观察风险{i}"],
+            "status": "严重回撤/风险升高", "checked_this_run": True,
+            "liquidity_alert_this_run": True,
+            "current_multiple": 1.0, "max_drawdown_pct": -40,
+            "liquidity_change_pct": -55,
         } for i in range(12)]
         summary = {"records": records}
         env = {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"}
@@ -1041,9 +1065,18 @@ class RadarIntegratedFlowQualityTests(unittest.TestCase):
             self.assertEqual(first["pending_unsent_count"], 2)
             self.assertEqual(mocked.call_count, 10)
 
-            with patch("meme_researcher.telegram._send_text", return_value={"status": "sent"}) as mocked:
-                second = send_recommendation_followup_alerts(summary, state)
-            self.assertEqual(second["sent"], 2)
+            changed_records = [
+                {**row, "current_multiple": 1.0 + index / 10}
+                if index < 10 else row
+                for index, row in enumerate(records)
+            ]
+            second_sent_messages = []
+            with patch("meme_researcher.telegram._send_text",
+                       side_effect=lambda *args, **kwargs: (second_sent_messages.append(args[2]) or {"status": "sent"})):
+                second = send_recommendation_followup_alerts({"records": changed_records}, state)
+            self.assertEqual(second["sent"], 10)
             self.assertEqual(second["pending_unsent_count"], 0)
-            self.assertEqual(mocked.call_count, 2)
+            self.assertEqual(len(second_sent_messages), 10)
+            self.assertTrue(any("$P10" in message for message in second_sent_messages))
+            self.assertTrue(any("$P11" in message for message in second_sent_messages))
             self.assertEqual(len(second["sent_identities"]), 12)
