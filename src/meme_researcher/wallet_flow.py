@@ -3,6 +3,8 @@ from __future__ import annotations
 from collections import defaultdict
 from typing import Any
 
+from .identity import normalize_chain_address
+
 
 def _number(value: Any) -> float | None:
     try:
@@ -45,7 +47,7 @@ def select_wallet_flow_targets(
         address = str(row.get("token_address") or "").strip()
         if not chain or not address:
             continue
-        identity = (chain, address.lower())
+        identity = (chain, normalize_chain_address(chain, address))
         if identity in seen:
             continue
         seen.add(identity)
@@ -70,9 +72,10 @@ def select_wallet_flow_targets(
     selected_ids = set()
     for group in ranked_sets:
         for row in group:
+            chain = str(row.get("chain") or "").strip().lower()
             identity = (
-                str(row.get("chain") or "").strip().lower(),
-                str(row.get("token_address") or "").strip().lower(),
+                chain,
+                normalize_chain_address(chain, row.get("token_address")),
             )
             if identity not in selected_ids:
                 selected.append(row)
@@ -82,9 +85,10 @@ def select_wallet_flow_targets(
             return selected[:limit]
 
     for row in ranked("buyers_5m", secondary="volume_5m_usd"):
+        chain = str(row.get("chain") or "").strip().lower()
         identity = (
-            str(row.get("chain") or "").strip().lower(),
-            str(row.get("token_address") or "").strip().lower(),
+            chain,
+            normalize_chain_address(chain, row.get("token_address")),
         )
         if identity not in selected_ids:
             selected.append(row)
