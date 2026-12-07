@@ -305,5 +305,46 @@ class EarlyWalletFlowTests(unittest.TestCase):
         self.assertIsNone(concentration["hhi"])
 
 
+class SwapEventDeduplicationTests(unittest.TestCase):
+    def test_duplicate_event_id_is_counted_once_in_flow_metrics(self):
+        rows = [
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 10, "signature": "SIG1", "event_id": "evt-1"},
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 10, "signature": "SIG1", "event_id": "evt-1"},
+            {"timestamp": 1002, "wallet_address": "B", "side": "buy", "token_delta": 5, "signature": "SIG2", "log_index": 7},
+        ]
+        result = analyze_early_wallet_flow(rows, 1000)
+        flow = result["windows"]["5m"]
+        coverage = result["observation_coverage"]
+        self.assertEqual(flow["buy_transactions"], 2)
+        self.assertEqual(flow["buy_token_amount"], 15)
+        self.assertEqual(flow["independent_buyers"], 2)
+        self.assertEqual(coverage["source_rows_received"], 3)
+        self.assertEqual(coverage["valid_swap_rows_before_dedup"], 3)
+        self.assertEqual(coverage["unique_swap_rows_counted"], 2)
+        self.assertEqual(coverage["duplicate_swap_events_removed"], 1)
+
+    def test_signature_and_log_index_deduplicate_but_missing_event_ids_are_retained(self):
+        rows = [
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 4, "signature": "SIG", "log_index": 3},
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 4, "signature": "SIG", "log_index": 3},
+            {"timestamp": 1002, "wallet_address": "B", "side": "buy", "token_delta": 6},
+            {"timestamp": 1003, "wallet_address": "B", "side": "buy", "token_delta": 6},
+        ]
+        result = analyze_early_wallet_flow(rows, 1000)
+        coverage = result["observation_coverage"]
+        self.assertEqual(result["windows"]["5m"]["buy_transactions"], 3)
+        self.assertEqual(coverage["duplicate_swap_events_removed"], 1)
+        self.assertEqual(coverage["valid_rows_without_stable_event_id_retained"], 2)
+
+    def test_coverage_metadata_does_not_claim_complete_window_coverage(self):
+        result = analyze_early_wallet_flow([
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 1},
+            {"timestamp": 1121, "wallet_address": "B", "side": "sell", "token_delta": 1},
+        ], 1000)
+        coverage = result["observation_coverage"]
+        self.assertEqual(coverage["observed_trade_span_seconds"], 120)
+        self.assertIn("不能据此证明完整覆盖", coverage["coverage_note"])
+
+
 if __name__ == "__main__":
     unittest.main()
