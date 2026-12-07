@@ -168,19 +168,15 @@ def attach_raydium_clmm_event_ids(
         if not pool_events:
             continue
 
+        # Group every source row by wallet before applying timestamp matching.
+        # Otherwise a second same-wallet row outside the tolerance could be
+        # silently discarded and make the remaining row look uniquely mappable.
         rows_by_wallet: dict[str, list[int]] = defaultdict(list)
         for row_index in row_indexes:
             row = trades[row_index]
             wallet = row.get("wallet_address")
-            timestamp = row.get("timestamp")
-            if not isinstance(wallet, str) or not wallet:
-                continue
-            if (isinstance(timestamp, bool) or not isinstance(timestamp, (int, float))
-                    or not math.isfinite(float(timestamp)) or timestamp <= 0):
-                continue
-            if abs(float(timestamp) - float(block_time)) > 10:
-                continue
-            rows_by_wallet[wallet].append(row_index)
+            if isinstance(wallet, str) and wallet:
+                rows_by_wallet[wallet].append(row_index)
 
         events_by_wallet: dict[str, list[dict[str, Any]]] = defaultdict(list)
         for event in pool_events:
@@ -193,6 +189,11 @@ def attach_raydium_clmm_event_ids(
             if len(row_group) != 1 or len(event_group) != 1:
                 continue
             row = trades[row_group[0]]
+            timestamp = row.get("timestamp")
+            if (isinstance(timestamp, bool) or not isinstance(timestamp, (int, float))
+                    or not math.isfinite(float(timestamp)) or timestamp <= 0
+                    or abs(float(timestamp) - float(block_time)) > 10):
+                continue
             event = event_group[0]
             row["signature"] = signature
             row["event_id"] = (
