@@ -571,6 +571,9 @@ def update_recommendation_tracker(
             item["last_attempt_at"] = timestamp
         item["security_alert_this_run"] = False
         item["security_alert_reasons"] = []
+        item.setdefault("security_alert_pending", False)
+        item.setdefault("security_alert_pending_reasons", [])
+        item.setdefault("security_alert_pending_observed_risks", [])
         item["recommendation_revoked_this_run"] = False
         item["security_new_risk_flags"] = []
         item["liquidity_alert_this_run"] = False
@@ -616,11 +619,10 @@ def update_recommendation_tracker(
                     previous_flag_ids = {
                         _risk_flag_identity(value) for value in previous_flags
                     }
-                elif previous_security and previous_security.get("risk_flag_ids"):
-                    # Without the old raw labels, a generic ID cannot be mapped
-                    # safely to today's provider-specific names. Re-baseline the
-                    # current state once and emit a data-quality warning instead
-                    # of replaying every current risk as if it were newly added.
+                elif previous_security:
+                    # Without the old raw labels, old IDs may be provider-generic
+                    # or absent. Re-baseline once and explicitly report the
+                    # comparison gap instead of guessing which risks are new.
                     previous_flag_ids = set(current_flag_ids)
                     legacy_risk_identity_rebased = True
                 else:
@@ -630,7 +632,7 @@ def update_recommendation_tracker(
                     value for value in current_flags
                     if _risk_flag_identity(value) in new_flag_ids
                 )
-                alert_reasons = []
+                alert_reasons = list(item.get("security_alert_reasons") or [])
                 if legacy_risk_identity_rebased:
                     alert_reasons.append(
                         "历史安全快照缺少原始风险标记，无法准确比较新增风险；本轮已重建风险身份基线"
@@ -691,6 +693,16 @@ def update_recommendation_tracker(
                 item["security_new_risk_flags"] = new_flags
                 item["security_alert_reasons"] = alert_reasons
                 item["security_alert_this_run"] = bool(alert_reasons)
+                pending_reasons = set(item.get("security_alert_pending_reasons") or [])
+                pending_reasons.update(alert_reasons)
+                pending_observed_risks = set(item.get("security_alert_pending_observed_risks") or [])
+                if legacy_risk_identity_rebased:
+                    pending_observed_risks.update(current_flags)
+                else:
+                    pending_observed_risks.update(new_flags)
+                item["security_alert_pending_reasons"] = sorted(pending_reasons)
+                item["security_alert_pending_observed_risks"] = sorted(pending_observed_risks)
+                item["security_alert_pending"] = bool(pending_reasons or pending_observed_risks)
             else:
                 item["security_review_checked_this_run"] = False
                 item["security_review_status"] = (
@@ -884,3 +896,32 @@ def update_recommendation_tracker(
         "adverse_outcome_diagnostics": _adverse_outcome_diagnostics(output),
         "note": "固定期限结果只统计窗口内真实取得的池价代理；错过窗口单独计数，缺失不补零。它不是钱包真实成交盈亏，也不代表可复制收益。",
     }
+
+def acknowledge_security_alerts(path: Path, sent_identities: list[str] | set[str]) -> int:
+    """Clear durable security alerts only after Telegram confirms delivery."""
+    identities = {value for value in sent_identities if isinstance(value, str) and value}
+    if not identities:
+        return 0
+    state = _load(path)
+    recommendations = state.get("recommendations")
+    if not isinstance(recommendations, list):
+        return 0
+    acknowledged = 0
+    sent_at = datetime.now(timezone.utc).isoformat()
+    for item in recommendations:
+        if not isinstance(item, dict) or not item.get("security_alert_pending"):
+            continue
+        identity = token_identity(item.get("chain"), item.get("token_address"))
+        if identity not in identities:
+            continue
+        item["security_alert_pending"] = False
+        item["security_alert_pending_reasons"] = []
+        item["security_alert_pending_observed_risks"] = []
+        item["security_alert_last_sent_at"] = sent_at
+        acknowledged += 1
+    if acknowledged:
+        state["updated_at"] = sent_at
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    return acknowledged
+
