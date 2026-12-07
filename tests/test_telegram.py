@@ -28,6 +28,8 @@ class TelegramTests(unittest.TestCase):
         self.assertEqual(result["status"], "sent")
         self.assertTrue(calls)
         self.assertIn("短时加速", calls[0])
+        self.assertIn("行情观察警报", calls[0])
+        self.assertIn("不是安全审查或买入推荐", calls[0])
 
     def test_missing_secrets_does_not_send(self):
         report = {"decision_summary": {"top_candidates": [{"chain": "solana", "token_address": "abc"}]}}
@@ -168,6 +170,7 @@ class TelegramTests(unittest.TestCase):
             self.assertEqual(second["tokens_sent"], 1)
         self.assertEqual(len(calls), 3)
         self.assertIn("观察榜", calls[0])
+        self.assertIn("非买入推荐", calls[0])
         self.assertEqual(calls[2], "SoRetry")
 
     def test_golden_leaderboard_does_not_resend_completed_token_same_day(self):
