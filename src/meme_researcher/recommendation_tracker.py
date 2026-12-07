@@ -673,16 +673,21 @@ def update_recommendation_tracker(
                 new_flag_ids = current_flag_ids - previous_flag_ids if previous_security else set()
                 previous_severity_by_id: dict[str, int] = {}
                 current_severity_by_id: dict[str, int] = {}
-                for value in previous_flags:
-                    risk_id = _risk_flag_identity(value)
-                    previous_severity_by_id[risk_id] = max(
-                        previous_severity_by_id.get(risk_id, 0), _risk_flag_severity(value)
-                    )
-                for value in current_flags:
-                    risk_id = _risk_flag_identity(value)
-                    current_severity_by_id[risk_id] = max(
-                        current_severity_by_id.get(risk_id, 0), _risk_flag_severity(value)
-                    )
+                severity_comparable = bool(
+                    previous_security
+                    and isinstance(previous_security.get("risk_flags"), list)
+                )
+                if severity_comparable:
+                    for value in previous_flags:
+                        risk_id = _risk_flag_identity(value)
+                        previous_severity_by_id[risk_id] = max(
+                            previous_severity_by_id.get(risk_id, 0), _risk_flag_severity(value)
+                        )
+                    for value in current_flags:
+                        risk_id = _risk_flag_identity(value)
+                        current_severity_by_id[risk_id] = max(
+                            current_severity_by_id.get(risk_id, 0), _risk_flag_severity(value)
+                        )
                 severity_upgrades = {
                     risk_id for risk_id, severity in current_severity_by_id.items()
                     if severity > previous_severity_by_id.get(risk_id, 0)
