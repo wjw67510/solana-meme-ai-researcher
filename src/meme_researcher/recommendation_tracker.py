@@ -140,6 +140,15 @@ def update_recommendation_tracker(
         item["attempted_this_run"] = row is not None or identity in attempted
         if item["attempted_this_run"]:
             item["last_attempt_at"] = timestamp
+        item["security_alert_this_run"] = False
+        item["security_alert_reasons"] = []
+        item["security_new_risk_flags"] = []
+        item["security_review_checked_this_run"] = False
+        if row is None:
+            item["security_review_status"] = (
+                "本轮未取得行情/安全复核；仅保留历史记录，不代表当前安全"
+                if isinstance(item.get("security_review"), dict) else "尚无有效安全基线"
+            )
         if row is not None:
             previous_security = item.get("security_review")
             if not isinstance(previous_security, dict):
