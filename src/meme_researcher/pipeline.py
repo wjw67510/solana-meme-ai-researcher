@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 import math
 import os
@@ -64,6 +65,68 @@ def merge_recommendation_followup_row(
                 merged[field] = None
     merged["chain"] = chain
     return merged
+
+
+def _checkpoint_json_to_github(path: Path, state: dict[str, Any]) -> bool:
+    """Commit critical alert state immediately so runner loss cannot erase delivery progress."""
+    repository = os.getenv("GITHUB_REPOSITORY", "").strip()
+    token = (os.getenv("GITHUB_TOKEN") or os.getenv("GH_TOKEN") or "").strip()
+    ref = os.getenv("GITHUB_REF", "")
+    if not repository or not token or ref != "refs/heads/main":
+        return False
+    try:
+        relative_path = path.resolve().relative_to(Path.cwd().resolve()).as_posix()
+    except (OSError, ValueError):
+        return False
+    api_url = f"https://api.github.com/repos/{repository}/contents/{relative_path}"
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "Authorization": f"Bearer {token}",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "solana-meme-ai-researcher",
+    }
+    encoded = base64.b64encode(
+        json.dumps(state, ensure_ascii=False, indent=2).encode("utf-8")
+    ).decode("ascii")
+    for _ in range(3):
+        sha = None
+        try:
+            get_request = Request(api_url + "?ref=main", headers=headers)
+            with urlopen(get_request, timeout=15) as response:
+                existing = json.loads(response.read().decode("utf-8"))
+                sha = existing.get("sha") if isinstance(existing, dict) else None
+        except HTTPError as exc:
+            if exc.code != 404:
+                if exc.code in (409, 422):
+                    continue
+                return False
+        except (URLError, TimeoutError, ValueError, OSError):
+            return False
+
+        payload = {
+            "message": f"data: checkpoint {relative_path} after alert state transition",
+            "content": encoded,
+            "branch": "main",
+        }
+        if isinstance(sha, str) and sha:
+            payload["sha"] = sha
+        try:
+            put_request = Request(
+                api_url,
+                data=json.dumps(payload).encode("utf-8"),
+                headers={**headers, "Content-Type": "application/json"},
+                method="PUT",
+            )
+            with urlopen(put_request, timeout=20) as response:
+                response.read()
+            return True
+        except HTTPError as exc:
+            if exc.code in (409, 422):
+                continue
+            return False
+        except (URLError, TimeoutError, ValueError, OSError):
+            return False
+    return False
 
 
 def merge_security_invalid_fields(ave: dict[str, Any], goplus_normalized: dict[str, Any]) -> list[str]:
