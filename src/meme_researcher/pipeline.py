@@ -417,7 +417,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             pairs = fetch_token_pairs(address, chain)
             analyzed = [analyze_pair(pair, chain) for pair in pairs]
             if analyzed:
-                candidate = max(analyzed, key=lambda x: (x["liquidity_usd"], x["volume_24h_usd"]))
+                candidate = max(analyzed, key=_pair_rank_key)
                 candidate["sources"] = sorted(set(candidate.get("sources", []) + [launch["launchpad"]]))
             else:
                 candidate = {
