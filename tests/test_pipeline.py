@@ -524,7 +524,7 @@ class EarlyTokenDecisionTests(unittest.TestCase):
         self.assertFalse(candidate["wallet_flow_confirmation"]["passed"])
         self.assertEqual(result["shortlist_count"], 0)
         self.assertEqual(candidate["gem_grade"], "WATCH")
-        self.assertEqual(result["status"], "NO_STRONG_CANDIDATES")
+        self.assertEqual(candidate["trade_action"], "不买")
 
     def test_fresh_active_token_can_be_recommended_for_research(self):
         from meme_researcher.decision import assess_token
