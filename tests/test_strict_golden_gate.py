@@ -24,6 +24,8 @@ def observed_wallet_flow():
                 "wallets": ["buyer-1", "buyer-2", "buyer-3", "buyer-4", "buyer-5", "seller-1", "seller-2"],
                 "net_buy_token_amount": 125,
                 "buy_sell_amount_ratio": 1.8,
+                "buy_token_amount": 281.25,
+                "sell_token_amount": 156.25,
                 "repeat_buyers": 0,
                 "repeat_buy_transactions": 0,
                 "repeat_buyer_rate_pct": 0,
@@ -408,6 +410,27 @@ class StrictGoldenGateTests(unittest.TestCase):
         accepted = assess_token(candidate)
         self.assertTrue(accepted["wallet_flow_confirmation"]["passed"])
         self.assertEqual(accepted["gem_grade"], "STRONG_WATCH")
+
+    def test_wallet_flow_extra_buy_without_repeat_buyer_is_rejected(self):
+        candidate = strong_candidate(security_checked=True)
+        five = candidate["wallet_flow"]["windows"]["5m"]
+        five["buy_transactions"] = 6
+        five["transactions"] = 8
+        five["repeat_buy_transactions"] = 1
+        five["repeat_buyers"] = 0
+        result = assess_token(candidate)
+        self.assertFalse(result["wallet_flow_confirmation"]["passed"])
+        self.assertEqual(result["gem_grade"], "WATCH")
+        self.assertEqual(build_decisions([candidate])["shortlist_count"], 0)
+
+    def test_wallet_flow_raw_amounts_must_match_derived_net_and_ratio(self):
+        candidate = strong_candidate(security_checked=True)
+        five = candidate["wallet_flow"]["windows"]["5m"]
+        five["buy_token_amount"] = 300
+        result = assess_token(candidate)
+        self.assertFalse(result["wallet_flow_confirmation"]["passed"])
+        self.assertEqual(result["gem_grade"], "WATCH")
+        self.assertEqual(build_decisions([candidate])["shortlist_count"], 0)
 
     def test_wallet_flow_negative_net_buy_alone_blocks_strong(self):
         candidate = strong_candidate(security_checked=True)
