@@ -144,6 +144,31 @@ def _wallet_flow_confirmation(flow: Any) -> dict[str, Any]:
             or unique_rows < transactions):
         return failed
 
+    # A single current liquidity reading cannot establish that liquidity
+    # remained present over time. Require two distinct, valid observations
+    # from this token's chain/address-scoped history before strict promotion.
+    liquidity_observations = flow.get("liquidity_observations")
+    if not isinstance(liquidity_observations, list):
+        return failed
+    valid_liquidity = []
+    for observation in liquidity_observations:
+        if not isinstance(observation, dict):
+            continue
+        raw_timestamp = observation.get("timestamp")
+        raw_liquidity = observation.get("liquidity_usd")
+        if (isinstance(raw_timestamp, bool) or isinstance(raw_liquidity, bool)
+                or not isinstance(raw_timestamp, (int, float))
+                or not isinstance(raw_liquidity, (int, float))):
+            continue
+        timestamp_value = _finite_number(raw_timestamp)
+        liquidity_value = _finite_number(raw_liquidity)
+        if timestamp_value is None or timestamp_value <= 0 or liquidity_value is None or liquidity_value < 0:
+            continue
+        valid_liquidity.append((timestamp_value, liquidity_value))
+    distinct_liquidity_times = sorted({timestamp for timestamp, _ in valid_liquidity})
+    if len(distinct_liquidity_times) < 2:
+        return failed
+
     wallets = five.get("wallets")
     if not isinstance(wallets, list) or any(
         not isinstance(wallet, str) or not wallet.strip() for wallet in wallets
