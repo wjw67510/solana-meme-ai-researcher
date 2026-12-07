@@ -869,18 +869,35 @@ def run_research(limit: int = 30) -> dict[str, Any]:
                        "missing_fields": value.get("missing_fields") or value.get("ave_security_missing_fields") or []}
                 for name, value in provider_results
             }
+            # GoPlus's adapter flag is necessary but not sufficient: validate
+            # the same normalized holder/permission evidence used by decisions.
+            gp_complete = (
+                _provider_bool(gp.get("complete"))
+                and _provider_bool(gp_summary.get("ave_security_complete"))
+            )
+            if gp:
+                gp_missing = sorted(set(
+                    (gp.get("missing_fields") or [])
+                    + (gp_summary.get("ave_security_missing_fields") or [])
+                ))
+                candidate["security_provider_results"]["GoPlus"] = {
+                    "status": "complete" if gp_complete else "partial",
+                    "complete": gp_complete,
+                    "missing_fields": gp_missing,
+                }
             candidate["ave_risk_checked"] = any(
                 _provider_bool(value.get("checked")) or _provider_bool(value.get("ave_risk_checked"))
                 for _, value in provider_results
             )
             candidate["ave_security_complete"] = (
-                _provider_bool(ave.get("ave_security_complete")) or _provider_bool(gp.get("complete"))
+                _provider_bool(ave.get("ave_security_complete")) or gp_complete
             )
             missing_sets = []
             if ave:
                 missing_sets.append(ave.get("ave_security_missing_fields") or [])
             if gp:
                 missing_sets.append(gp.get("missing_fields") or [])
+                missing_sets.append(gp_summary.get("ave_security_missing_fields") or [])
             if not ave and not gp:
                 missing_sets.append(["AVE/GoPlus 均未取得完整合约权限与持有人报告"])
             candidate["ave_security_missing_fields"] = sorted(set(
