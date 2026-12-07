@@ -3,10 +3,35 @@ import base64
 import os
 from unittest.mock import patch
 
+from meme_researcher.ave import summarize_contract_risk
 from meme_researcher.security_fallbacks import fetch_goplus_security, fetch_goplus_solana_security, fetch_rugcheck_security, fetch_honeypot_is_security, fetch_solana_mint_authority_rpc
 
 
 class SecurityFallbackTests(unittest.TestCase):
+
+    def test_ave_unknown_minus_one_honeypot_is_not_complete(self):
+        row = {
+            "is_honeypot": -1, "cannot_buy": 0, "cannot_sell_all": 0,
+            "has_black_method": 0, "has_mint_method": 0, "hidden_owner": 0,
+            "can_take_back_ownership": 0, "creator_percent": 0,
+            "token_holders_rank": [{"percent": 0.01} for _ in range(10)],
+            "err_code": 0,
+        }
+        result = summarize_contract_risk(row)
+        self.assertFalse(result["ave_security_complete"])
+        self.assertIn("is_honeypot", result["ave_security_missing_fields"])
+
+    def test_ave_explicit_high_risk_category_is_preserved_as_flag(self):
+        row = {
+            "is_honeypot": 0, "cannot_buy": 0, "cannot_sell_all": 0,
+            "has_black_method": 0, "has_mint_method": 0, "hidden_owner": 0,
+            "can_take_back_ownership": 0, "creator_percent": 0,
+            "token_holders_rank": [{"percent": 0.01} for _ in range(10)],
+            "risk_level": "high", "risk_score": 88, "err_code": 0,
+        }
+        result = summarize_contract_risk(row)
+        self.assertTrue(any("明确标记为高风险" in flag for flag in result["ave_risk_flags"]))
+        self.assertEqual(result["ave_risk_score"], 88)
     def test_solana_rpc_mirror_parses_active_mint_authority(self):
         raw = bytearray(82)
         raw[0:4] = (1).to_bytes(4, "little")
