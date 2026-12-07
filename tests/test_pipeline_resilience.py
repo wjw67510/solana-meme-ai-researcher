@@ -1,10 +1,38 @@
 import unittest
 from urllib.error import HTTPError, URLError
 
-from meme_researcher.pipeline import _is_http_429
+from meme_researcher.pipeline import _is_http_429, merge_gecko_market_fields
 
 
 class ProviderRateLimitTests(unittest.TestCase):
+    def test_gecko_missing_metrics_do_not_erase_existing_dex_data(self):
+        existing = {
+            "sources": ["DexScreener"],
+            "buyers_5m": 12,
+            "sells_5m": 2,
+            "price_change_5m_pct": 18.5,
+            "price_change_24h_pct": 44.0,
+        }
+        candidate = {
+            "buyers_5m": None,
+            "sells_5m": None,
+            "price_change_5m_pct": None,
+            "price_change_24h_pct": None,
+            "pool_age_hours": 0.5,
+        }
+        merged = merge_gecko_market_fields(existing, candidate)
+        self.assertEqual(merged["buyers_5m"], 12)
+        self.assertEqual(merged["sells_5m"], 2)
+        self.assertEqual(merged["price_change_5m_pct"], 18.5)
+        self.assertEqual(merged["price_change_24h_pct"], 44.0)
+        self.assertEqual(merged["pool_age_hours"], 0.5)
+        self.assertEqual(set(merged["sources"]), {"DexScreener", "GeckoTerminal"})
+
+    def test_gecko_explicit_metrics_can_update_existing_market_data(self):
+        existing = {"sources": ["DexScreener"], "buyers_5m": 4}
+        merged = merge_gecko_market_fields(existing, {"buyers_5m": 9})
+        self.assertEqual(merged["buyers_5m"], 9)
+
     def test_only_explicit_http_429_opens_gecko_circuit(self):
         rate_limited = HTTPError("https://api.geckoterminal.com", 429, "Too Many Requests", {}, None)
         unavailable = HTTPError("https://api.geckoterminal.com", 503, "Unavailable", {}, None)
