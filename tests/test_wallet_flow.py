@@ -757,6 +757,30 @@ class WashTradeRoundTripTests(unittest.TestCase):
 
 
 class TxHashLogIndexIdentityTests(unittest.TestCase):
+    def test_event_id_plus_index_alias_deduplicates_index_only_row(self):
+        rows = [
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 10,
+             "signature": "SIG", "event_id": "SIG:raydium-clmm:2", "event_index": 2},
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 10,
+             "signature": "SIG", "log_index": 2},
+        ]
+        result = analyze_early_wallet_flow(rows, 1000)
+        self.assertEqual(result["windows"]["5m"]["buy_transactions"], 1)
+        self.assertEqual(result["observation_coverage"]["duplicate_swap_events_removed"], 1)
+        self.assertEqual(result["observation_coverage"]["valid_rows_without_stable_event_id_retained"], 0)
+
+    def test_malformed_swap_rows_are_counted_as_incomplete_source_evidence(self):
+        rows = [
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 10,
+             "signature": "SIG", "event_index": 1},
+            {"timestamp": 1002, "wallet_address": "B", "side": "buy", "token_delta": "bad",
+             "signature": "SIG", "event_index": 2},
+        ]
+        coverage = analyze_early_wallet_flow(rows, 1000)["observation_coverage"]
+        self.assertEqual(coverage["source_rows_received"], 2)
+        self.assertEqual(coverage["invalid_source_rows_rejected"], 1)
+        self.assertEqual(coverage["valid_swap_rows_before_dedup"], 1)
+
     def test_tx_hash_with_distinct_nonnegative_log_indexes_is_per_swap_identity(self):
         rows = [
             {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 10,
