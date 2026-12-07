@@ -357,6 +357,10 @@ def attach_raydium_clmm_event_ids(
             row["event_id"] = (
                 f"{signature}:raydium-clmm:{event['event_ordinal']}"
             )
+            # Keep the provider timestamp for diagnostics, but use the
+            # signature-verified on-chain blockTime for all window accounting.
+            row["source_timestamp"] = row.get("source_timestamp", row.get("timestamp"))
+            row["timestamp"] = block_time_value
             row["event_index"] = event["event_ordinal"]
             row["swap_event_source"] = "solana_rpc_raydium_clmm_anchor_swap_event"
             row["swap_event_program_id"] = RAYDIUM_CLMM_PROGRAM_ID
