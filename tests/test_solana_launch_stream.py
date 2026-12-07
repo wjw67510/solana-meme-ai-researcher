@@ -48,6 +48,21 @@ class SolanaLaunchStreamTests(unittest.TestCase):
         self.assertEqual(result, {"ok": True})
         self.assertEqual(calls, ["https://primary.example", "https://secondary.example"])
 
+    def test_shared_http_budget_stops_rpc_endpoint_fallback(self):
+        calls = []
+        def fake_urlopen(request, timeout):
+            calls.append(request.full_url)
+            raise HTTPError(request.full_url, 429, "Too Many Requests", {}, None)
+        budget = {"remaining": 1, "used": 0}
+        with patch.object(solana_stream, "_rpc_http_endpoints",
+                          return_value=["https://primary.example", "https://secondary.example"]), \
+             patch.object(solana_stream, "urlopen", side_effect=fake_urlopen):
+            with self.assertRaises(RuntimeError):
+                solana_stream._rpc("getHealth", [], request_budget=budget)
+        self.assertEqual(calls, ["https://primary.example"])
+        self.assertEqual(budget["remaining"], 0)
+        self.assertEqual(budget["used"], 1)
+
     def test_rpc_endpoint_lists_deduplicate_configured_fallbacks(self):
         with patch.object(solana_stream, "SOLANA_RPC_HTTP", "https://primary.example"), \
              patch.object(solana_stream, "SOLANA_RPC_WS", "wss://primary.example"), \
