@@ -154,6 +154,18 @@ def update_recommendation_tracker(
     if not isinstance(records, list):
         records = []
 
+    # Keep revoked identities independently of the bounded 500-record display history.
+    # A later clean scan must never silently restore recommendation eligibility.
+    revoked_identities: set[tuple[str, str]] = set()
+    stored_revocations = state.get("revoked_identities")
+    if isinstance(stored_revocations, list):
+        for saved in stored_revocations:
+            if isinstance(saved, dict) and saved.get("chain") and saved.get("token_address"):
+                revoked_identities.add(token_identity(saved.get("chain"), saved.get("token_address")))
+    for saved in records:
+        if isinstance(saved, dict) and saved.get("recommendation_revoked") is True:
+            revoked_identities.add(token_identity(saved.get("chain"), saved.get("token_address")))
+
     market: dict[str, dict[str, Any]] = {}
     for row in current_rows or []:
         if not isinstance(row, dict):
@@ -202,6 +214,7 @@ def update_recommendation_tracker(
                 critical_reasons = _critical_security_revocation_reasons(current_security)
                 if critical_reasons:
                     item["recommendation_revoked"] = True
+                    revoked_identities.add(identity)
                     item["recommendation_revoked_reason"] = "；".join(critical_reasons)
                     item["recommendation_revoked_at"] = timestamp
                     item["recommendation_revoked_this_run"] = True
@@ -362,7 +375,7 @@ def update_recommendation_tracker(
         if not chain or not address:
             continue
         identity = token_identity(chain, address)
-        if identity in existing:
+        if identity in existing or identity in revoked_identities:
             continue
         price = _finite(candidate.get("price_usd"))
         liquidity = _finite(candidate.get("liquidity_usd"))
@@ -411,7 +424,15 @@ def update_recommendation_tracker(
 
     # Retain a bounded history while keeping newest recommendations.
     output = output[-500:]
-    state = {"schema_version": 1, "updated_at": timestamp, "recommendations": output}
+    state = {
+        "schema_version": 2,
+        "updated_at": timestamp,
+        "recommendations": output,
+        "revoked_identities": [
+            {"chain": chain, "token_address": address}
+            for chain, address in sorted(revoked_identities)
+        ],
+    }
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
 
@@ -432,6 +453,10 @@ def update_recommendation_tracker(
         "newly_tracked_count": newly_tracked,
         "revoked_count": sum(1 for item in output if item.get("recommendation_revoked")),
         "revoked_this_run_count": sum(1 for item in output if item.get("recommendation_revoked_this_run")),
+        "revoked_identities": [
+            {"chain": chain, "token_address": address}
+            for chain, address in sorted(revoked_identities)
+        ],
         "records": records_for_report,
         "note": "每轮先回验既有推荐，再登记本轮新推荐；倍数以推荐时首个有效价格为基准。缺失行情不视为归零，疑似跑路仅为风险预警。",
     }
