@@ -1259,6 +1259,12 @@ def main() -> int:
         try:
             pairs = fetch_token_pairs(tracked["token_address"], tracked["chain"])
             analyzed = [analyze_pair(pair, tracked["chain"]) for pair in pairs]
+            # DexScreener may return pools where the requested mint is the quote token.
+            # Never use the other side's price as this recommendation's outcome.
+            analyzed = [
+                row for row in analyzed
+                if token_identity(row.get("chain") or tracked["chain"], row.get("token_address")) == identity
+            ]
             if analyzed:
                 best = max(analyzed, key=_pair_rank_key)
                 best["chain"] = tracked["chain"]
