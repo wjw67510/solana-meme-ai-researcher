@@ -615,7 +615,7 @@ class WashTradeRoundTripTests(unittest.TestCase):
         diag = result["wash_trade_diagnostics"]
         self.assertEqual(diag["rapid_same_wallet_round_trips_30s"], 1)
         self.assertEqual(diag["status"], "LIMITED_SELF_ROUND_TRIP_PATTERN")
-        self.assertIn("不等于已证实刷量", diag["note"])
+        self.assertIn("不等于已证实洗量", diag["note"])
 
     def test_no_sell_evidence_is_unknown_not_clean(self):
         result = analyze_early_wallet_flow([
