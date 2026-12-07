@@ -213,7 +213,8 @@ class PipelineTests(unittest.TestCase):
             "generated_at": "2026-01-01T00:00:00+00:00", "source": "test",
             "discovered_profiles": 0, "analyzed_tokens": 1, "errors": [],
             "results": [{
-                "chain": "solana", "token_symbol": "TEST",
+                "chain": "solana", "token_symbol": "TEST", "token_name": "Test Token",
+                "risk_flags": [], "research_score": 0,
                 "wallet_flow": {"wallet_behavior": {
                     "early_buyer_sell_followup_windows": [
                         {"wallet_address": "W1", "horizons": {
