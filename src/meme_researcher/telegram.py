@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 from datetime import datetime, timezone, timedelta
 from html import escape
@@ -585,9 +586,9 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
         age = row.get("pool_age_hours")
         try:
             age = float(age)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             continue
-        if age < 0.03 or age > 2:
+        if not math.isfinite(age) or age < 0.03 or age > 2:
             continue
 
         # Prefer explicit GeckoTerminal short-window fields; fall back only to
@@ -607,9 +608,11 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
                 return None
 
         try:
-            liquidity = float(row.get("liquidity_usd") or 0)
+            liquidity = float(row.get("liquidity_usd"))
         except (TypeError, ValueError, OverflowError):
-            liquidity = 0.0
+            continue
+        if not math.isfinite(liquidity) or liquidity <= 0:
+            continue
         buyers5 = metric("buyers_5m", five, "independent_buyers")
         buys5 = metric("buys_5m", five, "buy_transactions")
         sells5 = metric("sells_5m", five, "sell_transactions")
@@ -665,15 +668,39 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
         if age < 0.25:
             # For pools younger than 15 minutes, require a stronger first-5m signal.
             if liquidity >= 5000 and buyers5 is not None and buyers5 >= 5 and trades5 is not None and trades5 >= 8 and ratio5 is not None and ratio5 >= 0.65:
-                window, buyers, trades = "近5分钟·新池早期", buyers5, trades5
+                window, buyers, trades, selected_flow = "近5分钟·新池早期", buyers5, trades5, five
             else:
                 continue
         elif liquidity >= 3000 and buyers5 is not None and buyers5 >= 2 and trades5 is not None and trades5 >= 3 and ratio5 is not None and ratio5 >= 0.60:
-            window, buyers, trades = "近5分钟", buyers5, trades5
+            window, buyers, trades, selected_flow = "近5分钟", buyers5, trades5, five
         elif liquidity >= 5000 and buyers15 is not None and buyers15 >= 4 and trades15 is not None and trades15 >= 8 and ratio15 is not None and ratio15 >= 0.55:
-            window, buyers, trades = "近15分钟", buyers15, trades15
+            window, buyers, trades, selected_flow = "近15分钟", buyers15, trades15, fifteen
         else:
             continue
+
+        # When token-amount flow data is available, reject whale-dominated buying
+        # and windows where observed sell volume materially exceeds buy volume.
+        # Missing concentration/amount metrics remain unknown, not a positive signal.
+        amount_ratio = selected_flow.get("buy_sell_amount_ratio")
+        try:
+            amount_ratio = float(amount_ratio)
+        except (TypeError, ValueError, OverflowError):
+            amount_ratio = None
+        if amount_ratio is not None and math.isfinite(amount_ratio) and amount_ratio < 0.80:
+            continue
+        concentration = selected_flow.get("token_amount_concentration")
+        if isinstance(concentration, dict):
+            for field, limit in (("top1_share_pct", 70.0), ("top3_share_pct", 90.0)):
+                try:
+                    share = float(concentration.get(field))
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                if math.isfinite(share) and share >= limit:
+                    break
+            else:
+                share = None
+            if share is not None:
+                continue
 
         symbol = escape(str(row.get("token_symbol") or "未知"))
         name = escape(str(row.get("token_name") or "未知"))
