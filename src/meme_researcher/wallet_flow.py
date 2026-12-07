@@ -435,7 +435,6 @@ def assess_turnover_quality(window: dict[str, Any]) -> dict[str, Any]:
         net_buy is not None and ratio is not None and (
             (net_buy < 0 and ratio > 1 + ratio_rounding_tolerance)
             or (net_buy > 0 and ratio < 1 - ratio_rounding_tolerance)
-            or (net_buy == 0 and abs(ratio - 1) > ratio_rounding_tolerance)
         )
     )
     if ((ratio is not None and ratio < 0) or direction_conflict):
