@@ -82,6 +82,31 @@ def _security_snapshot(row: dict[str, Any], observed_at: str) -> dict[str, Any] 
     }
 
 
+def _critical_security_revocation_reasons(snapshot: dict[str, Any] | None) -> list[str]:
+    """Return only explicit, high-confidence sellability/contract danger evidence."""
+    if not isinstance(snapshot, dict):
+        return []
+    permissions = snapshot.get("permissions")
+    if not isinstance(permissions, dict):
+        return []
+    reasons: list[str] = []
+    ave = permissions.get("ave_permissions")
+    if isinstance(ave, dict):
+        for key, label in (
+            ("cannot_sell_all", "检测到无法正常全部卖出"),
+            ("cannot_buy", "检测到无法正常买入"),
+            ("has_black_method", "检测到合约黑名单/限制方法"),
+            ("can_take_back_ownership", "检测到可重新夺回合约所有权"),
+            ("selfdestruct", "检测到合约自毁能力"),
+        ):
+            if _enabled(ave.get(key)):
+                reasons.append(label)
+    honeypot = permissions.get("honeypot_is_result")
+    if isinstance(honeypot, dict) and _enabled(honeypot.get("is_honeypot")):
+        reasons.append("Honeypot 检测明确返回是")
+    return reasons
+
+
 def load_recommendation_targets(path: Path, limit: int = 20) -> list[dict[str, Any]]:
     """Return most recently checked recommendation identities for bounded price refresh."""
     state = _load(path)
@@ -152,6 +177,8 @@ def update_recommendation_tracker(
             item["last_attempt_at"] = timestamp
         item["security_alert_this_run"] = False
         item["security_alert_reasons"] = []
+        item["recommendation_revoked_this_run"] = False
+        item["recommendation_revoked_reason"] = None
         item["security_new_risk_flags"] = []
         item["liquidity_alert_this_run"] = False
         item["liquidity_alert_reason"] = None
@@ -173,6 +200,16 @@ def update_recommendation_tracker(
             item["security_alert_reasons"] = []
             item["security_new_risk_flags"] = []
             if current_security is not None:
+                critical_reasons = _critical_security_revocation_reasons(current_security)
+                if critical_reasons:
+                    item["recommendation_revoked"] = True
+                    item["recommendation_revoked_reason"] = "；".join(critical_reasons)
+                    item["recommendation_revoked_at"] = timestamp
+                    item["recommendation_revoked_this_run"] = True
+                    item["security_alert_reasons"].extend(
+                        "推荐资格撤销：" + reason for reason in critical_reasons
+                    )
+                    item["security_alert_this_run"] = True
                 previous_flags = set(previous_security.get("risk_flags") or []) if previous_security else set()
                 current_flags = set(current_security.get("risk_flags") or [])
                 new_flags = sorted(current_flags - previous_flags) if previous_security else []
@@ -309,6 +346,9 @@ def update_recommendation_tracker(
                 item["status"] = "数据不足"
         else:
             item["status"] = "本轮未取得数据"
+        if item.get("recommendation_revoked"):
+            item["status_before_revocation"] = item.get("status")
+            item["status"] = "已撤销推荐资格"
         output.append(item)
 
     existing = {
@@ -353,6 +393,10 @@ def update_recommendation_tracker(
             ),
             "security_alert_this_run": False,
             "security_alert_reasons": [],
+            "recommendation_revoked": False,
+            "recommendation_revoked_this_run": False,
+            "recommendation_revoked_reason": None,
+            "recommendation_revoked_at": None,
             "security_new_risk_flags": [],
             "liquidity_alert_this_run": False,
             "liquidity_alert_reason": None,
@@ -387,6 +431,8 @@ def update_recommendation_tracker(
         "active_count": len(output),
         "checked_count": checked,
         "newly_tracked_count": newly_tracked,
+        "revoked_count": sum(1 for item in output if item.get("recommendation_revoked")),
+        "revoked_this_run_count": sum(1 for item in output if item.get("recommendation_revoked_this_run")),
         "records": records_for_report,
         "note": "每轮先回验既有推荐，再登记本轮新推荐；倍数以推荐时首个有效价格为基准。缺失行情不视为归零，疑似跑路仅为风险预警。",
     }
