@@ -57,7 +57,7 @@ class SocialPresenceTests(unittest.TestCase):
             history.write_text(json.dumps({
                 "chain": "solana", "token_address": "MintOld", "platform": "x",
                 "url": "https://x.com/sharedteam", "observed_at": 1_000_000,
-            }) + "\\n", encoding="utf-8")
+            }) + "\n", encoding="utf-8")
             current = [{"chain": "bsc", "token_address": "0xNew",
                         "x_url": "https://x.com/sharedteam"}]
             result = annotate_reused_social_links(current, history, now_timestamp=1_000_100)
@@ -80,7 +80,7 @@ class SocialPresenceTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             history = Path(directory) / "links.jsonl"
-            history.write_text("{bad json}\\nnull\\n", encoding="utf-8")
+            history.write_text("{bad json}\nnull\n", encoding="utf-8")
             rows = [{"chain": "solana", "token_address": "MintA",
                      "x_url": "https://x.com/team"}]
             result = annotate_reused_social_links(rows, history, now_timestamp=1_000_000)
