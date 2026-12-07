@@ -1048,6 +1048,9 @@ def render_markdown(report: dict[str, Any]) -> str:
             f"当前价={item.get('current_price_usd', '未知')}；当前倍数={item.get('current_multiple', '未知')}x；"
             f"最高={item.get('max_multiple', '未知')}x；最大回撤={item.get('max_drawdown_pct', '未知')}%；"
             f"流动性变化={item.get('liquidity_change_pct', '未知')}%；"
+            f"安全复核={item.get('security_review_status', '尚无有效安全基线')}；"
+            f"上次安全复核时间={(item.get('security_review') or {}).get('checked_at', '未知')}；"
+            f"安全变化={'；'.join(item.get('security_alert_reasons') or []) or '暂无'}；"
             f"复查时间={item.get('last_checked_at', '未知')}"
         )
     for error in recommendation_followup.get("lookup_errors", [])[:10]:
