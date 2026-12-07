@@ -156,7 +156,8 @@ def update_golden_tracker(
         else:
             saved_row["pool_age_hours_at_first_observation"] = round(first_seen_lag / 3600, 4)
             saved_row["discovery_lag_seconds"] = round(first_seen_lag, 1)
-            if saved_row.get("discovery_lag_source") not in {
+            source = saved_row.get("discovery_lag_source")
+            if not isinstance(source, str) or source not in {
                 "provider_pool_created_at", "derived_from_provider_pool_age"
             }:
                 saved_row["discovery_lag_source"] = "unknown_pool_creation_source"
