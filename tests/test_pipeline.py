@@ -285,6 +285,7 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(_launch_timestamp_unix(1700000000), 1700000000)
         self.assertEqual(_launch_timestamp_unix(1700000000000), 1700000000)
         self.assertEqual(_launch_timestamp_unix("2023-11-14T22:13:20Z"), 1700000000)
+        self.assertEqual(_launch_timestamp_unix("2023-11-15T06:13:20+08:00"), 1700000000)
 
     def test_launch_timestamp_normalization_rejects_future_and_malformed_values(self):
         from meme_researcher.pipeline import _launch_timestamp_unix
