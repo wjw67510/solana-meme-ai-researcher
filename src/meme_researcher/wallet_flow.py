@@ -319,8 +319,12 @@ def analyze_early_wallet_flow(
                 duplicate_swap_events_removed += 1
                 continue
             seen_swap_events.add(event_key)
+        raw_volume_usd = tx.get("volume_usd")
+        volume_usd = None if isinstance(raw_volume_usd, bool) else _number(raw_volume_usd)
+        if volume_usd is not None and volume_usd <= 0:
+            volume_usd = None
         valid.append({**tx, "_ts": timestamp, "_slot": int(slot) if slot is not None else None,
-                      "_wallet": wallet, "_delta": delta, "_side": side})
+                      "_wallet": wallet, "_delta": delta, "_side": side, "_volume_usd": volume_usd})
     valid.sort(key=lambda row: (row["_ts"], row["_slot"] or 0))
     observed_timestamps = [row["_ts"] for row in valid]
     observation_coverage = {
@@ -383,6 +387,14 @@ def analyze_early_wallet_flow(
             "wallets": sorted(buyers | sellers),
             "buy_token_amount": round(buy_amount, 12),
             "sell_token_amount": round(sell_amount, 12),
+            "buy_volume_usd_observed": round(sum(row["_volume_usd"] for row in buy_rows if row["_volume_usd"] is not None), 2) if any(row["_volume_usd"] is not None for row in buy_rows) else None,
+            "sell_volume_usd_observed": round(sum(row["_volume_usd"] for row in sell_rows if row["_volume_usd"] is not None), 2) if any(row["_volume_usd"] is not None for row in sell_rows) else None,
+            "volume_usd_observed_swaps": sum(row["_volume_usd"] is not None for row in rows),
+            "volume_usd_missing_swaps": sum(row["_volume_usd"] is None for row in rows),
+            "volume_usd_coverage_pct": round(sum(row["_volume_usd"] is not None for row in rows) / len(rows) * 100, 2) if rows else None,
+            "volume_usd_coverage_status": "complete" if rows and all(row["_volume_usd"] is not None for row in rows) else "partial" if any(row["_volume_usd"] is not None for row in rows) else "unavailable",
+            "net_buy_volume_usd": round(sum(row["_volume_usd"] for row in buy_rows) - sum(row["_volume_usd"] for row in sell_rows), 2) if rows and all(row["_volume_usd"] is not None for row in rows) and buy_rows and sell_rows else None,
+            "buy_sell_volume_usd_ratio": round(sum(row["_volume_usd"] for row in buy_rows) / sum(row["_volume_usd"] for row in sell_rows), 4) if rows and all(row["_volume_usd"] is not None for row in rows) and buy_rows and sell_rows and sum(row["_volume_usd"] for row in sell_rows) > 0 else None,
             "net_buy_token_amount": round(buy_amount - sell_amount, 12),
             "buy_sell_amount_ratio": round(buy_amount / sell_amount, 4) if sell_amount > 0 else (None if buy_amount <= 0 else "no_observed_sells"),
             "buy_transaction_concentration": concentration({wallet: float(count) for wallet, count in buy_wallet_tx_counts.items()}),
@@ -704,6 +716,12 @@ def analyze_early_wallet_flow(
         "unique_buyers_3m": three["independent_buyers"],
         "unique_buyers_5m": five["independent_buyers"],
         "net_buy_token_amount_5m": five["net_buy_token_amount"],
+        "buy_volume_usd_observed_5m": five["buy_volume_usd_observed"],
+        "sell_volume_usd_observed_5m": five["sell_volume_usd_observed"],
+        "net_buy_volume_usd_5m": five["net_buy_volume_usd"],
+        "buy_sell_volume_usd_ratio_5m": five["buy_sell_volume_usd_ratio"],
+        "volume_usd_coverage_pct_5m": five["volume_usd_coverage_pct"],
+        "volume_usd_coverage_status_5m": five["volume_usd_coverage_status"],
         "buy_sell_amount_ratio_5m": buy_sell_ratio,
         "top_buyer_token_share_5m_pct": top_buyer_share,
         "repeat_buyer_rate_5m_pct": five["repeat_buyer_rate_pct"],

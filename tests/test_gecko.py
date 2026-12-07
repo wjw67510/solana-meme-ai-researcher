@@ -183,3 +183,33 @@ if __name__ == "__main__":
     def test_gecko_trade_feed_ignores_non_object_attributes_and_data(self):
         self.assertEqual(fetch_gecko_pool_trades(lambda _: {"data": [{"attributes": []}, None]}, "solana", "PoolA"), [])
         self.assertEqual(fetch_gecko_pool_trades(lambda _: {"data": {}}, "solana", "PoolA"), [])
+
+
+    def test_recent_trade_feed_rejects_non_positive_or_invalid_usd_volume(self):
+        payload = {"data": [
+            {"id": "zero", "attributes": {"kind": "buy", "tx_from_address": "A",
+             "block_timestamp": "2026-12-06T10:00:01Z", "to_token_amount": "10",
+             "volume_in_usd": "0"}},
+            {"id": "bad", "attributes": {"kind": "sell", "tx_from_address": "B",
+             "block_timestamp": "2026-12-06T10:00:02Z", "from_token_amount": "10",
+             "volume_in_usd": "not-a-number"}},
+            {"id": "good", "attributes": {"kind": "buy", "tx_from_address": "C",
+             "block_timestamp": "2026-12-06T10:00:03Z", "to_token_amount": "10",
+             "volume_in_usd": "12.5"}},
+        ]}
+        rows = fetch_gecko_pool_trades(lambda _: payload, "solana", "PoolA")
+        self.assertEqual(len(rows), 3)
+        self.assertIsNone(rows[0]["volume_usd"])
+        self.assertIsNone(rows[1]["volume_usd"])
+        self.assertEqual(rows[2]["volume_usd"], 12.5)
+
+
+    def test_boolean_usd_volume_is_not_treated_as_one_dollar(self):
+        payload = {"data": [{"id": "bool", "attributes": {
+            "kind": "buy", "tx_from_address": "A",
+            "block_timestamp": "2026-12-06T10:00:01Z",
+            "to_token_amount": "10", "volume_in_usd": True
+        }}]}
+        rows = fetch_gecko_pool_trades(lambda _: payload, "solana", "PoolA")
+        self.assertEqual(len(rows), 1)
+        self.assertIsNone(rows[0]["volume_usd"])
