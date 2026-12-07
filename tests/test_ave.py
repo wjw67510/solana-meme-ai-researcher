@@ -109,6 +109,7 @@ class AveTests(unittest.TestCase):
         self.assertFalse(result["ave_security_complete"])
         self.assertIsNone(result["ave_top10_holder_percent"])
         self.assertTrue(any("token_holders_rank.percent" in item for item in result["ave_security_missing_fields"]))
+        self.assertIn("token_holders_rank.percent", result["ave_security_invalid_fields"])
 
     def test_boolean_creator_percent_is_not_normalized_to_zero(self):
         payload = {
@@ -123,6 +124,7 @@ class AveTests(unittest.TestCase):
         self.assertFalse(result["ave_security_complete"])
         self.assertIsNone(result["ave_creator_percent"])
         self.assertTrue(any("creator_percent" in item for item in result["ave_security_missing_fields"]))
+        self.assertIn("creator_percent", result["ave_security_invalid_fields"])
 
 
 if __name__ == "__main__":
