@@ -636,6 +636,27 @@ class TurnoverMetricConsistencyTests(unittest.TestCase):
         self.assertEqual(result["status"], "UNKNOWN")
         self.assertTrue(any("重复买家比例与买入笔数" in flag for flag in result["flags"]))
 
+    def test_repeat_transactions_require_at_least_one_repeat_buyer(self):
+        from meme_researcher.wallet_flow import assess_turnover_quality
+        window = self.valid_window()
+        window.update({"repeat_buyers": 0, "repeat_buy_transactions": 3, "repeat_buyer_rate_pct": 0})
+        result = assess_turnover_quality(window)
+        self.assertEqual(result["status"], "UNKNOWN")
+
+    def test_repeat_buyer_rate_must_match_count_not_tolerance_drift(self):
+        from meme_researcher.wallet_flow import assess_turnover_quality
+        window = self.valid_window()
+        window.update({
+            "independent_buyers": 6, "repeat_buyers": 3,
+            "repeat_buy_transactions": 6, "repeat_buyer_rate_pct": 49.999,
+        })
+        result = assess_turnover_quality(window)
+        self.assertEqual(result["status"], "UNKNOWN")
+        window["repeat_buyer_rate_pct"] = 50.0
+        accepted = assess_turnover_quality(window)
+        self.assertEqual(accepted["status"], "MIXED")
+        self.assertTrue(any("重复买家比例偏高" in flag for flag in accepted["flags"]))
+
     def test_zero_top_buyer_share_is_impossible_with_observed_buyers(self):
         from meme_researcher.wallet_flow import assess_turnover_quality
         window = self.valid_window()
@@ -658,6 +679,8 @@ class TurnoverMetricConsistencyTests(unittest.TestCase):
                 window["independent_buyers"] = value
                 result = assess_turnover_quality(window)
                 self.assertEqual(result["status"], "UNKNOWN")
+                if value == "9007199254740993":
+                    self.assertTrue(any("独立买家数缺失" in flag for flag in result["flags"]))
 
     def test_underflowed_negative_percentage_is_rejected(self):
         from meme_researcher.wallet_flow import assess_turnover_quality
