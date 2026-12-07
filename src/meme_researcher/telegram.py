@@ -167,7 +167,7 @@ def send_recommendation_followup_alerts(
     records = summary.get("records") or []
     urgent = [
         row for row in records
-        if row.get("security_alert_this_run") or row.get("liquidity_alert_this_run") or (
+        if row.get("recommendation_revoked_this_run") or row.get("security_alert_this_run") or row.get("liquidity_alert_this_run") or (
             (row.get("checked_this_run") or (include_all and row.get("attempted_this_run"))) and (
                 include_all
                 or row.get("status") == "疑似跑路/严重崩盘"
@@ -190,12 +190,15 @@ def send_recommendation_followup_alerts(
         signature = (
             f"{row.get('status')}|{row.get('current_multiple')}|{row.get('liquidity_change_pct')}|"
             f"{'；'.join(row.get('security_alert_reasons') or [])}|"
-            f"{row.get('liquidity_interval_change_pct')}|{row.get('liquidity_alert_reason')}"
+            f"{row.get('liquidity_interval_change_pct')}|{row.get('liquidity_alert_reason')}|"
+            f"{row.get('recommendation_revoked')}|{row.get('recommendation_revoked_reason')}"
         )
         if state.get(key) == signature:
             continue
         message = "\n".join([
-            "🔁 上一轮推荐回验结果" if include_all and row.get("status") not in {"疑似跑路/严重崩盘", "严重回撤/风险升高"} else "🔁 已推荐代币回验警报",
+            "⛔ 已撤销推荐资格" if row.get("recommendation_revoked_this_run") else (
+                "🔁 上一轮推荐回验结果" if include_all and row.get("status") not in {"疑似跑路/严重崩盘", "严重回撤/风险升高"} else "🔁 已推荐代币回验警报"
+            ),
             f"【{str(row.get('chain') or '').upper()}】${row.get('token_symbol') or '未知'}",
             f"回验结论：{row.get('status')}",
             "本轮行情未取得，价格倍数为上次有效观察" if not row.get("checked_this_run") else "本轮已取得新的行情观察",
@@ -208,6 +211,7 @@ def send_recommendation_followup_alerts(
             f"安全复核：{(row.get('security_review') or {}).get('status') or '未知'}；完整检查={((row.get('security_review') or {}).get('complete'))}",
             f"本轮安全数据：{row.get('security_review_status') or ('已更新' if row.get('security_review_checked_this_run') else '未取得新复核')}",
             f"安全变化：{'；'.join(row.get('security_alert_reasons') or []) or '无新增安全变化'}",
+            f"推荐资格：{'已撤销' if row.get('recommendation_revoked') else '未因本轮明确严重证据撤销'}；撤销原因：{row.get('recommendation_revoked_reason') or '无'}",
             "说明：安全变化提醒表示数据/风险信号发生变化，不等于已链上确认跑路；数据缺失不会视为安全。",
         ])
         result = _send_text(token, chat_id, message)
