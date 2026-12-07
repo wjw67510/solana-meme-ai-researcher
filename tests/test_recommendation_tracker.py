@@ -1220,5 +1220,47 @@ class RecommendationTrackerTests(unittest.TestCase):
             self.assertTrue(second["records"][0]["security_alert_pending"])
 
 
+    def test_rapid_liquidity_alert_remains_pending_after_this_run_flag_clears(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            update_recommendation_tracker(path, [], [{
+                "chain": "solana", "token_address": "MintLiquidityPending",
+                "price_usd": 1, "liquidity_usd": 10000,
+                "security_checked_at": "2026-12-07T00:00:00+00:00",
+                "security_complete": True,
+            }], observed_at="2026-12-07T00:00:00+00:00")
+            dropped = update_recommendation_tracker(path, [{
+                "chain": "solana", "token_address": "MintLiquidityPending",
+                "price_usd": 1, "liquidity_usd": 6000,
+                "security_checked_at": "2026-12-07T00:05:00+00:00",
+                "security_complete": True,
+            }], [], observed_at="2026-12-07T00:05:00+00:00")
+            first = dropped["records"][0]
+            self.assertTrue(first["liquidity_alert_this_run"])
+            self.assertTrue(first["security_alert_pending"])
+            self.assertTrue(any(reason.startswith("流动性警报：")
+                                for reason in first["security_alert_pending_reasons"]))
+            event_id = first["security_alert_pending_event_id"]
+
+            next_run = update_recommendation_tracker(
+                path, [], [], observed_at="2026-12-07T00:10:00+00:00"
+            )
+            pending = next_run["records"][0]
+            self.assertFalse(pending["liquidity_alert_this_run"])
+            self.assertTrue(pending["security_alert_pending"])
+            self.assertEqual(pending["security_alert_pending_event_id"], event_id)
+            self.assertTrue(any(reason.startswith("流动性警报：")
+                                for reason in pending["security_alert_pending_reasons"]))
+            event = {
+                "chain": "solana", "token_address": "MintLiquidityPending",
+                "event_id": event_id,
+                "pending_reasons": pending["security_alert_pending_reasons"],
+                "observed_risks": pending["security_alert_pending_observed_risks"],
+            }
+            self.assertEqual(acknowledge_security_alerts(path, [event]), 1)
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            self.assertFalse(saved["recommendations"][0]["security_alert_pending"])
+
+
 if __name__ == "__main__":
     unittest.main()
