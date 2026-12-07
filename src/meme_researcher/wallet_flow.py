@@ -587,7 +587,7 @@ def analyze_early_wallet_flow(
                 or amount is None
                 or amount <= 0
                 or transfer_timestamp is None
-                or transfer_timestamp > row["_ts"]
+                or transfer_timestamp >= row["_ts"]
                 or transfer_timestamp < row["_ts"] - 86400
                 or not signature
             ):
