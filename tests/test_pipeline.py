@@ -614,6 +614,34 @@ class EarlyRadarTests(unittest.TestCase):
         self.assertIsNone(result["buys_1h"])
         self.assertIsNone(result["price_usd"])
 
+    def test_followup_market_refresh_does_not_overwrite_current_security_evidence(self):
+        from meme_researcher.pipeline import merge_recommendation_followup_row
+        current = {
+            "chain": "solana", "token_address": "MintMerge",
+            "price_usd": None, "liquidity_usd": None,
+            "security_checked_at": "2026-12-07T12:00:00+00:00",
+            "ave_security_invalid_fields": ["creator_percent"],
+            "ave_security_complete": False,
+            "ave_security_missing_fields": ["creator_percent"],
+            "ave_risk_flags": ["AVE creator percent invalid"],
+        }
+        fetched = {
+            "chain": "solana", "token_address": "MintMerge",
+            "price_usd": 0.001, "liquidity_usd": 50000,
+            "security_checked_at": "2026-12-07T11:00:00+00:00",
+            "ave_security_invalid_fields": [],
+            "ave_security_complete": True,
+            "ave_security_missing_fields": [],
+            "ave_risk_flags": [],
+        }
+        merged = merge_recommendation_followup_row(current, fetched, "solana")
+        self.assertEqual(merged["price_usd"], 0.001)
+        self.assertEqual(merged["liquidity_usd"], 50000)
+        self.assertEqual(merged["security_checked_at"], current["security_checked_at"])
+        self.assertEqual(merged["ave_security_invalid_fields"], ["creator_percent"])
+        self.assertFalse(merged["ave_security_complete"])
+        self.assertEqual(merged["ave_risk_flags"], ["AVE creator percent invalid"])
+
     def test_invalid_security_evidence_survives_complete_fallback_provider(self):
         from meme_researcher.pipeline import merge_security_invalid_fields
         from meme_researcher.decision import assess_token
