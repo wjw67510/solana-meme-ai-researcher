@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 from datetime import datetime, timezone
@@ -563,6 +564,8 @@ def update_recommendation_tracker(
         if not isinstance(original, dict):
             continue
         item = dict(original)
+        was_security_alert_pending = item.get("security_alert_pending") is True
+        prior_security_alert_event_id = item.get("security_alert_pending_event_id")
         item["checked_this_run"] = False
         identity = token_identity(item.get("chain"), item.get("token_address"))
         row = market.get(identity)
@@ -703,6 +706,20 @@ def update_recommendation_tracker(
                 item["security_alert_pending_reasons"] = sorted(pending_reasons)
                 item["security_alert_pending_observed_risks"] = sorted(pending_observed_risks)
                 item["security_alert_pending"] = bool(pending_reasons or pending_observed_risks)
+                if item["security_alert_pending"]:
+                    if not was_security_alert_pending or not prior_security_alert_event_id:
+                        event_material = json.dumps(
+                            [identity[0], identity[1], timestamp,
+                             sorted(pending_reasons), sorted(pending_observed_risks)],
+                            ensure_ascii=False, separators=(",", ":"),
+                        )
+                        item["security_alert_pending_event_id"] = hashlib.sha256(
+                            event_material.encode("utf-8")
+                        ).hexdigest()
+                    else:
+                        item["security_alert_pending_event_id"] = prior_security_alert_event_id
+                else:
+                    item.pop("security_alert_pending_event_id", None)
             else:
                 item["security_review_checked_this_run"] = False
                 item["security_review_status"] = (
@@ -940,6 +957,7 @@ def acknowledge_security_alerts(path: Path, sent_identities: list[Any] | set[Any
         item["security_alert_pending"] = False
         item["security_alert_pending_reasons"] = []
         item["security_alert_pending_observed_risks"] = []
+        item.pop("security_alert_pending_event_id", None)
         item["security_alert_last_sent_at"] = sent_at
         acknowledged += 1
     if acknowledged:
