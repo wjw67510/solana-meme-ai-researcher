@@ -586,6 +586,29 @@ class SwapEventDeduplicationTests(unittest.TestCase):
         self.assertEqual(result["creator_sell_monitoring"]["status"], "creator_wallet_missing")
         self.assertIsNone(result["creator_sell_monitoring"]["first_sell_latency_seconds"])
 
+    def test_recent_two_sided_sample_is_not_claimed_complete_without_provider_attestation(self):
+        rows = [
+            {"timestamp": 1001, "slot": 1, "wallet_address": "A", "side": "buy", "token_delta": 10},
+            {"timestamp": 1002, "slot": 2, "wallet_address": "B", "side": "sell", "token_delta": 2},
+        ]
+        unknown = analyze_early_wallet_flow(rows, 1000)
+        self.assertTrue(unknown["flow_quality"]["two_sided_observed"])
+        self.assertFalse(unknown["flow_quality"]["evidence_complete"])
+        self.assertEqual(unknown["flow_quality"]["feed_coverage_status"], "unknown_recent_feed_may_be_truncated")
+        attested = analyze_early_wallet_flow(rows, 1000, feed_coverage_complete=True)
+        self.assertTrue(attested["flow_quality"]["evidence_complete"])
+
+    def test_creator_sell_matching_normalizes_evm_case_but_not_base58_case(self):
+        evm = analyze_early_wallet_flow([
+            {"timestamp": 1001, "wallet_address": "0x" + "a" * 40, "side": "sell", "token_delta": 1},
+        ], 1000, creator_wallet="0x" + "A" * 40)
+        self.assertEqual(evm["wallet_behavior"]["creator_sell_status"], "observed")
+        solana = analyze_early_wallet_flow([
+            {"timestamp": 1001, "wallet_address": "WalletCase", "side": "sell", "token_delta": 1},
+        ], 1000, creator_wallet="walletcase")
+        self.assertEqual(solana["wallet_behavior"]["creator_sell_status"], "no_creator_sell_in_observed_feed")
+
+
 if __name__ == "__main__":
     unittest.main()
 
