@@ -1066,6 +1066,33 @@ def render_markdown(report: dict[str, Any]) -> str:
         )
     if not any((item.get("wallet_flow") or {}).get("flow_quality") for item in report.get("results", [])):
         lines.append("- 本轮没有可用的早期钱包成交质量数据。")
+    lines.extend(["", "## 早期买家后续卖出观察（按返回的池内 swap）", "",
+                  "只统计明确标记的同地址 sell swap。返回记录未见卖出不代表钱包仍持有；接口可能截断或漏单。"])
+    followup_pool_count = 0
+    for item in report.get("results", []):
+        behavior = ((item.get("wallet_flow") or {}).get("wallet_behavior") or {})
+        wallet_rows = behavior.get("early_buyer_sell_followup_windows") or []
+        if not wallet_rows:
+            continue
+        followup_pool_count += 1
+        horizon_summaries = []
+        for horizon in ("5m", "15m", "1h", "6h"):
+            statuses = [
+                ((wallet.get("horizons") or {}).get(horizon) or {}).get("status")
+                for wallet in wallet_rows if isinstance(wallet, dict)
+            ]
+            sell_count = sum(status == "sell_observed" for status in statuses)
+            no_sell_count = sum(status == "no_sell_observed_in_returned_feed" for status in statuses)
+            awaiting_count = sum(status == "awaiting_window" for status in statuses)
+            horizon_summaries.append(
+                f"{horizon}:明确卖出{sell_count}/返回记录未见卖出{no_sell_count}/窗口未覆盖{awaiting_count}"
+            )
+        lines.append(
+            f"- [{item.get('chain')}] {item.get('token_symbol') or item.get('token_name')}: "
+            f"早期买家{len(wallet_rows)}个；" + "；".join(horizon_summaries)
+        )
+    if followup_pool_count == 0:
+        lines.append("- 本轮没有可用的早期买家后续卖出跟踪记录。")
     lines.append("")
     radar = report.get("radar_summary") or {}
     stage_counts = radar.get("by_stage") or {}
