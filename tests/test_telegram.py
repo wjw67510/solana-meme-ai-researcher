@@ -77,6 +77,24 @@ class TelegramTests(unittest.TestCase):
                 result = send_candidate_alerts(report, Path(folder) / "sent.json")
         self.assertEqual(result["status"], "not_configured")
 
+    def test_candidate_alert_rejects_non_strict_or_missing_security_evidence(self):
+        rejected = [
+            {"chain": "bsc", "token_address": "0x111", "gem_grade": "WATCH",
+             "trade_action": "不买", "security_checked": True, "security_complete": True, "security_fresh": True},
+            {"chain": "bsc", "token_address": "0x222", "gem_grade": "STRONG_WATCH",
+             "trade_action": "可考虑买入", "security_checked": True, "security_complete": False, "security_fresh": True},
+            {"chain": "bsc", "token_address": "0x333", "gem_grade": "STRONG_WATCH",
+             "trade_action": "可考虑买入", "security_checked": True, "security_complete": True, "security_fresh": False},
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            env = {"TELEGRAM_BOT_TOKEN": "x", "TELEGRAM_CHAT_ID": "1"}
+            with patch.dict(os.environ, env):
+                with patch("meme_researcher.telegram.urlopen") as mocked:
+                    result = send_candidate_alerts({"decision_summary": {"top_candidates": rejected}}, Path(folder) / "sent.json")
+            self.assertEqual(result["status"], "no_strict_golden_candidates")
+            self.assertEqual(result["rejected_non_strict_count"], 3)
+            mocked.assert_not_called()
+
     def test_no_candidates_does_not_send(self):
         with tempfile.TemporaryDirectory() as folder:
             env = {"TELEGRAM_BOT_TOKEN": "x", "TELEGRAM_CHAT_ID": "1"}
@@ -108,6 +126,8 @@ class TelegramTests(unittest.TestCase):
                 "ave_risk_flags": [],
                 "volume_24h_usd": 80000, "buys_24h": 20, "sells_24h": 10,
                 "gem_score": 82, "gem_grade": "STRONG_WATCH",
+                "trade_action": "可考虑买入", "security_checked": True,
+                "security_complete": True, "security_fresh": True,
                 "short_window_signal": {"window": "5分钟", "buys": 8, "sells": 2, "buyers": 6, "buy_pressure_pct": 80},
                 "source_count": 2, "sources": ["DexScreener", "GeckoTerminal"],
                 "reasons": ["5分钟买盘较强"], "objections": ["合约安全尚未验证"],
