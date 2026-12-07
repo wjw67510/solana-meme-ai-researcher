@@ -147,34 +147,36 @@ def _strict_num(value: Any) -> float | None:
 
 
 def _strict_count(value: Any) -> int | None:
-    """Accept only exact, finite, non-negative integer counts.
-
-    Parse decimal strings before converting to float so values such as
-    "99.99999999999999999" cannot round up to a valid-looking integer.
-    """
+    """Accept exact, finite, non-negative counts within a defensive upper bound."""
     from decimal import Decimal, InvalidOperation
     import math
 
+    maximum = 1_000_000_000_000_000
     if value is None or isinstance(value, bool):
         return None
     try:
         if isinstance(value, int):
-            count = value
-        elif isinstance(value, float):
-            if not math.isfinite(value) or not value.is_integer():
+            if value < 0 or value > maximum:
                 return None
-            count = int(value)
-        else:
-            parsed = Decimal(str(value).strip())
-            if not parsed.is_finite() or parsed < 0 or parsed != parsed.to_integral_value():
+            return value
+        if isinstance(value, float):
+            if not math.isfinite(value) or not value.is_integer() or value < 0 or value > maximum:
                 return None
-            count = int(parsed)
+            return int(value)
+
+        parsed = Decimal(str(value).strip())
+        if (
+            not parsed.is_finite()
+            or parsed < 0
+            or parsed > Decimal(maximum)
+            or parsed != parsed.to_integral_value()
+        ):
+            return None
+        # Convert only after the Decimal has been proven to be within the
+        # small, explicit bound. Never int() an untrusted huge-exponent value.
+        return int(parsed)
     except (InvalidOperation, TypeError, ValueError, OverflowError):
         return None
-    # Transaction/holder counts above this ceiling are not credible for a single
-    # token snapshot. Bound before int(Decimal) to avoid huge-exponent CPU/memory
-    # exhaustion from a short provider string such as "1e1000000000".
-    return count if 0 <= count <= 1_000_000_000_000_000 else None
 
 
 def _age_hours(timestamp: Any) -> float | None:
