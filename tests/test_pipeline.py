@@ -413,6 +413,10 @@ class EarlyTokenDecisionTests(unittest.TestCase):
                         "valid_rows_without_stable_event_id_retained": 0,
                     },
                     "flow_quality": {"evidence_complete": True},
+                    "liquidity_observations": [
+                        {"timestamp": 1000, "liquidity_usd": 50000},
+                        {"timestamp": 1100, "liquidity_usd": 50000},
+                    ],
                     "windows": {"5m": {
                         "transactions": 7, "buy_transactions": 5, "sell_transactions": 2,
                         "independent_buyers": 5, "independent_sellers": 2,
@@ -442,6 +446,27 @@ class EarlyTokenDecisionTests(unittest.TestCase):
         x = self.candidate(1.0)
         x["wallet_flow"]["observation_coverage"]["conflicting_swap_event_ids"] = 1
         result = assess_token(x)
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+
+    def test_one_liquidity_snapshot_cannot_confirm_stable_liquidity(self):
+        from meme_researcher.decision import assess_token
+        x = self.candidate(1.0)
+        x["wallet_flow"]["liquidity_observations"] = [
+            {"timestamp": 1100, "liquidity_usd": 50000},
+        ]
+        result = assess_token(x)
+        self.assertFalse(result["wallet_flow_confirmation"]["passed"])
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+
+    def test_duplicate_timestamp_liquidity_rows_do_not_count_as_two_observations(self):
+        from meme_researcher.decision import assess_token
+        x = self.candidate(1.0)
+        x["wallet_flow"]["liquidity_observations"] = [
+            {"timestamp": 1100, "liquidity_usd": 50000},
+            {"timestamp": 1100, "liquidity_usd": 49000},
+        ]
+        result = assess_token(x)
+        self.assertFalse(result["wallet_flow_confirmation"]["passed"])
         self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
 
     def test_fresh_active_token_can_be_recommended_for_research(self):
