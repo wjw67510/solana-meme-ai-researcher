@@ -86,6 +86,46 @@ class RecommendationTrackerTests(unittest.TestCase):
             self.assertEqual(row["security_new_risk_flags"], ["Mint authority active"])
             self.assertIn("Mint authority active", row["security_alert_reasons"][0])
 
+    def test_invalid_security_fields_trigger_follow_up_data_quality_alert(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            update_recommendation_tracker(path, [], [{
+                "chain": "base", "token_address": "0xInvalidEvidence", "price_usd": 1,
+                "security_checked_at": "2026-12-07T00:00:00+00:00",
+                "security_complete": True, "ave_risk_flags": [],
+                "ave_security_invalid_fields": [],
+            }], observed_at="2026-12-07T00:00:00+00:00")
+            changed = update_recommendation_tracker(path, [{
+                "chain": "base", "token_address": "0xInvalidEvidence", "price_usd": 1,
+                "security_checked_at": "2026-12-07T00:05:00+00:00",
+                "security_complete": True, "ave_risk_flags": [],
+                "ave_security_invalid_fields": ["creator_percent"],
+            }], [], observed_at="2026-12-07T00:05:00+00:00")
+            row = changed["records"][0]
+            self.assertTrue(row["security_alert_this_run"])
+            self.assertTrue(any("安全数据质量异常" in item for item in row["security_alert_reasons"]))
+            self.assertTrue(any("creator_percent" in item for item in row["security_alert_reasons"]))
+            self.assertFalse(any("集中度" in item for item in row["security_alert_reasons"]))
+
+    def test_holder_concentration_wording_change_does_not_replay_same_risk(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            update_recommendation_tracker(path, [], [{
+                "chain": "solana", "token_address": "MintStableRiskId", "price_usd": 1,
+                "security_checked_at": "2026-12-07T00:00:00+00:00",
+                "security_complete": True,
+                "ave_risk_flags": ["前十持有人集中度偏高：约41.0%"],
+            }], observed_at="2026-12-07T00:00:00+00:00")
+            changed = update_recommendation_tracker(path, [{
+                "chain": "solana", "token_address": "MintStableRiskId", "price_usd": 1,
+                "security_checked_at": "2026-12-07T00:05:00+00:00",
+                "security_complete": True,
+                "ave_risk_flags": ["已观测持有人集中度下限偏高：至少约45.0%（名单不完整）"],
+            }], [], observed_at="2026-12-07T00:05:00+00:00")
+            row = changed["records"][0]
+            self.assertFalse(row["security_alert_this_run"])
+            self.assertEqual(row["security_new_risk_flags"], [])
+
     def test_stale_security_evidence_does_not_overwrite_last_fresh_review(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "recommendations.json"
