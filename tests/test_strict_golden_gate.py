@@ -45,6 +45,15 @@ class StrictGoldenGateTests(unittest.TestCase):
         self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
         self.assertTrue(any("明确标记为高风险" in item for item in result["objections"]))
 
+    def test_ave_numeric_risk_score_80_percent_blocks_strong_candidate(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["risk_flags"] = [
+            "AVE 数值风险评分达到本项目高风险拦截线：80.0/100（阈值 70.0/100）"
+        ]
+        result = assess_token(candidate)
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+        self.assertTrue(any("安全硬拦截" in item and "高风险拦截线" in item for item in result["objections"]))
+
     def test_closed_or_unknown_evm_source_blocks_strong_candidate(self):
         for value in (False, None):
             candidate = strong_candidate(security_checked=True)

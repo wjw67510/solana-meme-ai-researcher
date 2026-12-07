@@ -33,6 +33,22 @@ class AveTests(unittest.TestCase):
         self.assertTrue(any("增发" in x for x in result["ave_risk_flags"]))
         self.assertTrue(any("买入税" in x for x in result["ave_risk_flags"]))
 
+    def test_numeric_ave_risk_score_80_percent_is_a_hard_risk_flag(self):
+        result = summarize_contract_risk({"risk_score": 80, "err_code": "0"})
+        self.assertEqual(result["ave_risk_score_pct"], 80.0)
+        self.assertEqual(result["ave_risk_score_block_threshold"], 70.0)
+        self.assertTrue(any("高风险拦截线" in flag for flag in result["ave_risk_flags"]))
+
+    def test_fractional_ave_risk_score_is_normalized_to_percent(self):
+        result = summarize_contract_risk({"risk_score": 0.8, "err_code": "0"})
+        self.assertEqual(result["ave_risk_score_pct"], 80.0)
+        self.assertTrue(any("高风险拦截线" in flag for flag in result["ave_risk_flags"]))
+
+    def test_numeric_ave_risk_score_below_threshold_is_not_hard_blocked_by_score_alone(self):
+        result = summarize_contract_risk({"risk_score": 69, "err_code": "0"})
+        self.assertEqual(result["ave_risk_score_pct"], 69.0)
+        self.assertFalse(any("高风险拦截线" in flag for flag in result["ave_risk_flags"]))
+
     def test_contract_audit_marks_missing_permissions_and_holder_data_incomplete(self):
         result = summarize_contract_risk({
             "is_honeypot": False, "cannot_buy": False, "cannot_sell_all": False,

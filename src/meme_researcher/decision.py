@@ -456,7 +456,10 @@ def build_decisions(results: list[dict[str, Any]]) -> dict[str, Any]:
     fields = (
         "chain", "token_name", "token_symbol", "token_address", "price_usd", "pool_age_hours", "security_provider",
         "liquidity_usd", "volume_24h_usd", "decision", "gem_score", "gem_grade", "short_window_signal",
-        "source_count", "reasons", "objections", "wallet_risk", "security_status", "security_checked", "security_complete", "ave_creator_percent",
+        "source_count", "reasons", "objections", "wallet_risk", "security_status", "security_checked", "security_complete",
+        "contract_source_verified", "contract_source_status", "ave_risk_score", "ave_risk_score_pct",
+        "ave_risk_score_block_threshold", "ave_risk_level", "ave_risk_flags", "security_provider_results",
+        "ave_creator_percent",
         "ave_top10_holder_percent", "ave_holder_rows_checked", "ave_permissions", "sources",
         "buys_5m", "sells_5m", "buyers_5m", "sellers_5m", "buys_15m", "sells_15m",
         "volume_5m_usd", "volume_15m_usd", "volume_acceleration_ratio", "volume_liquidity_turnover_24h",
