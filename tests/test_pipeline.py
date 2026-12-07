@@ -227,6 +227,35 @@ class PipelineTests(unittest.TestCase):
         self.assertTrue(any("价格波动过大" in item for item in result["objections"]))
 
 
+    def test_candidate_report_keeps_unknown_x_mentions_distinct_from_zero(self):
+        report = {
+            "generated_at": "2026-12-07T00:00:00+00:00",
+            "source": "test",
+            "discovered_profiles_by_chain": {},
+            "analyzed_tokens": 2,
+            "errors": [],
+            "results": [],
+            "decision_summary": {
+                "summary": "test",
+                "near_misses": [],
+                "top_candidates": [
+                    {
+                        "chain": "solana", "token_symbol": "UNK", "token_name": "Unknown feed",
+                        "x_mention_count": None, "x_mention_quality": {"source_status": "unavailable"},
+                    },
+                    {
+                        "chain": "base", "token_symbol": "ZERO", "token_name": "Successful empty feed",
+                        "x_mention_count": 0, "x_mention_quality": {"source_status": "active"},
+                    },
+                ],
+            },
+        }
+        rendered = render_markdown(report)
+        self.assertIn("X 监控提及：未知 个监控账号", rendered)
+        self.assertIn("来源状态=unavailable", rendered)
+        self.assertIn("X 监控提及：0 个监控账号", rendered)
+        self.assertIn("来源状态=active", rendered)
+
     def test_markdown_reports_wallet_flow_attempts_failures_and_skips_separately(self):
         text = render_markdown({
             "generated_at": "2026-01-01T00:00:00+00:00", "source": "test",
