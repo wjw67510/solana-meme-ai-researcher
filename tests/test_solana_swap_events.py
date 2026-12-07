@@ -297,7 +297,7 @@ class RaydiumClmmSwapEventTests(unittest.TestCase):
         )
         self.assertNotIn("event_id", attached[0])
         self.assertEqual(calls, ["https://rpc-one.example"])
-        self.assertEqual(budget, {"remaining": 0, "used": 1})
+        self.assertEqual(budget, {"remaining": 0, "used": 1, "signatures_attempted": 1})
 
     def test_signature_lookup_budget_leaves_unqueried_rows_unkeyed(self):
         signature_a = "transaction-signature-budget-a"
