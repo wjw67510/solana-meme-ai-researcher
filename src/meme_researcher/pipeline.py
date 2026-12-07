@@ -23,7 +23,7 @@ from meme_researcher.early_flow import track_early_flow
 from meme_researcher.launchpad_sources import discover_launchpad_tokens
 from meme_researcher.decision import build_decisions, classify_radar, build_radar_summary
 from meme_researcher.telegram import send_candidate_alerts, send_test_message, send_growth_alerts, send_radar_activity_alerts, send_golden_leaderboard, send_no_recommendation_digest, send_recommendation_followup_alerts
-from meme_researcher.socials import summarize_social_presence
+from meme_researcher.socials import summarize_social_presence, annotate_reused_social_links
 from meme_researcher.x_social import collect_x_mentions, update_x_post_performance, load_x_followup_targets
 from meme_researcher.wallets import monitor_smart_wallets, append_wallet_snapshot, compare_wallet_history
 from meme_researcher.team import run_team_review
@@ -956,6 +956,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
     gmgn_summary = enrich_with_gmgn(results)
     errors.extend(gmgn_summary.get('errors', []))
     x_social_summary = collect_x_mentions(results)
+    community_link_audit = annotate_reused_social_links(results)
     x_performance_path = Path("data/x_post_performance.json")
     current_token_ids = {
         token_identity(item.get("chain"), item.get("token_address"))
@@ -1021,6 +1022,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "scan_audit": {"profiles_discovered": sum(discovered_by_chain.values()) + sum(gecko_discovered_by_chain.values()), "dexscreener_profiles_discovered": sum(discovered_by_chain.values()), "gecko_new_pools_discovered": sum(gecko_discovered_by_chain.values()), "tokens_analyzed": len(results), "provider_errors": len(errors), "provider_error_details": errors[:20], "security_checks_total": total_security_checks, "security_checks_by_provider": security_checks_by_provider, "security_check_errors": security_check_errors[:20], "recommendation_count": sum(int((part or {}).get("shortlist_count") or 0) for part in ({chain: build_decisions([x for x in results if x.get("chain") == chain]) for chain in ("solana", "bsc", "base", "ethereum")}).values())},
         "errors": errors,
         "methodology": "Separate Solana, BNB Chain, Base and Ethereum screening. DexScreener public market data plus optional AVE discovery and contract risk reports. Not an investment recommendation.",
+        "community_link_audit": community_link_audit,
         "cross_token_wallet_watch": cross_token_wallet_watch,
         "cross_token_wallet_performance": cross_token_wallet_performance,
         "cross_token_association_graph": cross_token_association_graph,
