@@ -1232,6 +1232,8 @@ def render_markdown(report: dict[str, Any]) -> str:
             f"- ⚠️ {review.get('chain')}:{str(review.get('token_address') or '')[:10]}…："
             + "；".join(review.get("signals") or [])
             + f"；流动性变化={review.get('liquidity_delta_pct', '未知')}%；买卖笔数比变化={review.get('buy_pressure_delta_pct', '未知')}%"
+            + f"；买卖笔数基线={review.get('buy_pressure_baseline_timestamp') or '未评估'}"
+            + f"；比较范围={review.get('buy_pressure_comparison_scope', '未知')}"
         )
     lines.append("")
     flow = report.get("wallet_flow_tracking") or {}
