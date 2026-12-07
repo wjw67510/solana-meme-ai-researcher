@@ -538,6 +538,44 @@ def analyze_early_wallet_flow(
         if creator_wallet and row["_wallet"] == creator_wallet and row["_side"] == "sell"
     ]
 
+    creator_sell_monitoring = {
+        "status": "creator_wallet_missing" if not creator_wallet else "no_verified_creator_sell_observed",
+        "creator_wallet": creator_wallet,
+        "first_sell_timestamp": None,
+        "first_sell_latency_seconds": None,
+        "sell_transactions_1m": 0,
+        "sell_transactions_3m": 0,
+        "sell_transactions_5m": 0,
+        "sell_token_amount_1m": 0.0,
+        "sell_token_amount_3m": 0.0,
+        "sell_token_amount_5m": 0.0,
+        "sell_volume_usd_1m": None,
+        "sell_volume_usd_3m": None,
+        "sell_volume_usd_5m": None,
+        "usd_coverage_status_5m": "unavailable",
+        "note": "只统计数据源明确解码为该创建者钱包的池内卖出；未观察到不代表没有卖出，代币转账不当作卖出。",
+    }
+    if creator_sells:
+        first_creator_sell = min(creator_sells, key=lambda row: row["_ts"])
+        creator_sell_monitoring.update({
+            "status": "creator_sell_observed",
+            "first_sell_timestamp": first_creator_sell["_ts"],
+            "first_sell_latency_seconds": round(first_creator_sell["_ts"] - launch_ts, 2),
+        })
+        for label, seconds in (("1m", 60), ("3m", 180), ("5m", 300)):
+            horizon_rows = [row for row in creator_sells if row["_ts"] - launch_ts <= seconds]
+            creator_sell_monitoring[f"sell_transactions_{label}"] = len(horizon_rows)
+            creator_sell_monitoring[f"sell_token_amount_{label}"] = round(sum(row["_delta"] for row in horizon_rows), 12)
+            if horizon_rows and all(row["_volume_usd"] is not None for row in horizon_rows):
+                creator_sell_monitoring[f"sell_volume_usd_{label}"] = round(sum(row["_volume_usd"] for row in horizon_rows), 2)
+        rows_5m = [row for row in creator_sells if row["_ts"] - launch_ts <= 300]
+        if rows_5m:
+            creator_sell_monitoring["usd_coverage_status_5m"] = (
+                "complete" if all(row["_volume_usd"] is not None for row in rows_5m)
+                else "partial" if any(row["_volume_usd"] is not None for row in rows_5m)
+                else "unavailable"
+            )
+
     early_buyer_addresses = set(first_five_minute_buys)
     creator_funded_early_buyers = sorted(creator_funded & early_buyer_addresses)
     early_buyer_seller_addresses = {
@@ -735,6 +773,7 @@ def analyze_early_wallet_flow(
         "status": "observed" if any(row["_side"] == "buy" for row in valid) else "sell_only" if valid else "no_verified_pool_swaps",
         "observation_coverage": observation_coverage,
         "flow_quality": flow_quality,
+        "creator_sell_monitoring": creator_sell_monitoring,
         "windows": windows,
         "unique_buyers_5m": window(300)["independent_buyers"],
         "unique_sellers_5m": window(300)["independent_sellers"],
