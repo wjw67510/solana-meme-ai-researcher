@@ -516,3 +516,39 @@ class WalletFlowSamplingTests(unittest.TestCase):
             with self.subTest(invalid=invalid):
                 with self.assertRaises(ValueError):
                     select_wallet_flow_targets([], limit=invalid)
+
+
+class UsdTurnoverEvidenceTests(unittest.TestCase):
+    def test_usd_turnover_is_reported_only_with_complete_swap_price_coverage(self):
+        result = analyze_early_wallet_flow([
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 100, "volume_usd": 50},
+            {"timestamp": 1002, "wallet_address": "B", "side": "sell", "token_delta": 40, "volume_usd": 20},
+        ], 1000)
+        five = result["windows"]["5m"]
+        self.assertEqual(five["buy_volume_usd_observed"], 50)
+        self.assertEqual(five["sell_volume_usd_observed"], 20)
+        self.assertEqual(five["net_buy_volume_usd"], 30)
+        self.assertEqual(five["buy_sell_volume_usd_ratio"], 2.5)
+        self.assertEqual(five["volume_usd_coverage_status"], "complete")
+        self.assertEqual(result["flow_quality"]["net_buy_volume_usd_5m"], 30)
+
+    def test_partial_usd_coverage_never_claims_net_usd_flow(self):
+        result = analyze_early_wallet_flow([
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 100, "volume_usd": 50},
+            {"timestamp": 1002, "wallet_address": "B", "side": "sell", "token_delta": 40},
+        ], 1000)
+        five = result["windows"]["5m"]
+        self.assertEqual(five["volume_usd_coverage_status"], "partial")
+        self.assertEqual(five["volume_usd_coverage_pct"], 50)
+        self.assertIsNone(five["net_buy_volume_usd"])
+        self.assertIsNone(five["buy_sell_volume_usd_ratio"])
+
+    def test_invalid_or_missing_usd_values_remain_unknown(self):
+        result = analyze_early_wallet_flow([
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 100, "volume_usd": float("nan")},
+            {"timestamp": 1002, "wallet_address": "B", "side": "sell", "token_delta": 40, "volume_usd": -5},
+        ], 1000)
+        five = result["windows"]["5m"]
+        self.assertEqual(five["volume_usd_coverage_status"], "unavailable")
+        self.assertIsNone(five["buy_volume_usd_observed"])
+        self.assertIsNone(five["net_buy_volume_usd"])
