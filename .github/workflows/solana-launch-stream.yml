@@ -67,11 +67,3 @@ jobs:
             echo "Failed to persist workflow state after three attempts"
             exit 1
           fi
-              git fetch origin main
-              git rebase origin/main
-            done
-            if [ "$pushed" != "true" ]; then
-              echo "Failed to push workflow state after three rebase attempts"
-              exit 1
-            fi
-          fi
