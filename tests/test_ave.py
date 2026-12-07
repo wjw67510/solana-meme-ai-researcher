@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 from meme_researcher.ave import _strict_count, discover_market_tokens, discover_new_tokens, summarize_contract_risk
 from meme_researcher.security_fallbacks import fetch_goplus_security
+from meme_researcher.decision import _invalid_numeric_observations
 
 
 class AveTests(unittest.TestCase):
@@ -167,6 +168,27 @@ class AveTests(unittest.TestCase):
         self.assertEqual(len(rows), 2)
         self.assertEqual(rows[0]["ave_source_topics"], ["new","gainer"])
         self.assertEqual(errors, [])
+
+    def test_invalid_supplied_ave_price_change_remains_a_hard_block(self):
+        payload = [{"chain": "solana", "token": "MintBadChange", "name": "Bad", "symbol": "BAD",
+                    "price_change_24h": "NaN"}]
+        with patch.dict(os.environ, {"AVE_API_KEY": "test-key"}):
+            with patch("meme_researcher.ave._request", side_effect=lambda path, params=None: payload if params and params.get("topic") == "new" else []):
+                rows, errors = discover_market_tokens()
+        self.assertEqual(errors, [])
+        self.assertEqual(len(rows), 1)
+        self.assertIsNone(rows[0]["price_change_24h_pct"])
+        self.assertTrue(rows[0]["ave_price_change_24h_invalid"])
+        self.assertTrue(any("AVE 曾返回格式无效" in item for item in _invalid_numeric_observations(rows[0])))
+
+    def test_valid_zero_ave_price_change_is_not_marked_invalid(self):
+        payload = [{"chain": "solana", "token": "MintZeroChange", "name": "Zero", "symbol": "ZERO",
+                    "price_change_24h": 0}]
+        with patch.dict(os.environ, {"AVE_API_KEY": "test-key"}):
+            with patch("meme_researcher.ave._request", side_effect=lambda path, params=None: payload if params and params.get("topic") == "new" else []):
+                rows, _ = discover_market_tokens()
+        self.assertEqual(rows[0]["price_change_24h_pct"], 0.0)
+        self.assertFalse(rows[0]["ave_price_change_24h_invalid"])
 
 
 if __name__ == "__main__":
