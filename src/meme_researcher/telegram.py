@@ -266,7 +266,7 @@ def send_candidate_alerts(
         _atomic_write_json(state_path, state)
     if len(state) > 2000:
         state = dict(list(state.items())[-1500:])
-        state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+        _atomic_write_json(state_path, state)
     return {"status": "sent", "sent": sent_tokens, "messages_sent": sent_messages,
             "message": "Telegram candidate detail and copyable address delivered"}
 
@@ -480,7 +480,7 @@ def send_recommendation_followup_alerts(
                 ),
             }
             state_path.parent.mkdir(parents=True, exist_ok=True)
-            state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+            _atomic_write_json(state_path, state)
 
         if identity[0] and identity[1]:
             sent_identity_set.add(identity)
@@ -589,7 +589,7 @@ def send_no_recommendation_digest(report: dict[str, Any], state_path: Path, cool
     state["last_sent_at"] = now.isoformat()
     state["last_status"] = "no_strict_candidates"
     state_path.parent.mkdir(parents=True, exist_ok=True)
-    state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    _atomic_write_json(state_path, state)
     return {"status": "sent", "sent": 1}
 
 
@@ -732,7 +732,7 @@ def send_growth_alerts(tracker: dict[str, Any], state_path: Path) -> dict[str, A
             return {"status": "partial_or_failed", "sent": sent, "message": result.get("message", "Telegram send failed")}
         sent += 1
     state_path.parent.mkdir(parents=True, exist_ok=True)
-    state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    _atomic_write_json(state_path, state)
     return {"status": "sent", "sent": sent}
 
 
@@ -793,7 +793,7 @@ def send_golden_leaderboard(tracker: dict[str, Any], state_path: Path | None = N
         if state_path is None:
             return
         state_path.parent.mkdir(parents=True, exist_ok=True)
-        state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+        _atomic_write_json(state_path, state)
 
     sent = 0
     completed = 0
@@ -1055,5 +1055,5 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
         sent += 2
     if sent:
         state_path.parent.mkdir(parents=True, exist_ok=True)
-        state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+        _atomic_write_json(state_path, state)
     return {"status": "sent" if sent else "no_new_signal", "sent": sent}
