@@ -69,7 +69,7 @@ class HistoryEvidenceValidationTests(unittest.TestCase):
                 row = {"generated_at": now.isoformat(), "results": [
                     {"chain": "solana", "token_address": "Mint", "price_usd": invalid}
                 ]}
-                path.write_text(json.dumps(row) + "\\n", encoding="utf-8")
+                path.write_text(json.dumps(row) + "\n", encoding="utf-8")
                 self.assertEqual(
                     load_price_observations(path, "solana", "Mint", now=now), []
                 )
