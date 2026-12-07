@@ -95,5 +95,35 @@ class AveTests(unittest.TestCase):
         self.assertEqual(errors, [])
 
 
+
+    def test_invalid_top_holder_row_is_not_summed_as_zero_or_marked_complete(self):
+        payload = {
+            "is_honeypot": False, "cannot_buy": False, "cannot_sell_all": False,
+            "has_black_method": False, "has_mint_method": False,
+            "hidden_owner": False, "can_take_back_ownership": False,
+            "creator_percent": 1.2,
+            "token_holders_rank": [{"percent": "unknown"}] + [{"percent": 0.01} for _ in range(9)],
+            "err_code": "0",
+        }
+        result = summarize_contract_risk(payload)
+        self.assertFalse(result["ave_security_complete"])
+        self.assertIsNone(result["ave_top10_holder_percent"])
+        self.assertTrue(any("token_holders_rank.percent" in item for item in result["ave_security_missing_fields"]))
+
+    def test_boolean_creator_percent_is_not_normalized_to_zero(self):
+        payload = {
+            "is_honeypot": False, "cannot_buy": False, "cannot_sell_all": False,
+            "has_black_method": False, "has_mint_method": False,
+            "hidden_owner": False, "can_take_back_ownership": False,
+            "creator_percent": False,
+            "token_holders_rank": [{"percent": 0.01} for _ in range(10)],
+            "err_code": "0",
+        }
+        result = summarize_contract_risk(payload)
+        self.assertFalse(result["ave_security_complete"])
+        self.assertIsNone(result["ave_creator_percent"])
+        self.assertTrue(any("creator_percent" in item for item in result["ave_security_missing_fields"]))
+
+
 if __name__ == "__main__":
     unittest.main()
