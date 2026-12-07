@@ -153,11 +153,14 @@ def load_price_observations(
             continue
         if not isinstance(snapshot, dict):
             continue
+        results = snapshot.get("results")
+        if not isinstance(results, list):
+            continue
         generated_at = snapshot.get("generated_at")
         timestamp = _aware_timestamp(generated_at, now=reference)
         if timestamp is None or timestamp > reference_timestamp:
             continue
-        for item in snapshot.get("results", []):
+        for item in results:
             if not isinstance(item, dict):
                 continue
             identity = token_identity(item.get("chain") or "solana", item.get("token_address"))
