@@ -241,6 +241,12 @@ class PipelineTests(unittest.TestCase):
                 "pools_with_verified_buy_wallets": 2,
                 "funding_wallets_checked": 0,
                 "funding_wallet_lookup_cap": 10,
+                "funding_wallet_diagnostics": {
+                    "status": "partial", "truncated_signature_pages": 2,
+                    "signature_lookup_failures": 1, "transaction_lookup_failures": 1,
+                    "inbound_transfer_edges": 3,
+                    "coverage_status": "bounded_recent_sample_not_complete",
+                },
                 "note": "test coverage note",
             },
         })
@@ -248,6 +254,11 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("实际请求/成功/失败：4/3/1 个", text)
         self.assertIn("因429限流跳过：4 个", text)
         self.assertIn("本轮状态：rate_limited", text)
+        self.assertIn("资金来源查询状态：partial", text)
+        self.assertIn("签名页触顶：2", text)
+        self.assertIn("RPC查询失败：2", text)
+        self.assertIn("已核实直接转账边：3", text)
+        self.assertIn("bounded_recent_sample_not_complete", text)
 
     def test_markdown_reports_early_buyer_sell_followup_statuses_by_horizon(self):
         text = render_markdown({
