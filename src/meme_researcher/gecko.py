@@ -53,6 +53,8 @@ def discover_gecko_new_pools(
     limit: int = 30,
 ) -> list[dict[str, Any]]:
     """Read GeckoTerminal's public new-pools feed; no API key required."""
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 200:
+        raise ValueError("limit must be an integer between 1 and 200")
     network = GECKO_NETWORKS.get(chain)
     if not network:
         return []
@@ -90,13 +92,18 @@ def discover_gecko_new_pools(
         created = attrs.get("pool_created_at")
         age_hours = None
         created_unix = None
+        future_creation_timestamp = False
         if created:
             try:
                 dt = datetime.fromisoformat(str(created).replace("Z", "+00:00"))
                 if dt.tzinfo is None:
                     dt = dt.replace(tzinfo=timezone.utc)
-                created_unix = dt.timestamp()
-                age_hours = max(0.0, (datetime.now(timezone.utc) - dt).total_seconds() / 3600)
+                now = datetime.now(timezone.utc)
+                if dt > now.replace(microsecond=0) + __import__("datetime").timedelta(minutes=5):
+                    future_creation_timestamp = True
+                else:
+                    created_unix = dt.timestamp()
+                    age_hours = max(0.0, (now - dt).total_seconds() / 3600)
             except (TypeError, ValueError, OverflowError):
                 pass
         row = {
@@ -138,7 +145,8 @@ def discover_gecko_new_pools(
             "sources": ["GeckoTerminal"],
             "gecko_new_pool": True,
             "research_score": 0,
-            "risk_flags": ["由 GeckoTerminal 新池列表发现；尚待 DexScreener 或其他市场数据交叉验证"],
+            "risk_flags": (["由 GeckoTerminal 新池列表发现；尚待 DexScreener 或其他市场数据交叉验证"]
+                           + (["池创建时间位于未来，已丢弃该时间证据"] if future_creation_timestamp else [])),
             "score_explanation": "新池雷达记录，不是推荐",
         }
         key = normalize_chain_address(chain, address)
@@ -171,10 +179,16 @@ def fetch_gecko_pool_trades(
     if not isinstance(payload, dict):
         return []
     rows = []
-    for item in payload.get("data") or []:
+    data = payload.get("data")
+    if not isinstance(data, list):
+        return []
+    now_unix = datetime.now(timezone.utc).timestamp()
+    for item in data:
         if not isinstance(item, dict):
             continue
-        attrs = item.get("attributes") or {}
+        attrs = item.get("attributes")
+        if not isinstance(attrs, dict):
+            continue
         side = str(attrs.get("kind") or "").strip().lower()
         if side not in {"buy", "sell"}:
             continue
@@ -189,10 +203,12 @@ def fetch_gecko_pool_trades(
             timestamp_unix = timestamp.timestamp()
         except (TypeError, ValueError, OverflowError):
             continue
+        if timestamp_unix > now_unix + 300:
+            continue
         # GeckoTerminal kind is the explicit pool-side direction. The token
         # amount is "to" on buys and "from" on sells.
-        amount = _num(attrs.get("to_token_amount") if side == "buy" else attrs.get("from_token_amount"))
-        if amount <= 0:
+        amount = _optional_num(attrs.get("to_token_amount") if side == "buy" else attrs.get("from_token_amount"))
+        if amount is None or amount <= 0:
             continue
         slot = attrs.get("block_number")
         try:
@@ -208,7 +224,7 @@ def fetch_gecko_pool_trades(
             "side": side,
             "token_delta": amount,
             "tx_hash": attrs.get("tx_hash") or item.get("id"),
-            "volume_usd": _num(attrs.get("volume_in_usd")),
+            "volume_usd": _optional_num(attrs.get("volume_in_usd")),
             "source": "GeckoTerminal",
         })
     return rows
