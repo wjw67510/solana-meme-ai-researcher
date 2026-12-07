@@ -253,7 +253,7 @@ def send_candidate_alerts(
 def send_recommendation_followup_alerts(
     summary: dict[str, Any], state_path: Path, include_all: bool = False
 ) -> dict[str, Any]:
-    """Send durable, deduplicated alerts; pending rows remain queued until delivery succeeds."""
+    """Send durable, deduplicated alerts; pending rows remain queued until all chunks deliver."""
     token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
     if not token or not chat_id:
@@ -283,28 +283,43 @@ def send_recommendation_followup_alerts(
         state = {}
 
     pending_to_send = []
-    sent_identity_set: set[str] = set()
+    sent_identity_set: set[tuple[str, str]] = set()
     for row in urgent:
-        key = f"{row.get('chain')}:{row.get('token_address')}"
         identity = token_identity(row.get("chain"), row.get("token_address"))
+        key = f"{identity[0]}:{identity[1]}"
         pending_reasons = row.get("security_alert_pending_reasons") or row.get("security_alert_reasons") or []
         observed_risks = row.get("security_alert_pending_observed_risks") or []
+        event_id = row.get("security_alert_pending_event_id")
         signature = (
-            f"{row.get('status')}|{row.get('current_multiple')}|{row.get('liquidity_change_pct')}|"
-            f"{'；'.join(pending_reasons)}|{'；'.join(observed_risks)}|"
-            f"{row.get('liquidity_interval_change_pct')}|{row.get('liquidity_alert_reason')}"
+            f"{event_id or 'legacy'}|{row.get('status')}|{row.get('current_multiple')}|"
+            f"{row.get('liquidity_change_pct')}|{'；'.join(pending_reasons)}|"
+            f"{'；'.join(observed_risks)}|{row.get('liquidity_interval_change_pct')}|"
+            f"{row.get('liquidity_alert_reason')}"
         )
-        if state.get(key) == signature:
-            if identity:
+        saved = state.get(key)
+        if saved == signature or (
+            isinstance(saved, dict)
+            and saved.get("signature") == signature
+            and saved.get("complete") is True
+        ):
+            if identity[0] and identity[1]:
                 sent_identity_set.add(identity)
             continue
-        pending_to_send.append((row, key, identity, signature, pending_reasons, observed_risks))
+        delivered_chunks = set()
+        if isinstance(saved, dict) and saved.get("signature") == signature:
+            delivered_chunks = {
+                index for index in saved.get("delivered_chunks", [])
+                if isinstance(index, int) and not isinstance(index, bool) and index >= 0
+            }
+        pending_to_send.append((
+            row, key, identity, signature, pending_reasons, observed_risks, delivered_chunks
+        ))
 
     sent = 0
-    # Apply the send limit after removing already-delivered signatures. Otherwise
-    # the first ten completed rows would starve every later pending alert forever.
+    messages_sent = 0
+    # Apply the per-run token cap after deduplication; unfinished alerts stay queued.
     to_send = pending_to_send[:10]
-    for row, key, identity, signature, pending_reasons, observed_risks in to_send:
+    for row, key, identity, signature, pending_reasons, observed_risks, delivered_chunks in to_send:
         message_lines = [
             "🔁 上一轮推荐回验结果（研究跟踪，不代表Telegram提醒已发送）" if include_all and row.get("status") not in {"疑似跑路/严重崩盘", "严重回撤/风险升高"} else "🔁 已推荐代币回验警报（研究跟踪，不代表Telegram提醒已发送）",
             f"【{str(row.get('chain') or '').upper()}】${row.get('token_symbol') or '未知'}",
@@ -320,33 +335,78 @@ def send_recommendation_followup_alerts(
             f"本轮安全数据：{row.get('security_review_status') or ('已更新' if row.get('security_review_checked_this_run') else '未取得新复核')}",
             f"安全变化：{'；'.join(pending_reasons) or '无新增安全变化'}",
         ]
-        if observed_risks:
-            message_lines.append(
-                "本轮观察到的风险（不代表已确认新增）：" + "；".join(observed_risks[:12])
-            )
         message_lines.append(
             "说明：安全变化提醒表示数据/风险信号发生变化；历史资料缺失时列出的风险仅代表本轮观察，不等于确认本轮新出现。数据缺失不会视为安全。"
         )
-        result = _send_text(token, chat_id, "\n".join(message_lines))
-        if result.get("status") != "sent":
-            return {
-                "status": "partial_or_failed", "sent": sent,
-                "sent_identities": sorted(sent_identity_set),
-                "pending_unsent_count": len(pending_to_send) - sent,
-                "message": result.get("message", "Telegram follow-up alert failed"),
+        # Telegram messages are limited in size. Split every observed risk into
+        # bounded continuation messages instead of silently dropping item 13+.
+        risk_chunks: list[list[str]] = []
+        current_chunk: list[str] = []
+        current_length = 0
+        for raw_risk in observed_risks:
+            risk = str(raw_risk)
+            segments = [risk[index:index + 2200] for index in range(0, max(1, len(risk)), 2200)]
+            for segment in segments:
+                if current_chunk and current_length + len(segment) + 2 > 2600:
+                    risk_chunks.append(current_chunk)
+                    current_chunk = []
+                    current_length = 0
+                current_chunk.append(segment)
+                current_length += len(segment) + 2
+        if current_chunk:
+            risk_chunks.append(current_chunk)
+
+        messages = []
+        if risk_chunks:
+            for chunk_index, chunk in enumerate(risk_chunks):
+                if chunk_index == 0:
+                    lines = list(message_lines)
+                    lines.append(f"本轮观察到的风险（不代表已确认新增；第1/{len(risk_chunks)}段）：")
+                else:
+                    lines = [
+                        f"🔎 安全风险续报（第{chunk_index + 1}/{len(risk_chunks)}段）",
+                        f"【{str(row.get('chain') or '').upper()}】${row.get('token_symbol') or '未知'}",
+                        f"合约：{row.get('token_address')}",
+                    ]
+                lines.extend(f"- {risk}" for risk in chunk)
+                messages.append("\n".join(lines))
+        else:
+            messages.append("\n".join(message_lines))
+
+        delivered = set(delivered_chunks)
+        for chunk_index, message in enumerate(messages):
+            if chunk_index in delivered:
+                continue
+            result = _send_text(token, chat_id, message)
+            if result.get("status") != "sent":
+                return {
+                    "status": "partial_or_failed", "sent": sent,
+                    "messages_sent": messages_sent,
+                    "sent_identities": sorted(sent_identity_set),
+                    "pending_unsent_count": len(pending_to_send) - sent,
+                    "message": result.get("message", "Telegram follow-up alert failed"),
+                }
+            delivered.add(chunk_index)
+            messages_sent += 1
+            # Persist progress after every delivered chunk. A retry resumes at the
+            # first missing chunk rather than silently losing later risk details.
+            state[key] = {
+                "signature": signature,
+                "delivered_chunks": sorted(delivered),
+                "complete": len(delivered) == len(messages),
+                "expected_chunks": len(messages),
             }
-        state[key] = signature
-        # Persist each successful delivery before attempting the next row. If a
-        # later send fails or the process exits, already-sent alerts won't replay.
-        state_path.parent.mkdir(parents=True, exist_ok=True)
-        state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
-        if identity:
+            state_path.parent.mkdir(parents=True, exist_ok=True)
+            state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+
+        if identity[0] and identity[1]:
             sent_identity_set.add(identity)
         sent += 1
 
     return {
         "status": "sent" if sent else "already_sent",
         "sent": sent,
+        "messages_sent": messages_sent,
         "sent_identities": sorted(sent_identity_set),
         "pending_unsent_count": max(0, len(pending_to_send) - len(to_send)),
     }
