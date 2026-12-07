@@ -86,6 +86,44 @@ class TelegramTests(unittest.TestCase):
             {"chain": "bsc", "token_address": "0x333", "gem_grade": "STRONG_WATCH",
              "trade_action": "可考虑买入", "security_checked": True, "security_complete": True, "security_fresh": False},
         ]
+        wallet_gate_passed_but_coverage_unattested = {
+            "chain": "solana", "token_address": "MintUnattested",
+            "gem_grade": "STRONG_WATCH", "trade_action": "可考虑买入",
+            "security_checked": True, "security_complete": True, "security_fresh": True,
+            "wallet_quality_gate": {
+                "passed": True, "evidence_complete": True,
+                "creator_wallet_known": True,
+                "creator_sell_status": "no_creator_sell_in_observed_feed",
+            },
+            "wallet_flow": {
+                "status": "observed",
+                "flow_quality": {
+                    "evidence_complete": True,
+                    "feed_coverage_status": "unknown_recent_feed_may_be_truncated",
+                    "status": "BUY_SIDE_BUILDING", "unique_buyers_5m": 8,
+                    "buy_sell_amount_ratio_5m": 2.0,
+                    "top_buyer_token_share_5m_pct": 20,
+                },
+                "wallet_behavior": {"creator_sell_status": "no_creator_sell_in_observed_feed"},
+            },
+        }
+        wallet_gate_missing = {
+            "chain": "solana", "token_address": "MintMissingGate",
+            "gem_grade": "STRONG_WATCH", "trade_action": "可考虑买入",
+            "security_checked": True, "security_complete": True, "security_fresh": True,
+            "wallet_flow": {
+                "status": "observed",
+                "flow_quality": {
+                    "evidence_complete": True,
+                    "feed_coverage_status": "provider_attested_complete",
+                    "status": "BUY_SIDE_BUILDING", "unique_buyers_5m": 8,
+                    "buy_sell_amount_ratio_5m": 2.0,
+                    "top_buyer_token_share_5m_pct": 20,
+                },
+                "wallet_behavior": {"creator_sell_status": "no_creator_sell_in_observed_feed"},
+            },
+        }
+        rejected.extend([wallet_gate_passed_but_coverage_unattested, wallet_gate_missing])
         with tempfile.TemporaryDirectory() as folder:
             env = {"TELEGRAM_BOT_TOKEN": "x", "TELEGRAM_CHAT_ID": "1"}
             with patch.dict(os.environ, env):
@@ -129,7 +167,26 @@ class TelegramTests(unittest.TestCase):
                 "gem_score": 82, "gem_grade": "STRONG_WATCH",
                 "trade_action": "可考虑买入", "security_checked": True,
                 "security_complete": True, "security_fresh": True,
-                "short_window_signal": {"window": "5分钟", "buys": 8, "sells": 2, "buyers": 6, "buy_pressure_pct": 80},
+                                "wallet_quality_gate": {
+                    "passed": True, "evidence_complete": True,
+                    "creator_wallet_known": True,
+                    "creator_sell_status": "no_creator_sell_in_observed_feed",
+                },
+                "wallet_flow": {
+                    "status": "observed",
+                    "flow_quality": {
+                        "evidence_complete": True,
+                        "feed_coverage_status": "provider_attested_complete",
+                        "status": "BUY_SIDE_BUILDING",
+                        "unique_buyers_5m": 6,
+                        "buy_sell_amount_ratio_5m": 1.8,
+                        "top_buyer_token_share_5m_pct": 25,
+                    },
+                    "wallet_behavior": {
+                        "creator_sell_status": "no_creator_sell_in_observed_feed",
+                    },
+                },
+"short_window_signal": {"window": "5分钟", "buys": 8, "sells": 2, "buyers": 6, "buy_pressure_pct": 80},
                 "source_count": 2, "sources": ["DexScreener", "GeckoTerminal"],
                 "reasons": ["5分钟买盘较强"], "objections": ["合约安全尚未验证"],
             }]},
