@@ -261,6 +261,7 @@ def _recommendation_evidence(
     candidate: dict[str, Any],
     security: dict[str, Any] | None,
     liquidity: float | None,
+    captured_at: str,
 ) -> dict[str, Any]:
     """Freeze a small, explicit set of recommendation-time evidence for later review."""
     creator = candidate.get("creator_history")
@@ -290,7 +291,13 @@ def _recommendation_evidence(
         "security_audit_group": audit_group,
         "security_risk_flag_count": len(risk_flags) if isinstance(risk_flags, list) else None,
         "entry_liquidity_usd": liquidity if liquidity is not None and liquidity >= 0 else None,
-        "captured_at": candidate.get("recommended_at"),
+        "entry_liquidity_group": (
+            "under_10k" if liquidity is not None and liquidity < 10_000 else
+            "10k_to_50k" if liquidity is not None and liquidity < 50_000 else
+            "50k_to_250k" if liquidity is not None and liquidity < 250_000 else
+            "250k_plus" if liquidity is not None else "unknown"
+        ),
+        "captured_at": captured_at,
         "note": "仅保存推荐当时可见证据；未知字段保持未知，不用后续数据回填。",
     }
 
@@ -301,6 +308,7 @@ def _outcome_attribution(records: list[dict[str, Any]], min_sample: int = 5) -> 
         "creator_history_group": "创建者历史",
         "contract_source_group": "合约源码状态",
         "security_audit_group": "安全审计完整性",
+        "entry_liquidity_group": "推荐时流动性区间",
     }
     result: dict[str, Any] = {"minimum_sample_for_pattern": min_sample, "axes": {}}
     for axis, label in axes.items():
@@ -618,7 +626,7 @@ def update_recommendation_tracker(
         price = _finite(candidate.get("price_usd"))
         liquidity = _finite(candidate.get("liquidity_usd"))
         security_baseline = _security_snapshot(candidate, timestamp)
-        evidence_snapshot = _recommendation_evidence(candidate, security_baseline, liquidity)
+        evidence_snapshot = _recommendation_evidence(candidate, security_baseline, liquidity, timestamp)
         output.append({
             "chain": str(chain).lower(),
             "token_address": str(address),
