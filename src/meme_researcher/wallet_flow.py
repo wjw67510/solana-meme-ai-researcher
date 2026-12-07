@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 
@@ -350,18 +351,35 @@ def assess_turnover_quality(window: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(window, dict):
         return unknown
 
-    def finite(value: Any) -> float | None:
+    def decimal_value(value: Any) -> Decimal | None:
         if value is None or value == "" or isinstance(value, bool):
             return None
         try:
-            number = float(value)
+            number = Decimal(str(value))
+        except (InvalidOperation, TypeError, ValueError):
+            return None
+        return number if number.is_finite() else None
+
+    def finite(value: Any) -> float | None:
+        decimal_number = decimal_value(value)
+        if decimal_number is None:
+            return None
+        try:
+            number = float(decimal_number)
         except (TypeError, ValueError, OverflowError):
             return None
-        return number if number == number and abs(number) != float("inf") else None
+        if number != number or abs(number) == float("inf"):
+            return None
+        # Do not let a non-zero decimal underflow to +/-0.0 and pass range checks.
+        if number == 0.0 and decimal_number != 0:
+            return None
+        return number
 
     def count(key: str) -> int | None:
-        number = finite(window.get(key))
-        if number is None or number < 0 or not number.is_integer():
+        number = decimal_value(window.get(key))
+        if (number is None or number < 0
+                or number != number.to_integral_value()
+                or number > Decimal(2**53 - 1)):
             return None
         return int(number)
 
@@ -386,17 +404,27 @@ def assess_turnover_quality(window: dict[str, Any]) -> dict[str, Any]:
         return {**unknown, "transactions": transactions,
                 "flags": ["重复买家比例缺失，无法验证参与广度"]}
     repeat_rate = finite(window.get("repeat_buyer_rate_pct"))
-    if repeat_rate is None or not 0 <= repeat_rate <= 100:
+    repeat_buyers = count("repeat_buyers")
+    repeat_buy_transactions = count("repeat_buy_transactions")
+    if (repeat_rate is None or not 0 <= repeat_rate <= 100
+            or repeat_buyers is None or repeat_buy_transactions is None
+            or repeat_buyers > buyers or repeat_buy_transactions != buys - buyers
+            or repeat_buyers > repeat_buy_transactions
+            or (buyers > 0 and abs(repeat_rate - round(repeat_buyers / buyers * 100, 2)) > 0.01)):
         return {**unknown, "transactions": transactions,
-                "flags": ["重复买家比例格式无效或超出0至100范围"]}
+                "flags": ["重复买家比例与买入笔数/独立买家数不一致，拒绝正面分类"]}
     concentration = window.get("token_amount_concentration")
     if not isinstance(concentration, dict) or "top1_share_pct" not in concentration:
         return {**unknown, "transactions": transactions,
                 "flags": ["买入集中度数据缺失或结构异常"]}
     top_share = finite(concentration.get("top1_share_pct"))
-    if top_share is None or not 0 <= top_share <= 100:
+    minimum_possible_top_share = 100 / buyers if buyers > 0 else None
+    if (top_share is None or not 0 <= top_share <= 100
+            or top_share <= 0
+            or (minimum_possible_top_share is not None
+                and top_share + 0.005 < minimum_possible_top_share)):
         return {**unknown, "transactions": transactions,
-                "flags": ["买入集中度数值无效或超出0至100范围"]}
+                "flags": ["买入集中度数值无效或低于独立买家数量对应的理论下限"]}
     net_buy = finite(window.get("net_buy_token_amount"))
     ratio = finite(window.get("buy_sell_amount_ratio"))
     # The producer rounds buy/sell ratio to 4 decimals and net token
