@@ -586,8 +586,339 @@ class SwapEventDeduplicationTests(unittest.TestCase):
         self.assertEqual(result["creator_sell_monitoring"]["status"], "creator_wallet_missing")
         self.assertIsNone(result["creator_sell_monitoring"]["first_sell_latency_seconds"])
 
-if __name__ == "__main__":
-    unittest.main()
+class TurnoverEvidenceConsistencyTests(unittest.TestCase):
+    def test_distinct_case_sensitive_wallets_are_not_merged(self):
+        from meme_researcher.wallet_flow import assess_turnover_quality
+        result = assess_turnover_quality({
+            "transactions": 8, "buy_transactions": 5, "sell_transactions": 3,
+            "independent_buyers": 2, "independent_sellers": 2,
+            "wallets": ["AbC", "abc", "Seller1", "Seller2"],
+            "net_buy_token_amount": 4, "buy_sell_amount_ratio": 1.2,
+            "repeat_buyers": 1, "repeat_buy_transactions": 3,
+            "repeat_buyer_rate_pct": 50,
+            "token_amount_concentration": {"top1_share_pct": 50},
+        })
+        self.assertEqual(result["unique_wallets"], 4)
+
+    def test_transaction_count_mismatch_cannot_be_broad(self):
+        from meme_researcher.wallet_flow import assess_turnover_quality
+        result = assess_turnover_quality({
+            "transactions": 99, "buy_transactions": 12, "sell_transactions": 6,
+            "independent_buyers": 9, "independent_sellers": 4,
+            "wallets": [f"wallet-{i}" for i in range(10)],
+            "repeat_buyers": 1, "repeat_buy_transactions": 3,
+            "repeat_buyer_rate_pct": 11.11,
+            "token_amount_concentration": {"top1_share_pct": 18},
+            "net_buy_token_amount": 125, "buy_sell_amount_ratio": 1.8,
+        })
+        self.assertEqual(result["status"], "UNKNOWN")
+
+    def test_amount_ratio_and_net_flow_conflict_cannot_be_broad(self):
+        from meme_researcher.wallet_flow import assess_turnover_quality
+        result = assess_turnover_quality({
+            "transactions": 18, "buy_transactions": 12, "sell_transactions": 6,
+            "independent_buyers": 9, "independent_sellers": 4,
+            "wallets": [f"wallet-{i}" for i in range(10)],
+            "repeat_buyers": 1, "repeat_buy_transactions": 3,
+            "repeat_buyer_rate_pct": 11.11,
+            "token_amount_concentration": {"top1_share_pct": 18},
+            "net_buy_token_amount": -125, "buy_sell_amount_ratio": 1.8,
+        })
+        self.assertEqual(result["status"], "UNKNOWN")
+        self.assertTrue(any("方向存在异常" in flag for flag in result["flags"]))
+
+    def test_malformed_repeat_rate_with_valid_counts_is_unknown(self):
+        from meme_researcher.wallet_flow import assess_turnover_quality
+        result = assess_turnover_quality({
+            "transactions": 18, "buy_transactions": 12, "sell_transactions": 6,
+            "independent_buyers": 9, "independent_sellers": 4,
+            "wallets": [f"wallet-{i}" for i in range(10)],
+            "repeat_buyers": 1, "repeat_buy_transactions": 3,
+            "repeat_buyer_rate_pct": "not-a-number",
+            "token_amount_concentration": {"top1_share_pct": 18},
+            "net_buy_token_amount": 125, "buy_sell_amount_ratio": 1.8,
+        })
+        self.assertEqual(result["status"], "UNKNOWN")
+
+    def test_missing_wallet_union_cannot_be_broad(self):
+        from meme_researcher.wallet_flow import assess_turnover_quality
+        result = assess_turnover_quality({
+            "transactions": 18, "buy_transactions": 12, "sell_transactions": 6,
+            "independent_buyers": 9, "independent_sellers": 4,
+            "repeat_buyers": 1, "repeat_buy_transactions": 3,
+            "repeat_buyer_rate_pct": 11.11,
+            "token_amount_concentration": {"top1_share_pct": 18},
+            "net_buy_token_amount": 125, "buy_sell_amount_ratio": 1.8,
+        })
+        self.assertEqual(result["status"], "UNKNOWN")
+
+    def test_wallet_union_cannot_exceed_buyers_plus_sellers(self):
+        from meme_researcher.wallet_flow import assess_turnover_quality
+        result = assess_turnover_quality({
+            "transactions": 18, "buy_transactions": 12, "sell_transactions": 6,
+            "independent_buyers": 9, "independent_sellers": 4,
+            "wallets": [f"wallet-{i}" for i in range(14)],
+            "repeat_buyers": 1, "repeat_buy_transactions": 3,
+            "repeat_buyer_rate_pct": 11.11,
+            "token_amount_concentration": {"top1_share_pct": 18},
+            "net_buy_token_amount": 125, "buy_sell_amount_ratio": 1.8,
+        })
+        self.assertEqual(result["status"], "UNKNOWN")
+        self.assertTrue(any("并集数量超出" in flag for flag in result["flags"]))
+
+    def test_shared_numeric_parser_rejects_overflow_without_crashing(self):
+        from meme_researcher.wallet_flow import _number
+        self.assertIsNone(_number(10 ** 10000))
+        self.assertIsNone(_number("9" * 10000))
+
+    def test_overflowing_numeric_metric_is_unknown_not_a_crash(self):
+        from meme_researcher.wallet_flow import assess_turnover_quality
+        result = assess_turnover_quality({
+            "transactions": 18, "buy_transactions": 12, "sell_transactions": 6,
+            "independent_buyers": 9, "independent_sellers": 4,
+            "wallets": [f"wallet-{i}" for i in range(10)],
+            "repeat_buyers": 1, "repeat_buy_transactions": 3,
+            "repeat_buyer_rate_pct": 11.11,
+            "token_amount_concentration": {"top1_share_pct": "9" * 10000},
+            "net_buy_token_amount": 125, "buy_sell_amount_ratio": 1.8,
+        })
+        self.assertEqual(result["status"], "UNKNOWN")
+
+    def test_invalid_nested_concentration_cannot_be_ignored(self):
+        from meme_researcher.wallet_flow import assess_turnover_quality
+        result = assess_turnover_quality({
+            "transactions": 18, "buy_transactions": 12, "sell_transactions": 6,
+            "independent_buyers": 9, "independent_sellers": 4,
+            "wallets": [f"wallet-{i}" for i in range(10)],
+            "repeat_buyers": 1, "repeat_buy_transactions": 3,
+            "repeat_buyer_rate_pct": 11.11,
+            "net_buy_token_amount": 125, "buy_sell_amount_ratio": 1.8,
+            "token_amount_concentration": "malformed",
+        })
+        self.assertEqual(result["status"], "UNKNOWN")
+
+class TurnoverMetricConsistencyTests(unittest.TestCase):
+    def valid_window(self):
+        return {
+            "transactions": 18, "buy_transactions": 12, "sell_transactions": 6,
+            "independent_buyers": 9, "independent_sellers": 4,
+            "wallets": [f"wallet-{i}" for i in range(10)],
+            "repeat_buyers": 1, "repeat_buy_transactions": 3,
+            "repeat_buyer_rate_pct": 11.11,
+            "token_amount_concentration": {"top1_share_pct": 18},
+            "net_buy_token_amount": 125, "buy_sell_amount_ratio": 1.8,
+        }
+
+    def test_repeat_rate_must_match_integer_repeat_buyer_count(self):
+        from meme_researcher.wallet_flow import assess_turnover_quality
+        window = self.valid_window()
+        window["repeat_buyer_rate_pct"] = 0
+        result = assess_turnover_quality(window)
+        self.assertEqual(result["status"], "UNKNOWN")
+        self.assertTrue(any("重复买家比例与买入笔数" in flag for flag in result["flags"]))
+
+    def test_repeat_transactions_require_at_least_one_repeat_buyer(self):
+        from meme_researcher.wallet_flow import assess_turnover_quality
+        window = self.valid_window()
+        window.update({"repeat_buyers": 0, "repeat_buy_transactions": 3, "repeat_buyer_rate_pct": 0})
+        result = assess_turnover_quality(window)
+        self.assertEqual(result["status"], "UNKNOWN")
+
+    def test_repeat_buyer_rate_must_match_count_not_tolerance_drift(self):
+        from meme_researcher.wallet_flow import assess_turnover_quality
+        window = self.valid_window()
+        window.update({
+            "independent_buyers": 6, "repeat_buyers": 3,
+            "repeat_buy_transactions": 6, "repeat_buyer_rate_pct": 49.999,
+        })
+        result = assess_turnover_quality(window)
+        self.assertEqual(result["status"], "UNKNOWN")
+        window["repeat_buyer_rate_pct"] = 50.0
+        accepted = assess_turnover_quality(window)
+        self.assertEqual(accepted["status"], "MIXED")
+        self.assertTrue(any("重复买家比例偏高" in flag for flag in accepted["flags"]))
+
+    def test_zero_top_buyer_share_is_impossible_with_observed_buyers(self):
+        from meme_researcher.wallet_flow import assess_turnover_quality
+        window = self.valid_window()
+        window["token_amount_concentration"]["top1_share_pct"] = 0
+        result = assess_turnover_quality(window)
+        self.assertEqual(result["status"], "UNKNOWN")
+
+    def test_top_buyer_share_cannot_be_below_equal_share_lower_bound(self):
+        from meme_researcher.wallet_flow import assess_turnover_quality
+        window = self.valid_window()
+        window["token_amount_concentration"]["top1_share_pct"] = 10
+        result = assess_turnover_quality(window)
+        self.assertEqual(result["status"], "UNKNOWN")
+
+    def test_integer_counts_reject_precision_losing_decimal_strings(self):
+        from meme_researcher.wallet_flow import assess_turnover_quality
+        for value in ("9.00000000000000001", "9007199254740993"):
+            with self.subTest(value=value):
+                window = self.valid_window()
+                window["independent_buyers"] = value
+                result = assess_turnover_quality(window)
+                self.assertEqual(result["status"], "UNKNOWN")
+                if value == "9007199254740993":
+                    self.assertTrue(any("独立买家数缺失" in flag for flag in result["flags"]))
+
+    def test_underflowed_negative_percentage_is_rejected(self):
+        from meme_researcher.wallet_flow import assess_turnover_quality
+        window = self.valid_window()
+        window.update({
+            "transactions": 15, "buy_transactions": 9, "sell_transactions": 6,
+            "independent_buyers": 9, "repeat_buyers": 0,
+            "repeat_buy_transactions": 0, "repeat_buyer_rate_pct": 0,
+        })
+        baseline = assess_turnover_quality(window)
+        self.assertEqual(baseline["status"], "BROAD_PARTICIPATION")
+        window["repeat_buyer_rate_pct"] = "-1e-400"
+        result = assess_turnover_quality(window)
+        self.assertEqual(result["status"], "UNKNOWN")
+
+
+class InvalidTradeEvidenceTests(unittest.TestCase):
+    def test_malformed_provider_trade_blocks_positive_flow_classification(self):
+        result = analyze_early_wallet_flow([
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 20},
+            {"timestamp": 1002, "wallet_address": "B", "side": "sell", "token_delta": 10},
+            {"_invalid_trade_rows": 1, "source": "GeckoTerminal"},
+        ], 1000)
+        self.assertEqual(result["observation_coverage"]["invalid_trade_rows_rejected"], 1)
+        self.assertEqual(result["observation_coverage"]["evidence_status"], "INCOMPLETE")
+        self.assertEqual(result["flow_quality"]["status"], "INSUFFICIENT_EVIDENCE")
+        self.assertEqual(result["flow_quality"]["turnover_quality"]["status"], "UNKNOWN")
+
+    def test_rejected_trade_count_must_be_a_valid_nonnegative_integer(self):
+        from meme_researcher.wallet_flow import assess_turnover_quality
+        window = {
+            "transactions": 18, "buy_transactions": 12, "sell_transactions": 6,
+            "independent_buyers": 9, "independent_sellers": 4,
+            "wallets": [f"wallet-{i}" for i in range(10)],
+            "repeat_buyers": 1, "repeat_buy_transactions": 3,
+            "repeat_buyer_rate_pct": 11.11,
+            "token_amount_concentration": {"top1_share_pct": 18},
+            "net_buy_token_amount": 125, "buy_sell_amount_ratio": 1.8,
+            "invalid_trade_rows": 1,
+        }
+        result = assess_turnover_quality(window)
+        self.assertEqual(result["status"], "UNKNOWN")
+        self.assertTrue(any("异常记录" in flag for flag in result["flags"]))
+
+
+class TurnoverRoundingBoundaryTests(unittest.TestCase):
+    def test_rounded_zero_net_flow_does_not_create_direction_conflict(self):
+        from meme_researcher.wallet_flow import assess_turnover_quality
+        window = {
+            "transactions": 18, "buy_transactions": 12, "sell_transactions": 6,
+            "independent_buyers": 9, "independent_sellers": 4,
+            "wallets": [f"wallet-{i}" for i in range(10)],
+            "repeat_buyers": 1, "repeat_buy_transactions": 3,
+            "repeat_buyer_rate_pct": 11.11,
+            "token_amount_concentration": {"top1_share_pct": 18},
+            "net_buy_token_amount": 0.0, "buy_sell_amount_ratio": 1.0001,
+        }
+        result = assess_turnover_quality(window)
+        self.assertEqual(result["status"], "MIXED")
+        self.assertFalse(any("方向存在异常" in flag for flag in result["flags"]))
+
+    def test_small_negative_net_flow_with_ratio_rounded_to_one_is_mixed_not_unknown(self):
+        from meme_researcher.wallet_flow import analyze_early_wallet_flow
+        rows = [
+            *[{"timestamp": 1001 + i, "wallet_address": f"buyer-{i}", "side": "buy",
+               "token_delta": 20} for i in range(5)],
+            {"timestamp": 1010, "wallet_address": "seller-1", "side": "sell", "token_delta": 50.002},
+            {"timestamp": 1011, "wallet_address": "seller-2", "side": "sell", "token_delta": 50.002},
+        ]
+        result = analyze_early_wallet_flow(rows, 1000)
+        quality = result["flow_quality"]["turnover_quality"]
+        self.assertAlmostEqual(quality["net_buy_token_amount"], -0.004, places=9)
+        self.assertEqual(quality["buy_sell_amount_ratio"], 1.0)
+        self.assertEqual(quality["status"], "MIXED")
+        self.assertFalse(any("方向存在异常" in flag for flag in quality["flags"]))
+
+    def test_tiny_difference_rounded_to_zero_is_not_a_direction_conflict(self):
+        from meme_researcher.wallet_flow import analyze_early_wallet_flow
+        rows = [
+            {"timestamp": 1001, "wallet_address": "buyer-1", "side": "buy", "token_delta": 1},
+            {"timestamp": 1002, "wallet_address": "buyer-2", "side": "buy", "token_delta": 1.0000000000002},
+            {"timestamp": 1003, "wallet_address": "seller-1", "side": "sell", "token_delta": 2.0000000000004},
+        ]
+        result = analyze_early_wallet_flow(rows, 1000)
+        quality = result["flow_quality"]["turnover_quality"]
+        self.assertEqual(quality["net_buy_token_amount"], 0.0)
+        self.assertEqual(quality["buy_sell_amount_ratio"], 1.0)
+        self.assertNotEqual(quality["status"], "UNKNOWN")
+
+
+class TurnoverQualityTests(unittest.TestCase):
+    def test_high_trade_count_with_few_wallets_is_flagged(self):
+        from meme_researcher.wallet_flow import assess_turnover_quality
+        result = assess_turnover_quality({
+            "transactions": 48, "buy_transactions": 30, "sell_transactions": 18,
+            "independent_buyers": 2, "independent_sellers": 2,
+            "wallets": ["wallet-a", "wallet-b"],
+            "repeat_buyers": 2, "repeat_buy_transactions": 28, "repeat_buyer_rate_pct": 100,
+            "token_amount_concentration": {"top1_share_pct": 72},
+            "net_buy_token_amount": 10, "buy_sell_amount_ratio": 1.1,
+        })
+        self.assertEqual(result["status"], "LOW_QUALITY_TURNOVER")
+        self.assertTrue(any("循环交易" in flag for flag in result["flags"]))
+
+    def test_broad_participation_requires_new_wallets_and_positive_net_flow(self):
+        from meme_researcher.wallet_flow import assess_turnover_quality
+        result = assess_turnover_quality({
+            "transactions": 18, "buy_transactions": 12, "sell_transactions": 6,
+            "independent_buyers": 9, "independent_sellers": 4,
+            "wallets": [f"wallet-{i}" for i in range(10)],
+            "repeat_buyers": 1, "repeat_buy_transactions": 3,
+            "repeat_buyer_rate_pct": 11.11, "token_amount_concentration": {"top1_share_pct": 18},
+            "net_buy_token_amount": 125, "buy_sell_amount_ratio": 1.8,
+        })
+        self.assertEqual(result["status"], "BROAD_PARTICIPATION")
+        self.assertEqual(result["flags"], [])
+
+    def test_missing_or_invalid_metrics_remain_unknown(self):
+        from meme_researcher.wallet_flow import assess_turnover_quality
+        result = assess_turnover_quality({"transactions": True, "buy_transactions": None,
+                                          "sell_transactions": 4, "independent_buyers": 2,
+                                          "independent_sellers": 1})
+        self.assertEqual(result["status"], "UNKNOWN")
+        self.assertTrue(result["flags"])
+
+    def test_malformed_nested_fields_and_unhashable_wallets_do_not_crash(self):
+        from meme_researcher.wallet_flow import assess_turnover_quality
+        result = assess_turnover_quality({
+            "transactions": 24, "buy_transactions": 16, "sell_transactions": 8,
+            "independent_buyers": 6, "independent_sellers": 3,
+            "wallets": [" wallet-a ", {}, ["nested"], "WALLET-A"],
+            "token_amount_concentration": {"top1_share_pct": 18},
+            "repeat_buyers": 1, "repeat_buy_transactions": 10,
+            "repeat_buyer_rate_pct": 16.67, "buy_sell_amount_ratio": 1.1,
+            "net_buy_token_amount": 5,
+        })
+        self.assertEqual(result["status"], "UNKNOWN")
+        self.assertEqual(result["unique_wallets"], None)
+        self.assertIsNone(result["top_buyer_token_share_pct"])
+        self.assertIsNone(result["buy_sell_amount_ratio"])
+
+    def test_invalid_percentage_and_fractional_counts_are_not_trusted(self):
+        from meme_researcher.wallet_flow import assess_turnover_quality
+        result = assess_turnover_quality({
+            "transactions": 20.5, "buy_transactions": 10, "sell_transactions": 10,
+            "independent_buyers": 6, "independent_sellers": 3,
+            "repeat_buyer_rate_pct": -1,
+            "token_amount_concentration": {"top1_share_pct": 140},
+            "net_buy_token_amount": 2,
+        })
+        self.assertEqual(result["status"], "UNKNOWN")
+        self.assertTrue(result["flags"])
+
+    def test_non_dict_window_remains_unknown(self):
+        from meme_researcher.wallet_flow import assess_turnover_quality
+        result = assess_turnover_quality(None)
+        self.assertEqual(result["status"], "UNKNOWN")
 
 
 
@@ -755,3 +1086,6 @@ class WashTradeRoundTripTests(unittest.TestCase):
         self.assertEqual(result["wash_trade_diagnostics"]["status"], "NO_PATTERN_OBSERVED")
         self.assertEqual(result["wash_trade_diagnostics"]["rapid_same_wallet_round_trips_30s"], 0)
 
+
+if __name__ == "__main__":
+    unittest.main()

@@ -138,10 +138,6 @@ class GeckoNewPoolTests(unittest.TestCase):
         self.assertEqual({row["token_address"] for row in rows}, {"A" * 32, "a" * 32})
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
     def test_future_pool_creation_time_is_not_used_as_zero_age(self):
         from datetime import datetime, timedelta, timezone
         future = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
@@ -172,7 +168,8 @@ if __name__ == "__main__":
                 "volume_in_usd": "50",
             },
         }]}
-        self.assertEqual(fetch_gecko_pool_trades(lambda _: payload, "solana", "PoolA"), [])
+        rows = fetch_gecko_pool_trades(lambda _: payload, "solana", "PoolA")
+        self.assertEqual(rows, [{"_invalid_trade_rows": 1, "source": "GeckoTerminal"}])
 
     def test_gecko_new_pool_limit_must_be_bounded_integer(self):
         for limit in (True, 0, -1, 201, 1.5, "10"):
@@ -181,8 +178,8 @@ if __name__ == "__main__":
                     discover_gecko_new_pools(lambda _: {}, "solana", limit=limit)
 
     def test_gecko_trade_feed_ignores_non_object_attributes_and_data(self):
-        self.assertEqual(fetch_gecko_pool_trades(lambda _: {"data": [{"attributes": []}, None]}, "solana", "PoolA"), [])
-        self.assertEqual(fetch_gecko_pool_trades(lambda _: {"data": {}}, "solana", "PoolA"), [])
+        self.assertEqual(fetch_gecko_pool_trades(lambda _: {"data": [{"attributes": []}, None]}, "solana", "PoolA"), [{"_invalid_trade_rows": 2, "source": "GeckoTerminal"}])
+        self.assertEqual(fetch_gecko_pool_trades(lambda _: {"data": {}}, "solana", "PoolA"), [{"_invalid_trade_rows": 1, "source": "GeckoTerminal"}])
 
 
     def test_recent_trade_feed_rejects_non_positive_or_invalid_usd_volume(self):
@@ -213,3 +210,49 @@ if __name__ == "__main__":
         rows = fetch_gecko_pool_trades(lambda _: payload, "solana", "PoolA")
         self.assertEqual(len(rows), 1)
         self.assertIsNone(rows[0]["volume_usd"])
+
+    def test_boolean_token_amount_is_rejected(self):
+        payload = {"data": [{"id": "bool-amount", "attributes": {
+            "kind": "buy", "tx_from_address": "BuyerA",
+            "block_timestamp": "2026-12-06T10:00:01Z",
+            "to_token_amount": True,
+        }}]}
+        rows = fetch_gecko_pool_trades(lambda _: payload, "solana", "PoolA")
+        self.assertEqual(rows, [{"_invalid_trade_rows": 1, "source": "GeckoTerminal"}])
+
+    def test_malformed_sell_row_is_preserved_as_incomplete_evidence(self):
+        payload = {"data": [
+            {"id": "valid-buy", "attributes": {
+                "kind": "buy", "tx_from_address": "BuyerA",
+                "block_timestamp": "2026-12-06T10:00:01Z",
+                "to_token_amount": "10",
+            }},
+            {"id": "malformed-sell", "attributes": {
+                "kind": "sell", "tx_from_address": 12345,
+                "block_timestamp": "2026-12-06T10:00:02Z",
+                "from_token_amount": "100",
+            }},
+        ]}
+        rows = fetch_gecko_pool_trades(lambda _: payload, "solana", "PoolA")
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[-1]["_invalid_trade_rows"], 1)
+
+    def test_non_string_wallet_address_is_rejected(self):
+        payload = {"data": [
+            {"id": "numeric-wallet", "attributes": {
+                "kind": "buy", "tx_from_address": 12345,
+                "block_timestamp": "2026-12-06T10:00:01Z",
+                "to_token_amount": "10",
+            }},
+            {"id": "object-wallet", "attributes": {
+                "kind": "buy", "tx_from_address": {"wallet": "fake"},
+                "block_timestamp": "2026-12-06T10:00:02Z",
+                "to_token_amount": "10",
+            }},
+        ]}
+        rows = fetch_gecko_pool_trades(lambda _: payload, "solana", "PoolA")
+        self.assertEqual(rows, [{"_invalid_trade_rows": 2, "source": "GeckoTerminal"}])
+
+
+if __name__ == "__main__":
+    unittest.main()

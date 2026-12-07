@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from .identity import normalize_chain_address
@@ -339,6 +340,174 @@ def _wash_trade_diagnostics(valid: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def assess_turnover_quality(window: dict[str, Any]) -> dict[str, Any]:
+    """Classify turnover conservatively; inconsistent or malformed evidence stays unknown."""
+    unknown = {
+        "status": "UNKNOWN",
+        "transactions": None, "buy_transactions": None, "sell_transactions": None,
+        "independent_buyers": None, "independent_sellers": None,
+        "unique_wallets": None, "transactions_per_wallet": None,
+        "repeat_buyer_rate_pct": None, "top_buyer_token_share_pct": None,
+        "net_buy_token_amount": None, "buy_sell_amount_ratio": None,
+        "flags": ["交易窗口数据缺失、矛盾或格式异常，无法判断换手质量"],
+        "note": "缺失或矛盾数据不得视为安全，也不得作为真实买盘证据。",
+    }
+    if not isinstance(window, dict):
+        return unknown
+
+    def decimal_value(value: Any) -> Decimal | None:
+        if value is None or value == "" or isinstance(value, bool):
+            return None
+        try:
+            number = Decimal(str(value))
+        except (InvalidOperation, TypeError, ValueError):
+            return None
+        return number if number.is_finite() else None
+
+    def finite(value: Any) -> float | None:
+        decimal_number = decimal_value(value)
+        if decimal_number is None:
+            return None
+        try:
+            number = float(decimal_number)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if number != number or abs(number) == float("inf"):
+            return None
+        # Do not let a non-zero decimal underflow to +/-0.0 and pass range checks.
+        if number == 0.0 and decimal_number != 0:
+            return None
+        return number
+
+    def count(key: str) -> int | None:
+        number = decimal_value(window.get(key))
+        if (number is None or number < 0
+                or number != number.to_integral_value()
+                or number > Decimal(2**53 - 1)):
+            return None
+        return int(number)
+
+    transactions = count("transactions")
+    buys = count("buy_transactions")
+    sells = count("sell_transactions")
+    buyers = count("independent_buyers")
+    sellers = count("independent_sellers")
+    invalid_trade_rows = count("invalid_trade_rows") if "invalid_trade_rows" in window else 0
+    if invalid_trade_rows is None or invalid_trade_rows > 0:
+        return {**unknown, "transactions": transactions,
+                "flags": ["交易源存在被拒绝的异常记录，买卖方向证据不完整，拒绝正面分类"]}
+    invalid_count_labels = [
+        label for key, label, value in (
+            ("transactions", "交易总数", transactions),
+            ("buy_transactions", "买入笔数", buys),
+            ("sell_transactions", "卖出笔数", sells),
+            ("independent_buyers", "独立买家数", buyers),
+            ("independent_sellers", "独立卖家数", sellers),
+        ) if value is None
+    ]
+    if invalid_count_labels:
+        return {**unknown, "transactions": transactions,
+                "flags": [f"{'、'.join(invalid_count_labels)}缺失、格式无效或超出精确整数范围，拒绝正面分类"]}
+
+    # The aggregate counts must describe one coherent observation window.
+    if (transactions != buys + sells or buyers > buys or sellers > sells
+            or transactions < 0):
+        return {**unknown, "transactions": transactions,
+                "flags": ["交易总数与买卖笔数/独立钱包数互相矛盾，拒绝正面分类"]}
+
+    # The producer always emits these fields. A missing or malformed emitted
+    # metric is not equivalent to a genuinely absent optional signal.
+    if "repeat_buyer_rate_pct" not in window:
+        return {**unknown, "transactions": transactions,
+                "flags": ["重复买家比例缺失，无法验证参与广度"]}
+    repeat_rate = finite(window.get("repeat_buyer_rate_pct"))
+    repeat_buyers = count("repeat_buyers")
+    repeat_buy_transactions = count("repeat_buy_transactions")
+    if (repeat_rate is None or not 0 <= repeat_rate <= 100
+            or repeat_buyers is None or repeat_buy_transactions is None
+            or repeat_buyers > buyers or repeat_buy_transactions != buys - buyers
+            or repeat_buyers > repeat_buy_transactions
+            or (repeat_buy_transactions > 0 and repeat_buyers == 0)
+            or (buyers > 0 and abs(repeat_rate - round(repeat_buyers / buyers * 100, 2)) > 1e-9)):
+        return {**unknown, "transactions": transactions,
+                "flags": ["重复买家比例与买入笔数/独立买家数不一致，拒绝正面分类"]}
+    concentration = window.get("token_amount_concentration")
+    if not isinstance(concentration, dict) or "top1_share_pct" not in concentration:
+        return {**unknown, "transactions": transactions,
+                "flags": ["买入集中度数据缺失或结构异常"]}
+    top_share = finite(concentration.get("top1_share_pct"))
+    minimum_possible_top_share = 100 / buyers if buyers > 0 else None
+    if (top_share is None or not 0 <= top_share <= 100
+            or top_share <= 0
+            or (minimum_possible_top_share is not None
+                and top_share + 0.005 < minimum_possible_top_share)):
+        return {**unknown, "transactions": transactions,
+                "flags": ["买入集中度数值无效或低于独立买家数量对应的理论下限"]}
+    net_buy = finite(window.get("net_buy_token_amount"))
+    ratio = finite(window.get("buy_sell_amount_ratio"))
+    # The producer rounds buy/sell ratio to 4 decimals and net token
+    # difference to 12 decimals. Treat only direction disagreements outside
+    # those rounding intervals as contradictions; tiny net flows remain MIXED.
+    ratio_rounding_tolerance = 0.00005
+    direction_conflict = (
+        net_buy is not None and ratio is not None and (
+            (net_buy < 0 and ratio > 1 + ratio_rounding_tolerance)
+            or (net_buy > 0 and ratio < 1 - ratio_rounding_tolerance)
+        )
+    )
+    if ((ratio is not None and ratio < 0) or direction_conflict):
+        return {**unknown, "transactions": transactions,
+                "flags": ["比例、净买入与买卖金额方向存在异常或矛盾，拒绝正面分类"]}
+
+    if "wallets" not in window:
+        return {**unknown, "transactions": transactions,
+                "flags": ["钱包地址并集缺失，无法交叉核验独立参与人数"]}
+    raw_wallets = window.get("wallets")
+    if not isinstance(raw_wallets, list) or any(
+        not isinstance(item, str) or not item.strip() for item in raw_wallets
+    ):
+        return {**unknown, "transactions": transactions,
+                "flags": ["钱包地址列表格式异常，拒绝正面分类"]}
+    # Solana base58 addresses are case-sensitive; never lowercase wallet identities.
+    wallets = {item.strip() for item in raw_wallets}
+    unique_wallets = len(wallets) if wallets is not None else None
+    if unique_wallets < max(buyers, sellers) or unique_wallets > buyers + sellers:
+        return {**unknown, "transactions": transactions, "unique_wallets": unique_wallets,
+                "flags": ["钱包地址并集数量超出独立买家/卖家计数的可能范围，证据互相矛盾"]}
+
+    tx_per_wallet = round(transactions / unique_wallets, 2) if unique_wallets else None
+    flags = []
+    if transactions >= 20 and unique_wallets is not None and unique_wallets <= 3:
+        flags.append("交易笔数较多但独立钱包极少，存在循环交易/刷量调查线索")
+    if repeat_rate is not None and repeat_rate >= 50:
+        flags.append("重复买家比例偏高，新增参与者不足")
+    if top_share is not None and top_share >= 50:
+        flags.append("买入代币数量高度集中，换手广度不足")
+    if ratio is not None and ratio < 0.8:
+        flags.append("卖出代币数量明显超过买入，成交活跃但资金方向偏空")
+    if net_buy is not None and net_buy <= 0:
+        flags.append("可观察窗口净买入代币量不为正")
+
+    complete = (transactions > 0 and buyers > 0 and sellers > 0 and buys > 0
+                and sells > 0 and net_buy is not None and ratio is not None)
+    if not complete:
+        status = "INCOMPLETE"
+    elif len(flags) >= 2:
+        status = "LOW_QUALITY_TURNOVER"
+    elif not flags and buyers >= 5 and sellers >= 2 and net_buy > 0 and ratio >= 1:
+        status = "BROAD_PARTICIPATION"
+    else:
+        status = "MIXED"
+    return {
+        "status": status, "transactions": transactions, "buy_transactions": buys,
+        "sell_transactions": sells, "independent_buyers": buyers,
+        "independent_sellers": sellers, "unique_wallets": unique_wallets,
+        "transactions_per_wallet": tx_per_wallet,
+        "repeat_buyer_rate_pct": repeat_rate, "top_buyer_token_share_pct": top_share,
+        "net_buy_token_amount": net_buy, "buy_sell_amount_ratio": ratio, "flags": flags,
+        "note": "钱包地址数量不等于独立控制人数；高交易笔数不证明有机需求。需结合资金来源、交易对手及完整时间序列复核。本诊断不单独触发买入。",
+    }
+
 def analyze_early_wallet_flow(
     transactions: list[dict[str, Any]],
     launch_timestamp: int | float,
@@ -361,8 +530,16 @@ def analyze_early_wallet_flow(
     valid_rows_before_dedup = 0
     duplicate_swap_events_removed = 0
     unkeyed_swap_rows_retained = 0
+    invalid_trade_rows = 0
     seen_swap_events: set[tuple[str, str, str]] = set()
     for tx in transactions:
+        if isinstance(tx, dict) and "_invalid_trade_rows" in tx:
+            marker_count = tx.get("_invalid_trade_rows")
+            if isinstance(marker_count, int) and not isinstance(marker_count, bool) and marker_count > 0:
+                invalid_trade_rows += marker_count
+            else:
+                invalid_trade_rows += 1
+            continue
         if not isinstance(tx, dict) or tx.get("error"):
             continue
         timestamp = _number(tx.get("timestamp"))
@@ -408,6 +585,8 @@ def analyze_early_wallet_flow(
         "unique_swap_rows_counted": len(valid),
         "duplicate_swap_events_removed": duplicate_swap_events_removed,
         "valid_rows_without_stable_event_id_retained": unkeyed_swap_rows_retained,
+        "invalid_trade_rows_rejected": invalid_trade_rows,
+        "evidence_status": "INCOMPLETE" if invalid_trade_rows else "OBSERVED",
         "first_observed_trade_timestamp": min(observed_timestamps) if observed_timestamps else None,
         "last_observed_trade_timestamp": max(observed_timestamps) if observed_timestamps else None,
         "observed_trade_span_seconds": round(max(observed_timestamps) - min(observed_timestamps), 2) if len(observed_timestamps) >= 2 else None,
@@ -452,6 +631,8 @@ def analyze_early_wallet_flow(
         sellers = set(sell_wallet_amounts)
         return {
             "transactions": len(rows),
+            "invalid_trade_rows": invalid_trade_rows,
+            "evidence_status": "INCOMPLETE" if invalid_trade_rows else "OBSERVED",
             "buy_transactions": len(buy_rows),
             "sell_transactions": len(sell_rows),
             "independent_buyers": len(buyers),
@@ -806,12 +987,15 @@ def analyze_early_wallet_flow(
     buy_sell_ratio = five["buy_sell_amount_ratio"]
     top_buyer_share = five["token_amount_concentration"]["top1_share_pct"]
     evidence_complete = (
-        five["buy_transactions"] > 0
+        five.get("invalid_trade_rows", 0) == 0
+        and five["buy_transactions"] > 0
         and five["independent_buyers"] > 0
         and five["sell_transactions"] > 0
         and five["independent_sellers"] > 0
     )
     flow_flags = []
+    if five.get("invalid_trade_rows", 0) > 0:
+        flow_flags.append("交易源存在异常记录被拒绝，买卖方向证据不完整")
     if five["sell_transactions"] == 0:
         flow_flags.append("5分钟未观察到可验证卖出：卖压未知，不能视为零风险")
     if five["buy_transactions"] == 0:
@@ -836,8 +1020,10 @@ def analyze_early_wallet_flow(
         flow_status = "BUY_SIDE_BUILDING"
     else:
         flow_status = "MIXED"
+    turnover_quality = assess_turnover_quality(five)
     flow_quality = {
         "status": flow_status,
+        "turnover_quality": turnover_quality,
         "unique_buyer_growth_1m_to_5m_pct": buyer_growth,
         "unique_buyers_1m": one["independent_buyers"],
         "unique_buyers_3m": three["independent_buyers"],

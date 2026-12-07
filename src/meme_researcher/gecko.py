@@ -177,24 +177,35 @@ def fetch_gecko_pool_trades(
         f"https://api.geckoterminal.com/api/v2/networks/{network}/pools/{pool_address}/trades"
     )
     if not isinstance(payload, dict):
-        return []
+        return [{"_invalid_trade_rows": 1, "source": "GeckoTerminal"}]
     rows = []
+    rejected_rows = 0
     data = payload.get("data")
     if not isinstance(data, list):
-        return []
+        return [{"_invalid_trade_rows": 1, "source": "GeckoTerminal"}]
     now_unix = datetime.now(timezone.utc).timestamp()
     for item in data:
         if not isinstance(item, dict):
+            rejected_rows += 1
             continue
         attrs = item.get("attributes")
         if not isinstance(attrs, dict):
+            rejected_rows += 1
             continue
-        side = str(attrs.get("kind") or "").strip().lower()
+        raw_side = attrs.get("kind")
+        side = str(raw_side or "").strip().lower()
         if side not in {"buy", "sell"}:
+            if raw_side is None or not str(raw_side).strip():
+                rejected_rows += 1
             continue
-        wallet = str(attrs.get("tx_from_address") or "").strip()
+        raw_wallet = attrs.get("tx_from_address")
+        if not isinstance(raw_wallet, str):
+            rejected_rows += 1
+            continue
+        wallet = raw_wallet.strip()
         timestamp_raw = attrs.get("block_timestamp")
         if not wallet or not timestamp_raw:
+            rejected_rows += 1
             continue
         try:
             timestamp = datetime.fromisoformat(str(timestamp_raw).replace("Z", "+00:00"))
@@ -202,13 +213,20 @@ def fetch_gecko_pool_trades(
                 timestamp = timestamp.replace(tzinfo=timezone.utc)
             timestamp_unix = timestamp.timestamp()
         except (TypeError, ValueError, OverflowError):
+            rejected_rows += 1
             continue
         if timestamp_unix > now_unix:
+            rejected_rows += 1
             continue
         # GeckoTerminal kind is the explicit pool-side direction. The token
         # amount is "to" on buys and "from" on sells.
-        amount = _optional_num(attrs.get("to_token_amount") if side == "buy" else attrs.get("from_token_amount"))
+        raw_amount = attrs.get("to_token_amount") if side == "buy" else attrs.get("from_token_amount")
+        if isinstance(raw_amount, bool):
+            rejected_rows += 1
+            continue
+        amount = _optional_num(raw_amount)
         if amount is None or amount <= 0:
+            rejected_rows += 1
             continue
         raw_volume_usd = attrs.get("volume_in_usd")
         volume_usd = None if isinstance(raw_volume_usd, bool) else _optional_num(raw_volume_usd)
@@ -231,4 +249,8 @@ def fetch_gecko_pool_trades(
             "volume_usd": volume_usd,
             "source": "GeckoTerminal",
         })
+    if rejected_rows:
+        # Keep malformed provider rows visible to downstream risk analysis;
+        # silently dropping a malformed sell could make the remaining feed look bullish.
+        rows.append({"_invalid_trade_rows": rejected_rows, "source": "GeckoTerminal"})
     return rows
