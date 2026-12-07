@@ -46,6 +46,47 @@ class SocialPresenceTests(unittest.TestCase):
         result = annotate_reused_social_links(rows)
         self.assertEqual(result["cluster_count"], 0)
 
+    def test_reused_links_are_detected_across_scans_and_expire_after_30_days(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from meme_researcher.socials import annotate_reused_social_links
+
+        with tempfile.TemporaryDirectory() as directory:
+            history = Path(directory) / "links.jsonl"
+            history.write_text(json.dumps({
+                "chain": "solana", "token_address": "MintOld", "platform": "x",
+                "url": "https://x.com/sharedteam", "observed_at": 1_000_000,
+            }) + "\n", encoding="utf-8")
+            current = [{"chain": "bsc", "token_address": "0xNew",
+                        "x_url": "https://x.com/sharedteam"}]
+            result = annotate_reused_social_links(current, history, now_timestamp=1_000_100)
+            self.assertEqual(result["cluster_count"], 1)
+            self.assertTrue(current[0]["community_link_reuse_risk"])
+            self.assertEqual(result["history_rows_loaded"], 1)
+
+            expired = [{"chain": "bsc", "token_address": "0xLater",
+                        "x_url": "https://x.com/sharedteam"}]
+            result = annotate_reused_social_links(
+                expired, history, now_timestamp=1_000_000 + 31 * 86400
+            )
+            self.assertEqual(result["cluster_count"], 0)
+            self.assertFalse(expired[0]["community_link_reuse_risk"])
+
+    def test_malformed_historical_social_rows_are_ignored(self):
+        import tempfile
+        from pathlib import Path
+        from meme_researcher.socials import annotate_reused_social_links
+
+        with tempfile.TemporaryDirectory() as directory:
+            history = Path(directory) / "links.jsonl"
+            history.write_text("{bad json}\nnull\n", encoding="utf-8")
+            rows = [{"chain": "solana", "token_address": "MintA",
+                     "x_url": "https://x.com/team"}]
+            result = annotate_reused_social_links(rows, history, now_timestamp=1_000_000)
+            self.assertEqual(result["cluster_count"], 0)
+            self.assertEqual(result["history_rows_loaded"], 0)
+
     def test_missing_social_data_is_unknown_not_a_fake_zero(self):
         result = summarize_social_presence()
         self.assertEqual(result["social_links_count"], 0)

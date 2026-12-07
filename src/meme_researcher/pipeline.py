@@ -956,7 +956,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
     gmgn_summary = enrich_with_gmgn(results)
     errors.extend(gmgn_summary.get('errors', []))
     x_social_summary = collect_x_mentions(results)
-    community_link_audit = annotate_reused_social_links(results)
+    community_link_audit = annotate_reused_social_links(results, Path("data/community_link_history.jsonl"))
     x_performance_path = Path("data/x_post_performance.json")
     current_token_ids = {
         token_identity(item.get("chain"), item.get("token_address"))
