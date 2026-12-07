@@ -358,6 +358,7 @@ def analyze_early_wallet_flow(
     duplicate_swap_events_removed = 0
     unkeyed_swap_rows_retained = 0
     seen_swap_events: dict[tuple[str, str, str], dict[str, Any]] = {}
+    duplicate_counts_by_event: dict[tuple[str, str, str], int] = defaultdict(int)
     conflicted_swap_events: set[tuple[str, str, str]] = set()
     conflicting_swap_rows_rejected = 0
     for tx in transactions:
@@ -420,13 +421,17 @@ def analyze_early_wallet_flow(
             ))
             if same_event:
                 duplicate_swap_events_removed += 1
+                duplicate_counts_by_event[event_key] += 1
             else:
                 # Do not let first-write-wins turn contradictory evidence into a
-                # valid swap. Remove the earlier row and reject the whole ID.
+                # valid swap. Reclassify prior exact copies as part of the
+                # conflicted group and reject every row carrying this identity.
                 valid.remove(previous)
                 seen_swap_events.pop(event_key, None)
+                prior_duplicates = duplicate_counts_by_event.pop(event_key, 0)
+                duplicate_swap_events_removed -= prior_duplicates
                 conflicted_swap_events.add(event_key)
-                conflicting_swap_rows_rejected += 2
+                conflicting_swap_rows_rejected += 2 + prior_duplicates
             continue
         seen_swap_events[event_key] = normalized
         valid.append(normalized)
