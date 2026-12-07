@@ -310,5 +310,63 @@ class HistoryEvidenceValidationTests(unittest.TestCase):
         self.assertIsNone(observation["buy_pressure_delta_pct"])
 
 
+    def test_buy_pressure_uses_latest_same_chain_valid_pair_across_ties_and_out_of_order_rows(self):
+        now = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
+        rows = [
+            {"generated_at": "2026-12-07T10:00:00+00:00", "results": [
+                {"chain": "solana", "token_address": "MintMultiBase", "buys_1h": 10, "sells_1h": 5}]},
+            {"generated_at": "2026-12-07T09:00:00+00:00", "results": [
+                {"chain": "solana", "token_address": "MintMultiBase", "buys_1h": 100, "sells_1h": 10}]},
+            {"generated_at": "2026-12-07T10:00:00+00:00", "results": [
+                {"chain": "solana", "token_address": "MintMultiBase", "buys_1h": 30, "sells_1h": 10}]},
+            {"generated_at": "2026-12-07T11:00:00+00:00", "results": [
+                {"chain": "solana", "token_address": "MintMultiBase", "price_usd": 2}]},
+            {"generated_at": "2026-12-07T12:05:00+00:00", "results": [
+                {"chain": "solana", "token_address": "MintMultiBase", "buys_1h": 1000, "sells_1h": 1}]},
+            {"generated_at": "2026-12-07T11:30:00+00:00", "results": [
+                {"chain": "bsc", "token_address": "MintMultiBase", "buys_1h": 100, "sells_1h": 1}]},
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "history.jsonl"
+            path.write_text("".join(json.dumps(row) + "\\n" for row in rows), encoding="utf-8")
+            result = compare_candidate_rechecks(path, [{
+                "chain": "solana", "token_address": "MintMultiBase", "buys_1h": 15, "sells_1h": 10
+            }], now=now)
+        observation = result["observations"][0]
+        self.assertTrue(observation["buy_pressure_evaluated"])
+        self.assertEqual(observation["buy_pressure_delta_pct"], -50.0)
+        self.assertIn("买卖笔数比较上次观察下降至少50%", observation["signals"])
+
+    def test_buy_pressure_rejects_each_invalid_current_count_independently(self):
+        now = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
+        baseline = {"generated_at": "2026-12-07T11:00:00+00:00", "results": [
+            {"chain": "solana", "token_address": "MintInvalidCurrent", "buys_1h": 10, "sells_1h": 5}
+        ]}
+        invalid_values = [None, True, -1, "not-a-number", float("nan"), float("inf")]
+        for field in ("buys_1h", "sells_1h"):
+            for invalid in invalid_values:
+                with self.subTest(field=field, value=repr(invalid)), tempfile.TemporaryDirectory() as folder:
+                    path = Path(folder) / "history.jsonl"
+                    path.write_text(json.dumps(baseline) + "\\n", encoding="utf-8")
+                    current = {"chain": "solana", "token_address": "MintInvalidCurrent",
+                               "buys_1h": 15, "sells_1h": 10}
+                    current[field] = invalid
+                    result = compare_candidate_rechecks(path, [current], now=now)
+                    observation = result["observations"][0]
+                    self.assertFalse(observation["buy_pressure_evaluated"])
+                    self.assertIsNone(observation["buy_pressure_delta_pct"])
+                    self.assertFalse(any("买卖笔数" in signal for signal in observation["signals"]))
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "history.jsonl"
+            path.write_text(json.dumps(baseline) + "\\n", encoding="utf-8")
+            valid_zero = compare_candidate_rechecks(path, [{
+                "chain": "solana", "token_address": "MintInvalidCurrent",
+                "buys_1h": 0, "sells_1h": 10,
+            }], now=now)["observations"][0]
+        self.assertTrue(valid_zero["buy_pressure_evaluated"])
+        self.assertEqual(valid_zero["buy_pressure_delta_pct"], -100.0)
+
+
 if __name__ == "__main__":
     unittest.main()
