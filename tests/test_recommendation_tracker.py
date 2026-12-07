@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from meme_researcher.recommendation_tracker import (
@@ -1259,6 +1260,54 @@ class RecommendationTrackerTests(unittest.TestCase):
             }
             self.assertEqual(acknowledge_security_alerts(path, [event]), 1)
             saved = json.loads(path.read_text(encoding="utf-8"))
+            self.assertFalse(saved["recommendations"][0]["security_alert_pending"])
+
+
+    def test_legacy_pending_alert_retry_returns_pipeline_acknowledgement(self):
+        from meme_researcher.telegram import send_recommendation_followup_alerts
+        with tempfile.TemporaryDirectory() as folder, patch.dict("os.environ", {
+            "TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"
+        }):
+            tracker_path = Path(folder) / "recommendations.json"
+            telegram_state = Path(folder) / "telegram_sent.json"
+            tracker_path.write_text(json.dumps({
+                "schema_version": 2,
+                "recommendations": [{
+                    "chain": "solana", "token_address": "MintLegacyRetry",
+                    "security_alert_pending": True,
+                    "security_alert_pending_reasons": ["旧版安全告警待发送"],
+                    "security_alert_pending_observed_risks": ["LP unlocked"],
+                    "security_review": {"risk_flags": ["LP unlocked"]},
+                }],
+                "revoked_identities": [],
+            }), encoding="utf-8")
+            migrated = update_recommendation_tracker(
+                tracker_path, [], [], observed_at="2026-12-07T00:10:00+00:00"
+            )
+            row = migrated["records"][0]
+            event_id = row["security_alert_pending_event_id"]
+            self.assertTrue(event_id)
+
+            with patch("meme_researcher.telegram._send_text",
+                       return_value={"status": "failed", "message": "temporary"}):
+                failed = send_recommendation_followup_alerts(
+                    {"records": migrated["records"]}, telegram_state
+                )
+            self.assertEqual(failed["sent_events"], [])
+            still_pending = json.loads(tracker_path.read_text(encoding="utf-8"))
+            self.assertTrue(still_pending["recommendations"][0]["security_alert_pending"])
+
+            with patch("meme_researcher.telegram._send_text",
+                       return_value={"status": "sent"}):
+                sent = send_recommendation_followup_alerts(
+                    {"records": migrated["records"]}, telegram_state
+                )
+            self.assertEqual(sent["sent"], 1)
+            self.assertEqual(sent["sent_events"][0]["event_id"], event_id)
+            self.assertEqual(
+                acknowledge_security_alerts(tracker_path, sent["sent_events"]), 1
+            )
+            saved = json.loads(tracker_path.read_text(encoding="utf-8"))
             self.assertFalse(saved["recommendations"][0]["security_alert_pending"])
 
 
