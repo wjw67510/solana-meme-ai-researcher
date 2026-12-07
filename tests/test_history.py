@@ -6,6 +6,7 @@ from pathlib import Path
 
 from meme_researcher.history import (
     _aware_timestamp,
+    append_snapshot,
     _finite_number,
     compare_candidate_rechecks,
     load_liquidity_observations,
@@ -388,6 +389,24 @@ class HistoryEvidenceValidationTests(unittest.TestCase):
         self.assertIsNone(observation["buy_pressure_baseline_timestamp"])
         self.assertIn("同一交易池", observation["buy_pressure_comparison_scope"])
 
+
+
+    def test_snapshot_persists_pool_identity_and_buy_pressure_source(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "history.jsonl"
+            append_snapshot(path, {
+                "generated_at": "2026-12-07T11:00:00+00:00",
+                "results": [{
+                    "chain": "solana", "token_address": "MintPoolIdentity",
+                    "pair_address": "PoolIdentity", "dex": "raydium",
+                    "buys_1h": 12, "sells_1h": 4, "price_usd": 1,
+                }],
+            })
+            saved = json.loads(path.read_text(encoding="utf-8"))
+        item = saved["results"][0]
+        self.assertEqual(item["pair_address"], "PoolIdentity")
+        self.assertEqual(item["dex"], "raydium")
+        self.assertEqual(item["buy_pressure_source"], "DexScreener pair h1")
 
 
 if __name__ == "__main__":
