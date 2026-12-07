@@ -388,7 +388,24 @@ class EarlyTokenDecisionTests(unittest.TestCase):
                 "ave_risk_checked": True, "security_checked_at": datetime.now(timezone.utc).isoformat(), "ave_security_complete": True,
                 "ave_security_missing_fields": [], "ave_security_status": "关键风险字段齐全",
                 "rugcheck_lp_locked_pct": 100,
-                "goplus_lp_holder_analysis": {"lock_coverage_complete": True, "locked_lp_share_pct": 100}}
+                "goplus_lp_holder_analysis": {"lock_coverage_complete": True, "locked_lp_share_pct": 100},
+                "wallet_flow": {
+                    "status": "observed",
+                    "observation_coverage": {
+                        "source_rows_received": 7,
+                        "valid_swap_rows_before_dedup": 7,
+                        "unique_swap_rows_counted": 7,
+                    },
+                    "flow_quality": {"evidence_complete": True},
+                    "windows": {"5m": {
+                        "transactions": 7, "buy_transactions": 5, "sell_transactions": 2,
+                        "independent_buyers": 5, "independent_sellers": 2,
+                        "wallets": ["buyer-1", "buyer-2", "buyer-3", "buyer-4", "buyer-5", "seller-1", "seller-2"],
+                        "net_buy_token_amount": 125, "buy_sell_amount_ratio": 1.8,
+                        "repeat_buyer_rate_pct": 11,
+                        "token_amount_concentration": {"top1_share_pct": 18},
+                    }},
+                }}
 
     def test_fresh_active_token_can_be_recommended_for_research(self):
         from meme_researcher.decision import assess_token
