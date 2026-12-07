@@ -401,5 +401,48 @@ class SwapEventDeduplicationTests(unittest.TestCase):
         self.assertEqual(behavior["early_buyers_with_later_observed_sells"], 0)
 
 
+    def test_risk_timeline_aligns_liquidity_price_and_verified_sells(self):
+        result = analyze_early_wallet_flow(
+            [
+                {"timestamp": 1001, "wallet_address": "EARLY", "side": "buy", "token_delta": 100},
+                {"timestamp": 1300, "wallet_address": "EARLY", "side": "sell", "token_delta": 40},
+                {"timestamp": 1310, "wallet_address": "CREATOR", "side": "sell", "token_delta": 25},
+            ],
+            1000,
+            creator_wallet="CREATOR",
+            liquidity_observations=[
+                {"timestamp": 1005, "liquidity_usd": 1000},
+                {"timestamp": 1305, "liquidity_usd": 600},
+            ],
+            price_observations=[
+                {"timestamp": 1005, "price_usd": 1.0},
+                {"timestamp": 1306, "price_usd": 0.6},
+            ],
+        )
+        timeline = result["risk_timeline"]
+        self.assertEqual(timeline["counts"]["verified_early_buyer_sells"], 1)
+        self.assertEqual(timeline["counts"]["verified_creator_sells"], 1)
+        self.assertEqual(timeline["counts"]["liquidity_drop_events"], 1)
+        self.assertEqual(timeline["counts"]["price_drop_events"], 1)
+        liquidity_check = next(row for row in timeline["coincidence_checks"] if row["drop_event_type"] == "liquidity_drop")
+        nearby_types = {row["event_type"] for row in liquidity_check["nearby_events"]}
+        self.assertIn("early_buyer_sell", nearby_types)
+        self.assertIn("creator_sell", nearby_types)
+        self.assertIn("price_drop", nearby_types)
+        self.assertIn("不证明因果", timeline["note"])
+
+    def test_risk_timeline_does_not_infer_missing_price_or_creator_activity(self):
+        result = analyze_early_wallet_flow(
+            [{"timestamp": 1001, "wallet_address": "EARLY", "side": "buy", "token_delta": 100}],
+            1000,
+            liquidity_observations=[{"timestamp": 1005, "liquidity_usd": 1000}],
+        )
+        timeline = result["risk_timeline"]
+        self.assertEqual(timeline["counts"]["price_snapshots"], 0)
+        self.assertEqual(timeline["counts"]["verified_creator_sells"], 0)
+        self.assertEqual(timeline["counts"]["verified_early_buyer_sells"], 0)
+        self.assertEqual(timeline["status"], "observed")
+
+
 if __name__ == "__main__":
     unittest.main()

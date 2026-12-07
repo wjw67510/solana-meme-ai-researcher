@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from meme_researcher.history import append_snapshot, load_liquidity_observations, review_history, compare_candidate_rechecks
+from meme_researcher.history import append_snapshot, load_liquidity_observations, load_price_observations, review_history, compare_candidate_rechecks
 from meme_researcher.creator_history import analyze_creator_history
 from meme_researcher.golden import update_golden_tracker
 from meme_researcher.ave import discover_market_tokens, fetch_contract_risk, summarize_contract_risk
@@ -632,6 +632,15 @@ def run_research(limit: int = 30) -> dict[str, Any]:
                 liquidity_observations = load_liquidity_observations(
                     Path("data/snapshots.jsonl"), chain, address,
                 )
+                price_observations = load_price_observations(
+                    Path("data/snapshots.jsonl"), chain, address,
+                )
+                current_price = _number(target.get("price_usd"))
+                if current_price is not None and current_price > 0:
+                    price_observations.append({
+                        "timestamp": datetime.now(timezone.utc).timestamp(),
+                        "price_usd": current_price,
+                    })
                 _append_liquidity_observation(
                     liquidity_observations,
                     target.get("liquidity_usd"),
@@ -643,6 +652,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
                     launch_slot=int(target["launch_slot"]) if str(target.get("launch_slot") or "").isdigit() else None,
                     creator_wallet=target.get("creator_address"),
                     liquidity_observations=liquidity_observations,
+                    price_observations=price_observations,
                 )
                 target["wallet_flow_source"] = "GeckoTerminal public recent-pool-trades"
                 target["wallet_flow_trade_rows"] = len(trades)

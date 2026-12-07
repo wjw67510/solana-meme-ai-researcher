@@ -74,12 +74,121 @@ def _liquidity_horizon_diagnostics(
     return diagnostics
 
 
+
+def _build_risk_timeline(
+    swaps: list[dict[str, Any]],
+    liquidity: list[dict[str, float]],
+    price_observations: list[dict[str, Any]],
+    launch_ts: float,
+    creator_wallet: str | None,
+    early_buyer_wallets: set[str],
+) -> dict[str, Any]:
+    """Align timestamped price, liquidity and verified sell observations.
+
+    Coincidence windows are descriptive only; they do not establish causation,
+    owner control, or complete market coverage.
+    """
+    events: list[dict[str, Any]] = []
+    for source, rows, value_key in (
+        ("liquidity", liquidity, "liquidity_usd"),
+        ("price", price_observations, "price_usd"),
+    ):
+        previous: dict[str, float] | None = None
+        for row in sorted(rows, key=lambda item: _number(item.get("timestamp")) or 0):
+            timestamp = _number(row.get("timestamp"))
+            value = _number(row.get(value_key))
+            if timestamp is None or value is None or timestamp < launch_ts:
+                continue
+            if source == "price" and value <= 0:
+                continue
+            if source == "liquidity" and value < 0:
+                continue
+            change_pct = None
+            interval_seconds = None
+            if previous is not None:
+                interval_seconds = timestamp - previous["timestamp"]
+                if previous["value"] > 0 and 0 <= interval_seconds <= 900:
+                    change_pct = round((value / previous["value"] - 1) * 100, 2)
+            is_drop = change_pct is not None and change_pct <= -30
+            events.append({
+                "timestamp": timestamp,
+                "seconds_since_launch": round(timestamp - launch_ts, 1),
+                "source": source,
+                "event_type": f"{source}_drop" if is_drop else f"{source}_snapshot",
+                value_key: value,
+                "change_pct_from_previous_snapshot": change_pct,
+                "interval_seconds": round(interval_seconds, 1) if interval_seconds is not None else None,
+            })
+            previous = {"timestamp": timestamp, "value": value}
+
+    creator = str(creator_wallet or "").strip()
+    for row in swaps:
+        if row.get("_side") != "sell":
+            continue
+        wallet = str(row.get("_wallet") or "").strip()
+        is_creator = bool(creator and wallet == creator)
+        is_early_buyer = wallet in early_buyer_wallets
+        if not is_creator and not is_early_buyer:
+            continue
+        timestamp = row.get("_ts")
+        if not isinstance(timestamp, (int, float)):
+            continue
+        roles = []
+        if is_creator:
+            roles.append("creator")
+        if is_early_buyer:
+            roles.append("early_buyer")
+        events.append({
+            "timestamp": timestamp,
+            "seconds_since_launch": round(timestamp - launch_ts, 1),
+            "source": "verified_pool_swap",
+            "event_type": "creator_sell" if is_creator else "early_buyer_sell",
+            "wallet_address": wallet,
+            "token_amount": row.get("_delta"),
+            "roles": roles,
+        })
+
+    events.sort(key=lambda item: (item["timestamp"], item["source"], item["event_type"]))
+    drop_events = [event for event in events if event["event_type"] in {"liquidity_drop", "price_drop"}]
+    associations = []
+    for drop in drop_events:
+        nearby = [
+            event for event in events
+            if event is not drop and abs(event["timestamp"] - drop["timestamp"]) <= 300
+            and event["event_type"] in {"creator_sell", "early_buyer_sell", "liquidity_drop", "price_drop"}
+        ]
+        associations.append({
+            "drop_event_type": drop["event_type"],
+            "drop_timestamp": drop["timestamp"],
+            "window_seconds": 300,
+            "nearby_events": [
+                {"event_type": event["event_type"], "timestamp": event["timestamp"],
+                 "seconds_from_drop": round(event["timestamp"] - drop["timestamp"], 1)}
+                for event in nearby
+            ],
+        })
+    return {
+        "status": "observed" if events else "no_timestamped_events",
+        "events": events[-100:],
+        "coincidence_checks": associations[-50:],
+        "counts": {
+            "price_snapshots": sum(event["source"] == "price" for event in events),
+            "liquidity_snapshots": sum(event["source"] == "liquidity" for event in events),
+            "verified_early_buyer_sells": sum(event["event_type"] == "early_buyer_sell" for event in events),
+            "verified_creator_sells": sum(event["event_type"] == "creator_sell" for event in events),
+            "price_drop_events": sum(event["event_type"] == "price_drop" for event in events),
+            "liquidity_drop_events": sum(event["event_type"] == "liquidity_drop" for event in events),
+        },
+        "note": "仅对带时间戳的价格/流动性快照和明确分类的池内卖出做时间邻近检查；5分钟内同时出现不证明因果。缺失数据不代表没有风险或没有卖出。",
+    }
+
 def analyze_early_wallet_flow(
     transactions: list[dict[str, Any]],
     launch_timestamp: int | float,
     launch_slot: int | None = None,
     creator_wallet: str | None = None,
     liquidity_observations: list[dict[str, Any]] | None = None,
+    price_observations: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Analyze normalized, explicitly classified pool swaps; never infer sells from transfers.
 
@@ -415,6 +524,7 @@ def analyze_early_wallet_flow(
             )
 
     liquidity_horizon_diagnostics = _liquidity_horizon_diagnostics(liquidity, launch_ts)
+    risk_timeline = _build_risk_timeline(valid, liquidity, price_observations or [], launch_ts, creator_wallet, set(first_five_minute_buys))
 
     windows = {"1m": window(60), "3m": window(180), "5m": window(300)}
     one, three, five = windows["1m"], windows["3m"], windows["5m"]
@@ -490,6 +600,7 @@ def analyze_early_wallet_flow(
         "wallet_linkage_note": "仅依据已解码的直接原生币转账建立关联；同区块出现或相似行为不等于同一控制人",
         "liquidity_observations": liquidity,
         "liquidity_horizon_diagnostics": liquidity_horizon_diagnostics,
+        "risk_timeline": risk_timeline,
         "liquidity_change_pct": liquidity_change,
         "liquidity_last_interval_change_pct": liquidity_interval_change,
         "liquidity_last_interval_minutes": liquidity_interval_minutes,

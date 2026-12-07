@@ -89,6 +89,53 @@ def load_liquidity_observations(
     return list(deduplicated.values())[-limit:]
 
 
+
+def load_price_observations(
+    path: Path,
+    chain: str,
+    token_address: str,
+    limit: int = 20,
+) -> list[dict[str, Any]]:
+    """Read only persisted, timestamped positive-price snapshots for this token."""
+    if not path.exists() or not chain or not token_address or limit <= 0:
+        return []
+    observations: list[dict[str, Any]] = []
+    target = token_identity(chain, token_address)
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    for line in lines:
+        try:
+            snapshot = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(snapshot, dict):
+            continue
+        generated_at = snapshot.get("generated_at")
+        try:
+            timestamp = datetime.fromisoformat(str(generated_at).replace("Z", "+00:00")).timestamp()
+        except (TypeError, ValueError, OverflowError):
+            continue
+        for item in snapshot.get("results", []):
+            if not isinstance(item, dict):
+                continue
+            identity = token_identity(item.get("chain") or "solana", item.get("token_address"))
+            if identity != target:
+                continue
+            try:
+                price = float(item.get("price_usd"))
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if not math.isfinite(price) or price <= 0:
+                continue
+            observations.append({"timestamp": timestamp, "price_usd": price})
+    observations.sort(key=lambda row: row["timestamp"])
+    deduplicated: dict[float, dict[str, Any]] = {}
+    for observation in observations:
+        deduplicated[observation["timestamp"]] = observation
+    return list(deduplicated.values())[-limit:]
+
 def _positive(value: Any) -> bool:
     try:
         number = float(value)
