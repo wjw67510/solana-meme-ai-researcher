@@ -25,6 +25,18 @@ def _first(mapping: dict[str, Any], *keys: str) -> Any:
     return None
 
 
+def _strict_finite_number(value: Any) -> float | None:
+    """Reject booleans, malformed values and non-finite provider numbers."""
+    import math
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) else None
+
+
 def fetch_goplus_security(chain: str, address: str, get_json) -> dict[str, Any]:
     """Read-only, keyless GoPlus token-security lookup for EVM chains."""
     chain_id = EVM_CHAIN_IDS.get(str(chain).lower())
@@ -99,16 +111,12 @@ def fetch_goplus_security(chain: str, address: str, get_json) -> dict[str, Any]:
             "note": "按 GoPlus 返回的 LP holder 行统计；不代表锁仓合约已独立审计，也不证明流动性永久不可撤回。",
         }
 
-    creator_percent = _first(row, "creator_percent", "creator_percentage")
+    creator_percent = _strict_finite_number(_first(row, "creator_percent", "creator_percentage"))
     if creator_percent is not None:
-        try:
-            creator_percent = float(creator_percent)
-            # GoPlus EVM percentages are ratios (0..1); AVE's normalized field
-            # is expressed in percentage points (0..100).
-            if 0 <= creator_percent <= 1:
-                creator_percent *= 100
-        except (TypeError, ValueError):
-            pass
+        # GoPlus EVM percentages are ratios (0..1); AVE's normalized field
+        # is expressed in percentage points (0..100).
+        if 0 <= creator_percent <= 1:
+            creator_percent *= 100
 
     def percentage_points(value: Any) -> Any:
         if value in (None, ""):
@@ -145,8 +153,12 @@ def fetch_goplus_security(chain: str, address: str, get_json) -> dict[str, Any]:
     missing = [key for key in required if normalized.get(key) is None]
     if not isinstance(normalized_holders, list) or len(normalized_holders) < 10:
         missing.append("token_holders_rank（不足10条持有人记录）")
-    elif any(not isinstance(item, dict) or item.get("percent") is None for item in normalized_holders[:10]):
-        missing.append("token_holders_rank.percent（前10持有人比例不完整）")
+    elif any(
+        not isinstance(item, dict) or _strict_finite_number(item.get("percent")) is None
+        or _strict_finite_number(item.get("percent")) < 0
+        for item in normalized_holders[:10]
+    ):
+        missing.append("token_holders_rank.percent（前10持有人比例不完整或格式无效）")
     return {
         "provider": "GoPlus",
         "status": "complete" if not missing else "partial",
