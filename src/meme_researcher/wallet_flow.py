@@ -275,7 +275,7 @@ def _wash_trade_diagnostics(valid: list[dict[str, Any]]) -> dict[str, Any]:
     by_signature_wallet: dict[tuple[str, str], set[str]] = defaultdict(set)
     for row in valid:
         by_wallet[row["_wallet"]].append(row)
-        signature = str(row.get("signature") or row.get("tx_signature") or row.get("transaction_signature") or "").strip()
+        signature = str(row.get("signature") or row.get("tx_signature") or row.get("transaction_signature") or row.get("tx_hash") or "").strip()
         if signature:
             by_signature_wallet[(signature, row["_wallet"])].add(row["_side"])
 
@@ -291,8 +291,8 @@ def _wash_trade_diagnostics(valid: list[dict[str, Any]]) -> dict[str, Any]:
                 sell for sell in sells
                 if 0 <= sell["_ts"] - buy["_ts"] <= 30
                 and 0.90 <= sell["_delta"] / buy["_delta"] <= 1.10
-                and str(sell.get("signature") or sell.get("tx_signature") or sell.get("transaction_signature") or "")
-                    != str(buy.get("signature") or buy.get("tx_signature") or buy.get("transaction_signature") or "")
+                and str(sell.get("signature") or sell.get("tx_signature") or sell.get("transaction_signature") or sell.get("tx_hash") or "")
+                    != str(buy.get("signature") or buy.get("tx_signature") or buy.get("transaction_signature") or buy.get("tx_hash") or "")
             ]
             if candidates:
                 sell = min(candidates, key=lambda row: row["_ts"])
@@ -361,7 +361,10 @@ def analyze_early_wallet_flow(
     valid_rows_before_dedup = 0
     duplicate_swap_events_removed = 0
     unkeyed_swap_rows_retained = 0
-    seen_swap_events: set[tuple[str, str, str]] = set()
+    seen_swap_events: dict[tuple[str, str, str], dict[str, Any]] = {}
+    duplicate_counts_by_event: dict[tuple[str, str, str], int] = defaultdict(int)
+    conflicted_swap_events: set[tuple[str, str, str]] = set()
+    conflicting_swap_rows_rejected = 0
     for tx in transactions:
         if not isinstance(tx, dict) or tx.get("error"):
             continue
@@ -375,31 +378,67 @@ def analyze_early_wallet_flow(
         if timestamp is None or timestamp < launch_ts or not wallet or delta is None or delta <= 0:
             continue
         valid_rows_before_dedup += 1
-        signature = str(tx.get("signature") or tx.get("tx_signature") or tx.get("transaction_signature") or "").strip()
-        event_id = str(tx.get("event_id") or tx.get("swap_id") or "").strip()
+        raw_signature = tx.get("signature") or tx.get("tx_signature") or tx.get("transaction_signature") or tx.get("tx_hash")
+        signature = raw_signature.strip() if isinstance(raw_signature, str) else ""
+        raw_event_id = tx.get("event_id") or tx.get("swap_id")
+        event_id = raw_event_id.strip() if isinstance(raw_event_id, str) else ""
         event_index = tx.get("log_index")
         if event_index is None:
             event_index = tx.get("event_index")
         if event_index is None:
             event_index = tx.get("swap_index")
-        if event_id:
+        valid_event_index: int | None = None
+        if isinstance(event_index, int) and not isinstance(event_index, bool) and event_index >= 0:
+            valid_event_index = event_index
+        elif isinstance(event_index, str) and event_index.isdigit():
+            valid_event_index = int(event_index)
+
+        # A provider event ID is only scoped within its transaction signature.
+        # A transaction signature by itself is never a per-swap identity.
+        if signature and event_id:
             event_key = ("event_id", signature, event_id)
-        elif signature and event_index is not None:
-            event_key = ("signature_index", signature, str(event_index))
+        elif signature and valid_event_index is not None:
+            event_key = ("signature_index", signature, str(valid_event_index))
         else:
             event_key = None
             unkeyed_swap_rows_retained += 1
-        if event_key is not None:
-            if event_key in seen_swap_events:
-                duplicate_swap_events_removed += 1
-                continue
-            seen_swap_events.add(event_key)
+
         raw_volume_usd = tx.get("volume_usd")
         volume_usd = None if isinstance(raw_volume_usd, bool) else _number(raw_volume_usd)
         if volume_usd is not None and volume_usd <= 0:
             volume_usd = None
-        valid.append({**tx, "_ts": timestamp, "_slot": int(slot) if slot is not None else None,
-                      "_wallet": wallet, "_delta": delta, "_side": side, "_volume_usd": volume_usd})
+        normalized = {
+            **tx, "_ts": timestamp, "_slot": int(slot) if slot is not None else None,
+            "_wallet": wallet, "_delta": delta, "_side": side, "_volume_usd": volume_usd,
+        }
+
+        if event_key is None:
+            valid.append(normalized)
+            continue
+        if event_key in conflicted_swap_events:
+            conflicting_swap_rows_rejected += 1
+            continue
+        previous = seen_swap_events.get(event_key)
+        if previous is not None:
+            same_event = all(previous.get(key) == normalized.get(key) for key in (
+                "_ts", "_slot", "_wallet", "_delta", "_side", "_volume_usd"
+            ))
+            if same_event:
+                duplicate_swap_events_removed += 1
+                duplicate_counts_by_event[event_key] += 1
+            else:
+                # Do not let first-write-wins turn contradictory evidence into a
+                # valid swap. Reclassify prior exact copies as part of the
+                # conflicted group and reject every row carrying this identity.
+                valid.remove(previous)
+                seen_swap_events.pop(event_key, None)
+                prior_duplicates = duplicate_counts_by_event.pop(event_key, 0)
+                duplicate_swap_events_removed -= prior_duplicates
+                conflicted_swap_events.add(event_key)
+                conflicting_swap_rows_rejected += 2 + prior_duplicates
+            continue
+        seen_swap_events[event_key] = normalized
+        valid.append(normalized)
     valid.sort(key=lambda row: (row["_ts"], row["_slot"] or 0))
     observed_timestamps = [row["_ts"] for row in valid]
     observation_coverage = {
@@ -407,6 +446,8 @@ def analyze_early_wallet_flow(
         "valid_swap_rows_before_dedup": valid_rows_before_dedup,
         "unique_swap_rows_counted": len(valid),
         "duplicate_swap_events_removed": duplicate_swap_events_removed,
+        "conflicting_swap_rows_rejected": conflicting_swap_rows_rejected,
+        "conflicting_swap_event_ids": len(conflicted_swap_events),
         "valid_rows_without_stable_event_id_retained": unkeyed_swap_rows_retained,
         "first_observed_trade_timestamp": min(observed_timestamps) if observed_timestamps else None,
         "last_observed_trade_timestamp": max(observed_timestamps) if observed_timestamps else None,
