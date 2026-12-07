@@ -441,6 +441,22 @@ class EarlyTokenDecisionTests(unittest.TestCase):
         self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
         self.assertTrue(any("暂不进入严格强推荐" in item for item in result["objections"]))
 
+    def test_conflicting_swap_rows_block_strong_watch_when_event_id_counter_is_zero(self):
+        from meme_researcher.decision import assess_token
+        x = self.candidate(1.0)
+        coverage = x["wallet_flow"]["observation_coverage"]
+        coverage.update({
+            "source_rows_received": 9,
+            "valid_swap_rows_before_dedup": 9,
+            "unique_swap_rows_counted": 7,
+            "duplicate_swap_events_removed": 0,
+            "conflicting_swap_rows_rejected": 2,
+            "conflicting_swap_event_ids": 0,
+        })
+        result = assess_token(x)
+        self.assertFalse(result["wallet_flow_confirmation"]["passed"])
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+
     def test_conflicting_swap_event_id_counter_cannot_be_hidden_by_zero_conflict_rows(self):
         from meme_researcher.decision import assess_token
         x = self.candidate(1.0)
