@@ -267,6 +267,40 @@ class SolanaSignatureGapBackfillTests(unittest.TestCase):
         self.assertNotIn("Program", state["gap_backfill"])
         self.assertEqual(calls[1]["before"], "older-1")
 
+    def test_extract_launches_raises_when_transaction_is_unavailable(self):
+        with self.assertRaisesRegex(RuntimeError, "unavailable"):
+            extract_launches("missing-signature", PUMP_PROGRAM, rpc_call=lambda method, params: None)
+
+    def test_replay_keeps_cursor_and_retries_exact_signatures_after_temporary_transaction_failure(self):
+        from meme_researcher.solana_launch_stream import replay_program_gaps
+
+        tx_available = {"value": False}
+        def fake_rpc(method, params):
+            if method == "getSignaturesForAddress":
+                return [
+                    {"signature": "newest", "err": None},
+                    {"signature": "old-cursor", "err": None},
+                ]
+            if method == "getTransaction":
+                if not tx_available["value"]:
+                    return None
+                return {"meta": {"err": None, "logMessages": ["Program log: Instruction: Buy"],
+                                 "preTokenBalances": [], "postTokenBalances": []}}
+            raise AssertionError(method)
+
+        state = {"program_cursors": {"Program": "old-cursor"}}
+        first = replay_program_gaps(state, ("Program",), rpc_call=fake_rpc, limit=10)
+        self.assertEqual(state["program_cursors"]["Program"], "old-cursor")
+        self.assertTrue(state["gap_backfill"]["Program"]["ready_to_replay"])
+        self.assertEqual(state["gap_backfill"]["Program"]["signatures"][0]["signature"], "newest")
+        self.assertEqual(first["programs"]["Program"]["retry_errors"], 1)
+
+        tx_available["value"] = True
+        second = replay_program_gaps(state, ("Program",), rpc_call=fake_rpc, limit=10)
+        self.assertEqual(state["program_cursors"]["Program"], "newest")
+        self.assertNotIn("Program", state["gap_backfill"])
+        self.assertFalse(second["programs"]["Program"]["retry_pending"])
+
     def test_replay_does_not_advance_cursor_when_rpc_history_is_short(self):
         from meme_researcher.solana_launch_stream import replay_program_gaps
 
