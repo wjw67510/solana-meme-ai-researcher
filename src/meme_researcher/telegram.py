@@ -284,6 +284,13 @@ def send_recommendation_followup_alerts(
     return {"status": "sent" if sent else "already_sent", "sent": sent}
 
 
+def _safe_diagnostic_text(value: Any, fallback: str = "未知", limit: int = 120) -> str:
+    """Keep provider-controlled text on one bounded line in bot-authored diagnostics."""
+    raw = str(value) if value is not None else fallback
+    normalized = " ".join(raw.replace("\\r", " ").replace("\\n", " ").replace("\\t", " ").split())
+    return (normalized or fallback)[:limit]
+
+
 def send_no_recommendation_digest(report: dict[str, Any], state_path: Path, cooldown_hours: int = 6) -> dict[str, Any]:
     """Send a rate-limited explanation when strict recommendation gates produce no picks."""
     token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
@@ -300,16 +307,17 @@ def send_no_recommendation_digest(report: dict[str, Any], state_path: Path, cool
     except (OSError, ValueError):
         state = {}
     now = datetime.now(timezone.utc)
-    last_sent = state.get("last_sent_at")
+    last_sent = state.get("last_sent_at") or state.get("last_attempt_at")
     if last_sent:
         try:
             previous = datetime.fromisoformat(str(last_sent).replace("Z", "+00:00"))
             if previous.tzinfo is None:
-                previous = previous.replace(tzinfo=timezone.utc)
+                return {"status": "invalid_cooldown_state", "sent": 0}
+            previous = previous.astimezone(timezone.utc)
             if (now - previous).total_seconds() < max(1, cooldown_hours) * 3600:
                 return {"status": "cooldown", "sent": 0, "last_sent_at": last_sent}
         except (TypeError, ValueError, OverflowError):
-            pass
+            return {"status": "invalid_cooldown_state", "sent": 0}
 
     by_chain = summary.get("by_chain") or {}
     diagnostics = summary.get("diagnostics") or {}
@@ -356,15 +364,22 @@ def send_no_recommendation_digest(report: dict[str, Any], state_path: Path, cool
     ]
     blockers = diagnostics.get("top_blockers") or []
     if blockers:
-        lines.extend(f"• {item.get('reason', '未知原因')} ×{item.get('count', 0)}" for item in blockers[:5])
+        lines.extend(
+            f"• {_safe_diagnostic_text(item.get('reason'), '未知原因', 140)} ×{_safe_diagnostic_text(item.get('count', 0), '0', 12)}"
+            for item in blockers[:5] if isinstance(item, dict)
+        )
     else:
         lines.append("• 暂无可用拦截统计")
     if near:
         lines.extend(["", "接近观察门槛（仅雷达，不是推荐）："])
-        for item in near[:3]:
+        for item in [value for value in near if isinstance(value, dict)][:3]:
+            chain = str(item.get("chain") or "").lower()
+            safe_chain = chain if chain in {"solana", "bsc", "base", "ethereum"} else "unknown"
+            raw_blockers = item.get("blockers") if isinstance(item.get("blockers"), list) else []
+            safe_blockers = "；".join(_safe_diagnostic_text(value, "未知", 70) for value in raw_blockers[:4])
             lines.append(
-                f"• {item.get('chain', '?')} ${item.get('token_symbol', 'N/A')}｜分数 {item.get('gem_score', '?')}｜"
-                f"流动性 {_money(item.get('liquidity_usd'))}｜拦截：{'；'.join(item.get('blockers') or [])[:180]}"
+                f"• {safe_chain} ${_safe_diagnostic_text(item.get('token_symbol'), 'N/A', 24)}｜分数 {_safe_diagnostic_text(item.get('gem_score'), '?', 12)}｜"
+                f"流动性 {_money(item.get('liquidity_usd'))}｜拦截：{safe_blockers[:180]}"
             )
             if item.get("token_address"):
                 lines.append(f"  合约：{item['token_address']}")
