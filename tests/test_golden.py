@@ -153,8 +153,8 @@ class GoldenTrackerTests(unittest.TestCase):
                     "metric": "market_cap",
                     "observations": 2,
                     "forward_checkpoints": {
-                        "1h": {"return_pct": True},
-                        "6h": {"return_pct": "nan"},
+                        "1h": {"return_pct": True, "observed_at": "2026-12-06T04:00:00Z"},
+                        "6h": {"return_pct": "nan", "observed_at": "2026-12-06T09:00:00Z"},
                         "24h": {"return_pct": -100, "observed_at": "2026-12-07T03:00:00Z"}
                     }
                 }
@@ -167,6 +167,26 @@ class GoldenTrackerTests(unittest.TestCase):
             self.assertEqual(six_hour["sample_count"], 0)
             self.assertEqual(twenty_four["sample_count"], 1)
             self.assertEqual(twenty_four["average_return_pct"], -100)
+
+    def test_non_string_discovery_lag_source_does_not_abort_tracker_update(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "golden.json"
+            path.write_text(json.dumps({"tokens": {
+                "solana:LIST": {"chain": "solana", "first_seen_at": "2026-12-06T00:00:00Z",
+                                "pool_created_at": "2026-12-05T23:00:00Z",
+                                "discovery_lag_source": ["provider_pool_created_at"]},
+                "solana:DICT": {"chain": "solana", "first_seen_at": "2026-12-06T00:00:00Z",
+                                "pool_created_at": "2026-12-05T23:00:00Z",
+                                "discovery_lag_source": {"source": "provider_pool_created_at"}},
+            }}), encoding="utf-8")
+            result = update_golden_tracker(path, [
+                {"chain": "solana", "token_address": "GOOD", "market_cap_usd": 100}
+            ], "2026-12-06T00:10:00Z")
+            self.assertIn("solana:GOOD", result["tokens"])
+            self.assertEqual(result["tokens"]["solana:LIST"]["discovery_lag_source"],
+                             "unknown_pool_creation_source")
+            self.assertEqual(result["tokens"]["solana:DICT"]["discovery_lag_source"],
+                             "unknown_pool_creation_source")
 
     def test_malformed_observation_count_and_checkpoint_container_are_rejected_safely(self):
         with tempfile.TemporaryDirectory() as directory:
