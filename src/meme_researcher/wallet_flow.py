@@ -368,6 +368,24 @@ def analyze_early_wallet_flow(
     invalid_source_rows_rejected = 0
     provider_source_rows_received = 0
     provider_invalid_rows_count = 0
+    def _reject_event_identity(event_key: tuple[str, str, str] | None) -> None:
+        nonlocal conflicting_swap_rows_rejected, duplicate_swap_events_removed
+        if event_key is None:
+            return
+        if event_key in conflicted_swap_events:
+            conflicting_swap_rows_rejected += 1
+            return
+        previous = seen_swap_events.pop(event_key, None)
+        if previous is None:
+            conflicting_swap_rows_rejected += 1
+        else:
+            if previous in valid:
+                valid.remove(previous)
+            prior_duplicates = duplicate_counts_by_event.pop(event_key, 0)
+            duplicate_swap_events_removed -= prior_duplicates
+            conflicting_swap_rows_rejected += 2 + prior_duplicates
+        conflicted_swap_events.add(event_key)
+
     for tx in transactions:
         if not isinstance(tx, dict):
             invalid_source_rows_rejected += 1
@@ -386,23 +404,10 @@ def analyze_early_wallet_flow(
             and not isinstance(tx.get("provider_invalid_rows_count"), bool)
             and tx.get("provider_invalid_rows_count") >= 0 else 0,
         )
-        if tx.get("error") or tx.get("source_row_invalid") is True:
-            invalid_source_rows_rejected += 1
-            continue
-        timestamp = _number(tx.get("timestamp"))
-        slot = _number(tx.get("slot"))
-        wallet = str(tx.get("wallet_address") or tx.get("buyer_wallet") or tx.get("seller_wallet") or "").strip()
-        delta = _number(tx.get("token_delta"))
-        side = str(tx.get("side") or "buy").strip().lower()
-        if side not in {"buy", "sell"}:
-            invalid_source_rows_rejected += 1
-            continue
-        if timestamp is None or not wallet or delta is None or delta <= 0:
-            invalid_source_rows_rejected += 1
-            continue
-        if timestamp < launch_ts:
-            continue
-        valid_rows_before_dedup += 1
+
+        # Establish a source-backed identity before validating the row payload.
+        # A malformed row with the same identity as a valid row invalidates the
+        # entire event group regardless of which row appears first.
         raw_signature = tx.get("signature") or tx.get("tx_signature") or tx.get("transaction_signature") or tx.get("tx_hash")
         signature = raw_signature.strip() if isinstance(raw_signature, str) else ""
         raw_event_id = tx.get("event_id") or tx.get("swap_id")
@@ -418,10 +423,6 @@ def analyze_early_wallet_flow(
         elif isinstance(event_index, str) and event_index.isdigit():
             valid_event_index = int(event_index)
 
-        # A provider event ID is only scoped within its transaction signature.
-        # A transaction signature by itself is never a per-swap identity.
-        # Our verified Raydium adapter encodes its ordinal in event_id, so rows
-        # carrying only that event_id can still join rows carrying event_index.
         encoded_event_index = None
         if signature and event_id:
             prefix = f"{signature}:raydium-clmm:"
@@ -429,10 +430,10 @@ def analyze_early_wallet_flow(
                 suffix = event_id[len(prefix):]
                 if suffix.isdigit():
                     encoded_event_index = int(suffix)
-        if (valid_event_index is not None and encoded_event_index is not None
-                and valid_event_index != encoded_event_index):
-            invalid_source_rows_rejected += 1
-            continue
+        identity_mismatch = (
+            valid_event_index is not None and encoded_event_index is not None
+            and valid_event_index != encoded_event_index
+        )
         canonical_index = valid_event_index if valid_event_index is not None else encoded_event_index
         if signature and canonical_index is not None:
             event_key = ("signature_index", signature, str(canonical_index))
@@ -440,6 +441,32 @@ def analyze_early_wallet_flow(
             event_key = ("event_id", signature, event_id)
         else:
             event_key = None
+
+        if identity_mismatch:
+            invalid_source_rows_rejected += 1
+            _reject_event_identity(event_key)
+            continue
+        if tx.get("error") or tx.get("source_row_invalid") is True:
+            invalid_source_rows_rejected += 1
+            _reject_event_identity(event_key)
+            continue
+        timestamp = _number(tx.get("timestamp"))
+        slot = _number(tx.get("slot"))
+        wallet = str(tx.get("wallet_address") or tx.get("buyer_wallet") or tx.get("seller_wallet") or "").strip()
+        delta = _number(tx.get("token_delta"))
+        side = str(tx.get("side") or "buy").strip().lower()
+        if side not in {"buy", "sell"}:
+            invalid_source_rows_rejected += 1
+            _reject_event_identity(event_key)
+            continue
+        if timestamp is None or not wallet or delta is None or delta <= 0:
+            invalid_source_rows_rejected += 1
+            _reject_event_identity(event_key)
+            continue
+        if timestamp < launch_ts:
+            continue
+        valid_rows_before_dedup += 1
+        if event_key is None:
             unkeyed_swap_rows_retained += 1
 
         raw_volume_usd = tx.get("volume_usd")
