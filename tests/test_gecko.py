@@ -1,5 +1,6 @@
 import unittest
 
+from meme_researcher.decision import _short_window_signal
 from meme_researcher.gecko import discover_gecko_new_pools, fetch_gecko_pool_trades
 
 
@@ -45,6 +46,30 @@ class GeckoNewPoolTests(unittest.TestCase):
         self.assertTrue(row["gecko_new_pool"])
         self.assertIsNotNone(row["pool_created_at_unix"])
         self.assertIn("/networks/solana/new_pools", seen[0])
+
+    def test_missing_gecko_metrics_remain_unknown_not_zero(self):
+        payload = {
+            "data": [{
+                "type": "pool",
+                "attributes": {
+                    "address": "pool-missing",
+                    "transactions": {"m5": {"buys": 3}},
+                },
+                "relationships": {"base_token": {"data": {"id": "solana_MINT"}}},
+            }],
+            "included": [{
+                "type": "token", "id": "solana_MINT",
+                "attributes": {"address": "MintMissing"},
+            }],
+        }
+        row = discover_gecko_new_pools(lambda _: payload, "solana")[0]
+        self.assertEqual(row["buys_5m"], 3)
+        self.assertIsNone(row["sells_5m"])
+        self.assertIsNone(row["buyers_5m"])
+        self.assertIsNone(row["liquidity_usd"])
+        self.assertIsNone(row["volume_5m_usd"])
+        self.assertIsNone(row["price_change_5m_pct"])
+        self.assertFalse(_short_window_signal(row)["available"])
 
     def test_recent_trade_feed_extracts_explicit_buys_and_sells(self):
         payload = {

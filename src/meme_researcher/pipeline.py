@@ -43,6 +43,31 @@ def _is_http_429(exc: Exception) -> bool:
     return isinstance(exc, HTTPError) and exc.code == 429
 
 
+GECKO_MARKET_FIELDS = (
+    "buyers_5m", "sellers_5m", "buys_5m", "sells_5m",
+    "buyers_15m", "sellers_15m", "buys_15m", "sells_15m",
+    "price_change_5m_pct", "price_change_15m_pct", "price_change_30m_pct",
+    "price_change_1h_pct", "price_change_6h_pct", "price_change_24h_pct",
+    "buyers_1h", "sellers_1h", "buys_1h", "sells_1h",
+)
+
+
+def merge_gecko_market_fields(existing: dict[str, Any], candidate: dict[str, Any]) -> dict[str, Any]:
+    """Merge only observed Gecko metrics; never erase valid fields with missing values."""
+    sources = existing.get("sources")
+    if not isinstance(sources, list):
+        sources = [sources] if isinstance(sources, str) and sources else []
+    existing["sources"] = sorted(set(str(value) for value in sources if value) | {"GeckoTerminal"})
+    existing["gecko_new_pool"] = True
+    for field in GECKO_MARKET_FIELDS:
+        value = candidate.get(field)
+        if value is not None:
+            existing[field] = value
+    if candidate.get("pool_age_hours") is not None and not existing.get("pool_age_hours"):
+        existing["pool_age_hours"] = candidate["pool_age_hours"]
+    return existing
+
+
 def get_json(url: str, timeout: int = 20, headers: dict[str, str] | None = None) -> Any:
     request_headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
     if headers:
@@ -285,18 +310,10 @@ def run_research(limit: int = 30) -> dict[str, Any]:
                 key = token_identity(chain, candidate.get("token_address"))
                 existing = by_identity_gecko.get(key)
                 if existing:
-                    existing["sources"] = sorted(set(existing.get("sources", ["DexScreener"]) + ["GeckoTerminal"]))
-                    existing["gecko_new_pool"] = True
-                    for field in ("buyers_5m", "sellers_5m", "buys_5m", "sells_5m", "buyers_15m", "sellers_15m",
-                                  "buys_15m", "sells_15m", "price_change_5m_pct", "price_change_15m_pct",
-                                  "price_change_30m_pct", "price_change_6h_pct", "buyers_1h", "sellers_1h",
-                                  "buys_1h", "sells_1h"):
-                        existing[field] = candidate.get(field)
-                    if not existing.get("pool_age_hours"):
-                        existing["pool_age_hours"] = candidate.get("pool_age_hours")
+                    merge_gecko_market_fields(existing, candidate)
                 else:
                     candidate.update(summarize_social_presence())
-                    candidate["price_change_24h_pct"] = candidate.get("price_change_24h_pct", 0)
+                    candidate["price_change_24h_pct"] = candidate.get("price_change_24h_pct")
                     results.append(candidate)
                     by_identity_gecko[key] = candidate
         except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError, KeyError, TypeError) as exc:

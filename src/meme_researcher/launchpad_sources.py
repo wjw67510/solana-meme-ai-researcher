@@ -215,7 +215,7 @@ def discover_bags_launches(get_json, limit: int = 200, max_pages: int = 4) -> li
             item = _normalize(row, "solana", "Bags")
             if not item:
                 continue
-            key = normalize_chain_address("base", item["token_address"])
+            key = normalize_chain_address("solana", item["token_address"])
             if key in seen:
                 continue
             seen.add(key)

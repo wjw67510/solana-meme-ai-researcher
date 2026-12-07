@@ -29,7 +29,9 @@ def _short_window_signal(x: dict[str, Any]) -> dict[str, Any]:
         ("15分钟", "buys_15m", "sells_15m", "buyers_15m", "sellers_15m", "price_change_15m_pct"),
     )
     for label, buy_key, sell_key, buyer_key, seller_key, change_key in windows:
-        has_data = any(key in x and x.get(key) is not None for key in (buy_key, sell_key, buyer_key, seller_key))
+        # A window is usable only when every count is explicitly supplied.
+        # Partial provider payloads must not become zero-buy/zero-sell evidence.
+        has_data = all(key in x and x.get(key) is not None for key in (buy_key, sell_key, buyer_key, seller_key))
         if not has_data:
             continue
         buys, sells = _num(x.get(buy_key)), _num(x.get(sell_key))
@@ -327,9 +329,13 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     if wallet_risk["signals"]:
         wallet_risk["level"] = "HIGH" if rapid_liquidity_drop or creator_sell_status == "observed" or (early_sell_ratio_pct is not None and early_sell_ratio_pct >= 50) else "ELEVATED"
 
-    volume_5m = _num(x.get("volume_5m_usd"))
-    volume_15m = _num(x.get("volume_15m_usd"))
-    volume_acceleration = volume_5m / volume_15m if volume_15m > 0 else None
+    volume_5m = _num(x.get("volume_5m_usd")) if x.get("volume_5m_usd") is not None else None
+    volume_15m = _num(x.get("volume_15m_usd")) if x.get("volume_15m_usd") is not None else None
+    volume_acceleration = (
+        volume_5m / volume_15m
+        if volume_5m is not None and volume_15m is not None and volume_15m > 0
+        else None
+    )
     if volume_acceleration is not None and volume_acceleration >= 0.50:
         reasons.append(f"近5分钟成交额占近15分钟{volume_acceleration * 100:.1f}%，短时成交正在加速")
         points += 5
