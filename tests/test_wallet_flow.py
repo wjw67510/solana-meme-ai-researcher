@@ -699,6 +699,21 @@ class ConflictingSwapEventIdentityTests(unittest.TestCase):
                          + coverage["duplicate_swap_events_removed"]
                          + coverage["conflicting_swap_rows_rejected"])
 
+    def test_conflict_reclassifies_earlier_exact_duplicates_as_rejected(self):
+        rows = [
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 10,
+             "signature": "SIG", "event_id": "evt-1"},
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 10,
+             "signature": "SIG", "event_id": "evt-1"},
+            {"timestamp": 1001, "wallet_address": "B", "side": "buy", "token_delta": 11,
+             "signature": "SIG", "event_id": "evt-1"},
+        ]
+        coverage = analyze_early_wallet_flow(rows, 1000)["observation_coverage"]
+        self.assertEqual(coverage["duplicate_swap_events_removed"], 0)
+        self.assertEqual(coverage["conflicting_swap_rows_rejected"], 3)
+        self.assertEqual(coverage["valid_swap_rows_before_dedup"], 3)
+        self.assertEqual(coverage["unique_swap_rows_counted"], 0)
+
     def test_later_rows_for_a_conflicted_event_id_are_also_rejected(self):
         rows = [
             {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 10,
