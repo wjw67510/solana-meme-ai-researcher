@@ -149,9 +149,18 @@ def _age_hours(timestamp: Any) -> float | None:
 def summarize_contract_risk(data: dict[str, Any]) -> dict[str, Any]:
     """Translate AVE/GoPlus signals into explicit warnings; unknown is never treated as safe."""
     flags: list[str] = []
+    def known_binary(value: Any) -> bool:
+        if isinstance(value, bool):
+            return True
+        if isinstance(value, (int, float)):
+            return value in (0, 1)
+        if isinstance(value, str):
+            return value.strip().lower() in {"0", "1", "true", "false", "yes", "no"}
+        return False
+
     def active(key: str) -> bool:
         value = data.get(key)
-        return value is True or str(value).lower() in {"1", "true", "yes"}
+        return value is True or str(value).strip().lower() in {"1", "true", "yes"}
     for key, label in (
         ("is_honeypot", "AVE 检测到 honeypot 风险"),
         ("cannot_buy", "AVE 检测到无法买入风险"),
@@ -179,12 +188,38 @@ def summarize_contract_risk(data: dict[str, Any]) -> dict[str, Any]:
         top10 = sum(_num(x.get("percent")) * 100 for x in holders[:10] if isinstance(x, dict) and not x.get("is_lp"))
         if top10 > 40:
             flags.append(f"前十持有人集中度偏高：约{top10:.1f}%")
-    required_fields = (
+    # AVE can use -1 (and other non-binary sentinels) for "not checked".
+    # Presence alone must never turn an unknown security result into a clean pass.
+    required_binary_fields = (
         "is_honeypot", "cannot_buy", "cannot_sell_all", "has_black_method",
         "has_mint_method", "hidden_owner", "can_take_back_ownership",
-        "creator_percent", "token_holders_rank",
     )
-    missing_fields = [key for key in required_fields if key not in data or data.get(key) is None]
+    missing_fields = [
+        key for key in required_binary_fields
+        if key not in data or not known_binary(data.get(key))
+    ]
+    for key in ("creator_percent", "token_holders_rank"):
+        if key not in data or data.get(key) is None:
+            missing_fields.append(key)
+
+    # Keep AVE's own categorical high-risk labels; do not invent a numeric
+    # risk_score threshold because AVE's public API reference does not define one.
+    risk_level = data.get("risk_level", data.get("ave_risk_level"))
+    categorical_risk = str(risk_level or "").strip().lower()
+    if categorical_risk in {"high", "very high", "danger", "critical", "高风险", "极高风险", "危险"}:
+        flags.append(f"AVE 明确标记为高风险：{risk_level}")
+    risk_info = data.get("risk_info")
+    if isinstance(risk_info, str):
+        try:
+            risk_info = json.loads(risk_info)
+        except (TypeError, ValueError):
+            pass
+    if isinstance(risk_info, dict):
+        risk_text = " ".join(str(value) for value in risk_info.values()).lower()
+    else:
+        risk_text = str(risk_info or "").lower()
+    if any(term in risk_text for term in ("高风险", "极高风险", "critical", "danger", "high risk")):
+        flags.append("AVE 风险说明包含明确高风险标签")
     holder_rows = data.get("token_holders_rank")
     if not isinstance(holder_rows, list) or len(holder_rows) < 10:
         missing_fields.append("token_holders_rank（不足10条持有人记录）")
@@ -210,6 +245,8 @@ def summarize_contract_risk(data: dict[str, Any]) -> dict[str, Any]:
         "ave_security_complete": bool(data) and not missing_fields and data.get("err_code") in (None, 0, "0"),
         "ave_security_missing_fields": missing_fields,
         "ave_risk_score": data.get("risk_score"),
+        "ave_risk_level": data.get("risk_level", data.get("ave_risk_level")),
+        "ave_risk_info": data.get("risk_info"),
         "ave_honeypot": data.get("is_honeypot"),
         "ave_creator_percent": creator_pct if "creator_percent" in data else None,
         "ave_top10_holder_percent": top10_holder_percent,
