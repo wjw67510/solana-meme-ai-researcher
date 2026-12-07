@@ -336,3 +336,49 @@ class SolanaSignatureGapBackfillTests(unittest.TestCase):
         self.assertEqual(result["programs"]["Program"]["status"], "cursor_unavailable")
         self.assertEqual(state["program_cursors"]["Program"], "pruned-cursor")
         self.assertEqual(len(state["gap_backfill"]["Program"]["signatures"]), 1)
+
+
+class PendingLaunchSignatureRetryTests(unittest.TestCase):
+    def test_failed_launch_signature_is_persisted_and_retried_after_cursor_moves(self):
+        from unittest.mock import patch
+        from meme_researcher.solana_launch_stream import (
+            queue_pending_launch_signature, replay_pending_launch_signatures
+        )
+        state = {"program_cursors": {PUMP_PROGRAM: "later-non-launch-signature"}}
+        self.assertTrue(queue_pending_launch_signature(state, PUMP_PROGRAM, "launch-signature"))
+        self.assertFalse(queue_pending_launch_signature(state, PUMP_PROGRAM, "launch-signature"))
+        with patch("meme_researcher.solana_launch_stream.extract_launches",
+                   side_effect=[RuntimeError("temporary RPC failure"), [{
+                       "launchpad": "Pump.fun", "token_address": "MintRetry",
+                       "discovered_at": 1790000000
+                   }]]):
+            first = replay_pending_launch_signatures(state, (PUMP_PROGRAM,))
+            self.assertEqual(first["failed"], 1)
+            self.assertEqual(state["pending_launch_signatures"][PUMP_PROGRAM], ["launch-signature"])
+            second = replay_pending_launch_signatures(state, (PUMP_PROGRAM,))
+        self.assertEqual(second["failed"], 0)
+        self.assertEqual(second["new_launch_tokens"], 1)
+        self.assertNotIn(PUMP_PROGRAM, state["pending_launch_signatures"])
+        self.assertEqual(state["program_cursors"][PUMP_PROGRAM], "later-non-launch-signature")
+        self.assertEqual(len(state["events"]), 1)
+
+    def test_pending_launch_retry_is_bounded_and_preserves_unattempted_signatures(self):
+        from meme_researcher.solana_launch_stream import replay_pending_launch_signatures
+        state = {"pending_launch_signatures": {PUMP_PROGRAM: ["s1", "s2", "s3"]}}
+        seen = []
+        def extractor(signature, program):
+            seen.append(signature)
+            return []
+        result = replay_pending_launch_signatures(state, (PUMP_PROGRAM,), max_per_program=2, extractor=extractor)
+        self.assertEqual(seen, ["s1", "s2"])
+        self.assertEqual(result["remaining"], 1)
+        self.assertEqual(state["pending_launch_signatures"][PUMP_PROGRAM], ["s3"])
+
+    def test_pending_launch_queue_rejects_empty_and_caps_duplicates(self):
+        from meme_researcher.solana_launch_stream import queue_pending_launch_signature
+        state = {}
+        self.assertFalse(queue_pending_launch_signature(state, PUMP_PROGRAM, ""))
+        self.assertFalse(queue_pending_launch_signature(state, "", "sig"))
+        self.assertTrue(queue_pending_launch_signature(state, PUMP_PROGRAM, "sig"))
+        self.assertFalse(queue_pending_launch_signature(state, PUMP_PROGRAM, "sig"))
+        self.assertEqual(state["pending_launch_signatures"][PUMP_PROGRAM], ["sig"])

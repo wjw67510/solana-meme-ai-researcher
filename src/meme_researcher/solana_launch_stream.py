@@ -419,6 +419,66 @@ def replay_program_gaps(state: dict[str, Any], programs: tuple[str, ...], rpc_ca
     return {"programs": summaries, "new_launch_tokens": added_total}
 
 
+def queue_pending_launch_signature(
+    state: dict[str, Any], program: str, signature: str, max_pending: int = 5000
+) -> bool:
+    """Persist a launch transaction lookup that failed so later notifications cannot skip it."""
+    if not program or not signature:
+        return False
+    pending = state.setdefault("pending_launch_signatures", {})
+    if not isinstance(pending, dict):
+        pending = state["pending_launch_signatures"] = {}
+    rows = pending.setdefault(program, [])
+    if not isinstance(rows, list):
+        rows = pending[program] = []
+    if signature in rows:
+        return False
+    rows.append(signature)
+    pending[program] = rows[-max(1, min(int(max_pending), 5000)):]
+    return True
+
+
+def replay_pending_launch_signatures(
+    state: dict[str, Any], programs: tuple[str, ...], max_per_program: int = 50,
+    extractor=None,
+) -> dict[str, Any]:
+    """Retry exact failed launch transaction lookups independently of moving stream cursors."""
+    if extractor is None:
+        extractor = extract_launches
+    pending = state.setdefault("pending_launch_signatures", {})
+    if not isinstance(pending, dict):
+        pending = state["pending_launch_signatures"] = {}
+    added = 0
+    attempted = 0
+    failed = 0
+    remaining_total = 0
+    for program in programs:
+        rows = pending.get(program, [])
+        if not isinstance(rows, list):
+            rows = []
+        cap = max(1, min(int(max_per_program), 500))
+        retry = rows[:cap]
+        keep = rows[cap:]
+        for signature in retry:
+            attempted += 1
+            try:
+                launches = extractor(signature, program)
+                added += record_launches(state, launches)
+            except Exception:
+                failed += 1
+                keep.append(signature)
+        if keep:
+            pending[program] = list(dict.fromkeys(keep))[-5000:]
+            remaining_total += len(pending[program])
+        else:
+            pending.pop(program, None)
+    state["pending_launch_retry"] = {
+        "attempted": attempted, "failed": failed,
+        "remaining": remaining_total, "new_launch_tokens": added,
+    }
+    return state["pending_launch_retry"]
+
+
 async def run_listener(state_path: Path, seconds: int = 210) -> dict[str, Any]:
     state = _load(state_path)
     subscriptions = {}
@@ -429,6 +489,8 @@ async def run_listener(state_path: Path, seconds: int = 210) -> dict[str, Any]:
     ws_endpoints = _rpc_ws_endpoints()
     ws_endpoint_index = 0
     programs = (PUMP_PROGRAM, RAYDIUM_LAUNCHLAB_PROGRAM, METEORA_DBC_PROGRAM, HEAVEN_PROGRAM)
+    pending_retry = await asyncio.to_thread(replay_pending_launch_signatures, state, programs)
+    added += int(pending_retry.get("new_launch_tokens") or 0)
     gap_replay = await asyncio.to_thread(replay_program_gaps, state, programs)
     added += int(gap_replay.get("new_launch_tokens") or 0)
     _save(state_path, state)
@@ -485,7 +547,10 @@ async def run_listener(state_path: Path, seconds: int = 210) -> dict[str, Any]:
                         _save(state_path, state)
                     except Exception as exc:
                         errors.append(f"{launchpad} transaction lookup: {type(exc).__name__}: {str(exc)[:140]}")
-                        # Keep the previous cursor so the next bounded gap replay retries it.
+                        # Persist this exact signature: later non-launch notifications may advance
+                        # the program cursor before the next gap replay starts.
+                        queue_pending_launch_signature(state, program_id, signature)
+                        _save(state_path, state)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -503,6 +568,7 @@ async def run_listener(state_path: Path, seconds: int = 210) -> dict[str, Any]:
         "stored_launch_tokens": len(state.get("events") or {}),
         "gap_replay": gap_replay.get("programs", {}),
         "gap_replay_new_launch_tokens": gap_replay.get("new_launch_tokens", 0),
+        "pending_launch_retry": state.get("pending_launch_retry", {}),
         "errors": errors[:20],
     }
 
