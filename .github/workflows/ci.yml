@@ -57,47 +57,34 @@ jobs:
       - name: Install project
         run: python -m pip install -e .
       - name: Restore latest recommendation state checkpoint
-        id: restore_recommendation_state
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          previous_run="$(gh run list --workflow ci.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
-          if [ -n "$previous_run" ]; then
-            artifact_id="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$previous_run/artifacts" --jq '.artifacts[] | select(.name == "recommendation-state" and .expired == false) | .id' | head -n 1)"
-            if [ -n "$artifact_id" ]; then
-              mkdir -p /tmp/recommendation-state
-              # A failed restore must stop this run; never upload the checkout's
-              # older state as if it were the latest durable checkpoint.
-              gh run download "$previous_run" --name recommendation-state --dir /tmp/recommendation-state
-              for name in recommendation_tracker.json recommendation_followup_alerts.json telegram_sent.json; do
-                if [ -f "/tmp/recommendation-state/$name" ]; then
-                  target="data/$name"
-                  if [ ! -f "$target" ]; then
-                    cp "/tmp/recommendation-state/$name" "$target"
-                  elif python - "/tmp/recommendation-state/$name" "$target" <<'PY'
-          import json, sys
-          from datetime import datetime
-          def stamp(path):
-              with open(path, encoding="utf-8") as stream:
-                  value = json.load(stream)
-              raw = value.get("updated_at") if isinstance(value, dict) else None
-              if not isinstance(raw, str) or not raw.strip():
-                  raise ValueError("checkpoint has no comparable updated_at")
-              parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-              if parsed.tzinfo is None:
-                  raise ValueError("checkpoint timestamp has no timezone")
-              return parsed
-          raise SystemExit(0 if stamp(sys.argv[1]) > stamp(sys.argv[2]) else 1)
-          PY
-                  then
-                    cp "/tmp/recommendation-state/$name" "$target"
+          previous_run_and_sha="$(gh run list --workflow ci.yml --branch main --status completed --limit 1 --json databaseId,headSha --jq '.[0] | [.databaseId // "", .headSha // ""] | @tsv')"
+          IFS=$'\t' read -r previous_run previous_sha <<< "$previous_run_and_sha"
+          if [ -n "$previous_run" ] && [ -n "$previous_sha" ]; then
+            rm -rf /tmp/recommendation-state
+            mkdir -p /tmp/recommendation-state
+            if gh run download "$previous_run" --name recommendation-state --dir /tmp/recommendation-state; then
+              if git merge-base --is-ancestor "$previous_sha" "$GITHUB_SHA"; then
+                for name in recommendation_tracker.json recommendation_followup_alerts.json telegram_sent.json; do
+                  checkpoint_file="/tmp/recommendation-state/$name"
+                  if [ -f "$checkpoint_file" ]; then
+                    if git diff --quiet "$previous_sha" "$GITHUB_SHA" -- "data/$name"; then
+                      cp "$checkpoint_file" "data/$name"
+                    else
+                      echo "Keeping newer git state for data/$name; it changed after checkpoint commit $previous_sha"
+                    fi
                   fi
-                fi
-              done
+                done
+              else
+                echo "Skipping checkpoint from non-ancestor commit $previous_sha"
+              fi
+            else
+              echo "Checkpoint download failed; preserving checked-out git state"
             fi
           fi
-          echo "checkpoint_ready=true" >> "$GITHUB_OUTPUT"
       - name: Live smoke-test Genius.fun BNB factory scanner
         if: github.ref == 'refs/heads/feature/strict-golden-only-alerts'
         env:
@@ -125,6 +112,7 @@ jobs:
       - name: Collect public multi-chain market snapshot
         env:
           TOKEN_LIMIT: "30"
+          GITHUB_TOKEN: ${{ github.ref == 'refs/heads/main' && github.token || '' }}
           AVE_API_KEY: ${{ secrets.AVE_API_KEY }}
           GOPLUS_API_KEY: ${{ secrets.GOPLUS_API_KEY }}
           GMGN_API_KEY: ${{ secrets.GMGN_API_KEY }}
