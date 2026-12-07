@@ -22,13 +22,15 @@ def _optional_bool(value: Any) -> bool | None:
     """Parse an explicit boolean provider field; unknown strings are not truthy."""
     if isinstance(value, bool):
         return value
-    if isinstance(value, (int, float)) and value in (0, 1):
+    # GoPlus documents this field as "1" = locked and "0" = unlocked.
+    # Do not broaden the security meaning to undocumented decimal/text aliases.
+    if isinstance(value, int) and value in (0, 1):
         return bool(value)
     if isinstance(value, str):
-        normalized = value.strip().lower()
-        if normalized in {"1", "1.0", "true", "yes", "y"}:
+        normalized = value.strip()
+        if normalized == "1":
             return True
-        if normalized in {"0", "0.0", "false", "no", "n"}:
+        if normalized == "0":
             return False
     return None
 
