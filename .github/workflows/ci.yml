@@ -103,6 +103,8 @@ jobs:
           if [ -f data/golden_telegram_state.json ]; then git add data/golden_telegram_state.json; fi
           if [ -f data/radar_activity_alert_state.json ]; then git add data/radar_activity_alert_state.json; fi
           if [ -f data/no_recommendation_digest_state.json ]; then git add data/no_recommendation_digest_state.json; fi
+          if [ -f data/recommendation_tracker.json ]; then git add data/recommendation_tracker.json; fi
+          if [ -f data/recommendation_followup_alerts.json ]; then git add data/recommendation_followup_alerts.json; fi
           if [ -f data/flap_launch_seen.json ]; then git add data/flap_launch_seen.json; fi
           if [ -f data/wallets.jsonl ]; then git add data/wallets.jsonl; fi
           if [ -f data/public_wallets_history.jsonl ]; then git add data/public_wallets_history.jsonl; fi
