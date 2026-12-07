@@ -138,7 +138,7 @@ class CrossTokenWalletTests(unittest.TestCase):
                 "wallet_address": "WALLET", "first_buy_timestamp": 100,
             }])
             with path.open("a", encoding="utf-8") as stream:
-                stream.write("{broken json\\n")
+                stream.write("{broken json\n")
             result = record_cross_token_early_buyers(path, [{
                 "scan_id": "scan-2", "chain": "solana", "token_address": "TOKEN-B",
                 "wallet_address": "WALLET", "first_buy_timestamp": 200,
@@ -162,7 +162,7 @@ class CrossTokenWalletTests(unittest.TestCase):
         result = build_cross_token_association_graph([
             {"chain": "ethereum", "token_address": "0xTOKEN", "wallet_address": "0xAa",
              "direct_funders": ["0xFf"]},
-            {"chain": "ethereum", "token_address": "0xTOKEN", "wallet_address": "0xaa",
+            {"chain": "ethereum", "token_address": "0xTOKEN", "wallet_address": "0xBb",
              "direct_funders": ["0xff"]},
         ])
         self.assertEqual(result["cluster_count"], 1)
