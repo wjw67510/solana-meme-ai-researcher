@@ -353,6 +353,8 @@ def analyze_pair(pair: dict[str, Any], chain: str | None = None, profile: dict[s
 
 def run_research(limit: int = 30) -> dict[str, Any]:
     started = datetime.now(timezone.utc)
+    # One shared cap covers swap identity, creator-funding and mint-authority RPCs.
+    rpc_http_request_budget = {"remaining": 40, "used": 0, "signatures_attempted": 0}
     errors: list[str] = []
     results: list[dict[str, Any]] = []
     discovered_by_chain: dict[str, int] = {}
@@ -612,7 +614,6 @@ def run_research(limit: int = 30) -> dict[str, Any]:
     wallet_flow_requests = 0
     wallet_flow_rpc_signature_cap = 40
     wallet_flow_rpc_signatures_checked = 0
-    wallet_flow_rpc_http_request_budget = {"remaining": 40, "used": 0, "signatures_attempted": 0}
     gecko_trade_rate_limited = False
     gecko_trade_skipped_after_limit = 0
     funding_wallet_lookup_cap = 10
@@ -647,17 +648,17 @@ def run_research(limit: int = 30) -> dict[str, Any]:
                 rpc_signatures_for_pool = min(30, remaining_rpc_budget)
                 rpc_lookup_enabled = (
                     chain == "solana" and rpc_signatures_for_pool > 0
-                    and wallet_flow_rpc_http_request_budget["remaining"] > 0
+                    and rpc_http_request_budget["remaining"] > 0
                 )
                 trades = fetch_gecko_pool_trades(
                     get_json, chain, str(target.get("pair_address")),
                     post_json=post_json if rpc_lookup_enabled else None,
                     max_rpc_signatures=max(1, rpc_signatures_for_pool),
-                    rpc_request_budget=wallet_flow_rpc_http_request_budget,
+                    rpc_request_budget=rpc_http_request_budget,
                 )
                 if rpc_lookup_enabled:
                     wallet_flow_rpc_signatures_checked = (
-                        wallet_flow_rpc_http_request_budget["signatures_attempted"]
+                        rpc_http_request_budget["signatures_attempted"]
                     )
                 funding_lookup_wallets = {}
                 if chain == "solana":
@@ -680,6 +681,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
                         funding_lookup_wallets.update(fetch_direct_funding_edges(
                             [wallet], first_buy_ts, max_wallets=1,
                             max_signatures_per_wallet=12, lookback_seconds=86400,
+                            rpc_request_budget=rpc_http_request_budget,
                         ))
                     for wallet, edges in funding_lookup_wallets.items():
                         first_buy_ts = first_buys.get(wallet)
@@ -832,9 +834,9 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "pool_trade_feeds_skipped_by_request_budget": wallet_flow_budget_skipped,
         "rpc_signature_lookups_attempted": wallet_flow_rpc_signatures_checked,
         "rpc_signature_lookup_budget": wallet_flow_rpc_signature_cap,
-        "rpc_http_requests_attempted": wallet_flow_rpc_http_request_budget["used"],
+        "rpc_http_requests_attempted": rpc_http_request_budget["used"],
         "rpc_http_request_budget": 40,
-        "rpc_signatures_attempted": wallet_flow_rpc_http_request_budget["signatures_attempted"],
+        "rpc_signatures_attempted": rpc_http_request_budget["signatures_attempted"],
         "gecko_terminal_rate_limited": gecko_trade_rate_limited,
         "pool_trade_feeds_skipped_after_rate_limit": gecko_trade_skipped_after_limit,
         "max_pools_per_chain": 3,
@@ -973,7 +975,9 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             for provider_name, fetcher in (
                 ("RugCheck", lambda: fetch_rugcheck_security(address, get_json)),
                 ("GoPlusSolanaBeta", lambda: fetch_goplus_solana_security(address, get_json)),
-                ("SolanaRPC", lambda: fetch_solana_mint_authority_rpc(address, post_json)),
+                ("SolanaRPC", lambda: fetch_solana_mint_authority_rpc(
+                    address, post_json, request_budget=rpc_http_request_budget
+                )),
             ):
                 try:
                     provider_results.append((provider_name, fetcher()))
