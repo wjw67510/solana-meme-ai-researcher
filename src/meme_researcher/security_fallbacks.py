@@ -139,6 +139,20 @@ def fetch_goplus_security(chain: str, address: str, get_json) -> dict[str, Any]:
         except (TypeError, ValueError):
             return value
 
+    invalid_fields = []
+    if raw_creator_percent is not None and not creator_percent_valid:
+        invalid_fields.append("creator_percent")
+    if isinstance(normalized_holders, list) and normalized_holders and (
+        len(normalized_holders) < 10 or any(
+            not isinstance(item, dict) or item.get("percent") is None
+            or isinstance(item.get("percent"), bool) or not _valid_ratio(item.get("percent"))
+            for item in normalized_holders[:10]
+        )
+    ):
+        invalid_fields.append("token_holders_rank.percent")
+    if lp_analysis and lp_analysis.get("invalid_percentage_rows", 0):
+        invalid_fields.append("lp_holder_percentages")
+
     normalized = {
         "is_honeypot": _first(row, "is_honeypot", "honeypot"),
         "cannot_buy": _first(row, "cannot_buy"),
@@ -151,6 +165,7 @@ def fetch_goplus_security(chain: str, address: str, get_json) -> dict[str, Any]:
         "is_proxy": _first(row, "is_proxy"),
         "creator_percent": creator_percent,
         "creator_percent_valid": creator_percent_valid,
+        "invalid_fields": sorted(set(invalid_fields)),
         "token_holders_rank": normalized_holders,
         "lp_holder_analysis": lp_analysis,
         "buy_tax": percentage_points(_first(row, "buy_tax")),
