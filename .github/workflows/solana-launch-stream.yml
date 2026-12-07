@@ -34,7 +34,7 @@ jobs:
           SOLANA_LAUNCH_STATE: data/solana_launch_events.json
         run: python -m meme_researcher.solana_launch_stream
       - name: Persist launch event ledger
-        if: always() && steps.scan.outcome == 'success'
+        if: always()
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
