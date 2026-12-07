@@ -767,3 +767,62 @@ class RadarIntegratedFlowQualityTests(unittest.TestCase):
         self.assertIn("首次观测基准市值", message)
         self.assertIn("不是开盘价、发行价或历史最低价", message)
         self.assertIn("首次观测时池龄：17.00小时", message)
+
+
+    def test_pending_security_alert_retries_after_delivery_failure_and_shows_observed_risks(self):
+        from meme_researcher.telegram import send_recommendation_followup_alerts
+        from meme_researcher.identity import token_identity
+        summary = {"records": [{
+            "chain": "solana", "token_address": "MintPendingRetry", "token_symbol": "PEND",
+            "status": "数据不足", "security_alert_pending": True,
+            "security_alert_this_run": False,
+            "security_alert_pending_reasons": ["历史安全快照缺少原始风险标记，已重建身份基线"],
+            "security_alert_pending_observed_risks": ["RugCheck 高风险：LP unlocked"],
+            "security_review": {"status": "partial", "complete": False},
+        }]}
+        env = {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
+            state = Path(folder) / "followups.json"
+            with patch("meme_researcher.telegram._send_text", return_value={"status": "failed", "message": "temporary"}) as mocked:
+                failed = send_recommendation_followup_alerts(summary, state)
+            self.assertEqual(failed["status"], "partial_or_failed")
+            self.assertEqual(failed["sent"], 0)
+            self.assertEqual(failed["sent_identities"], [])
+            self.assertFalse(state.exists())
+
+            with patch("meme_researcher.telegram._send_text", return_value={"status": "sent"}) as mocked:
+                sent = send_recommendation_followup_alerts(summary, state)
+            self.assertEqual(sent["status"], "sent")
+            self.assertEqual(sent["sent"], 1)
+            self.assertEqual(sent["sent_identities"], [token_identity("solana", "MintPendingRetry")])
+            message = mocked.call_args.args[2]
+            self.assertIn("本轮观察到的风险（不代表已确认新增）", message)
+            self.assertIn("RugCheck 高风险：LP unlocked", message)
+            self.assertNotIn("新增安全风险标记：RugCheck 高风险：LP unlocked", message)
+            self.assertTrue(state.exists())
+
+    def test_followup_send_limit_does_not_starve_pending_rows_after_first_ten(self):
+        from meme_researcher.telegram import send_recommendation_followup_alerts
+        records = [{
+            "chain": "solana", "token_address": f"MintPending{i}", "token_symbol": f"P{i}",
+            "status": "数据不足", "security_alert_pending": True,
+            "security_alert_pending_reasons": [f"风险变化{i}"],
+            "security_alert_pending_observed_risks": [f"观察风险{i}"],
+        } for i in range(12)]
+        summary = {"records": records}
+        env = {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
+            state = Path(folder) / "followups.json"
+            with patch("meme_researcher.telegram._send_text", return_value={"status": "sent"}) as mocked:
+                first = send_recommendation_followup_alerts(summary, state)
+            self.assertEqual(first["sent"], 10)
+            self.assertEqual(first["pending_unsent_count"], 2)
+            self.assertEqual(mocked.call_count, 10)
+
+            with patch("meme_researcher.telegram._send_text", return_value={"status": "sent"}) as mocked:
+                second = send_recommendation_followup_alerts(summary, state)
+            self.assertEqual(second["sent"], 2)
+            self.assertEqual(second["pending_unsent_count"], 0)
+            self.assertEqual(mocked.call_count, 2)
+            self.assertEqual(len(second["sent_identities"]), 12)
+
