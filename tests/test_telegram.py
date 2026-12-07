@@ -508,6 +508,43 @@ class NoRecommendationDigestTests(unittest.TestCase):
         self.assertEqual(result["sent"], 0)
         mocked.assert_not_called()
 
+
+    def test_stale_security_candidate_does_not_block_later_fresh_candidate(self):
+        from datetime import datetime, timezone, timedelta
+        from pathlib import Path
+        from meme_researcher.telegram import send_candidate_alerts
+        now = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
+        base = {
+            "chain": "solana", "gem_grade": "STRONG_WATCH",
+            "trade_action": "可考虑买入", "security_checked": True,
+            "security_complete": True, "security_fresh": True,
+            "token_name": "Fresh candidate", "token_symbol": "FRESH",
+        }
+        stale = {
+            **base, "token_address": "MintStaleFirst",
+            "security_checked_at": (now - timedelta(minutes=16)).isoformat(),
+        }
+        fresh = {
+            **base, "token_address": "MintFreshSecond",
+            "security_checked_at": now.isoformat(),
+        }
+        report = {"generated_at": now.isoformat(),
+                  "decision_summary": {"top_candidates": [stale, fresh]}}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"
+        }), patch("meme_researcher.telegram._send_text", return_value={"status": "sent"}) as sender:
+            state_path = Path(folder) / "sent.json"
+            result = send_candidate_alerts(
+                report, state_path, now_provider=lambda: now
+            )
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+        self.assertEqual(result["status"], "sent")
+        self.assertEqual(result["sent"], 1)
+        self.assertEqual(result["rejected_candidates"][0]["token_address"], "MintStaleFirst")
+        self.assertEqual(set(state), {"solana:MintFreshSecond"})
+        self.assertEqual(sender.call_count, 2)
+
+
     def test_candidate_alert_rejects_missing_security_timestamp(self):
         from datetime import datetime, timezone
         from pathlib import Path
