@@ -280,6 +280,20 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("15m:明确卖出0/返回记录未见卖出0/窗口未覆盖2", text)
         self.assertIn("返回记录未见卖出不代表钱包仍持有", text)
 
+    def test_launch_timestamp_normalization_accepts_seconds_milliseconds_and_iso(self):
+        from meme_researcher.pipeline import _launch_timestamp_unix
+        self.assertEqual(_launch_timestamp_unix(1700000000), 1700000000)
+        self.assertEqual(_launch_timestamp_unix(1700000000000), 1700000000)
+        self.assertEqual(_launch_timestamp_unix("2023-11-14T22:13:20Z"), 1700000000)
+        self.assertEqual(_launch_timestamp_unix("2023-11-15T06:13:20+08:00"), 1700000000)
+
+    def test_launch_timestamp_normalization_rejects_future_and_malformed_values(self):
+        from meme_researcher.pipeline import _launch_timestamp_unix
+        self.assertIsNone(_launch_timestamp_unix(True))
+        self.assertIsNone(_launch_timestamp_unix("not-a-time"))
+        self.assertIsNone(_launch_timestamp_unix(datetime.now(timezone.utc).timestamp() + 3600))
+
+
 
 class HistoryTests(unittest.TestCase):
     def test_adjacent_snapshots_measure_forward_change(self):
