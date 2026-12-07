@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from meme_researcher.cross_token_wallets import build_cross_token_association_graph, record_cross_token_early_buyers
+from meme_researcher.cross_token_wallets import (build_cross_token_association_graph, record_cross_token_early_buyers, load_cross_token_wallet_history, update_wallet_forward_performance)
 
 
 class CrossTokenWalletTests(unittest.TestCase):
@@ -168,6 +168,72 @@ class CrossTokenWalletTests(unittest.TestCase):
         self.assertEqual(result["cluster_count"], 1)
         self.assertEqual(result["direct_funder_clusters"][0]["funder_wallet"], "0xff")
         self.assertEqual(result["direct_funder_clusters"][0]["recipient_wallet_count"], 2)
+
+
+    def test_wallet_history_loader_skips_bad_rows_without_losing_valid_rows(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "wallets.jsonl"
+            path.write_text(
+                json.dumps({"chain": "solana", "token_address": "A", "wallet_address": "W"}) +
+                "\\n{bad json\\n" + json.dumps(["not", "an", "object"]) + "\\n" +
+                json.dumps({"chain": "solana", "token_address": "B", "wallet_address": "W"}) + "\\n",
+                encoding="utf-8",
+            )
+            result = load_cross_token_wallet_history(path)
+            self.assertEqual(result["status"], "observed")
+            self.assertEqual(len(result["rows"]), 2)
+            self.assertEqual(result["malformed_rows"], 2)
+
+    def test_forward_performance_survives_corrupt_history_line_and_reports_distribution(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "wallets.jsonl"
+            rows = [
+                {"chain": "solana", "token_address": "TOKEN-A", "wallet_address": "W",
+                 "price_observed_at": 100, "entry_price_usd": 1.0},
+                {"chain": "solana", "token_address": "TOKEN-B", "wallet_address": "W",
+                 "price_observed_at": 100, "entry_price_usd": 1.0},
+            ]
+            path.write_text(
+                "".join(json.dumps(row) + "\\n" for row in rows) + "{broken json\\n",
+                encoding="utf-8",
+            )
+            result = update_wallet_forward_performance(
+                path,
+                [
+                    {"chain": "solana", "token_address": "TOKEN-A", "price_usd": 2.0},
+                    {"chain": "solana", "token_address": "TOKEN-B", "price_usd": 0.5},
+                ],
+                observed_at=1000,
+                horizons={"15m": 900},
+                grace_seconds={"15m": 300},
+            )
+            profile = result["wallet_samples"]["W"]["15m"]
+            self.assertEqual(result["matched_updates"], 2)
+            self.assertEqual(result["malformed_history_rows"], 1)
+            self.assertEqual(profile["sample_count"], 2)
+            self.assertEqual(profile["positive_sample_count"], 1)
+            self.assertEqual(profile["negative_sample_count"], 1)
+            self.assertEqual(profile["median_token_return_pct"], 25.0)
+            self.assertEqual(profile["best_observed_token_return_pct"], 100.0)
+            self.assertEqual(profile["worst_observed_token_return_pct"], -50.0)
+            self.assertEqual(profile["evidence_grade"], "PRELIMINARY")
+
+    def test_non_finite_observation_time_never_creates_forward_sample(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "wallets.jsonl"
+            path.write_text(json.dumps({
+                "chain": "solana", "token_address": "TOKEN", "wallet_address": "W",
+                "price_observed_at": 100, "entry_price_usd": 1.0,
+            }) + "\\n", encoding="utf-8")
+            result = update_wallet_forward_performance(
+                path,
+                [{"chain": "solana", "token_address": "TOKEN", "price_usd": 2.0}],
+                observed_at=float("nan"),
+                horizons={"15m": 900},
+            )
+            self.assertEqual(result["matched_updates"], 0)
+            self.assertEqual(result["status"], "awaiting_horizon_data")
+            self.assertNotIn("forward_returns", json.loads(path.read_text().strip()))
 
 
 if __name__ == "__main__":
