@@ -886,6 +886,11 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             candidate["ave_security_missing_fields"] = sorted(set(
                 field for group in missing_sets for field in group
             ))
+            invalid_sets = [ave.get("ave_security_invalid_fields") or [],
+                            gp_normalized.get("invalid_fields") or []]
+            candidate["ave_security_invalid_fields"] = sorted(set(
+                field for group in invalid_sets for field in group
+            ))
             risk_flags = []
             for source_summary in (ave, gp_summary):
                 risk_flags.extend(source_summary.get("ave_risk_flags") or [])
