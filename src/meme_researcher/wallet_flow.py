@@ -506,7 +506,7 @@ def analyze_early_wallet_flow(
             "observed_sell_transactions": sell_transactions,
             "observed_sell_token_amount": round(observed_sell_amount, 12),
             "early_buy_token_amount": round(cohort_buy_amount, 12),
-            "observed_sell_flow_vs_early_buy_flow_pct": round(observed_sell_amount / cohort_buy_amount * 100, 2) if cohort_buy_amount > 0 else None,
+            "observed_sell_flow_vs_early_buy_flow_pct": round(observed_sell_amount / cohort_buy_amount * 100, 2) if cohort_buy_amount > 0 and (observed_sell_amount > 0 or awaiting_wallets == 0) else None,
             "top_seller_share_of_observed_sell_flow_pct": round(top_seller_share, 2) if top_seller_share is not None else None,
             "measure": "observed_pool_sell_flow_vs_first_5m_buy_flow_not_wallet_holdings",
             "coverage_note": "每个钱包从首次买入时间起算窗口；仅统计窗口内明确标记的池内卖出。feed_reached 仅代表返回记录时间已越过窗口，不证明完整成交覆盖；比例不是持仓卖出比例，可能因窗口外买入/卖出、重复成交及数据缺失而偏离。",
