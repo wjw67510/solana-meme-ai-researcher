@@ -37,6 +37,22 @@ def strong_candidate(security_checked=True):
 
 
 class StrictGoldenGateTests(unittest.TestCase):
+
+    def test_ave_explicit_high_risk_flag_blocks_strong_candidate(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["ave_risk_flags"] = ["AVE 明确标记为高风险：high"]
+        result = assess_token(candidate)
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+        self.assertTrue(any("明确标记为高风险" in item for item in result["objections"]))
+
+    def test_closed_or_unknown_evm_source_blocks_strong_candidate(self):
+        for value in (False, None):
+            candidate = strong_candidate(security_checked=True)
+            candidate["chain"] = "base"
+            candidate["contract_source_verified"] = value
+            result = assess_token(candidate)
+            self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+            self.assertTrue(any("合约源码" in item for item in result["objections"]))
     def test_contract_risk_unknown_blocks_strong_candidate(self):
         result = assess_token(strong_candidate(security_checked=False))
         self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
