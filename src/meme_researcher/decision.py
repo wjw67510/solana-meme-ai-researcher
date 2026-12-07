@@ -26,6 +26,8 @@ def _finite_number(value: Any) -> float | None:
 def _invalid_numeric_observations(x: dict[str, Any]) -> list[str]:
     """Hard-block malformed or impossible supplied market metrics from recommendation."""
     blockers: list[str] = []
+    if x.get("ave_price_change_24h_invalid") is True:
+        blockers.append("数据质量硬拦截：AVE 曾返回格式无效的24小时价格变化，不能用其他来源的数值掩盖该异常")
     nonnegative_fields = {
         "pool_age_hours": "交易池年龄",
         "liquidity_usd": "流动性",
