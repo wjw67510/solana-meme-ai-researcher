@@ -1335,6 +1335,26 @@ def main() -> int:
     report = run_research(limit)
     history_path = output.parent / "data" / "snapshots.jsonl"
     report["creator_history_review"] = analyze_creator_history(report.get("results", []), history_path)
+    # Apply creator-history hard blocks before recommendation alerts and persistence.
+    creator_history_blocked = sum(1 for item in report.get("results", []) if item.get("creator_history_hard_block") is True)
+    by_chain = {
+        chain: build_decisions([item for item in report.get("results", []) if item.get("chain") == chain])
+        for chain in ("solana", "bsc", "base", "ethereum")
+    }
+    top_candidates = [
+        dict(candidate, chain=chain)
+        for chain, decision in by_chain.items()
+        for candidate in decision.get("top_candidates", [])
+    ]
+    report["decision_summary"] = {
+        "summary": "创建者历史重复严重回撤也属于硬拦截；只展示通过严格多源、安全、流动性和钱包风险门槛的重点候选。",
+        "status": "STRONG_CANDIDATES_AVAILABLE" if top_candidates else "NO_STRONG_CANDIDATES",
+        "by_chain": by_chain,
+        "top_candidates": top_candidates,
+        "creator_history_hard_blocked_count": creator_history_blocked,
+    }
+    if isinstance(report.get("scan_audit"), dict):
+        report["scan_audit"]["recommendation_count"] = sum(int(item.get("shortlist_count") or 0) for item in by_chain.values())
     report["candidate_rechecks"] = compare_candidate_rechecks(history_path, report.get("results", []))
     recommendation_tracker_path = history_path.parent / "recommendation_tracker.json"
     tracked_targets = load_recommendation_targets(recommendation_tracker_path, limit=20)
