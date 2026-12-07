@@ -35,7 +35,7 @@ def load_recommendation_targets(path: Path, limit: int = 20) -> list[dict[str, A
         row for row in rows
         if isinstance(row, dict) and row.get("chain") and row.get("token_address")
     ]
-    valid.sort(key=lambda row: str(row.get("last_attempt_at") or row.get("last_checked_at") or row.get("recommended_at") or ""), reverse=True)
+    valid.sort(key=lambda row: str(row.get("last_attempt_at") or row.get("last_checked_at") or row.get("recommended_at") or ""))
     return valid[:max(0, min(int(limit), 50))]
 
 
