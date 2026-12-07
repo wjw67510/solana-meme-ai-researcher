@@ -351,6 +351,18 @@ def analyze_pair(pair: dict[str, Any], chain: str | None = None, profile: dict[s
     }
 
 
+def _merge_ave_market_metrics(existing: dict[str, Any], ave_candidate: dict[str, Any]) -> None:
+    """Fill unknown/launchpad-placeholder market fields without erasing observed zeroes."""
+    launchpad_placeholder = existing.get("dex") == "unindexed_launchpad"
+    for field in ("price_usd", "liquidity_usd", "volume_24h_usd", "buys_24h", "sells_24h"):
+        current = existing.get(field)
+        incoming = ave_candidate.get(field)
+        if incoming is None:
+            continue
+        if current is None or (launchpad_placeholder and current == 0):
+            existing[field] = incoming
+
+
 def run_research(limit: int = 30) -> dict[str, Any]:
     started = datetime.now(timezone.utc)
     errors: list[str] = []
@@ -579,11 +591,14 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             existing['sources'] = sorted(set(existing.get('sources', ['DexScreener']) + ['AVE']))
             existing['ave_source_topics'] = sorted(set(existing.get('ave_source_topics', []) + candidate.get('ave_source_topics', [])))
             existing['ave_price_change_24h_pct'] = candidate.get('price_change_24h_pct')
+            existing['ave_price_change_24h_invalid'] = (
+                existing.get('ave_price_change_24h_invalid') is True
+                or candidate.get('ave_price_change_24h_invalid') is True
+            )
             existing['holders'] = candidate.get('holders')
             existing['ave_url'] = candidate.get('url')
             existing['ave_created_at'] = candidate.get('ave_created_at')
-            for field in ('price_usd', 'liquidity_usd', 'volume_24h_usd', 'buys_24h', 'sells_24h'):
-                if not existing.get(field): existing[field] = candidate.get(field)
+            _merge_ave_market_metrics(existing, candidate)
         else:
             candidate['sources'] = ['AVE']
             candidate['price_change_24h_pct'] = float(candidate.get('price_change_24h_pct') or 0)
