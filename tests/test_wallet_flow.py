@@ -78,6 +78,7 @@ class EarlyWalletFlowTests(unittest.TestCase):
         self.assertEqual(behavior["shared_funder_early_seller_clusters"], {"CREATOR": ["A", "B"]})
         self.assertEqual(behavior["funding_link_status"], "observed")
         self.assertEqual(behavior["decoded_native_transfer_rows"], 3)
+        self.assertNotIn("decoded_native_transfers", result["missing"])
 
     def test_funding_edges_without_signature_or_timestamp_are_not_evidence(self):
         rows = [
@@ -102,6 +103,52 @@ class EarlyWalletFlowTests(unittest.TestCase):
         behavior = analyze_early_wallet_flow(rows, 1000, creator_wallet="CREATOR")["wallet_behavior"]
         self.assertEqual(behavior["decoded_native_transfer_rows"], 0)
         self.assertEqual(behavior["creator_funded_early_buyers"], [])
+
+    def test_rejected_funding_edges_are_reported_as_missing_evidence(self):
+        result = analyze_early_wallet_flow([
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 1,
+             "native_transfers": [{"source": "CREATOR", "destination": "A", "amount": 0.5,
+                                   "timestamp": 1000}]},
+        ], 1000, creator_wallet="CREATOR")
+        self.assertEqual(result["wallet_behavior"]["decoded_native_transfer_rows"], 0)
+        self.assertEqual(result["wallet_behavior"]["funding_link_status"], "unknown_no_decoded_native_transfers")
+        self.assertIn("decoded_native_transfers", result["missing"])
+
+    def test_valid_funding_edges_cover_24_hour_window_boundaries(self):
+        for transfer_ts in (92800, 13600, 100000):
+            with self.subTest(transfer_timestamp=transfer_ts):
+                result = analyze_early_wallet_flow([
+                    {"timestamp": 100000, "wallet_address": "A", "side": "buy", "token_delta": 1,
+                     "native_transfers": [{"source": "CREATOR", "destination": "A", "amount": 0.5,
+                                           "timestamp": transfer_ts, "signature": f"sig-{transfer_ts}"}]},
+                ], 100000, creator_wallet="CREATOR")
+                self.assertEqual(result["wallet_behavior"]["decoded_native_transfer_rows"], 1)
+                self.assertEqual(result["creator_funded_wallets"], ["A"])
+                self.assertNotIn("decoded_native_transfers", result["missing"])
+
+    def test_funding_edges_outside_24_hour_window_are_rejected(self):
+        for transfer_ts in (13599, 100001):
+            with self.subTest(transfer_timestamp=transfer_ts):
+                result = analyze_early_wallet_flow([
+                    {"timestamp": 100000, "wallet_address": "A", "side": "buy", "token_delta": 1,
+                     "native_transfers": [{"source": "CREATOR", "destination": "A", "amount": 0.5,
+                                           "timestamp": transfer_ts, "signature": f"sig-{transfer_ts}"}]},
+                ], 100000, creator_wallet="CREATOR")
+                self.assertEqual(result["wallet_behavior"]["decoded_native_transfer_rows"], 0)
+                self.assertEqual(result["creator_funded_wallets"], [])
+                self.assertIn("decoded_native_transfers", result["missing"])
+
+    def test_malformed_funding_timestamps_are_rejected(self):
+        for transfer_ts in (float("nan"), float("inf"), float("-inf"), "not-a-time"):
+            with self.subTest(transfer_timestamp=transfer_ts):
+                result = analyze_early_wallet_flow([
+                    {"timestamp": 100000, "wallet_address": "A", "side": "buy", "token_delta": 1,
+                     "native_transfers": [{"source": "CREATOR", "destination": "A", "amount": 0.5,
+                                           "timestamp": transfer_ts, "signature": "bad-time"}]},
+                ], 100000, creator_wallet="CREATOR")
+                self.assertEqual(result["wallet_behavior"]["decoded_native_transfer_rows"], 0)
+                self.assertEqual(result["creator_funded_wallets"], [])
+                self.assertIn("decoded_native_transfers", result["missing"])
 
     def test_funding_transfer_older_than_24_hours_is_not_linked(self):
         rows = [
