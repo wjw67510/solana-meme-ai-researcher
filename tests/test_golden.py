@@ -310,7 +310,7 @@ class GoldenTrackerTests(unittest.TestCase):
             refreshed = update_golden_tracker(path, [{
                 "chain": "ethereum", "token_address": "0xLaterPool",
                 "market_cap_usd": 1100,
-                "pool_created_at_unix": 1796717903,
+                "pool_created_at_unix": 1796631503,
             }], "2026-12-07T10:28:02+00:00")
             row = refreshed["tokens"]["ethereum:0xlaterpool"]
             self.assertEqual(row["first_seen_at"], original_first_seen)
