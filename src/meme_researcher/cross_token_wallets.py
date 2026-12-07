@@ -181,8 +181,8 @@ def update_wallet_forward_performance(
     Entry is the scanner's first available pool price, NOT the wallet's execution
     price. Outcomes are therefore token-price proxies, not wallet PnL.
     """
-    horizons = horizons or {"15m": 900, "1h": 3600, "6h": 21600}
-    grace_seconds = grace_seconds or {"15m": 900, "1h": 1800, "6h": 7200}
+    horizons = horizons or {"5m": 300, "15m": 900, "1h": 3600, "6h": 21600}
+    grace_seconds = grace_seconds or {"5m": 300, "15m": 900, "1h": 1800, "6h": 7200}
     history = load_cross_token_wallet_history(path)
     rows = history["rows"]
     if history["status"] == "history_unavailable":
