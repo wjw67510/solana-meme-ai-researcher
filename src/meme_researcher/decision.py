@@ -66,6 +66,7 @@ def _invalid_numeric_observations(x: dict[str, Any]) -> list[str]:
         ("gmgn_dev_team_hold_rate", "GMGN开发团队持仓比例"),
         ("gmgn_insider_rate", "GMGN内幕交易比例"),
         ("gmgn_bundler_rate", "GMGN Bundler比例"),
+        ("gmgn_creator_hold_rate", "GMGN创建者持仓比例"),
     ):
         raw = x.get(key)
         if raw is None:
@@ -570,6 +571,9 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     gmgn_dev = x.get("gmgn_dev_team_hold_rate")
     if gmgn_dev is not None and _num(gmgn_dev) > 0.30:
         objections.append(f"GMGN 开发团队持仓比例偏高（{_num(gmgn_dev):.1%}）")
+    gmgn_creator = x.get("gmgn_creator_hold_rate")
+    if gmgn_creator is not None and _num(gmgn_creator) > 0.05:
+        objections.append(f"GMGN 创建者持仓比例偏高（{_num(gmgn_creator):.1%}）")
     gmgn_insider = x.get("gmgn_insider_rate")
     if gmgn_insider is not None and _num(gmgn_insider) > 0.30:
         objections.append(f"GMGN 内幕/老鼠仓交易占比偏高（{_num(gmgn_insider):.1%}）")
