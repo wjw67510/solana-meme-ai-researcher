@@ -338,8 +338,12 @@ def _wash_trade_diagnostics(valid: list[dict[str, Any]]) -> dict[str, Any]:
 def assess_turnover_quality(window: dict[str, Any]) -> dict[str, Any]:
     """Classify turnover conservatively; inconsistent or malformed evidence stays unknown."""
     unknown = {
-        "status": "UNKNOWN", "transactions": None, "unique_wallets": None,
-        "transactions_per_wallet": None,
+        "status": "UNKNOWN",
+        "transactions": None, "buy_transactions": None, "sell_transactions": None,
+        "independent_buyers": None, "independent_sellers": None,
+        "unique_wallets": None, "transactions_per_wallet": None,
+        "repeat_buyer_rate_pct": None, "top_buyer_token_share_pct": None,
+        "net_buy_token_amount": None, "buy_sell_amount_ratio": None,
         "flags": ["交易窗口数据缺失、矛盾或格式异常，无法判断换手质量"],
         "note": "缺失或矛盾数据不得视为安全，也不得作为真实买盘证据。",
     }
