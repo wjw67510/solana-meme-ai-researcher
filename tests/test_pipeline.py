@@ -184,6 +184,31 @@ class PipelineTests(unittest.TestCase):
         self.assertTrue(any("价格波动过大" in item for item in result["objections"]))
 
 
+    def test_markdown_reports_wallet_flow_attempts_failures_and_skips_separately(self):
+        text = render_markdown({
+            "generated_at": "2026-01-01T00:00:00+00:00", "source": "test",
+            "discovered_profiles": 0, "analyzed_tokens": 0, "errors": [], "results": [],
+            "wallet_flow_tracking": {
+                "status": "rate_limited",
+                "eligible_pool_trade_feeds": 8,
+                "pool_trade_feeds_requested": 4,
+                "pool_trade_feeds_successful": 3,
+                "pool_trade_feeds_failed": 1,
+                "pool_trade_feeds_skipped_by_request_budget": 0,
+                "pool_trade_feeds_skipped_after_rate_limit": 4,
+                "provider_errors": 1,
+                "pools_with_verified_buy_wallets": 2,
+                "funding_wallets_checked": 0,
+                "funding_wallet_lookup_cap": 10,
+                "note": "test coverage note",
+            },
+        })
+        self.assertIn("符合追踪条件的交易池：8 个", text)
+        self.assertIn("实际请求/成功/失败：4/3/1 个", text)
+        self.assertIn("因429限流跳过：4 个", text)
+        self.assertIn("本轮状态：rate_limited", text)
+
+
 class HistoryTests(unittest.TestCase):
     def test_adjacent_snapshots_measure_forward_change(self):
         import tempfile
