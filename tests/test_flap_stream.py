@@ -106,7 +106,8 @@ class FlapStatePruningTests(unittest.TestCase):
         token_state = state["_trade_windows"]["0xabc"]
         self.assertEqual(token_state["last_alert"], 0)
         # A timeout or failed second Telegram message leaves the alert retryable.
-        self.assertIsNone(record_trade_event(state, {**base, "trader": "0xwallet-c", "txHash": "tx4"}, now=1003))
+        retry = record_trade_event(state, {**base, "trader": "0xwallet-c", "txHash": "tx4"}, now=1003)
+        self.assertIsNotNone(retry)
         self.assertEqual(token_state["last_alert"], 0)
         self.assertTrue(mark_trade_alert_delivered(state, "0xabc", now=1004))
         self.assertEqual(token_state["last_alert"], 1004)
