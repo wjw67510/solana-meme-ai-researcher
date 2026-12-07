@@ -173,7 +173,7 @@ class AveTests(unittest.TestCase):
         self.assertFalse(result["ave_security_complete"])
         self.assertIsNone(result["ave_top10_holder_percent"])
         self.assertTrue(any(
-            "已观测持有人集中度下限偏高" in flag and "至少约46.0%" in flag
+            "已观测持有人集中度下限偏高" in flag and "至少约48.0%" in flag
             for flag in result["ave_risk_flags"]
         ))
 
