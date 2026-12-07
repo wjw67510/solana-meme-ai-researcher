@@ -687,5 +687,32 @@ class RecommendationTrackerTests(unittest.TestCase):
             self.assertIn("outcome_attribution", result)
 
 
+
+    def test_later_scan_does_not_rewrite_recommendation_time_evidence(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            update_recommendation_tracker(path, [], [{
+                "chain": "base",
+                "token_address": "FrozenEvidence",
+                "price_usd": 1.0,
+                "liquidity_usd": 20000,
+                "contract_source_status": "unverified_or_closed",
+                "creator_history": {"status": "no_prior_observed_tokens"},
+            }], observed_at="2026-12-07T00:00:00+00:00")
+            result = update_recommendation_tracker(path, [{
+                "chain": "base",
+                "token_address": "FrozenEvidence",
+                "price_usd": 0.5,
+                "liquidity_usd": 10000,
+                "contract_source_status": "verified_open_source",
+                "creator_history_hard_block": True,
+                "creator_history": {"status": "observed", "prior_observed_token_count": 4},
+            }], [], observed_at="2026-12-07T00:05:00+00:00")
+            evidence = result["records"][0]["recommendation_evidence"]
+            self.assertEqual(evidence["contract_source_group"], "unverified_or_closed")
+            self.assertEqual(evidence["creator_history_group"], "no_prior_history")
+            self.assertEqual(evidence["entry_liquidity_group"], "10k_to_50k")
+
+
 if __name__ == "__main__":
     unittest.main()
