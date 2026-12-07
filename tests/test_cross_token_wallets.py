@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from meme_researcher.cross_token_wallets import (build_cross_token_association_graph, record_cross_token_early_buyers, load_cross_token_wallet_history, update_wallet_forward_performance)
+from meme_researcher.cross_token_wallets import (build_cross_token_association_graph, record_cross_token_early_buyers, load_cross_token_wallet_history, update_wallet_forward_performance, attach_wallet_track_records)
 
 
 class CrossTokenWalletTests(unittest.TestCase):
@@ -327,3 +327,35 @@ class CrossTokenWalletTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_repeat_early_buyer_profiles_include_chain_scoped_historical_price_track_record(self):
+        repeat = [
+            {"chain": "solana", "wallet_address": "WalletA", "distinct_launch_count": 3,
+             "launches": [{"chain": "solana", "token_address": "A"}]},
+            {"chain": "bsc", "wallet_address": "WalletA", "distinct_launch_count": 2,
+             "launches": [{"chain": "bsc", "token_address": "B"}]},
+        ]
+        samples = {
+            "solana:WalletA": {"horizons": {"5m": {
+                "sample_count": 6, "average_token_return_pct": 18.5,
+                "median_token_return_pct": 4.0, "positive_rate_pct": 66.7
+            }}},
+            "bsc:WalletA": {"horizons": {"5m": {
+                "sample_count": 2, "average_token_return_pct": -22.0,
+                "median_token_return_pct": -20.0, "positive_rate_pct": 0.0
+            }}},
+        }
+        result = attach_wallet_track_records(repeat, samples)
+        self.assertEqual(result[0]["historical_price_track_record"]["5m"]["evidence_grade"], "OBSERVED_5_PLUS")
+        self.assertEqual(result[1]["historical_price_track_record"]["5m"]["average_token_return_pct"], -22.0)
+        self.assertEqual(result[1]["historical_price_track_record"]["5m"]["evidence_grade"], "PRELIMINARY")
+
+    def test_repeat_wallet_without_valid_history_is_not_assigned_zero_performance(self):
+        result = attach_wallet_track_records([
+            {"chain": "solana", "wallet_address": "WalletB", "distinct_launch_count": 2, "launches": []}
+        ], {"solana:WalletB": {"horizons": {"5m": {
+            "sample_count": 0, "average_token_return_pct": 0,
+            "median_token_return_pct": 0, "positive_rate_pct": 0
+        }}}})
+        self.assertEqual(result[0]["historical_price_track_record_status"], "no_valid_horizon_history")
+        self.assertEqual(result[0]["historical_price_track_record"], {})
