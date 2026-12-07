@@ -4,6 +4,30 @@ from datetime import datetime, timezone, timedelta
 from meme_researcher.pipeline import analyze_pair, render_markdown
 
 class PipelineTests(unittest.TestCase):
+    def test_ave_merge_preserves_observed_dex_zeros_and_fills_unknowns(self):
+        from meme_researcher.pipeline import _merge_ave_market_fields
+        dex = {"sources": ["DexScreener"], "liquidity_usd": 0, "volume_24h_usd": None,
+               "buys_24h": 0, "sells_24h": None}
+        ave = {"liquidity_usd": 50000, "volume_24h_usd": 70000,
+               "buys_24h": 12, "sells_24h": 9}
+        _merge_ave_market_fields(dex, ave)
+        self.assertEqual(dex["liquidity_usd"], 0)
+        self.assertEqual(dex["buys_24h"], 0)
+        self.assertEqual(dex["volume_24h_usd"], 70000)
+        self.assertEqual(dex["sells_24h"], 9)
+
+    def test_ave_merge_can_replace_launchpad_zero_placeholders(self):
+        from meme_researcher.pipeline import _merge_ave_market_fields
+        launchpad = {"sources": ["LetsBonk"], "liquidity_usd": 0, "volume_24h_usd": 0,
+                     "buys_24h": 0, "sells_24h": 0}
+        ave = {"liquidity_usd": 50000, "volume_24h_usd": 70000,
+               "buys_24h": 12, "sells_24h": 9}
+        _merge_ave_market_fields(launchpad, ave)
+        self.assertEqual(launchpad["liquidity_usd"], 50000)
+        self.assertEqual(launchpad["volume_24h_usd"], 70000)
+        self.assertEqual(launchpad["buys_24h"], 12)
+        self.assertEqual(launchpad["sells_24h"], 9)
+
     def test_boolean_market_fields_are_not_accepted_as_numeric_evidence(self):
         result = analyze_pair({
             "baseToken": {"address": "MINT", "name": "Bool", "symbol": "BOOL"},
