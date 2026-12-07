@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 
 from meme_researcher.pipeline import analyze_pair, render_markdown
 
+class PipelineTests(unittest.TestCase):
     def test_boolean_market_fields_are_not_accepted_as_numeric_evidence(self):
         result = analyze_pair({
             "baseToken": {"address": "MINT", "name": "Bool", "symbol": "BOOL"},
@@ -37,7 +38,7 @@ from meme_researcher.pipeline import analyze_pair, render_markdown
 
 
 
-class PipelineTests(unittest.TestCase):
+
     def test_provider_boolean_parser_rejects_false_strings_and_non_one_numbers(self):
         from meme_researcher.pipeline import _provider_bool
         for value in (None, False, 0, 2, float("nan"), "false", "0", "no", "", "unknown"):
