@@ -346,5 +346,60 @@ class SwapEventDeduplicationTests(unittest.TestCase):
         self.assertIn("不能据此证明完整覆盖", coverage["coverage_note"])
 
 
+    def test_early_buyer_sell_followup_records_explicit_sells_and_latency_by_window(self):
+        rows = [
+            {"timestamp": 1001, "wallet_address": "EARLY", "side": "buy", "token_delta": 100},
+            {"timestamp": 1100, "wallet_address": "EARLY", "side": "sell", "token_delta": 25},
+            {"timestamp": 1400, "wallet_address": "OTHER", "side": "buy", "token_delta": 1},
+        ]
+        behavior = analyze_early_wallet_flow(rows, 1000)["wallet_behavior"]
+        followup = behavior["early_buyer_sell_followup_windows"][0]["horizons"]
+        self.assertEqual(followup["5m"]["status"], "sell_observed")
+        self.assertEqual(followup["5m"]["sell_transactions"], 1)
+        self.assertEqual(followup["5m"]["first_sell_latency_seconds"], 99)
+        self.assertEqual(followup["5m"]["sell_amount_vs_early_buy_pct"], 25.0)
+        self.assertEqual(followup["15m"]["status"], "awaiting_window")
+
+    def test_no_sell_is_only_reported_when_returned_feed_reaches_window_end(self):
+        rows = [
+            {"timestamp": 1001, "wallet_address": "EARLY", "side": "buy", "token_delta": 100},
+            {"timestamp": 1302, "wallet_address": "OTHER", "side": "buy", "token_delta": 1},
+            {"timestamp": 1303, "wallet_address": "EARLY", "side": "transfer", "token_delta": 99},
+        ]
+        behavior = analyze_early_wallet_flow(rows, 1000)["wallet_behavior"]
+        followup = behavior["early_buyer_sell_followup_windows"][0]["horizons"]
+        self.assertEqual(followup["5m"]["status"], "no_sell_observed_in_returned_feed")
+        self.assertEqual(followup["5m"]["sell_transactions"], 0)
+        self.assertIsNone(followup["5m"]["sell_amount_vs_early_buy_pct"])
+        self.assertEqual(followup["15m"]["status"], "awaiting_window")
+        self.assertIn("不等于没有卖出或仍然持有", behavior["sell_followup_note"])
+
+    def test_later_sell_is_assigned_only_to_windows_it_falls_inside(self):
+        rows = [
+            {"timestamp": 1001, "wallet_address": "EARLY", "side": "buy", "token_delta": 100},
+            {"timestamp": 2000, "wallet_address": "EARLY", "side": "sell", "token_delta": 40},
+            {"timestamp": 2001, "wallet_address": "OTHER", "side": "buy", "token_delta": 1},
+        ]
+        followup = analyze_early_wallet_flow(rows, 1000)["wallet_behavior"]["early_buyer_sell_followup_windows"][0]["horizons"]
+        self.assertEqual(followup["5m"]["status"], "no_sell_observed_in_returned_feed")
+        self.assertEqual(followup["15m"]["status"], "no_sell_observed_in_returned_feed")
+        self.assertEqual(followup["1h"]["status"], "sell_observed")
+        self.assertEqual(followup["1h"]["sell_token_amount"], 40)
+        self.assertEqual(followup["6h"]["status"], "awaiting_window")
+
+    def test_price_decline_or_transfer_never_becomes_a_verified_wallet_sell(self):
+        rows = [
+            {"timestamp": 1001, "wallet_address": "EARLY", "side": "buy", "token_delta": 100},
+            {"timestamp": 1302, "wallet_address": "OTHER", "side": "buy", "token_delta": 1,
+             "price_usd": 0.01, "price_change_pct": -90},
+            {"timestamp": 1303, "wallet_address": "EARLY", "side": "transfer", "token_delta": 100},
+        ]
+        behavior = analyze_early_wallet_flow(rows, 1000)["wallet_behavior"]
+        followup = behavior["early_buyer_sell_followup_windows"][0]["horizons"]
+        self.assertEqual(followup["5m"]["status"], "no_sell_observed_in_returned_feed")
+        self.assertEqual(followup["5m"]["sell_transactions"], 0)
+        self.assertEqual(behavior["early_buyers_with_later_observed_sells"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()
