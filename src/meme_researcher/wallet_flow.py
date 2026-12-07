@@ -392,9 +392,18 @@ def assess_turnover_quality(window: dict[str, Any]) -> dict[str, Any]:
     if invalid_trade_rows is None or invalid_trade_rows > 0:
         return {**unknown, "transactions": transactions,
                 "flags": ["交易源存在被拒绝的异常记录，买卖方向证据不完整，拒绝正面分类"]}
-    if None in (transactions, buys, sells, buyers, sellers):
+    invalid_count_labels = [
+        label for key, label, value in (
+            ("transactions", "交易总数", transactions),
+            ("buy_transactions", "买入笔数", buys),
+            ("sell_transactions", "卖出笔数", sells),
+            ("independent_buyers", "独立买家数", buyers),
+            ("independent_sellers", "独立卖家数", sellers),
+        ) if value is None
+    ]
+    if invalid_count_labels:
         return {**unknown, "transactions": transactions,
-                "flags": ["交易笔数或独立买卖钱包数缺失/无效，不能给出正面换手结论"]}
+                "flags": [f"{'、'.join(invalid_count_labels)}缺失、格式无效或超出精确整数范围，拒绝正面分类"]}
 
     # The aggregate counts must describe one coherent observation window.
     if (transactions != buys + sells or buyers > buys or sellers > sells
