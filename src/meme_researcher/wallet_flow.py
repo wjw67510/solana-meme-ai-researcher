@@ -265,75 +265,113 @@ def _build_risk_timeline(
     }
 
 def assess_turnover_quality(window: dict[str, Any]) -> dict[str, Any]:
-    """Flag low-diversity turnover patterns; malformed evidence stays unknown."""
+    """Classify turnover conservatively; inconsistent or malformed evidence stays unknown."""
+    unknown = {
+        "status": "UNKNOWN", "transactions": None, "unique_wallets": None,
+        "transactions_per_wallet": None,
+        "flags": ["交易窗口数据缺失、矛盾或格式异常，无法判断换手质量"],
+        "note": "缺失或矛盾数据不得视为安全，也不得作为真实买盘证据。",
+    }
     if not isinstance(window, dict):
-        return {"status": "UNKNOWN", "transactions": None, "unique_wallets": None,
-                "transactions_per_wallet": None, "flags": ["交易窗口格式无效，无法判断换手质量"],
-                "note": "不完整或畸形数据不得视为安全。"}
+        return unknown
 
-    def count(key: str) -> int | None:
-        value = window.get(key)
-        if value is None or isinstance(value, bool):
+    def finite(value: Any) -> float | None:
+        if value is None or value == "" or isinstance(value, bool):
             return None
         try:
-            parsed_float = float(value)
+            number = float(value)
         except (TypeError, ValueError, OverflowError):
             return None
-        if not parsed_float.is_integer() or parsed_float < 0 or not _number(parsed_float) == parsed_float:
+        return number if number == number and abs(number) != float("inf") else None
+
+    def count(key: str) -> int | None:
+        number = finite(window.get(key))
+        if number is None or number < 0 or not number.is_integer():
             return None
-        return int(parsed_float)
+        return int(number)
 
     transactions = count("transactions")
     buys = count("buy_transactions")
     sells = count("sell_transactions")
     buyers = count("independent_buyers")
     sellers = count("independent_sellers")
-    def metric(value: Any) -> float | None:
-        return None if isinstance(value, bool) else _number(value)
-
-    repeat_rate = metric(window.get("repeat_buyer_rate_pct"))
-    concentration = window.get("token_amount_concentration")
-    top_share = metric(concentration.get("top1_share_pct")) if isinstance(concentration, dict) else None
-    net_buy = metric(window.get("net_buy_token_amount"))
-    ratio = metric(window.get("buy_sell_amount_ratio"))
-    raw_wallets = window.get("wallets")
-    wallets = (
-        {item.strip().lower() for item in raw_wallets if isinstance(item, str) and item.strip()}
-        if isinstance(raw_wallets, list) else set()
-    )
-    unique_wallets = len(wallets) if wallets else None
-    tx_per_wallet = round(transactions / unique_wallets, 2) if transactions is not None and unique_wallets else None
-
     if None in (transactions, buys, sells, buyers, sellers):
-        return {"status": "UNKNOWN", "transactions": transactions, "unique_wallets": unique_wallets,
-                "transactions_per_wallet": tx_per_wallet, "flags": ["交易或独立钱包数据不完整/格式异常，无法判断换手质量"],
-                "note": "交易笔数和成交额不能单独证明真实活跃；重复成交也可能来自机器人或同一批钱包。"}
+        return {**unknown, "transactions": transactions,
+                "flags": ["交易笔数或独立买卖钱包数缺失/无效，不能给出正面换手结论"]}
+
+    # The aggregate counts must describe one coherent observation window.
+    if (transactions != buys + sells or buyers > buys or sellers > sells
+            or transactions < 0):
+        return {**unknown, "transactions": transactions,
+                "flags": ["交易总数与买卖笔数/独立钱包数互相矛盾，拒绝正面分类"]}
+
+    repeat_rate = finite(window.get("repeat_buyer_rate_pct"))
+    concentration = window.get("token_amount_concentration")
+    if "token_amount_concentration" in window and not isinstance(concentration, dict):
+        return {**unknown, "transactions": transactions,
+                "flags": ["买入集中度字段结构异常，拒绝正面分类"]}
+    top_share = finite(concentration.get("top1_share_pct")) if isinstance(concentration, dict) else None
+    if isinstance(concentration, dict) and "top1_share_pct" in concentration and top_share is None:
+        return {**unknown, "transactions": transactions,
+                "flags": ["买入集中度数值无效，拒绝正面分类"]}
+    net_buy = finite(window.get("net_buy_token_amount"))
+    ratio = finite(window.get("buy_sell_amount_ratio"))
+    if ((repeat_rate is not None and not 0 <= repeat_rate <= 100)
+            or (top_share is not None and not 0 <= top_share <= 100)
+            or (ratio is not None and ratio < 0)
+            or (net_buy is not None and net_buy < 0 and ratio is not None and ratio >= 1)
+            or (net_buy is not None and net_buy > 0 and ratio is not None and ratio < 1)
+            or (net_buy == 0 and ratio is not None and ratio != 1)):
+        return {**unknown, "transactions": transactions,
+                "flags": ["比例、净买入与买卖金额方向存在异常或矛盾，拒绝正面分类"]}
+
+    raw_wallets = window.get("wallets")
+    wallets = None
+    if raw_wallets is not None:
+        if not isinstance(raw_wallets, list) or any(
+            not isinstance(item, str) or not item.strip() for item in raw_wallets
+        ):
+            return {**unknown, "transactions": transactions,
+                    "flags": ["钱包地址列表格式异常，拒绝正面分类"]}
+        # Solana base58 addresses are case-sensitive; never lowercase wallet identities.
+        wallets = {item.strip() for item in raw_wallets}
+    unique_wallets = len(wallets) if wallets is not None else None
+    if unique_wallets is not None and unique_wallets < max(buyers, sellers):
+        return {**unknown, "transactions": transactions, "unique_wallets": unique_wallets,
+                "flags": ["钱包地址数量少于独立买家/卖家计数，证据互相矛盾"]}
+
+    tx_per_wallet = round(transactions / unique_wallets, 2) if unique_wallets else None
     flags = []
     if transactions >= 20 and unique_wallets is not None and unique_wallets <= 3:
         flags.append("交易笔数较多但独立钱包极少，存在循环交易/刷量调查线索")
-    if repeat_rate is not None and 0 <= repeat_rate <= 100 and repeat_rate >= 50:
+    if repeat_rate is not None and repeat_rate >= 50:
         flags.append("重复买家比例偏高，新增参与者不足")
-    if top_share is not None and 0 <= top_share <= 100 and top_share >= 50:
+    if top_share is not None and top_share >= 50:
         flags.append("买入代币数量高度集中，换手广度不足")
     if ratio is not None and ratio < 0.8:
         flags.append("卖出代币数量明显超过买入，成交活跃但资金方向偏空")
     if net_buy is not None and net_buy <= 0:
         flags.append("可观察窗口净买入代币量不为正")
-    complete = transactions > 0 and buyers > 0 and sellers > 0 and buys > 0 and sells > 0 and net_buy is not None
+
+    complete = (transactions > 0 and buyers > 0 and sellers > 0 and buys > 0
+                and sells > 0 and net_buy is not None and ratio is not None)
     if not complete:
         status = "INCOMPLETE"
     elif len(flags) >= 2:
         status = "LOW_QUALITY_TURNOVER"
-    elif not flags and buyers >= 5 and sellers >= 2 and net_buy > 0:
+    elif not flags and buyers >= 5 and sellers >= 2 and net_buy > 0 and ratio >= 1:
         status = "BROAD_PARTICIPATION"
     else:
         status = "MIXED"
-    return {"status": status, "transactions": transactions, "buy_transactions": buys,
-            "sell_transactions": sells, "independent_buyers": buyers, "independent_sellers": sellers,
-            "unique_wallets": unique_wallets, "transactions_per_wallet": tx_per_wallet,
-            "repeat_buyer_rate_pct": repeat_rate, "top_buyer_token_share_pct": top_share,
-            "net_buy_token_amount": net_buy, "buy_sell_amount_ratio": ratio, "flags": flags,
-            "note": "高交易笔数/成交额只代表成交活跃，不代表有机需求；循环交易线索需要结合钱包资金来源、交易对手和时间序列进一步核验。此状态不单独触发买入。"}
+    return {
+        "status": status, "transactions": transactions, "buy_transactions": buys,
+        "sell_transactions": sells, "independent_buyers": buyers,
+        "independent_sellers": sellers, "unique_wallets": unique_wallets,
+        "transactions_per_wallet": tx_per_wallet,
+        "repeat_buyer_rate_pct": repeat_rate, "top_buyer_token_share_pct": top_share,
+        "net_buy_token_amount": net_buy, "buy_sell_amount_ratio": ratio, "flags": flags,
+        "note": "钱包地址数量不等于独立控制人数；高交易笔数不证明有机需求。需结合资金来源、交易对手及完整时间序列复核。本诊断不单独触发买入。",
+    }
 
 def analyze_early_wallet_flow(
     transactions: list[dict[str, Any]],
