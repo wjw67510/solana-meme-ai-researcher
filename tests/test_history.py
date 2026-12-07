@@ -274,5 +274,41 @@ class HistoryEvidenceValidationTests(unittest.TestCase):
                 self.assertEqual(review_history(path, now=now)["sample_count"], 0)
 
 
+    def test_recheck_uses_latest_comparable_buy_pressure_pair(self):
+        now = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
+        rows = [
+            {"generated_at": "2026-12-07T10:00:00+00:00", "results": [
+                {"chain": "solana", "token_address": "MintPressure", "buys_1h": 10, "sells_1h": 5}]},
+            {"generated_at": "2026-12-07T11:00:00+00:00", "results": [
+                {"chain": "solana", "token_address": "MintPressure", "price_usd": 2}]},
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "history.jsonl"
+            path.write_text("".join(json.dumps(row) + "\\n" for row in rows), encoding="utf-8")
+            result = compare_candidate_rechecks(path, [{
+                "chain": "solana", "token_address": "MintPressure", "buys_1h": 0, "sells_1h": 10
+            }], now=now)
+        observation = result["observations"][0]
+        self.assertTrue(observation["buy_pressure_evaluated"])
+        self.assertEqual(observation["buy_pressure_delta_pct"], -100.0)
+        self.assertIn("买卖笔数关系由买方占优转为卖方占优", observation["signals"])
+
+    def test_recheck_marks_buy_pressure_unevaluated_without_comparable_baseline(self):
+        now = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
+        rows = [
+            {"generated_at": "2026-12-07T11:00:00+00:00", "results": [
+                {"chain": "solana", "token_address": "MintNoPressure", "buys_1h": 10}]},
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "history.jsonl"
+            path.write_text("".join(json.dumps(row) + "\\n" for row in rows), encoding="utf-8")
+            result = compare_candidate_rechecks(path, [{
+                "chain": "solana", "token_address": "MintNoPressure", "buys_1h": 1, "sells_1h": 10
+            }], now=now)
+        observation = result["observations"][0]
+        self.assertFalse(observation["buy_pressure_evaluated"])
+        self.assertIsNone(observation["buy_pressure_delta_pct"])
+
+
 if __name__ == "__main__":
     unittest.main()
