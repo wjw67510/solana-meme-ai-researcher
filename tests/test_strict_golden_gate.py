@@ -18,6 +18,10 @@ def observed_wallet_flow():
             "valid_rows_without_stable_event_id_retained": 0,
         },
         "flow_quality": {"evidence_complete": True},
+        "liquidity_observations": [
+            {"timestamp": 1000, "liquidity_usd": 50000},
+            {"timestamp": 1100, "liquidity_usd": 50000},
+        ],
         "windows": {
             "5m": {
                 "transactions": 7,
