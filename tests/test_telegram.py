@@ -468,17 +468,18 @@ class NoRecommendationDigestTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
             "TELEGRAM_BOT_TOKEN": "test", "TELEGRAM_CHAT_ID": "chat"
         }), patch("meme_researcher.telegram._send_text", side_effect=fake_send):
+            state_path = Path(folder) / "sent.json"
             result = send_candidate_alerts(
-                report, Path(folder) / "sent.json",
+                report, state_path,
                 now_provider=lambda: next(clock_values),
             )
+            state = json.loads(state_path.read_text(encoding="utf-8"))
 
         self.assertEqual(result["status"], "stale_data")
         self.assertEqual(result["sent"], 1)
         self.assertEqual(result["messages_sent"], 2)
         self.assertEqual(len(sent), 2)
         self.assertEqual(sent[1], "MintOne")
-        state = json.loads((Path(folder) / "sent.json").read_text(encoding="utf-8"))
         self.assertIn("solana:MintOne", state)
         self.assertNotIn("solana:MintTwo", state)
 
