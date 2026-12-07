@@ -47,7 +47,7 @@ class StrictGoldenGateTests(unittest.TestCase):
         candidate["rugcheck_lp_locked_pct"] = 50
         blocked = assess_token(candidate)
         self.assertEqual(blocked["trade_action"], "不买")
-        self.assertIn("LP锁仓", blocked["trade_action_reason"])
+        self.assertIn("LP 锁仓", blocked["trade_action_reason"])
 
     def test_missing_security_never_gets_buy_action(self):
         result = assess_token(strong_candidate(security_checked=False))
