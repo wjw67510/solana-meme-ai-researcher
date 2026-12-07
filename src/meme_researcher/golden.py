@@ -198,9 +198,11 @@ def update_golden_tracker(
         if pool_created is not None and first_observed is not None:
             first_observation_lag = (first_observed - pool_created).total_seconds()
             if first_observation_lag < 0:
-                # The pool appears to have been created after the token's first
-                # observation. Keep the provider creation time, but never publish
-                # a fabricated negative lag or age derived from a later refresh.
+                # This is a pool created after the token was first observed, so
+                # it cannot establish the pool timing at first discovery. Clear
+                # the mismatched pool association and keep first-discovery age
+                # unknown until matching evidence is available.
+                row["pool_created_at"] = None
                 row["pool_age_hours_at_first_observation"] = None
                 row["discovery_lag_seconds"] = None
                 row["discovery_lag_source"] = "unknown_pool_created_after_first_observation"
