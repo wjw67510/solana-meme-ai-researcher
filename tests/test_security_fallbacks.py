@@ -34,6 +34,54 @@ class SecurityFallbackTests(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertTrue(result["risk_flags"])
 
+    def test_token2022_rpc_decodes_dangerous_mint_extensions(self):
+        raw = bytearray(166)
+        raw[165] = 1  # Token-2022 Mint account type
+        extensions = [
+            (12, bytes([9]) * 32),  # PermanentDelegate
+            (6, bytes([2])),        # DefaultAccountState = Frozen
+            (14, bytes([8]) * 64),  # TransferHook
+        ]
+        for extension_type, payload in extensions:
+            raw.extend(extension_type.to_bytes(2, "little"))
+            raw.extend(len(payload).to_bytes(2, "little"))
+            raw.extend(payload)
+        encoded = base64.b64encode(bytes(raw)).decode("ascii")
+        owner = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
+        result = fetch_solana_mint_authority_rpc(
+            "Mint2022",
+            lambda url, payload, timeout=15: {"result": {"value": {
+                "owner": owner, "data": [encoded, "base64"],
+            }}},
+            ["https://mirror.example"],
+        )
+        self.assertTrue(result["checked"])
+        self.assertEqual(result["token_program_kind"], "Token-2022")
+        self.assertTrue(result["token_2022_extensions_checked"])
+        self.assertEqual(
+            [item["name"] for item in result["token_2022_extensions"]],
+            ["PermanentDelegate", "DefaultAccountState", "TransferHook"],
+        )
+        self.assertEqual(len(result["risk_flags"]), 3)
+
+    def test_token2022_rpc_rejects_malformed_extension_length(self):
+        raw = bytearray(166)
+        raw[165] = 1
+        raw.extend((12).to_bytes(2, "little"))
+        raw.extend((64).to_bytes(2, "little"))
+        raw.extend(bytes([1]) * 32)
+        encoded = base64.b64encode(bytes(raw)).decode("ascii")
+        owner = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
+        result = fetch_solana_mint_authority_rpc(
+            "MintMalformed2022",
+            lambda url, payload, timeout=15: {"result": {"value": {
+                "owner": owner, "data": [encoded, "base64"],
+            }}},
+            ["https://mirror.example"],
+        )
+        self.assertFalse(result["checked"])
+        self.assertEqual(result["status"], "unavailable")
+
     def test_solana_rpc_mirror_rejects_non_token_program_owner(self):
         raw = base64.b64encode(bytes(82)).decode("ascii")
         result = fetch_solana_mint_authority_rpc(
