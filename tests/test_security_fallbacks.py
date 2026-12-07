@@ -500,6 +500,7 @@ class SecurityFallbackTests(unittest.TestCase):
         })
         self.assertFalse(result["complete"])
         self.assertIsNone(result["normalized"]["token_holders_rank"][0]["percent"])
+        self.assertIn("token_holders_rank.percent", result["normalized"]["invalid_fields"])
 
 
 if __name__ == "__main__":
