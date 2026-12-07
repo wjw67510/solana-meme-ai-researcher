@@ -146,6 +146,32 @@ class RaydiumClmmSwapEventTests(unittest.TestCase):
         self.assertEqual(attached[1]["event_index"], 1)
         self.assertNotEqual(attached[0]["event_id"], attached[1]["event_id"])
 
+    def test_verified_block_time_controls_window_boundary_and_preserves_provider_time(self):
+        from meme_researcher.wallet_flow import analyze_early_wallet_flow
+        signature_outside = "transaction-signature-blocktime-outside"
+        signature_boundary = "transaction-signature-blocktime-boundary"
+        encoded = make_swap_event(self.pool_bytes, self.sender_bytes)
+        payloads = {
+            signature_outside: rpc_result(signature_outside, 1301, logs_for(encoded)),
+            signature_boundary: rpc_result(signature_boundary, 1300, logs_for(encoded)),
+        }
+        rows = [
+            {"timestamp": 1299, "wallet_address": self.sender, "tx_hash": signature_outside,
+             "side": "buy", "token_delta": 10},
+            {"timestamp": 1299, "wallet_address": self.sender, "tx_hash": signature_boundary,
+             "side": "buy", "token_delta": 10},
+        ]
+
+        attached = attach_raydium_clmm_event_ids(
+            rows, self.pool,
+            lambda _url, payload, **_kwargs: payloads[payload["params"][0]],
+            rpc_urls=["https://rpc.example"],
+        )
+        self.assertEqual([row["source_timestamp"] for row in attached], [1299, 1299])
+        self.assertEqual([row["timestamp"] for row in attached], [1301, 1300])
+        flow = analyze_early_wallet_flow(attached, 1000)
+        self.assertEqual(flow["windows"]["5m"]["buy_transactions"], 1)
+
     def test_same_wallet_multiple_rows_or_events_remain_unkeyed(self):
         signature = "transaction-signature-3"
         encoded = make_swap_event(self.pool_bytes, self.sender_bytes)
