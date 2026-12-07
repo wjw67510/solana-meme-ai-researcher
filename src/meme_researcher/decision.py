@@ -408,6 +408,26 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     shared_funder_seller_clusters = behavior.get("shared_funder_early_seller_clusters") or {}
     creator_sell_amount = _num(behavior.get("creator_sell_token_amount")) if creator_sell_status == "observed" else None
     rapid_liquidity_drop = flow.get("rapid_liquidity_drop") is True
+    # Treat synchronized price + pool-liquidity collapses as a distinct exit-risk event.
+    # The timeline records temporal proximity only; it does not establish causation.
+    risk_timeline = flow.get("risk_timeline") if isinstance(flow.get("risk_timeline"), dict) else {}
+    coincidence_checks = risk_timeline.get("coincidence_checks")
+    if not isinstance(coincidence_checks, list):
+        coincidence_checks = []
+    synchronized_price_liquidity_collapse = False
+    for check in coincidence_checks:
+        if not isinstance(check, dict):
+            continue
+        drop_type = str(check.get("drop_event_type") or "")
+        nearby = check.get("nearby_events")
+        if not isinstance(nearby, list):
+            continue
+        event_types = {str(event.get("event_type") or "") for event in nearby if isinstance(event, dict)}
+        if drop_type in {"price_drop", "liquidity_drop"} and (
+            "price_drop" in event_types and "liquidity_drop" in event_types
+        ):
+            synchronized_price_liquidity_collapse = True
+            break
     sell_amount_5m = _num(five_minute.get("sell_token_amount"))
     buy_amount_5m = _num(five_minute.get("buy_token_amount"))
     buyers_5m = five_minute.get("independent_buyers")
@@ -432,6 +452,7 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         },
         "net_sell_pressure_5m": net_sell_pressure,
         "rapid_liquidity_drop": rapid_liquidity_drop,
+        "synchronized_price_liquidity_collapse": synchronized_price_liquidity_collapse,
         "level": "LOW",
         "signals": [],
         "thresholds": {
@@ -470,6 +491,10 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         wallet_risk["signals"].append("近5分钟卖出量高于买入量，且独立卖家不少于买家")
         objections.append("近5分钟出现净卖压：卖出代币量高于买入量，且独立卖家不少于买家")
         points -= 10
+    if synchronized_price_liquidity_collapse:
+        wallet_risk["signals"].append("5分钟邻近窗口内同时观察到价格与池流动性大幅下跌")
+        objections.append("联合崩跌硬拦截：价格与池流动性在5分钟邻近窗口内同步大幅下降；属于高危撤池/抛售迹象，暂停正式推荐")
+        points -= 30
     if rapid_liquidity_drop:
         wallet_risk["signals"].append("最近一次流动性快照在15分钟内下降至少30%")
         objections.append("流动性快速下降：最近一次观测区间15分钟内下降至少30%")
