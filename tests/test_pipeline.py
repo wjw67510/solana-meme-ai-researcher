@@ -208,6 +208,37 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("因429限流跳过：4 个", text)
         self.assertIn("本轮状态：rate_limited", text)
 
+    def test_markdown_reports_early_buyer_sell_followup_statuses_by_horizon(self):
+        text = render_markdown({
+            "generated_at": "2026-01-01T00:00:00+00:00", "source": "test",
+            "discovered_profiles": 0, "analyzed_tokens": 1, "errors": [],
+            "results": [{
+                "chain": "solana", "token_symbol": "TEST", "token_name": "Test Token",
+                "risk_flags": [], "research_score": 0,
+                "wallet_flow": {"wallet_behavior": {
+                    "early_buyer_sell_followup_windows": [
+                        {"wallet_address": "W1", "horizons": {
+                            "5m": {"status": "sell_observed"},
+                            "15m": {"status": "awaiting_window"},
+                            "1h": {"status": "awaiting_window"},
+                            "6h": {"status": "awaiting_window"},
+                        }},
+                        {"wallet_address": "W2", "horizons": {
+                            "5m": {"status": "no_sell_observed_in_returned_feed"},
+                            "15m": {"status": "awaiting_window"},
+                            "1h": {"status": "awaiting_window"},
+                            "6h": {"status": "awaiting_window"},
+                        }},
+                    ]
+                }}
+            }],
+        })
+        self.assertIn("早期买家后续卖出观察", text)
+        self.assertIn("早期买家2个", text)
+        self.assertIn("5m:明确卖出1/返回记录未见卖出1/窗口未覆盖0", text)
+        self.assertIn("15m:明确卖出0/返回记录未见卖出0/窗口未覆盖2", text)
+        self.assertIn("返回记录未见卖出不代表钱包仍持有", text)
+
 
 class HistoryTests(unittest.TestCase):
     def test_adjacent_snapshots_measure_forward_change(self):
