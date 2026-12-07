@@ -790,5 +790,54 @@ class RecommendationTrackerTests(unittest.TestCase):
         self.assertEqual(horizon["distribution"]["severe_loss_le_minus_50"]["rate_pct"], 100.0)
 
 
+    def test_distinct_goplus_solana_fields_trigger_separate_security_alerts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            update_recommendation_tracker(path, [], [{
+                "chain": "solana", "token_address": "MintGoPlusFields", "price_usd": 1,
+                "security_checked_at": "2026-12-07T00:00:00+00:00",
+                "security_complete": True,
+                "ave_risk_flags": ["GoPlus Solana 风险信号：mintable=True"],
+            }], observed_at="2026-12-07T00:00:00+00:00")
+            changed = update_recommendation_tracker(path, [{
+                "chain": "solana", "token_address": "MintGoPlusFields", "price_usd": 1,
+                "security_checked_at": "2026-12-07T00:05:00+00:00",
+                "security_complete": True,
+                "ave_risk_flags": [
+                    "GoPlus Solana 风险信号：mintable=1",
+                    "GoPlus Solana 风险信号：freezable=True",
+                ],
+            }], [], observed_at="2026-12-07T00:05:00+00:00")
+            row = changed["records"][0]
+            self.assertTrue(row["security_alert_this_run"])
+            self.assertEqual(row["security_new_risk_flags"], [
+                "GoPlus Solana 风险信号：freezable=True"
+            ])
+
+    def test_rugcheck_risk_names_remain_distinct_but_severity_wording_is_stable(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            update_recommendation_tracker(path, [], [{
+                "chain": "solana", "token_address": "MintRugCheckNames", "price_usd": 1,
+                "security_checked_at": "2026-12-07T00:00:00+00:00",
+                "security_complete": True,
+                "ave_risk_flags": ["RugCheck 高风险：LP unlocked"],
+            }], observed_at="2026-12-07T00:00:00+00:00")
+            changed = update_recommendation_tracker(path, [{
+                "chain": "solana", "token_address": "MintRugCheckNames", "price_usd": 1,
+                "security_checked_at": "2026-12-07T00:05:00+00:00",
+                "security_complete": True,
+                "ave_risk_flags": [
+                    "RugCheck 警告：LP unlocked",
+                    "RugCheck 高风险：Top holder concentration",
+                ],
+            }], [], observed_at="2026-12-07T00:05:00+00:00")
+            row = changed["records"][0]
+            self.assertTrue(row["security_alert_this_run"])
+            self.assertEqual(row["security_new_risk_flags"], [
+                "RugCheck 高风险：Top holder concentration"
+            ])
+
+
 if __name__ == "__main__":
     unittest.main()
