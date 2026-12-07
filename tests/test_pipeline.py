@@ -46,6 +46,25 @@ class PipelineTests(unittest.TestCase):
         for value in (True, 1, 1.0, "true", "TRUE", "1", "yes", "y"):
             self.assertTrue(_provider_bool(value), repr(value))
 
+
+    def test_unindexed_launchpad_candidate_keeps_unobserved_market_metrics_unknown(self):
+        from meme_researcher.pipeline import _unindexed_launchpad_candidate
+        candidate = _unindexed_launchpad_candidate({
+            "chain": "solana", "token_address": "MintNotIndexed",
+            "launchpad": "LetsBonk", "launchpad_discovered": True,
+        })
+        for field in (
+            "price_usd", "liquidity_usd", "volume_24h_usd",
+            "buys_24h", "sells_24h", "buys_1h", "sells_1h",
+            "price_change_1h_pct", "price_change_24h_pct",
+            "fdv_usd", "market_cap_usd",
+        ):
+            self.assertIsNone(candidate[field], field)
+        self.assertEqual(candidate["pair_address"], "")
+        self.assertEqual(candidate["dex"], "unindexed_launchpad")
+        self.assertIn("尚无可验证的公开交易池数据", candidate["risk_flags"][0])
+
+
     def test_launch_metadata_preserves_creator_and_multiple_source_attribution(self):
         from meme_researcher.pipeline import merge_launch_metadata
         candidate = {"chain": "solana", "token_address": "MINT",
