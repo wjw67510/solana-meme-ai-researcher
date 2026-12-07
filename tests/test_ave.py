@@ -188,7 +188,7 @@ class AveTests(unittest.TestCase):
         }
         result = summarize_contract_risk(payload)
         self.assertFalse(result["ave_security_complete"])
-        self.assertFalse(any("集中度偏高" in flag for flag in result["ave_risk_flags"]))
+        self.assertEqual(result["ave_risk_flags"], [])
 
 
 if __name__ == "__main__":
