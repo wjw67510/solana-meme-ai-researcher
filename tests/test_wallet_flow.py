@@ -634,6 +634,22 @@ class WashTradeRoundTripTests(unittest.TestCase):
 
 
 
+    def test_tx_hash_with_distinct_nonnegative_log_indexes_is_per_swap_identity(self):
+        rows = [
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 10,
+             "tx_hash": "SIG", "log_index": 2},
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 10,
+             "tx_hash": "SIG", "log_index": 2},
+            {"timestamp": 1002, "wallet_address": "B", "side": "buy", "token_delta": 5,
+             "tx_hash": "SIG", "log_index": 3},
+        ]
+        result = analyze_early_wallet_flow(rows, 1000)
+        coverage = result["observation_coverage"]
+        self.assertEqual(result["windows"]["5m"]["buy_transactions"], 2)
+        self.assertEqual(coverage["duplicate_swap_events_removed"], 1)
+        self.assertEqual(coverage["valid_rows_without_stable_event_id_retained"], 0)
+
+
 class ConflictingSwapEventIdentityTests(unittest.TestCase):
     def test_event_id_without_transaction_signature_is_not_a_stable_identity(self):
         rows = [
