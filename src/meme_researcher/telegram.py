@@ -314,7 +314,6 @@ def send_recommendation_followup_alerts(
     urgent.sort(key=lambda row: (
         0 if row.get("security_alert_pending") or row.get("security_alert_this_run") else 1,
         _last_sent(state.get(f"{_identity(row)[0]}:{_identity(row)[1]}")),
-        f"{_identity(row)[0]}:{_identity(row)[1]}",
     ))
 
     pending_to_send = []
