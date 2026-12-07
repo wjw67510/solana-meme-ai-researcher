@@ -38,6 +38,9 @@ class LaunchpadStatePersistenceWorkflowTests(unittest.TestCase):
                 self.assertIn("git rebase --abort || true", block)
                 self.assertIn('git push origin HEAD:main', block)
                 self.assertIn('Failed to persist workflow state after three attempts', block)
+                self.assertEqual(block.count("git fetch origin main"), 1)
+                self.assertEqual(block.count("git rebase origin/main"), 1)
+                self.assertNotIn("git rebase origin/main\\n          if [ -f", block)
 
 
 if __name__ == "__main__":
