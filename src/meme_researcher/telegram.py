@@ -344,6 +344,7 @@ def send_growth_alerts(tracker: dict[str, Any], state_path: Path) -> dict[str, A
             continue
         chart, explorer = _token_links(chain, address)
         alert_lines.extend([
+            "🟠 行情观察警报｜仅跟踪涨跌与回撤，不是安全审查或买入推荐",
             f"🪙 ${symbol}（{chain.upper()}）",
             f"时间：{_display_time(tracker.get('updated_at'))}（北京时间）",
             f"首次发现：{_display_time(row.get('first_seen_at'))}",
@@ -352,7 +353,7 @@ def send_growth_alerts(tracker: dict[str, Any], state_path: Path) -> dict[str, A
             f"<pre>{escape(address)}</pre>",
             f"行情图：{chart}",
             f"链上查询：{explorer}",
-            "提示：这是行情监控警报，不代表可成交收益或买入建议。",
+            "提示：这是行情监控警报，不代表可成交收益；必须另行通过严格合约安全与买盘审核，才可能进入候选。",
         ])
         messages.append("\n".join(alert_lines))
 
@@ -394,7 +395,7 @@ def send_golden_leaderboard(tracker: dict[str, Any], state_path: Path | None = N
     rows = tracker.get("top_10_24h") or []
     if not rows:
         message = (
-            "🟡 新币观察榜｜过去24小时\n"
+            "🟡 历史观察榜｜过去24小时｜非买入推荐\n"
             f"统计截止：{_display_time(tracker.get('updated_at'))}（北京时间 UTC+8）\n"
             f"已收集 {tracker.get('cohort_count_24h', 0)} 个；"
             f"{tracker.get('observed_count_24h', 0)} 个已复查，"
@@ -449,7 +450,7 @@ def send_golden_leaderboard(tracker: dict[str, Any], state_path: Path | None = N
         drop = float(row.get("drawdown_from_peak_pct") or 0)
         chart, explorer = _token_links(chain, raw_address) if raw_address else ("", "")
         lines = [
-            f"🟡 观察榜 {i}/{min(len(rows), 10)}｜${symbol}（{escape(chain.upper())}）",
+            f"🟡 历史观察榜（非买入推荐） {i}/{min(len(rows), 10)}｜${symbol}（{escape(chain.upper())}）",
             f"统计截止：{_display_time(tracker.get('updated_at'))}（北京时间 UTC+8）",
             f"首次发现：{_display_time(row.get('first_seen_at'))}",
             f"刚发现时{metric}：{_money(initial)}",
