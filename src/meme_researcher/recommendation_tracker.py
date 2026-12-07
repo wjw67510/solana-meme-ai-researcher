@@ -33,6 +33,20 @@ def _enabled(value: Any) -> bool:
     return False
 
 
+def _risk_flag_identity(value: str) -> str:
+    """Map wording variants of the same risk to a stable identity for follow-up alerts."""
+    normalized = " ".join(str(value).strip().lower().split())
+    if ("持有人集中度" in normalized or "持仓集中度" in normalized) and "偏高" in normalized:
+        return "holder_concentration_high"
+    if "创建者" in normalized and ("持仓比例" in normalized or "集中度" in normalized) and "偏高" in normalized:
+        return "creator_concentration_high"
+    if "mint authority" in normalized:
+        return "mint_authority_risk"
+    if "freeze authority" in normalized:
+        return "freeze_authority_risk"
+    return normalized.split("：", 1)[0].split(":", 1)[0].strip()
+
+
 def _security_snapshot(row: dict[str, Any], observed_at: str) -> dict[str, Any] | None:
     """Capture only timestamped, fresh security evidence; never infer safety from missing fields."""
     checked_at = row.get("security_checked_at")
@@ -55,6 +69,11 @@ def _security_snapshot(row: dict[str, Any], observed_at: str) -> dict[str, Any] 
     values = row.get("ave_risk_flags")
     if isinstance(values, list):
         flags.update(str(value).strip() for value in values if str(value).strip())
+    invalid_values = row.get("ave_security_invalid_fields")
+    invalid_fields = sorted({
+        value.strip() for value in invalid_values
+        if isinstance(value, str) and value.strip()
+    }) if isinstance(invalid_values, (list, tuple, set)) else []
     permissions = {
         key: row.get(key)
         for key in (
@@ -78,6 +97,8 @@ def _security_snapshot(row: dict[str, Any], observed_at: str) -> dict[str, Any] 
         "ave_risk_score_pct": row.get("ave_risk_score_pct"),
         "ave_risk_level": row.get("ave_risk_level"),
         "risk_flags": sorted(flags),
+        "risk_flag_ids": sorted({_risk_flag_identity(value) for value in flags}),
+        "invalid_fields": invalid_fields,
         "permissions": permissions,
     }
 
@@ -527,10 +548,27 @@ def update_recommendation_tracker(
                     item["security_alert_this_run"] = True
                 previous_flags = set(previous_security.get("risk_flags") or []) if previous_security else set()
                 current_flags = set(current_security.get("risk_flags") or [])
-                new_flags = sorted(current_flags - previous_flags) if previous_security else []
+                previous_flag_ids = set(previous_security.get("risk_flag_ids") or {
+                    _risk_flag_identity(value) for value in previous_flags
+                }) if previous_security else set()
+                current_flag_ids = set(current_security.get("risk_flag_ids") or {
+                    _risk_flag_identity(value) for value in current_flags
+                })
+                new_flag_ids = current_flag_ids - previous_flag_ids if previous_security else set()
+                new_flags = sorted(
+                    value for value in current_flags
+                    if _risk_flag_identity(value) in new_flag_ids
+                )
                 alert_reasons = []
                 if new_flags:
                     alert_reasons.append("新增安全风险标记：" + "；".join(new_flags[:6]))
+                previous_invalid = set(previous_security.get("invalid_fields") or []) if previous_security else set()
+                current_invalid = set(current_security.get("invalid_fields") or [])
+                new_invalid = sorted(current_invalid - previous_invalid) if previous_security else []
+                if new_invalid:
+                    alert_reasons.append(
+                        "安全数据质量异常（不是已确认的持仓比例/集中度测量）：" + "、".join(new_invalid[:8])
+                    )
                 if previous_security:
                     old_permissions = previous_security.get("permissions") or {}
                     new_permissions = current_security.get("permissions") or {}
