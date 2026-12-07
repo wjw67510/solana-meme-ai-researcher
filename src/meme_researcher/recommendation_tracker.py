@@ -89,7 +89,8 @@ def update_recommendation_tracker(
         item["checked_this_run"] = False
         identity = token_identity(item.get("chain"), item.get("token_address"))
         row = market.get(identity)
-        if row is not None or identity in attempted:
+        item["attempted_this_run"] = row is not None or identity in attempted
+        if item["attempted_this_run"]:
             item["last_attempt_at"] = timestamp
         if row is not None:
             price = _finite(row.get("price_usd"))
@@ -184,6 +185,7 @@ def update_recommendation_tracker(
             "liquidity_change_pct": 0.0 if liquidity is not None and liquidity > 0 else None,
             "status": "刚推荐/等待下轮回验",
             "checked_this_run": False,
+            "attempted_this_run": False,
             "last_checked_at": None,
             "last_attempt_at": None,
         })
