@@ -216,5 +216,45 @@ class HistoryEvidenceValidationTests(unittest.TestCase):
             self.assertIsNone(_finite_number(value))
 
 
+    def test_recheck_uses_latest_usable_liquidity_when_newer_row_is_price_only(self):
+        now = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
+        rows = [
+            {"generated_at": "2026-12-07T10:00:00+00:00", "results": [
+                {"chain": "solana", "token_address": "Mint", "liquidity_usd": 100}]},
+            {"generated_at": "2026-12-07T11:00:00+00:00", "results": [
+                {"chain": "solana", "token_address": "Mint", "price_usd": 2}]},
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "history.jsonl"
+            path.write_text("".join(json.dumps(row) + "\\n" for row in rows), encoding="utf-8")
+            result = compare_candidate_rechecks(
+                path, [{"chain": "solana", "token_address": "Mint", "liquidity_usd": 60}],
+                now=now,
+            )
+        observation = result["observations"][0]
+        self.assertEqual(observation["liquidity_delta_pct"], -40.0)
+        self.assertIn("流动性较上次观察下降至少30%", observation["signals"])
+
+    def test_performance_review_merges_same_timestamp_rows_before_pairing(self):
+        from meme_researcher.history import review_history
+        now = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
+        rows = [
+            {"generated_at": "2026-12-07T10:00:00+00:00", "results": [
+                {"chain": "solana", "token_address": "Mint", "price_usd": 10}]},
+            {"generated_at": "2026-12-07T11:00:00+00:00", "results": [
+                {"chain": "solana", "token_address": "Other", "price_usd": 1}]},
+            {"generated_at": "2026-12-07T11:00:00+00:00", "results": [
+                {"chain": "solana", "token_address": "Mint", "price_usd": 20}]},
+            {"generated_at": "2026-12-07T12:00:00+00:00", "results": [
+                {"chain": "solana", "token_address": "Mint", "price_usd": 30}]},
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "history.jsonl"
+            path.write_text("".join(json.dumps(row) + "\\n" for row in rows), encoding="utf-8")
+            result = review_history(path, now=now)
+        self.assertEqual(result["sample_count"], 2)
+        self.assertEqual(result["average_forward_return_pct"], 75.0)
+
+
 if __name__ == "__main__":
     unittest.main()
