@@ -11,6 +11,7 @@ def observed_wallet_flow():
             "source_rows_received": 7,
             "valid_swap_rows_before_dedup": 7,
             "unique_swap_rows_counted": 7,
+            "duplicate_swap_events_removed": 0,
         },
         "flow_quality": {"evidence_complete": True},
         "windows": {
@@ -390,6 +391,38 @@ class StrictGoldenGateTests(unittest.TestCase):
         result = assess_token(candidate)
         self.assertFalse(result["wallet_flow_confirmation"]["passed"])
         self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+
+    def test_wallet_flow_deduplication_count_must_balance(self):
+        candidate = strong_candidate(security_checked=True)
+        coverage = candidate["wallet_flow"]["observation_coverage"]
+        coverage["valid_swap_rows_before_dedup"] = 8
+        coverage["unique_swap_rows_counted"] = 7
+        coverage["duplicate_swap_events_removed"] = 0
+        rejected = assess_token(candidate)
+        self.assertFalse(rejected["wallet_flow_confirmation"]["passed"])
+        self.assertEqual(rejected["gem_grade"], "WATCH")
+        self.assertEqual(build_decisions([candidate])["shortlist_count"], 0)
+
+        coverage["duplicate_swap_events_removed"] = 1
+        accepted = assess_token(candidate)
+        self.assertTrue(accepted["wallet_flow_confirmation"]["passed"])
+        self.assertEqual(accepted["gem_grade"], "STRONG_WATCH")
+
+    def test_wallet_flow_negative_net_buy_alone_blocks_strong(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["wallet_flow"]["windows"]["5m"]["net_buy_token_amount"] = -125
+        result = assess_token(candidate)
+        self.assertFalse(result["wallet_flow_confirmation"]["passed"])
+        self.assertEqual(result["gem_grade"], "WATCH")
+        self.assertEqual(build_decisions([candidate])["shortlist_count"], 0)
+
+    def test_wallet_flow_low_buy_sell_ratio_alone_blocks_strong(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["wallet_flow"]["windows"]["5m"]["buy_sell_amount_ratio"] = 0.8
+        result = assess_token(candidate)
+        self.assertFalse(result["wallet_flow_confirmation"]["passed"])
+        self.assertEqual(result["gem_grade"], "WATCH")
+        self.assertEqual(build_decisions([candidate])["shortlist_count"], 0)
 
     def test_wallet_flow_sell_pressure_blocks_strong(self):
         candidate = strong_candidate(security_checked=True)
