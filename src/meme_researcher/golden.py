@@ -13,19 +13,33 @@ FORWARD_HORIZONS = (1, 6, 24)
 
 
 def _num(value: Any) -> float | None:
+    if isinstance(value, bool) or value in (None, ""):
+        return None
     try:
         number = float(value)
         return number if math.isfinite(number) and number > 0 else None
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
-def _dt(value: Any) -> datetime:
+def _dt(value: Any) -> datetime | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
     try:
-        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
         return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
-    except (TypeError, ValueError):
-        return datetime.now(timezone.utc)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _finite_return(value: Any) -> float | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+        return number if math.isfinite(number) and number >= -100 else None
+    except (TypeError, ValueError, OverflowError):
+        return None
 
 
 def _forward_summary(cohort: list[dict[str, Any]]) -> dict[str, Any]:
@@ -38,7 +52,10 @@ def _forward_summary(cohort: list[dict[str, Any]]) -> dict[str, Any]:
             if isinstance(token.get("forward_checkpoints"), dict)
             and isinstance(token["forward_checkpoints"].get(key), dict)
         ]
-        returns = [float(row["return_pct"]) for row in rows]
+        returns = [
+            value for row in rows
+            if (value := _finite_return(row.get("return_pct"))) is not None
+        ]
         summary[key] = {
             "sample_count": len(returns),
             "average_return_pct": round(sum(returns) / len(returns), 2) if returns else None,
@@ -55,7 +72,15 @@ def update_golden_tracker(
     generated_at: str | None = None,
 ) -> dict[str, Any]:
     """Track every observed token and first-at-or-after 1h/6h/24h outcomes without look-ahead."""
-    now = _dt(generated_at)
+    now = datetime.now(timezone.utc) if generated_at is None else _dt(generated_at)
+    if now is None:
+        return {"status": "invalid_generated_at", "tracked_tokens": 0, "new_tokens": 0,
+                "cohort_count_24h": 0, "top_10_24h": [], "tokens": {},
+                "note": "生成时间无效，本轮未修改历史追踪文件。"}
+    if now > datetime.now(timezone.utc) + timedelta(minutes=5):
+        return {"status": "future_generated_at", "tracked_tokens": 0, "new_tokens": 0,
+                "cohort_count_24h": 0, "top_10_24h": [], "tokens": {},
+                "note": "生成时间超前于当前时间，本轮未修改历史追踪文件。"}
     try:
         data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     except (OSError, ValueError):
@@ -63,9 +88,13 @@ def update_golden_tracker(
     tokens = data.get("tokens", {}) if isinstance(data, dict) else {}
     if not isinstance(tokens, dict):
         tokens = {}
+    tokens = {key: value for key, value in tokens.items() if isinstance(key, str) and isinstance(value, dict)}
 
     new_count = 0
-    for item in results:
+    processed: set[str] = set()
+    for item in results if isinstance(results, list) else []:
+        if not isinstance(item, dict):
+            continue
         chain = str(item.get("chain") or "").lower()
         address = str(item.get("token_address") or "").strip()
         if chain not in ("solana", "bsc", "base", "ethereum") or not address:
@@ -80,7 +109,25 @@ def update_golden_tracker(
             continue
 
         key = f"{chain}:{normalize_chain_address(chain, address)}"
+        if key in processed:
+            continue
+        processed.add(key)
         row = tokens.get(key)
+        if row is not None:
+            first_seen_existing = _dt(row.get("first_seen_at"))
+            last_seen_existing = _dt(row.get("last_seen_at")) if row.get("last_seen_at") else first_seen_existing
+            initial_existing = _num(row.get("initial_market_cap_usd"))
+            observations_existing = row.get("observations", 0)
+            if (
+                first_seen_existing is None or last_seen_existing is None or initial_existing is None
+                or isinstance(observations_existing, bool)
+                or not isinstance(observations_existing, int) or observations_existing < 0
+            ):
+                # Discard a corrupted row and restart its history from this valid observation.
+                tokens.pop(key, None)
+                row = None
+            elif now < last_seen_existing:
+                continue
         if row is None:
             row = {
                 "chain": chain,
@@ -102,15 +149,24 @@ def update_golden_tracker(
         if row.get("metric") != metric_name:
             continue
 
-        initial = float(row["initial_market_cap_usd"])
-        peak = float(row.get("peak_market_cap_usd") or initial)
+        initial = _num(row.get("initial_market_cap_usd"))
+        if initial is None:
+            continue
+        peak = _num(row.get("peak_market_cap_usd")) or initial
         if metric > peak:
             peak = metric
             row["peak_at"] = now.isoformat()
 
         first_seen = _dt(row.get("first_seen_at"))
-        elapsed_hours = max(0.0, (now - first_seen).total_seconds() / 3600)
-        checkpoints = row.setdefault("forward_checkpoints", {})
+        if first_seen is None:
+            continue
+        elapsed_hours = (now - first_seen).total_seconds() / 3600
+        if elapsed_hours < 0:
+            continue
+        checkpoints = row.get("forward_checkpoints")
+        if not isinstance(checkpoints, dict):
+            checkpoints = {}
+            row["forward_checkpoints"] = checkpoints
         for horizon in FORWARD_HORIZONS:
             checkpoint_key = f"{horizon}h"
             if elapsed_hours >= horizon and checkpoint_key not in checkpoints:
@@ -137,22 +193,42 @@ def update_golden_tracker(
         })
 
     cutoff = now - timedelta(hours=24)
-    cohort = [row for row in tokens.values() if _dt(row.get("first_seen_at")) >= cutoff]
-    observed = [row for row in cohort if int(row.get("observations", 0)) >= 2]
-    observed.sort(key=lambda row: float(row.get("peak_multiple") or 0), reverse=True)
+    cohort = [
+        row for row in tokens.values()
+        if (first_seen := _dt(row.get("first_seen_at"))) is not None and first_seen <= now and first_seen >= cutoff
+    ]
+    observed = [
+        row for row in cohort
+        if isinstance(row.get("observations"), int) and not isinstance(row.get("observations"), bool)
+        and row.get("observations", 0) >= 2
+    ]
+    observed.sort(key=lambda row: _num(row.get("peak_multiple")) or 0, reverse=True)
     by_chain: dict[str, dict[str, Any]] = {}
     for chain in ("solana", "bsc", "base", "ethereum"):
         chain_rows = [row for row in cohort if row.get("chain") == chain]
         by_chain[chain] = {
             "cohort_count": len(chain_rows),
-            "observed_count": sum(int(row.get("observations", 0)) >= 2 for row in chain_rows),
+            "observed_count": sum(
+                isinstance(row.get("observations"), int) and not isinstance(row.get("observations"), bool)
+                and row.get("observations", 0) >= 2 for row in chain_rows
+            ),
             "forward_performance": _forward_summary(chain_rows),
         }
 
     keep = now - timedelta(days=7)
     tokens = {
         key: row for key, row in tokens.items()
-        if _dt(row.get("first_seen_at")) >= keep or _dt(row.get("last_seen_at")) >= keep
+        if (
+            (first_seen := _dt(row.get("first_seen_at"))) is not None
+            and (
+                first_seen > now
+                or first_seen >= keep
+                or (
+                    (last_seen := _dt(row.get("last_seen_at"))) is not None
+                    and (last_seen > now or last_seen >= keep)
+                )
+            )
+        )
     }
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
@@ -161,6 +237,7 @@ def update_golden_tracker(
     )
 
     return {
+        "status": "ok",
         "tracked_tokens": len(tokens),
         "new_tokens": new_count,
         "cohort_count_24h": len(cohort),
