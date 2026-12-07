@@ -8,7 +8,7 @@ def _number(value: Any) -> float | None:
     try:
         number = float(value)
         return number if number == number and abs(number) != float("inf") else None
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
