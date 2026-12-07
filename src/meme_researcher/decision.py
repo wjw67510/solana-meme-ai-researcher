@@ -594,15 +594,23 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     gem_score = max(0, min(100, points))
     strong = passed and security_checked and security_fresh and security_complete and gem_score >= 70 and short["positive"] and source_count >= 2
     if strong:
-        grade, label = "STRONG_WATCH", "重点关注候选（多源买盘共振，非买入指令）"
+        grade, label = "STRONG_WATCH", "严格条件通过"
+        trade_action = "可考虑买入"
+        trade_action_reason = "安全、流动性退出、短线买盘和多源交叉门槛均通过；仍不代表保证盈利"
     elif passed:
-        grade, label = "WATCH", "观察机会（等待短线买盘/交叉数据确认）"
+        grade, label = "WATCH", "继续观察"
+        trade_action = "不买"
+        trade_action_reason = "尚未同时满足严格候选条件，等待买盘与交叉证据"
     else:
-        grade, label = "NO_RECOMMENDATION", "暂不推荐"
+        grade, label = "NO_RECOMMENDATION", "拒绝"
+        trade_action = "不买"
+        trade_action_reason = objections[0] if objections else "存在未解决风险或关键数据缺失"
 
     return {
         "decision": "SHORTLIST" if passed else "INSUFFICIENT_DATA",
         "decision_label": label,
+        "trade_action": trade_action,
+        "trade_action_reason": trade_action_reason,
         "gem_score": gem_score,
         "gem_grade": grade,
         "short_window_signal": short,
@@ -634,6 +642,7 @@ def build_decisions(results: list[dict[str, Any]]) -> dict[str, Any]:
     picks.sort(key=lambda item: (item.get("gem_score", 0), item.get("research_score", 0), item.get("volume_24h_usd", 0)), reverse=True)
     fields = (
         "chain", "token_name", "token_symbol", "token_address", "price_usd", "pool_age_hours", "security_provider",
+        "trade_action", "trade_action_reason",
         "liquidity_usd", "volume_24h_usd", "decision", "gem_score", "gem_grade", "short_window_signal",
         "source_count", "reasons", "objections", "wallet_risk", "security_status", "security_checked", "security_complete",
         "contract_source_verified", "contract_source_status", "ave_risk_score", "ave_risk_score_pct",
@@ -646,7 +655,8 @@ def build_decisions(results: list[dict[str, Any]]) -> dict[str, Any]:
         "buys_5m", "sells_5m", "buyers_5m", "sellers_5m", "buys_15m", "sells_15m",
         "volume_5m_usd", "volume_15m_usd", "volume_acceleration_ratio", "volume_liquidity_turnover_24h",
         "buyers_15m", "sellers_15m", "price_change_5m_pct", "price_change_15m_pct",
-        "url", "social_presence", "social_status", "x_url", "telegram_url", "discord_url",
+        "url", "social_presence", "social_status", "community_activity_status", "community_activity_verified",
+        "community_quality_note", "x_url", "telegram_url", "discord_url", "github_url", "reddit_url", "youtube_url",
         "website_url", "x_followers", "x_followers_status", "creator_launch_history",
         "creator_history_status", "creator_history", "creator_history_hard_block", "creator_history_block_reason", "dexscreener_boosted", "community_takeover", "research_notes",
         "smart_wallet_overlap_count", "smart_wallets", "gmgn_trending", "gmgn_rank", "gmgn_smart_degen_count",
