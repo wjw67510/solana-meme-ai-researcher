@@ -244,7 +244,8 @@ class PipelineTests(unittest.TestCase):
                 "funding_wallet_diagnostics": {
                     "status": "partial", "truncated_signature_pages": 2,
                     "signature_lookup_failures": 1, "transaction_lookup_failures": 1,
-                    "inbound_transfer_edges": 3,
+                    "inbound_transfer_edges": 3, "transactions_requested": 7,
+                    "invalid_transaction_responses": 1, "failed_onchain_transactions": 2,
                     "coverage_status": "bounded_recent_sample_not_complete",
                 },
                 "note": "test coverage note",
@@ -259,6 +260,9 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("RPC查询失败：2", text)
         self.assertIn("已核实直接转账边：3", text)
         self.assertIn("bounded_recent_sample_not_complete", text)
+        self.assertIn("交易查询：7 次", text)
+        self.assertIn("无效响应：1", text)
+        self.assertIn("链上失败交易：2", text)
 
     def test_markdown_reports_early_buyer_sell_followup_statuses_by_horizon(self):
         text = render_markdown({
