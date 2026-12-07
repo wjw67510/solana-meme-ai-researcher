@@ -136,9 +136,8 @@ def load_price_observations(
         if not isinstance(snapshot, dict):
             continue
         generated_at = snapshot.get("generated_at")
-        try:
-            timestamp = datetime.fromisoformat(str(generated_at).replace("Z", "+00:00")).timestamp()
-        except (TypeError, ValueError, OverflowError):
+        timestamp = _aware_timestamp(generated_at)
+        if timestamp is None:
             continue
         for item in snapshot.get("results", []):
             if not isinstance(item, dict):
@@ -160,11 +159,13 @@ def load_price_observations(
     return list(deduplicated.values())[-limit:]
 
 def _positive(value: Any) -> bool:
+    if isinstance(value, bool) or value in (None, ""):
+        return False
     try:
         number = float(value)
-        return math.isfinite(number) and number > 0
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return False
+    return math.isfinite(number) and number > 0
 
 
 
