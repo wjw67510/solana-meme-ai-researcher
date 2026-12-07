@@ -40,8 +40,8 @@ class SolanaLaunchStreamTests(unittest.TestCase):
                 raise HTTPError(request.full_url, 429, "Too Many Requests", {}, None)
             return Response()
 
-        with patch.object(solana_stream, "SOLANA_RPC_HTTP", "https://primary.example"), \\
-             patch.dict(os.environ, {"SOLANA_RPC_HTTP_FALLBACKS": "https://secondary.example"}), \\
+        with patch.object(solana_stream, "SOLANA_RPC_HTTP", "https://primary.example"), \
+             patch.dict(os.environ, {"SOLANA_RPC_HTTP_FALLBACKS": "https://secondary.example"}), \
              patch.object(solana_stream, "urlopen", side_effect=fake_urlopen):
             result = solana_stream._rpc("getHealth", [])
 
@@ -49,8 +49,8 @@ class SolanaLaunchStreamTests(unittest.TestCase):
         self.assertEqual(calls, ["https://primary.example", "https://secondary.example"])
 
     def test_rpc_endpoint_lists_deduplicate_configured_fallbacks(self):
-        with patch.object(solana_stream, "SOLANA_RPC_HTTP", "https://primary.example"), \\
-             patch.object(solana_stream, "SOLANA_RPC_WS", "wss://primary.example"), \\
+        with patch.object(solana_stream, "SOLANA_RPC_HTTP", "https://primary.example"), \
+             patch.object(solana_stream, "SOLANA_RPC_WS", "wss://primary.example"), \
              patch.dict(os.environ, {
                  "SOLANA_RPC_HTTP_FALLBACKS": "https://backup.example,https://primary.example",
                  "SOLANA_RPC_WS_FALLBACKS": "wss://backup.example,wss://primary.example",
