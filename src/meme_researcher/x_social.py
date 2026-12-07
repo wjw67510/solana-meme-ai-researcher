@@ -219,6 +219,12 @@ def collect_x_mentions(
                 feed_errors.append(f"{url}: {type(exc).__name__}: {str(exc)[:100]}")
         if not feed_success:
             errors.append(f"{handle}: all RSS mirrors failed: {' | '.join(feed_errors[:3])[:240]}")
+    feed_quality_status = (
+        "not_configured" if not feeds else
+        "unavailable" if checked and feeds_successful == 0 else
+        "partial" if errors else
+        "active"
+    )
     matched = 0
     for candidate in candidates:
         address = normalize_chain_address(candidate.get("chain"), candidate.get("token_address"))
@@ -243,14 +249,16 @@ def collect_x_mentions(
         unmarked_accounts = [
             handle for handle in latest_unmarked_accounts if handle not in set(disclosed_accounts)
         ]
-        candidate["x_mention_count"] = len(ordered)
+        candidate["x_mention_count"] = None if feed_quality_status in {"unavailable", "not_configured"} else len(ordered)
         candidate["x_mention_accounts"] = [post["handle"] for post in ordered]
         candidate["x_mention_posts"] = ordered[:5]
         candidate["x_mention_latest_at"] = ordered[0]["published_at"] if ordered else None
         candidate["x_mention_disclosure_accounts"] = disclosed_accounts
         candidate["x_mention_quality"] = {
-            "status": "exact_contract_mentions_observed" if ordered else "no_exact_contract_mention",
-            "matched_watchlist_accounts": len(ordered),
+            "status": ("source_unavailable" if feed_quality_status == "unavailable" else "not_configured" if feed_quality_status == "not_configured" else "partial_coverage_with_mentions" if feed_quality_status == "partial" and ordered else "partial_coverage_no_exact_mentions" if feed_quality_status == "partial" else "exact_contract_mentions_observed" if ordered else "no_exact_contract_mention"),
+            "source_status": feed_quality_status,
+            "coverage_note": "全部 RSS 镜像失败或未配置时，提及数量为未知而不是0；部分源失败时只代表成功来源覆盖范围。" if feed_quality_status in {"unavailable", "not_configured", "partial"} else "所有配置的监控源均成功读取。",
+            "matched_watchlist_accounts": None if feed_quality_status in {"unavailable", "not_configured"} else len(ordered),
             "disclosure_flagged_accounts": len(disclosed_accounts),
             "accounts_without_detected_disclosure_marker": len(unmarked_accounts),
             "disclosure_flagged_handles": disclosed_accounts,
