@@ -8,6 +8,32 @@ from unittest.mock import patch
 from meme_researcher.telegram import send_candidate_alerts, send_test_message, _money, _token_links, send_golden_leaderboard, send_growth_alerts
 
 
+def _complete_wallet_evidence_candidate(**overrides):
+    candidate = {
+        "wallet_quality_gate": {
+            "passed": True, "evidence_complete": True,
+            "creator_wallet_known": True,
+            "creator_sell_status": "no_creator_sell_in_observed_feed",
+        },
+        "wallet_flow": {
+            "status": "observed",
+            "flow_quality": {
+                "evidence_complete": True,
+                "feed_coverage_status": "provider_attested_complete",
+                "status": "BUY_SIDE_BUILDING",
+                "unique_buyers_5m": 6,
+                "buy_sell_amount_ratio_5m": 1.8,
+                "top_buyer_token_share_5m_pct": 25,
+            },
+            "wallet_behavior": {
+                "creator_sell_status": "no_creator_sell_in_observed_feed",
+            },
+        },
+    }
+    candidate.update(overrides)
+    return candidate
+
+
 class TelegramTests(unittest.TestCase):
     def test_candidate_message_uses_plain_buy_or_no_buy_and_lists_community_links(self):
         from meme_researcher.telegram import _message
@@ -483,11 +509,11 @@ class NoRecommendationDigestTests(unittest.TestCase):
 
 
     def test_candidate_alert_rejects_missing_or_malformed_scan_timestamp(self):
-        candidate = {
-            "chain": "solana", "token_address": "MintFresh", "gem_grade": "STRONG_WATCH",
-            "trade_action": "可考虑买入", "security_checked": True,
-            "security_complete": True, "security_fresh": True,
-        }
+        candidate = _complete_wallet_evidence_candidate(
+            chain="solana", token_address="MintFresh", gem_grade="STRONG_WATCH",
+            trade_action="可考虑买入", security_checked=True,
+            security_complete=True, security_fresh=True,
+        )
         env = {"TELEGRAM_BOT_TOKEN": "x", "TELEGRAM_CHAT_ID": "1"}
         for report in (
             {"decision_summary": {"top_candidates": [candidate]}},
@@ -542,11 +568,11 @@ class NoRecommendationDigestTests(unittest.TestCase):
         from meme_researcher.telegram import send_candidate_alerts
 
         generated = datetime(2026, 12, 7, 12, 0, 0, tzinfo=timezone.utc)
-        candidate = {
-            "chain": "solana", "gem_grade": "STRONG_WATCH",
-            "trade_action": "可考虑买入", "security_checked": True,
-            "security_complete": True, "security_fresh": True,
-        }
+        candidate = _complete_wallet_evidence_candidate(
+            chain="solana", gem_grade="STRONG_WATCH",
+            trade_action="可考虑买入", security_checked=True,
+            security_complete=True, security_fresh=True,
+        )
         report = {
             "generated_at": generated.isoformat(),
             "decision_summary": {"top_candidates": [
