@@ -395,6 +395,7 @@ class EarlyTokenDecisionTests(unittest.TestCase):
                     "status": "observed",
                     "observation_coverage": {
                         "source_rows_received": 7,
+                        "invalid_source_rows_rejected": 0,
                         "valid_swap_rows_before_dedup": 7,
                         "unique_swap_rows_counted": 7,
                         "duplicate_swap_events_removed": 0,
