@@ -161,6 +161,18 @@ def record_cross_token_early_buyers(
 
 
 
+
+def _finite_number(value: Any) -> float | None:
+    if value is None or value == "" or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+
 def _finite_positive(value: Any) -> float | None:
     try:
         number = float(value)
