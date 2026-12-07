@@ -287,7 +287,7 @@ def send_recommendation_followup_alerts(
 def _safe_diagnostic_text(value: Any, fallback: str = "未知", limit: int = 120) -> str:
     """Keep provider-controlled text on one bounded line in bot-authored diagnostics."""
     raw = str(value) if value is not None else fallback
-    normalized = " ".join(raw.replace("\\r", " ").replace("\\n", " ").replace("\\t", " ").split())
+    normalized = " ".join(raw.replace(chr(13), " ").replace(chr(10), " ").replace(chr(9), " ").split())
     return (normalized or fallback)[:limit]
 
 
@@ -321,7 +321,7 @@ def send_no_recommendation_digest(report: dict[str, Any], state_path: Path, cool
 
     by_chain = summary.get("by_chain") or {}
     diagnostics = summary.get("diagnostics") or {}
-    near = list(summary.get("near_misses") or [])
+    near = [item for item in (summary.get("near_misses") or []) if isinstance(item, dict)]
     if not diagnostics and by_chain:
         totals = {
             "analyzed_count": 0, "security_checked_count": 0,
@@ -372,7 +372,7 @@ def send_no_recommendation_digest(report: dict[str, Any], state_path: Path, cool
         lines.append("• 暂无可用拦截统计")
     if near:
         lines.extend(["", "接近观察门槛（仅雷达，不是推荐）："])
-        for item in [value for value in near if isinstance(value, dict)][:3]:
+        for item in near[:3]:
             chain = str(item.get("chain") or "").lower()
             safe_chain = chain if chain in {"solana", "bsc", "base", "ethereum"} else "unknown"
             raw_blockers = item.get("blockers") if isinstance(item.get("blockers"), list) else []
@@ -382,7 +382,7 @@ def send_no_recommendation_digest(report: dict[str, Any], state_path: Path, cool
                 f"流动性 {_money(item.get('liquidity_usd'))}｜拦截：{safe_blockers[:180]}"
             )
             if item.get("token_address"):
-                lines.append(f"  合约：{item['token_address']}")
+                lines.append(f"  合约：{_safe_diagnostic_text(item.get('token_address'), '未知', 128)}")
     errors = report.get("errors") or []
     if errors:
         lines.extend(["", "数据源异常："] + [f"• {_safe_diagnostic_text(error, '未知数据源异常', 160)}" for error in errors[:3]])
