@@ -167,11 +167,13 @@ def send_recommendation_followup_alerts(
     records = summary.get("records") or []
     urgent = [
         row for row in records
-        if (row.get("checked_this_run") or (include_all and row.get("attempted_this_run"))) and (
-            include_all
-            or row.get("status") == "疑似跑路/严重崩盘"
-            or (row.get("max_drawdown_pct") is not None and row["max_drawdown_pct"] <= -30)
-            or (row.get("liquidity_change_pct") is not None and row["liquidity_change_pct"] <= -50)
+        if row.get("security_alert_this_run") or (
+            (row.get("checked_this_run") or (include_all and row.get("attempted_this_run"))) and (
+                include_all
+                or row.get("status") == "疑似跑路/严重崩盘"
+                or (row.get("max_drawdown_pct") is not None and row["max_drawdown_pct"] <= -30)
+                or (row.get("liquidity_change_pct") is not None and row["liquidity_change_pct"] <= -50)
+            )
         )
     ]
     if not urgent:
@@ -185,7 +187,10 @@ def send_recommendation_followup_alerts(
     sent = 0
     for row in urgent[:10]:
         key = f"{row.get('chain')}:{row.get('token_address')}"
-        signature = f"{row.get('status')}|{row.get('current_multiple')}|{row.get('liquidity_change_pct')}"
+        signature = (
+            f"{row.get('status')}|{row.get('current_multiple')}|{row.get('liquidity_change_pct')}|"
+            f"{'；'.join(row.get('security_alert_reasons') or [])}"
+        )
         if state.get(key) == signature:
             continue
         message = "\n".join([
@@ -198,7 +203,9 @@ def send_recommendation_followup_alerts(
             f"当前倍数：{row.get('current_multiple') if row.get('current_multiple') is not None else '未知'}x；历史最高：{row.get('max_multiple') if row.get('max_multiple') is not None else '未知'}x",
             f"最大回撤：{row.get('max_drawdown_pct') if row.get('max_drawdown_pct') is not None else '未知'}%；流动性变化：{row.get('liquidity_change_pct') if row.get('liquidity_change_pct') is not None else '未知'}%",
             f"合约：{row.get('token_address')}",
-            "说明：疑似跑路为风险预警，不等于已链上确认；数据缺失不会视为安全。",
+            f"安全复核：{(row.get('security_review') or {}).get('status') or '未知'}；完整检查={((row.get('security_review') or {}).get('complete'))}",
+            f"安全变化：{'；'.join(row.get('security_alert_reasons') or []) or '无新增安全变化'}",
+            "说明：安全变化提醒表示数据/风险信号发生变化，不等于已链上确认跑路；数据缺失不会视为安全。",
         ])
         result = _send_text(token, chat_id, message)
         if result.get("status") != "sent":
