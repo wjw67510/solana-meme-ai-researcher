@@ -548,6 +548,9 @@ def run_research(limit: int = 30) -> dict[str, Any]:
     wallet_flow_errors = []
     wallet_flow_checked = 0
     wallet_flow_observed = 0
+    wallet_flow_failed = 0
+    wallet_flow_eligible = 0
+    wallet_flow_budget_skipped = 0
     wallet_flow_request_cap = 12
     wallet_flow_requests = 0
     gecko_trade_rate_limited = False
@@ -564,7 +567,9 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             and 0 <= _number(item.get("pool_age_hours")) <= 2
         ]
         flow_targets.sort(key=lambda item: _number(item.get("liquidity_usd")), reverse=True)
-        for target in flow_targets[:3]:
+        selected_flow_targets = flow_targets[:3]
+        wallet_flow_eligible += len(selected_flow_targets)
+        for target_index, target in enumerate(selected_flow_targets):
             if gecko_trade_rate_limited:
                 gecko_trade_skipped_after_limit += 1
                 target["wallet_flow"] = {"status": "rate_limited", "missing": ["GeckoTerminal 本轮已触发 HTTP 429，后续池请求已熔断跳过"], "creator_funded_wallets": [], "sniper_wallets_first_3_slots": None, "early_buyers_first_3_observed_slots": []}
@@ -572,6 +577,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
                 target["wallet_flow_trade_rows"] = 0
                 continue
             if wallet_flow_requests >= wallet_flow_request_cap:
+                wallet_flow_budget_skipped += len(selected_flow_targets) - target_index
                 break
             wallet_flow_requests += 1
             address = str(target.get("token_address") or "")
@@ -633,6 +639,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
                 wallet_flow_checked += 1
                 wallet_flow_observed += int(target["wallet_flow"].get("status") == "observed")
             except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError, KeyError, TypeError) as exc:
+                wallet_flow_failed += 1
                 rate_limited = _is_http_429(exc)
                 if rate_limited:
                     gecko_trade_rate_limited = True
@@ -717,13 +724,24 @@ def run_research(limit: int = 30) -> dict[str, Any]:
                 )
             ]
         }
+    wallet_flow_status = (
+        "no_eligible_recent_pools" if wallet_flow_eligible == 0 else
+        "rate_limited" if gecko_trade_rate_limited else
+        "unavailable" if wallet_flow_requests and wallet_flow_checked == 0 else
+        "partial" if wallet_flow_failed or gecko_trade_skipped_after_limit or wallet_flow_budget_skipped else
+        "checked" if wallet_flow_checked else "unavailable"
+    )
     wallet_flow_summary = {
-        "status": "checked" if wallet_flow_checked else "no_eligible_recent_pools",
+        "status": wallet_flow_status,
+        "eligible_pool_trade_feeds": wallet_flow_eligible,
         "pool_trade_feeds_checked": wallet_flow_checked,
+        "pool_trade_feeds_successful": wallet_flow_checked,
         "pools_with_verified_buy_wallets": wallet_flow_observed,
+        "pool_trade_feeds_failed": wallet_flow_failed,
         "provider_errors": len(wallet_flow_errors),
         "max_requests_per_scan": wallet_flow_request_cap,
         "pool_trade_feeds_requested": wallet_flow_requests,
+        "pool_trade_feeds_skipped_by_request_budget": wallet_flow_budget_skipped,
         "gecko_terminal_rate_limited": gecko_trade_rate_limited,
         "pool_trade_feeds_skipped_after_rate_limit": gecko_trade_skipped_after_limit,
         "max_pools_per_chain": 3,
@@ -1113,8 +1131,10 @@ def render_markdown(report: dict[str, Any]) -> str:
     lines.append("")
     flow = report.get("wallet_flow_tracking") or {}
     lines.extend(["", "## 早期钱包成交追踪（只读观察）", "",
-                  f"- 本轮读取交易池：{flow.get('pool_trade_feeds_checked', 0)} 个（每链最多3个，最多12次公开请求）",
-                  f"- 找到可验证买家钱包的交易池：{flow.get('pools_with_verified_buy_wallets', 0)} 个",
+                  f"- 符合追踪条件的交易池：{flow.get('eligible_pool_trade_feeds', '未知')} 个",
+                  f"- 实际请求/成功/失败：{flow.get('pool_trade_feeds_requested', '未知')}/{flow.get('pool_trade_feeds_successful', flow.get('pool_trade_feeds_checked', '未知'))}/{flow.get('pool_trade_feeds_failed', '未知')} 个",
+                  f"- 因请求预算跳过：{flow.get('pool_trade_feeds_skipped_by_request_budget', '未知')} 个；因429限流跳过：{flow.get('pool_trade_feeds_skipped_after_rate_limit', 0)} 个",
+                  f"- 本轮状态：{flow.get('status', 'unknown')}；发现可验证买家钱包的交易池：{flow.get('pools_with_verified_buy_wallets', 0)} 个",
                   f"- 数据源错误：{flow.get('provider_errors', 0)}",
                   f"- Solana直接资金追查：{flow.get('funding_wallets_checked', 0)} / {flow.get('funding_wallet_lookup_cap', 10)} 个钱包",
                   f"- 说明：{flow.get('note', '尚未执行')}",
