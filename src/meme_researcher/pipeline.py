@@ -109,7 +109,10 @@ def _launch_timestamp_unix(value: Any) -> float | None:
                 parsed /= 1000.0
         except (TypeError, ValueError, OverflowError):
             try:
-                parsed = datetime.fromisoformat(raw.replace("Z", "+00:00")).replace(tzinfo=None).timestamp()
+                parsed_dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+                if parsed_dt.tzinfo is None:
+                    parsed_dt = parsed_dt.replace(tzinfo=timezone.utc)
+                parsed = parsed_dt.astimezone(timezone.utc).timestamp()
             except (TypeError, ValueError, OverflowError, OSError):
                 return None
     if parsed is None or not math.isfinite(parsed) or parsed <= 0:
