@@ -769,6 +769,32 @@ class TxHashLogIndexIdentityTests(unittest.TestCase):
         self.assertEqual(result["observation_coverage"]["duplicate_swap_events_removed"], 1)
         self.assertEqual(result["observation_coverage"]["valid_rows_without_stable_event_id_retained"], 0)
 
+    def test_raydim_event_id_only_alias_matches_event_id_plus_index_in_both_orders(self):
+        base = {
+            "timestamp": 1001, "wallet_address": "A", "side": "buy",
+            "token_delta": 10, "signature": "SIG",
+        }
+        with_index = {**base, "event_id": "SIG:raydium-clmm:2", "event_index": 2}
+        id_only = {**base, "event_id": "SIG:raydium-clmm:2"}
+        for rows in ([with_index, id_only], [id_only, with_index]):
+            result = analyze_early_wallet_flow(list(rows), 1000)
+            self.assertEqual(result["windows"]["5m"]["buy_transactions"], 1)
+            self.assertEqual(result["observation_coverage"]["duplicate_swap_events_removed"], 1)
+            self.assertEqual(result["observation_coverage"]["invalid_source_rows_rejected"], 0)
+
+    def test_conflicting_raydim_event_id_only_alias_rejects_the_whole_event(self):
+        rows = [
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy",
+             "token_delta": 10, "signature": "SIG",
+             "event_id": "SIG:raydium-clmm:2", "event_index": 2},
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy",
+             "token_delta": 11, "signature": "SIG",
+             "event_id": "SIG:raydium-clmm:2"},
+        ]
+        result = analyze_early_wallet_flow(rows, 1000)
+        self.assertEqual(result["windows"]["5m"]["buy_transactions"], 0)
+        self.assertEqual(result["observation_coverage"]["conflicting_swap_rows_rejected"], 2)
+
     def test_malformed_swap_rows_are_counted_as_incomplete_source_evidence(self):
         rows = [
             {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 10,
