@@ -1246,15 +1246,20 @@ def main() -> int:
     report["candidate_rechecks"] = compare_candidate_rechecks(history_path, report.get("results", []))
     recommendation_tracker_path = history_path.parent / "recommendation_tracker.json"
     tracked_targets = load_recommendation_targets(recommendation_tracker_path, limit=20)
-    current_ids = {
-        token_identity(row.get("chain"), row.get("token_address"))
+    current_rows_by_id = {
+        token_identity(row.get("chain"), row.get("token_address")): row
         for row in report.get("results", [])
+        if row.get("chain") and row.get("token_address")
     }
+    current_ids = set(current_rows_by_id)
     followup_rows = list(report.get("results", []))
     followup_lookup_errors = []
     for tracked in tracked_targets:
         identity = token_identity(tracked.get("chain"), tracked.get("token_address"))
-        if identity in current_ids:
+        current_row = current_rows_by_id.get(identity)
+        has_price = current_row is not None and _number(current_row.get("price_usd")) > 0
+        has_liquidity = current_row is not None and current_row.get("liquidity_usd") is not None
+        if has_price and has_liquidity:
             continue
         try:
             pairs = fetch_token_pairs(tracked["token_address"], tracked["chain"])
