@@ -232,11 +232,24 @@ def collect_x_mentions(
                 unique[handle] = post
         ordered = sorted(unique.values(), key=lambda x: x.get("published_at") or "", reverse=True)
         matched += len(ordered)
+        disclosed_accounts = [post["handle"] for post in ordered if post.get("disclosure_flag") is True]
+        unmarked_accounts = [post["handle"] for post in ordered if post.get("disclosure_flag") is not True]
         candidate["x_mention_count"] = len(ordered)
         candidate["x_mention_accounts"] = [post["handle"] for post in ordered]
         candidate["x_mention_posts"] = ordered[:5]
         candidate["x_mention_latest_at"] = ordered[0]["published_at"] if ordered else None
-        candidate["x_mention_status"] = "发现精确合约地址提及，需核验账号与资金行为" if ordered else "未发现可匹配的监控账号合约地址提及"
+        candidate["x_mention_disclosure_accounts"] = disclosed_accounts
+        candidate["x_mention_quality"] = {
+            "status": "exact_contract_mentions_observed" if ordered else "no_exact_contract_mention",
+            "matched_watchlist_accounts": len(ordered),
+            "disclosure_flagged_accounts": len(disclosed_accounts),
+            "accounts_without_detected_disclosure_marker": len(unmarked_accounts),
+            "disclosure_flagged_handles": disclosed_accounts,
+            "unmarked_handles": unmarked_accounts,
+            "community_activity_verified": False,
+            "note": "只代表配置的公开监控账号发布过精确合约地址提及；未检测到广告标记不等于自然推荐，也不证明项目社区真实活跃或账号与项目方有关。",
+        }
+        candidate["x_mention_status"] = "发现精确合约地址提及，需核验账号身份、披露信息与资金行为" if ordered else "未发现可匹配的监控账号合约地址提及"
     return {
         "status": (
             "not_configured" if not feeds else
