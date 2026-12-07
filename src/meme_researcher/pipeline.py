@@ -614,6 +614,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
     gecko_trade_skipped_after_limit = 0
     funding_wallet_lookup_cap = 10
     funding_wallets_checked = 0
+    funding_wallet_diagnostics: dict[str, Any] = {}
     for chain in ("solana", "bsc", "base", "ethereum"):
         flow_targets = [
             item for item in results
@@ -660,6 +661,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
                         funding_lookup_wallets.update(fetch_direct_funding_edges(
                             [wallet], first_buy_ts, max_wallets=1,
                             max_signatures_per_wallet=12, lookback_seconds=86400,
+                            diagnostics=funding_wallet_diagnostics,
                         ))
                     for wallet, edges in funding_lookup_wallets.items():
                         first_buy_ts = first_buys.get(wallet)
@@ -815,7 +817,8 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "max_pools_per_chain": 3,
         "funding_wallets_checked": funding_wallets_checked,
         "funding_wallet_lookup_cap": funding_wallet_lookup_cap,
-        "note": "每条链最多对流动性排名前三且池龄不超过2小时的池读取公开成交；每轮最多追查10个Solana早期买家钱包的直接SOL转账；首批观察买家不是恶意狙击证明。",
+        "funding_wallet_diagnostics": funding_wallet_diagnostics,
+        "note": "每条链最多对流动性排名前三且池龄不超过2小时的池读取公开成交；每轮最多追查10个Solana早期买家钱包的直接SOL转账。资金来源查询只覆盖每个钱包最近一页签名，不代表完整历史；无观察结果不能当作无资金关联，首批观察买家也不是恶意狙击证明。",
     }
 
     # Multi-provider security pass: AVE is optional enrichment, never a single point of failure.
@@ -1237,6 +1240,8 @@ def render_markdown(report: dict[str, Any]) -> str:
                   f"- 本轮状态：{flow.get('status', 'unknown')}；发现可验证买家钱包的交易池：{flow.get('pools_with_verified_buy_wallets', 0)} 个",
                   f"- 数据源错误：{flow.get('provider_errors', 0)}",
                   f"- Solana直接资金追查：{flow.get('funding_wallets_checked', 0)} / {flow.get('funding_wallet_lookup_cap', 10)} 个钱包",
+                  f"- 资金来源查询状态：{(flow.get('funding_wallet_diagnostics') or {}).get('status', 'unknown')}；签名页触顶：{(flow.get('funding_wallet_diagnostics') or {}).get('truncated_signature_pages', 0)}；RPC查询失败：{(flow.get('funding_wallet_diagnostics') or {}).get('signature_lookup_failures', 0) + (flow.get('funding_wallet_diagnostics') or {}).get('transaction_lookup_failures', 0)}",
+                  f"- 已核实直接转账边：{(flow.get('funding_wallet_diagnostics') or {}).get('inbound_transfer_edges', 0)}；覆盖声明：{(flow.get('funding_wallet_diagnostics') or {}).get('coverage_status', 'unknown')}",
                   f"- 说明：{flow.get('note', '尚未执行')}",
                   "- 前三观察区块的买家只表示较早出现，不等于恶意狙击；创建者关联钱包必须有明确原生币转账证据。", ""])
     cross_wallet = report.get("cross_token_wallet_watch") or {}
