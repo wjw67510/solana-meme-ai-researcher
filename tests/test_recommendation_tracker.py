@@ -105,7 +105,7 @@ class RecommendationTrackerTests(unittest.TestCase):
             self.assertTrue(row["security_alert_this_run"])
             self.assertTrue(any("安全数据质量异常" in item for item in row["security_alert_reasons"]))
             self.assertTrue(any("creator_percent" in item for item in row["security_alert_reasons"]))
-            self.assertFalse(any("集中度" in item for item in row["security_alert_reasons"]))
+            self.assertTrue(any("不是已确认的持仓比例/集中度测量" in item for item in row["security_alert_reasons"]))
 
     def test_holder_concentration_wording_change_does_not_replay_same_risk(self):
         with tempfile.TemporaryDirectory() as folder:
