@@ -23,6 +23,29 @@ class SocialPresenceTests(unittest.TestCase):
         self.assertIsNone(result["x_followers"])
         self.assertIsNone(result["creator_launch_history"])
 
+    def test_reused_project_links_are_flagged_as_investigation_lead_not_proof(self):
+        from meme_researcher.socials import annotate_reused_social_links
+        rows = [
+            {"chain": "solana", "token_address": "MintA", "x_url": "https://x.com/sharedteam",
+             "telegram_url": "https://t.me/sharedgroup", "website_url": "https://alpha-project.org"},
+            {"chain": "bsc", "token_address": "0xMintB", "x_url": "https://x.com/sharedteam",
+             "telegram_url": "https://t.me/sharedgroup", "website_url": "https://beta-project.org"},
+        ]
+        result = annotate_reused_social_links(rows)
+        self.assertEqual(result["cluster_count"], 2)
+        self.assertTrue(rows[0]["community_link_reuse_risk"])
+        self.assertEqual(rows[0]["reused_social_links"][0]["token_count"], 2)
+        self.assertIn("不是共同控制人结论", result["clusters"][0]["note"])
+
+    def test_common_social_host_is_not_misclassified_as_a_reused_project_identity(self):
+        from meme_researcher.socials import annotate_reused_social_links
+        rows = [
+            {"chain": "solana", "token_address": "MintA", "website_url": "https://linktr.ee/projecta"},
+            {"chain": "solana", "token_address": "MintB", "website_url": "https://linktr.ee/projectb"},
+        ]
+        result = annotate_reused_social_links(rows)
+        self.assertEqual(result["cluster_count"], 0)
+
     def test_missing_social_data_is_unknown_not_a_fake_zero(self):
         result = summarize_social_presence()
         self.assertEqual(result["social_links_count"], 0)

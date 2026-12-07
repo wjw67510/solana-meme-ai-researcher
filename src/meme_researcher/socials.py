@@ -16,6 +16,85 @@ def _host(value: Any) -> str:
         return ""
 
 
+def annotate_reused_social_links(candidates: list[dict[str, Any]]) -> dict[str, Any]:
+    """Flag identical project-owned social identities reused across different tokens.
+
+    This is an investigation lead only: legitimate launch studios can reuse accounts,
+    so it never changes the buy decision or asserts common ownership.
+    """
+    import re
+    from collections import defaultdict
+
+    common_hosts = {
+        "linktr.ee", "beacons.ai", "bio.site", "t.me", "x.com", "twitter.com",
+        "discord.gg", "discord.com", "github.com", "reddit.com", "youtube.com",
+    }
+    groups: dict[tuple[str, str], dict[str, Any]] = defaultdict(lambda: {"tokens": set(), "url": ""})
+    for candidate in candidates:
+        if not isinstance(candidate, dict):
+            continue
+        chain = str(candidate.get("chain") or "").lower()
+        address = str(candidate.get("token_address") or "").strip()
+        if not chain or not address:
+            continue
+        identity = f"{chain}:{address.lower()}"
+        for platform, field in (
+            ("x", "x_url"), ("telegram", "telegram_url"), ("discord", "discord_url"),
+            ("github", "github_url"), ("reddit", "reddit_url"), ("youtube", "youtube_url"),
+            ("website", "website_url"),
+        ):
+            raw = str(candidate.get(field) or "").strip()
+            if not raw:
+                continue
+            host = _host(raw)
+            if not host:
+                continue
+            path = urlparse(raw if "://" in raw else "https://" + raw).path.strip("/").lower()
+            if platform == "website":
+                if host in common_hosts:
+                    continue
+                key_value = host
+            else:
+                key_value = f"{host}/{path}"
+            key_value = re.sub(r"/+", "/", key_value).rstrip("/")
+            key = (platform, key_value)
+            groups[key]["tokens"].add(identity)
+            groups[key]["url"] = raw
+
+    reused_by_identity: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    clusters = []
+    for (platform, key_value), item in groups.items():
+        identities = sorted(item["tokens"])
+        if len(identities) < 2:
+            continue
+        cluster = {
+            "platform": platform,
+            "identity": key_value,
+            "url": item["url"],
+            "token_count": len(identities),
+            "tokens": identities[:20],
+            "note": "同一公开链接被多个代币使用；可能是同一团队，也可能是公共入口/合法多项目账号；这不是共同控制人结论，需人工核验",
+        }
+        clusters.append(cluster)
+        for identity in identities:
+            reused_by_identity[identity].append({
+                "platform": platform, "url": item["url"], "token_count": len(identities)
+            })
+
+    for candidate in candidates:
+        if not isinstance(candidate, dict):
+            continue
+        identity = f"{str(candidate.get('chain') or '').lower()}:{str(candidate.get('token_address') or '').strip().lower()}"
+        matches = reused_by_identity.get(identity, [])
+        candidate["reused_social_links"] = matches
+        candidate["community_link_reuse_risk"] = bool(matches)
+        candidate["community_link_reuse_status"] = (
+            f"发现{len(matches)}类公开链接被多个代币重复使用，属于关联调查线索，不是共同控制人结论"
+            if matches else "本轮候选中未发现重复项目链接"
+        )
+    return {"cluster_count": len(clusters), "clusters": clusters[:100]}
+
+
 def summarize_social_presence(profile_links: Any = None, pair_info: Any = None) -> dict[str, Any]:
     """Summarize declared public links only; presence is not proof of an active audience."""
     links: list[dict[str, str]] = []
