@@ -269,7 +269,7 @@ class CrossTokenWalletTests(unittest.TestCase):
                 {"chain": "bsc", "token_address": "TOKEN-B", "wallet_address": "W",
                  "price_observed_at": 100, "entry_price_usd": 1.0},
             ]
-            path.write_text("".join(json.dumps(row) + "\\n" for row in rows), encoding="utf-8")
+            path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
             result = update_wallet_forward_performance(
                 path,
                 [
