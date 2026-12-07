@@ -632,3 +632,66 @@ class WashTradeRoundTripTests(unittest.TestCase):
         self.assertEqual(result["wash_trade_diagnostics"]["rapid_same_wallet_round_trips_30s"], 0)
 
 
+
+
+class ConflictingSwapEventIdentityTests(unittest.TestCase):
+    def test_event_id_without_transaction_signature_is_not_a_stable_identity(self):
+        rows = [
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 10, "event_id": "evt-1"},
+            {"timestamp": 1002, "wallet_address": "B", "side": "buy", "token_delta": 5, "event_id": "evt-1"},
+        ]
+        result = analyze_early_wallet_flow(rows, 1000)
+        self.assertEqual(result["windows"]["5m"]["buy_transactions"], 2)
+        self.assertEqual(result["observation_coverage"]["valid_rows_without_stable_event_id_retained"], 2)
+
+    def test_tx_hash_alone_is_not_treated_as_a_unique_swap_identity(self):
+        rows = [
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 10, "tx_hash": "SIG"},
+            {"timestamp": 1002, "wallet_address": "B", "side": "buy", "token_delta": 5, "tx_hash": "SIG"},
+        ]
+        result = analyze_early_wallet_flow(rows, 1000)
+        self.assertEqual(result["windows"]["5m"]["buy_transactions"], 2)
+        self.assertEqual(result["observation_coverage"]["valid_rows_without_stable_event_id_retained"], 2)
+
+    def test_boolean_negative_and_fractional_event_indexes_are_not_stable(self):
+        rows = [
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 1, "signature": "SIG", "log_index": True},
+            {"timestamp": 1002, "wallet_address": "B", "side": "buy", "token_delta": 1, "signature": "SIG", "log_index": -1},
+            {"timestamp": 1003, "wallet_address": "C", "side": "buy", "token_delta": 1, "signature": "SIG", "log_index": 1.5},
+            {"timestamp": 1004, "wallet_address": "D", "side": "buy", "token_delta": 1, "signature": "SIG", "log_index": "1.5"},
+        ]
+        result = analyze_early_wallet_flow(rows, 1000)
+        self.assertEqual(result["windows"]["5m"]["buy_transactions"], 4)
+        self.assertEqual(result["observation_coverage"]["valid_rows_without_stable_event_id_retained"], 4)
+
+    def test_same_signature_and_event_id_with_conflicting_swap_data_rejects_all_rows(self):
+        rows = [
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 10,
+             "signature": "SIG", "event_id": "evt-1"},
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 11,
+             "signature": "SIG", "event_id": "evt-1"},
+            {"timestamp": 1002, "wallet_address": "B", "side": "buy", "token_delta": 5,
+             "signature": "SIG", "event_id": "evt-2"},
+        ]
+        result = analyze_early_wallet_flow(rows, 1000)
+        coverage = result["observation_coverage"]
+        self.assertEqual(result["windows"]["5m"]["buy_transactions"], 1)
+        self.assertEqual(coverage["conflicting_swap_event_ids"], 1)
+        self.assertEqual(coverage["conflicting_swap_rows_rejected"], 2)
+        self.assertEqual(coverage["valid_swap_rows_before_dedup"],
+                         coverage["unique_swap_rows_counted"]
+                         + coverage["duplicate_swap_events_removed"]
+                         + coverage["conflicting_swap_rows_rejected"])
+
+    def test_later_rows_for_a_conflicted_event_id_are_also_rejected(self):
+        rows = [
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 10,
+             "signature": "SIG", "event_id": "evt-1"},
+            {"timestamp": 1001, "wallet_address": "B", "side": "buy", "token_delta": 10,
+             "signature": "SIG", "event_id": "evt-1"},
+            {"timestamp": 1002, "wallet_address": "C", "side": "buy", "token_delta": 10,
+             "signature": "SIG", "event_id": "evt-1"},
+        ]
+        result = analyze_early_wallet_flow(rows, 1000)
+        self.assertEqual(result["windows"]["5m"]["buy_transactions"], 0)
+        self.assertEqual(result["observation_coverage"]["conflicting_swap_rows_rejected"], 3)
