@@ -712,5 +712,43 @@ class RecommendationTrackerTests(unittest.TestCase):
             self.assertEqual(evidence["creator_history_group"], "no_prior_history")
             self.assertEqual(evidence["entry_liquidity_group"], "10k_to_50k")
 
+
+    def test_adverse_outcome_diagnostics_buckets_losses_and_excludes_missing(self):
+        from meme_researcher.recommendation_tracker import _adverse_outcome_diagnostics
+        records = [
+            {"forward_horizons": {"5m": {"status": "observed", "return_pct": -80.0}}},
+            {"forward_horizons": {"5m": {"status": "observed", "return_pct": -35.0}}},
+            {"forward_horizons": {"5m": {"status": "observed", "return_pct": -10.0}}},
+            {"forward_horizons": {"5m": {"status": "observed", "return_pct": 0.0}}},
+            {"forward_horizons": {"5m": {"status": "observed", "return_pct": 150.0}}},
+            {"forward_horizons": {"5m": {"status": "missed_window"}}},
+            {"forward_horizons": {"5m": {"status": "pending"}}},
+            {"forward_horizons": {"5m": {"status": "observed", "return_pct": None}}},
+        ]
+        report = _adverse_outcome_diagnostics(records, min_sample=5)
+        horizon = report["horizons"]["5m"]
+        self.assertEqual(horizon["observed_count"], 5)
+        self.assertEqual(horizon["missed_window_count"], 1)
+        self.assertEqual(horizon["pending_count"], 1)
+        self.assertEqual(horizon["invalid_count"], 1)
+        self.assertEqual(horizon["distribution"]["severe_loss_le_minus_50"]["count"], 1)
+        self.assertEqual(horizon["distribution"]["loss_minus_50_to_minus_20"]["count"], 1)
+        self.assertEqual(horizon["distribution"]["loss_minus_20_to_zero"]["count"], 1)
+        self.assertEqual(horizon["distribution"]["flat"]["count"], 1)
+        self.assertEqual(horizon["distribution"]["gain_at_least_100"]["count"], 1)
+        self.assertEqual(horizon["sample_status"], "达到最低观察数")
+        self.assertIn("不等于已证实跑路", report["note"])
+
+    def test_adverse_outcome_diagnostics_marks_small_sample_as_insufficient(self):
+        from meme_researcher.recommendation_tracker import _adverse_outcome_diagnostics
+        report = _adverse_outcome_diagnostics([{
+            "forward_horizons": {"15m": {"status": "observed", "return_pct": -99.0}},
+        }], min_sample=5)
+        horizon = report["horizons"]["15m"]
+        self.assertEqual(horizon["observed_count"], 1)
+        self.assertEqual(horizon["sample_status"], "样本不足，仅作记录")
+        self.assertEqual(horizon["distribution"]["severe_loss_le_minus_50"]["rate_pct"], 100.0)
+
+
 if __name__ == "__main__":
     unittest.main()
