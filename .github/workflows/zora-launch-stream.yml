@@ -26,22 +26,22 @@ jobs:
       - name: Install project
         run: python -m pip install -e .
       - name: Scan canonical Zora factory events on Base
+        id: scan
         timeout-minutes: 3
         env:
           ZORA_STATE_PATH: data/zora_launch_events.json
         run: python -m meme_researcher.zora_launch_stream
       - name: Persist Zora event ledger
-        if: success()
+        if: always() && steps.scan.outcome == 'success'
         run: |
+          set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           if [ -f data/zora_launch_events.json ]; then
             git add data/zora_launch_events.json
           fi
-          changed=false
           if ! git diff --cached --quiet; then
             git commit -m "data: persist Zora Base launch events"
-            changed=true
             pushed=false
             for attempt in 1 2 3; do
               git fetch origin main
@@ -50,10 +50,8 @@ jobs:
                 pushed=true
                 break
               fi
-              git fetch origin main
-              git rebase origin/main
             done
-            if [ "$changed" = "true" ] && [ "$pushed" != "true" ]; then
+            if [ "$pushed" != "true" ]; then
               echo "Failed to push workflow state after three rebase attempts"
               exit 1
             fi
