@@ -532,7 +532,7 @@ class RadarDataQualityGateTests(unittest.TestCase):
         from meme_researcher.telegram import send_radar_activity_alerts
         env = {"TELEGRAM_BOT_TOKEN": "test", "TELEGRAM_CHAT_ID": "chat"}
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
-            with patch("meme_researcher.telegram._send_text") as mocked:
+            with patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as mocked:
                 result = send_radar_activity_alerts([row], Path(folder) / "radar.json")
         return result, mocked
 
