@@ -28,7 +28,7 @@ from meme_researcher.x_social import collect_x_mentions, update_x_post_performan
 from meme_researcher.wallets import monitor_smart_wallets, append_wallet_snapshot, compare_wallet_history
 from meme_researcher.team import run_team_review
 from meme_researcher.public_wallets import monitor_public_wallets, append_public_wallet_snapshot
-from meme_researcher.cross_token_wallets import record_cross_token_early_buyers, update_wallet_forward_performance, build_cross_token_association_graph, load_cross_token_wallet_history
+from meme_researcher.cross_token_wallets import record_cross_token_early_buyers, update_wallet_forward_performance, build_cross_token_association_graph, load_cross_token_wallet_history, attach_wallet_track_records
 from meme_researcher.recommendation_tracker import exclude_revoked_from_decision_summary, load_recommendation_targets, update_recommendation_tracker
 from meme_researcher.identity import normalize_chain_address, token_identity
 from urllib.error import HTTPError, URLError
@@ -733,16 +733,20 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         results,
         observed_at=started.timestamp(),
     )
+    wallet_samples = cross_token_wallet_performance.get("wallet_samples", {})
     for item in results:
+        matched_repeat_wallets = [
+            row for row in cross_token_wallet_watch.get("repeat_wallets", [])
+            if any(
+                launch["chain"] == str(item.get("chain") or "").lower()
+                and token_identity(launch.get("chain"), launch.get("token_address")) == token_identity(item.get("chain"), item.get("token_address"))
+                for launch in row.get("launches", [])
+            )
+        ]
         item["cross_token_early_buyer_watch"] = {
-            "matched_repeat_wallets": [
-                row for row in cross_token_wallet_watch.get("repeat_wallets", [])
-                if any(
-                    launch["chain"] == str(item.get("chain") or "").lower()
-                    and token_identity(launch.get("chain"), launch.get("token_address")) == token_identity(item.get("chain"), item.get("token_address"))
-                    for launch in row.get("launches", [])
-                )
-            ]
+            "matched_repeat_wallets": attach_wallet_track_records(
+                matched_repeat_wallets, wallet_samples
+            )
         }
     wallet_flow_status = (
         "no_eligible_recent_pools" if wallet_flow_eligible == 0 else
