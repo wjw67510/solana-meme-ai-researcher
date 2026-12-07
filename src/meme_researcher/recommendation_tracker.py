@@ -835,6 +835,26 @@ def update_recommendation_tracker(
                             if interval_change <= -30:
                                 item["liquidity_alert_this_run"] = True
                                 item["liquidity_alert_reason"] = f"短时间流动性下降{abs(interval_change):.1f}%（{interval_minutes:.1f}分钟内）"
+                                liquidity_pending_reason = "流动性警报：" + item["liquidity_alert_reason"]
+                                pending_reasons = {
+                                    value for value in (item.get("security_alert_pending_reasons") or [])
+                                    if isinstance(value, str) and value
+                                }
+                                pending_reasons.add(liquidity_pending_reason)
+                                item["security_alert_pending_reasons"] = sorted(pending_reasons)
+                                item["security_alert_pending"] = True
+                                if not was_security_alert_pending or not prior_security_alert_event_id:
+                                    event_material = json.dumps(
+                                        [identity[0], identity[1], timestamp,
+                                         sorted(pending_reasons),
+                                         sorted(item.get("security_alert_pending_observed_risks") or [])],
+                                        ensure_ascii=False, separators=(",", ":"),
+                                    )
+                                    item["security_alert_pending_event_id"] = hashlib.sha256(
+                                        event_material.encode("utf-8")
+                                    ).hexdigest()
+                                else:
+                                    item["security_alert_pending_event_id"] = prior_security_alert_event_id
                                 # A rapid-liquidity event is a new append-only
                                 # follow-up message. Keep it pending even if an
                                 # earlier frozen security message is still retrying.
