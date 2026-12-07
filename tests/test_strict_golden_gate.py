@@ -12,6 +12,7 @@ def observed_wallet_flow():
             "valid_swap_rows_before_dedup": 7,
             "unique_swap_rows_counted": 7,
             "duplicate_swap_events_removed": 0,
+            "valid_rows_without_stable_event_id_retained": 0,
         },
         "flow_quality": {"evidence_complete": True},
         "windows": {
@@ -410,6 +411,14 @@ class StrictGoldenGateTests(unittest.TestCase):
         accepted = assess_token(candidate)
         self.assertTrue(accepted["wallet_flow_confirmation"]["passed"])
         self.assertEqual(accepted["gem_grade"], "STRONG_WATCH")
+
+    def test_unkeyed_swap_rows_cannot_confirm_strong_wallet_flow(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["wallet_flow"]["observation_coverage"]["valid_rows_without_stable_event_id_retained"] = 1
+        result = assess_token(candidate)
+        self.assertFalse(result["wallet_flow_confirmation"]["passed"])
+        self.assertEqual(result["gem_grade"], "WATCH")
+        self.assertEqual(build_decisions([candidate])["shortlist_count"], 0)
 
     def test_wallet_flow_extra_buy_without_repeat_buyer_is_rejected(self):
         candidate = strong_candidate(security_checked=True)
