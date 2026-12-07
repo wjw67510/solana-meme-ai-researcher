@@ -9,8 +9,9 @@ permissions:
   contents: write
 
 concurrency:
-  group: launchpad-solana-event-ledger
+  group: solana-launch-stream-persistence
   cancel-in-progress: false
+  queue: max
 
 jobs:
   listen:
