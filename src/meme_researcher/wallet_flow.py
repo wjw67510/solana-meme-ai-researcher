@@ -305,15 +305,23 @@ def assess_turnover_quality(window: dict[str, Any]) -> dict[str, Any]:
         return {**unknown, "transactions": transactions,
                 "flags": ["交易总数与买卖笔数/独立钱包数互相矛盾，拒绝正面分类"]}
 
+    # The producer always emits these fields. A missing or malformed emitted
+    # metric is not equivalent to a genuinely absent optional signal.
+    if "repeat_buyer_rate_pct" not in window:
+        return {**unknown, "transactions": transactions,
+                "flags": ["重复买家比例缺失，无法验证参与广度"]}
     repeat_rate = finite(window.get("repeat_buyer_rate_pct"))
+    if repeat_rate is None or not 0 <= repeat_rate <= 100:
+        return {**unknown, "transactions": transactions,
+                "flags": ["重复买家比例格式无效或超出0至100范围"]}
     concentration = window.get("token_amount_concentration")
-    if "token_amount_concentration" in window and not isinstance(concentration, dict):
+    if not isinstance(concentration, dict) or "top1_share_pct" not in concentration:
         return {**unknown, "transactions": transactions,
-                "flags": ["买入集中度字段结构异常，拒绝正面分类"]}
-    top_share = finite(concentration.get("top1_share_pct")) if isinstance(concentration, dict) else None
-    if isinstance(concentration, dict) and "top1_share_pct" in concentration and top_share is None:
+                "flags": ["买入集中度数据缺失或结构异常"]}
+    top_share = finite(concentration.get("top1_share_pct"))
+    if top_share is None or not 0 <= top_share <= 100:
         return {**unknown, "transactions": transactions,
-                "flags": ["买入集中度数值无效，拒绝正面分类"]}
+                "flags": ["买入集中度数值无效或超出0至100范围"]}
     net_buy = finite(window.get("net_buy_token_amount"))
     ratio = finite(window.get("buy_sell_amount_ratio"))
     if ((repeat_rate is not None and not 0 <= repeat_rate <= 100)
@@ -325,16 +333,17 @@ def assess_turnover_quality(window: dict[str, Any]) -> dict[str, Any]:
         return {**unknown, "transactions": transactions,
                 "flags": ["比例、净买入与买卖金额方向存在异常或矛盾，拒绝正面分类"]}
 
+    if "wallets" not in window:
+        return {**unknown, "transactions": transactions,
+                "flags": ["钱包地址并集缺失，无法交叉核验独立参与人数"]}
     raw_wallets = window.get("wallets")
-    wallets = None
-    if raw_wallets is not None:
-        if not isinstance(raw_wallets, list) or any(
-            not isinstance(item, str) or not item.strip() for item in raw_wallets
-        ):
-            return {**unknown, "transactions": transactions,
-                    "flags": ["钱包地址列表格式异常，拒绝正面分类"]}
-        # Solana base58 addresses are case-sensitive; never lowercase wallet identities.
-        wallets = {item.strip() for item in raw_wallets}
+    if not isinstance(raw_wallets, list) or any(
+        not isinstance(item, str) or not item.strip() for item in raw_wallets
+    ):
+        return {**unknown, "transactions": transactions,
+                "flags": ["钱包地址列表格式异常，拒绝正面分类"]}
+    # Solana base58 addresses are case-sensitive; never lowercase wallet identities.
+    wallets = {item.strip() for item in raw_wallets}
     unique_wallets = len(wallets) if wallets is not None else None
     if unique_wallets is not None and unique_wallets < max(buyers, sellers):
         return {**unknown, "transactions": transactions, "unique_wallets": unique_wallets,
