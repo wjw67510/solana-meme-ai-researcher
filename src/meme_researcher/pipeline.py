@@ -612,7 +612,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
     wallet_flow_requests = 0
     wallet_flow_rpc_signature_cap = 40
     wallet_flow_rpc_signatures_checked = 0
-    wallet_flow_rpc_http_request_budget = {"remaining": 40, "used": 0}
+    wallet_flow_rpc_http_request_budget = {"remaining": 40, "used": 0, "signatures_attempted": 0}
     gecko_trade_rate_limited = False
     gecko_trade_skipped_after_limit = 0
     funding_wallet_lookup_cap = 10
@@ -645,25 +645,19 @@ def run_research(limit: int = 30) -> dict[str, Any]:
                     0, wallet_flow_rpc_signature_cap - wallet_flow_rpc_signatures_checked
                 )
                 rpc_signatures_for_pool = min(30, remaining_rpc_budget)
+                rpc_lookup_enabled = (
+                    chain == "solana" and rpc_signatures_for_pool > 0
+                    and wallet_flow_rpc_http_request_budget["remaining"] > 0
+                )
                 trades = fetch_gecko_pool_trades(
                     get_json, chain, str(target.get("pair_address")),
-                    post_json=post_json if (
-                        chain == "solana" and rpc_signatures_for_pool
-                        and wallet_flow_rpc_http_request_budget["remaining"] > 0
-                    ) else None,
+                    post_json=post_json if rpc_lookup_enabled else None,
                     max_rpc_signatures=max(1, rpc_signatures_for_pool),
                     rpc_request_budget=wallet_flow_rpc_http_request_budget,
                 )
-                if chain == "solana" and rpc_signatures_for_pool:
-                    unique_signatures = {
-                        str(trade.get("tx_hash") or trade.get("signature")).strip()
-                        for trade in trades
-                        if isinstance(trade, dict)
-                        and isinstance(trade.get("tx_hash") or trade.get("signature"), str)
-                        and str(trade.get("tx_hash") or trade.get("signature")).strip()
-                    }
-                    wallet_flow_rpc_signatures_checked += min(
-                        len(unique_signatures), rpc_signatures_for_pool
+                if rpc_lookup_enabled:
+                    wallet_flow_rpc_signatures_checked = (
+                        wallet_flow_rpc_http_request_budget["signatures_attempted"]
                     )
                 funding_lookup_wallets = {}
                 if chain == "solana":
@@ -840,6 +834,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "rpc_signature_lookup_budget": wallet_flow_rpc_signature_cap,
         "rpc_http_requests_attempted": wallet_flow_rpc_http_request_budget["used"],
         "rpc_http_request_budget": 40,
+        "rpc_signatures_attempted": wallet_flow_rpc_http_request_budget["signatures_attempted"],
         "gecko_terminal_rate_limited": gecko_trade_rate_limited,
         "pool_trade_feeds_skipped_after_rate_limit": gecko_trade_skipped_after_limit,
         "max_pools_per_chain": 3,
