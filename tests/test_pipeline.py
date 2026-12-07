@@ -413,6 +413,18 @@ class EarlyTokenDecisionTests(unittest.TestCase):
                     }},
                 }}
 
+    def test_conflicting_swap_identity_rows_block_strong_watch(self):
+        from meme_researcher.decision import assess_token
+        x = self.candidate(1.0)
+        x["wallet_flow"]["observation_coverage"]["conflicting_swap_rows_rejected"] = 2
+        x["wallet_flow"]["observation_coverage"]["conflicting_swap_event_ids"] = 1
+        x["wallet_flow"]["observation_coverage"]["valid_swap_rows_before_dedup"] = 7
+        x["wallet_flow"]["observation_coverage"]["unique_swap_rows_counted"] = 5
+        result = assess_token(x)
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+        self.assertTrue(any("深度池内成交钱包流缺失、覆盖不足或指标不一致" in item
+                            for item in result["objections"]))
+
     def test_fresh_active_token_can_be_recommended_for_research(self):
         from meme_researcher.decision import assess_token
         result = assess_token(self.candidate(1.0))
