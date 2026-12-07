@@ -420,6 +420,67 @@ class NoRecommendationDigestTests(unittest.TestCase):
             self.assertEqual(result["status"], "stale_data")
             mocked.assert_not_called()
 
+    def test_candidate_freshness_accepts_exact_age_and_future_skew_boundaries(self):
+        from datetime import datetime, timezone, timedelta
+        from meme_researcher.telegram import _candidate_report_is_fresh
+
+        now = datetime(2026, 12, 7, 12, 0, 0, tzinfo=timezone.utc)
+        for age in (timedelta(seconds=900), timedelta(seconds=-120)):
+            report = {"generated_at": (now - age).isoformat()}
+            self.assertTrue(_candidate_report_is_fresh(report, now=now)[0], str(age))
+
+        for age in (timedelta(seconds=900, microseconds=1),
+                    timedelta(seconds=-120, microseconds=-1)):
+            report = {"generated_at": (now - age).isoformat()}
+            self.assertFalse(_candidate_report_is_fresh(report, now=now)[0], str(age))
+
+    def test_candidate_alert_rechecks_freshness_before_each_candidate(self):
+        import tempfile
+        from pathlib import Path
+        from datetime import datetime, timezone, timedelta
+        from unittest.mock import patch
+        from meme_researcher.telegram import send_candidate_alerts
+
+        generated = datetime(2026, 12, 7, 12, 0, 0, tzinfo=timezone.utc)
+        candidate = {
+            "chain": "solana", "gem_grade": "STRONG_WATCH",
+            "trade_action": "可考虑买入", "security_checked": True,
+            "security_complete": True, "security_fresh": True,
+        }
+        report = {
+            "generated_at": generated.isoformat(),
+            "decision_summary": {"top_candidates": [
+                {**candidate, "token_address": "MintOne"},
+                {**candidate, "token_address": "MintTwo"},
+            ]},
+        }
+        clock_values = iter((
+            generated + timedelta(minutes=1),  # initial admission check
+            generated + timedelta(minutes=2),  # before first candidate
+            generated + timedelta(minutes=16), # before second candidate
+        ))
+        sent = []
+        def fake_send(token, chat_id, message, parse_mode=None):
+            sent.append(message)
+            return {"status": "sent", "sent": 1}
+
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "test", "TELEGRAM_CHAT_ID": "chat"
+        }), patch("meme_researcher.telegram._send_text", side_effect=fake_send):
+            result = send_candidate_alerts(
+                report, Path(folder) / "sent.json",
+                now_provider=lambda: next(clock_values),
+            )
+
+        self.assertEqual(result["status"], "stale_data")
+        self.assertEqual(result["sent"], 1)
+        self.assertEqual(result["messages_sent"], 2)
+        self.assertEqual(len(sent), 2)
+        self.assertEqual(sent[1], "MintOne")
+        state = json.loads((Path(folder) / "sent.json").read_text(encoding="utf-8"))
+        self.assertIn("solana:MintOne", state)
+        self.assertNotIn("solana:MintTwo", state)
+
     def test_candidate_alert_accepts_recent_timezone_aware_scan_timestamp(self):
         from datetime import datetime, timezone
         candidate = {
