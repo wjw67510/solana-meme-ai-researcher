@@ -618,5 +618,72 @@ class RecommendationTrackerTests(unittest.TestCase):
             self.assertIs(result["records"][0]["security_review"]["complete"], False)
 
 
+
+    def test_outcome_attribution_uses_frozen_evidence_and_minimum_sample(self):
+        from meme_researcher.recommendation_tracker import _outcome_attribution
+        records = []
+        for value in (10.0, -5.0, 20.0, 0.0, 5.0):
+            records.append({
+                "recommendation_evidence": {
+                    "creator_history_group": "prior_history_no_hard_block",
+                    "contract_source_group": "verified_open_source",
+                    "security_audit_group": "complete",
+                },
+                "forward_horizons": {
+                    "5m": {"status": "observed", "return_pct": value},
+                    "15m": {"status": "missed_window"},
+                    "1h": {"status": "pending"},
+                },
+            })
+        # Missing and missed outcomes are excluded rather than turned into losses.
+        records.append({
+            "recommendation_evidence": {"creator_history_group": "prior_history_no_hard_block"},
+            "forward_horizons": {"5m": {"status": "observed", "return_pct": None}},
+        })
+        report = _outcome_attribution(records, min_sample=5)
+        cohort = report["axes"]["creator_history_group"]["groups"]["prior_history_no_hard_block"]["5m"]
+        self.assertEqual(cohort["observed_count"], 5)
+        self.assertEqual(cohort["positive_count"], 3)
+        self.assertEqual(cohort["negative_count"], 1)
+        self.assertEqual(cohort["flat_count"], 1)
+        self.assertEqual(cohort["positive_rate_pct"], 60.0)
+        self.assertEqual(cohort["sample_status"], "样本达到最低观察数")
+        self.assertNotIn("15m", report["axes"]["creator_history_group"]["groups"]["prior_history_no_hard_block"])
+        self.assertIn("不是因果证明", report["note"])
+
+    def test_small_outcome_cohort_is_preliminary_not_a_pattern(self):
+        from meme_researcher.recommendation_tracker import _outcome_attribution
+        report = _outcome_attribution([{
+            "recommendation_evidence": {"contract_source_group": "unverified_or_closed"},
+            "forward_horizons": {"5m": {"status": "observed", "return_pct": -80.0}},
+        }], min_sample=5)
+        cohort = report["axes"]["contract_source_group"]["groups"]["unverified_or_closed"]["5m"]
+        self.assertEqual(cohort["observed_count"], 1)
+        self.assertEqual(cohort["sample_status"], "样本不足，仅作记录")
+
+    def test_new_recommendation_freezes_creator_source_and_audit_evidence(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            result = update_recommendation_tracker(path, [], [{
+                "chain": "solana",
+                "token_address": "EvidenceMint",
+                "price_usd": 0.01,
+                "liquidity_usd": 25000,
+                "contract_source_status": "verified_open_source",
+                "creator_history_hard_block": False,
+                "creator_history": {"status": "observed", "prior_observed_token_count": 2},
+                "security_checked_at": "2026-12-07T00:00:00+00:00",
+                "security_complete": True,
+                "ave_risk_flags": ["mint authority active"],
+            }], observed_at="2026-12-07T00:00:00+00:00")
+            row = result["records"][0]
+            evidence = row["recommendation_evidence"]
+            self.assertEqual(evidence["creator_history_group"], "prior_history_no_hard_block")
+            self.assertEqual(evidence["contract_source_group"], "verified_open_source")
+            self.assertEqual(evidence["security_audit_group"], "complete")
+            self.assertEqual(evidence["entry_liquidity_usd"], 25000)
+            self.assertIn("outcome_attribution", result)
+
+
 if __name__ == "__main__":
     unittest.main()
