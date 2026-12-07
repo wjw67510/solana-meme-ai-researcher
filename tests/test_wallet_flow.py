@@ -403,3 +403,34 @@ class SwapEventDeduplicationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SynchronizedEarlySellerClusterTests(unittest.TestCase):
+    def test_shared_funded_early_buyers_selling_within_two_minutes_are_flagged(self):
+        rows = [
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 100,
+             "native_transfers": [{"source": "FUNDER", "destination": "A", "amount": 0.5}]},
+            {"timestamp": 1002, "wallet_address": "B", "side": "buy", "token_delta": 100,
+             "native_transfers": [{"source": "FUNDER", "destination": "B", "amount": 0.5}]},
+            {"timestamp": 1300, "wallet_address": "A", "side": "sell", "token_delta": 30},
+            {"timestamp": 1370, "wallet_address": "B", "side": "sell", "token_delta": 40},
+        ]
+        behavior = analyze_early_wallet_flow(rows, 1000)["wallet_behavior"]
+        clusters = behavior["shared_funder_early_seller_sync_clusters"]
+        self.assertEqual(len(clusters), 1)
+        self.assertEqual(clusters[0]["funder_wallet"], "FUNDER")
+        self.assertEqual(clusters[0]["seller_wallets"], ["A", "B"])
+        self.assertEqual(clusters[0]["first_to_last_sell_spread_seconds"], 70.0)
+        self.assertIn("不证明同一控制人", clusters[0]["interpretation"])
+
+    def test_shared_funder_sells_more_than_two_minutes_apart_are_not_synchronized(self):
+        rows = [
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 100,
+             "native_transfers": [{"source": "FUNDER", "destination": "A", "amount": 0.5}]},
+            {"timestamp": 1002, "wallet_address": "B", "side": "buy", "token_delta": 100,
+             "native_transfers": [{"source": "FUNDER", "destination": "B", "amount": 0.5}]},
+            {"timestamp": 1300, "wallet_address": "A", "side": "sell", "token_delta": 30},
+            {"timestamp": 1421, "wallet_address": "B", "side": "sell", "token_delta": 40},
+        ]
+        behavior = analyze_early_wallet_flow(rows, 1000)["wallet_behavior"]
+        self.assertEqual(behavior["shared_funder_early_seller_sync_clusters"], [])
