@@ -67,7 +67,7 @@ def record_cross_token_early_buyers(
             "entry_price_usd": _finite_positive(row.get("entry_price_usd")),
             "direct_funders": sorted({
                 normalize_chain_address(chain, str(x).strip())
-                for x in (row.get("direct_funders") or [])
+                for x in (row.get("direct_funders") if isinstance(row.get("direct_funders"), list) else [])
                 if str(x).strip()
             }),
         })
