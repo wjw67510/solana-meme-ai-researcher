@@ -77,6 +77,48 @@ class TelegramTests(unittest.TestCase):
                 result = send_candidate_alerts(report, Path(folder) / "sent.json")
         self.assertEqual(result["status"], "not_configured")
 
+    def test_wallet_evidence_gate_rejects_concentration_sell_pressure_and_unknown_creator(self):
+        from copy import deepcopy
+        from meme_researcher.telegram import _candidate_has_complete_wallet_evidence
+
+        base = {
+            "wallet_quality_gate": {
+                "passed": True, "evidence_complete": True,
+                "creator_wallet_known": True,
+                "creator_sell_status": "no_creator_sell_in_observed_feed",
+            },
+            "wallet_flow": {
+                "status": "observed",
+                "flow_quality": {
+                    "evidence_complete": True,
+                    "feed_coverage_status": "provider_attested_complete",
+                    "status": "BUY_SIDE_BUILDING",
+                    "unique_buyers_5m": 5,
+                    "buy_sell_amount_ratio_5m": 1.5,
+                    "top_buyer_token_share_5m_pct": 25,
+                },
+                "wallet_behavior": {
+                    "creator_sell_status": "no_creator_sell_in_observed_feed",
+                },
+            },
+        }
+        self.assertTrue(_candidate_has_complete_wallet_evidence(base))
+        mutations = (
+            ("top_buyer_token_share_5m_pct", 50),
+            ("unique_buyers_5m", 2),
+            ("buy_sell_amount_ratio_5m", 0.99),
+            ("top_buyer_token_share_5m_pct", float("nan")),
+        )
+        for key, value in mutations:
+            candidate = deepcopy(base)
+            candidate["wallet_flow"]["flow_quality"][key] = value
+            with self.subTest(key=key, value=value):
+                self.assertFalse(_candidate_has_complete_wallet_evidence(candidate))
+
+        creator_sell = deepcopy(base)
+        creator_sell["wallet_flow"]["wallet_behavior"]["creator_sell_status"] = "observed"
+        self.assertFalse(_candidate_has_complete_wallet_evidence(creator_sell))
+
     def test_candidate_alert_rejects_non_strict_or_missing_security_evidence(self):
         rejected = [
             {"chain": "bsc", "token_address": "0x111", "gem_grade": "WATCH",
