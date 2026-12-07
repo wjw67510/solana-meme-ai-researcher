@@ -113,7 +113,7 @@ def _blocker_categories(objections: list[str]) -> list[str]:
     """Group blocker explanations for diagnostics; counts are token counts, not probabilities."""
     rules = (
         ("security", ("安全", "合约", "权限", "honeypot", "源码", "authority", "token-2022", "holder")),
-        ("pool_age", ("池龄", "交易池", "早期新币", "超过2小时", "15分钟")),
+        ("pool_age", ("池龄", "交易池创建", "交易池已创建", "早期新币", "超过2小时")),
         ("liquidity", ("流动性",)),
         ("volume", ("成交量", "成交额", "换手")),
         ("trading_activity", ("交易活跃", "买卖", "笔数")),
