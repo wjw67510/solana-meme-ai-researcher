@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import tempfile
 from datetime import datetime, timezone, timedelta
 from html import escape
 from pathlib import Path
@@ -12,6 +13,26 @@ from meme_researcher.identity import normalize_chain_address, token_identity
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
+
+
+def _atomic_write_json(path: Path, value: dict[str, Any]) -> None:
+    """Atomically replace Telegram delivery state so interrupted writes cannot corrupt it."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent)
+    )
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            json.dump(value, stream, ensure_ascii=False, indent=2)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary_name, path)
+    except Exception:
+        try:
+            os.unlink(temporary_name)
+        except OSError:
+            pass
+        raise
 
 
 def _message(report: dict[str, Any], candidates: list[dict[str, Any]]) -> str:
@@ -242,7 +263,7 @@ def send_candidate_alerts(
         state[key] = report.get("generated_at", "sent")
         sent_tokens += 1
         state_path.parent.mkdir(parents=True, exist_ok=True)
-        state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+        _atomic_write_json(state_path, state)
     if len(state) > 2000:
         state = dict(list(state.items())[-1500:])
         state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
