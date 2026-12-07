@@ -270,16 +270,84 @@ class RaydiumClmmSwapEventTests(unittest.TestCase):
         meta = {"innerInstructions": [{
             "index": 2,
             "instructions": [{
-                "programId": RAYDIUM_CLMM_PROGRAM_ID,
+                "programIdIndex": 0,
                 "data": _base58_encode(cpi_data),
             }],
         }]}
-        events = _raydium_events_from_inner_instructions(meta)
+        transaction = {"transaction": {"message": {"accountKeys": [RAYDIUM_CLMM_PROGRAM_ID]}}}
+        events = _raydium_events_from_inner_instructions(meta, transaction)
         self.assertEqual(len(events), 1)
         self.assertEqual(events[0]["pool_state"], self.pool)
         self.assertEqual(events[0]["sender"], self.sender)
         self.assertEqual(events[0]["outer_instruction_index"], 2)
         self.assertEqual(events[0]["inner_instruction_index"], 0)
+
+    def test_inner_instruction_program_id_index_resolves_loaded_address(self):
+        import base64
+        from meme_researcher.solana_swap_events import (
+            ANCHOR_EVENT_CPI_TAG, _raydium_events_from_inner_instructions,
+        )
+        raw_event = base64.b64decode(make_swap_event(self.pool_bytes, self.sender_bytes))
+        meta = {
+            "loadedAddresses": {"writable": [RAYDIUM_CLMM_PROGRAM_ID], "readonly": []},
+            "innerInstructions": [{
+                "index": 1,
+                "instructions": [{
+                    "programIdIndex": 1,
+                    "data": _base58_encode(ANCHOR_EVENT_CPI_TAG + raw_event),
+                }],
+            }],
+        }
+        transaction = {"transaction": {"message": {"accountKeys": ["11111111111111111111111111111111"]}}}
+        events = _raydium_events_from_inner_instructions(meta, transaction)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["pool_state"], self.pool)
+
+    def test_truncated_logs_or_mixed_log_and_cpi_channels_never_assign_event_id(self):
+        import base64
+        signature = "transaction-signature-truncated"
+        encoded = make_swap_event(self.pool_bytes, self.sender_bytes)
+        truncated = rpc_result(signature, 1001, logs_for(encoded) + ["Log truncated"])
+        row = {"timestamp": 1001, "wallet_address": self.sender, "tx_hash": signature,
+               "side": "buy", "token_delta": 10}
+        attached = attach_raydium_clmm_event_ids(
+            [row], self.pool, lambda *_args, **_kwargs: truncated,
+            rpc_urls=["https://rpc.example"],
+        )
+        self.assertNotIn("event_id", attached[0])
+
+        raw_event = base64.b64decode(encoded)
+        cpi_result = rpc_result(signature, 1001, logs_for(encoded))
+        cpi_result["result"]["meta"]["innerInstructions"] = [{
+            "index": 0,
+            "instructions": [{
+                "programId": RAYDIUM_CLMM_PROGRAM_ID,
+                "data": _base58_encode(ANCHOR_EVENT_CPI_TAG + raw_event),
+            }],
+        }]
+        second_row = {"timestamp": 1001, "wallet_address": self.sender, "tx_hash": signature,
+                      "side": "buy", "token_delta": 10}
+        attached_mixed = attach_raydium_clmm_event_ids(
+            [second_row], self.pool, lambda *_args, **_kwargs: cpi_result,
+            rpc_urls=["https://rpc.example"],
+        )
+        self.assertNotIn("event_id", attached_mixed[0])
+
+    def test_overflowing_rpc_or_trade_timestamp_is_rejected_without_crashing(self):
+        signature = "transaction-signature-overflow"
+        encoded = make_swap_event(self.pool_bytes, self.sender_bytes)
+        cases = [
+            (rpc_result(signature, 10 ** 400, logs_for(encoded)), 1001),
+            (rpc_result(signature, 1001, logs_for(encoded)), 10 ** 400),
+        ]
+        for result, timestamp in cases:
+            row = {"timestamp": timestamp, "wallet_address": self.sender, "tx_hash": signature,
+                   "side": "buy", "token_delta": 10}
+            attached = attach_raydium_clmm_event_ids(
+                [row], self.pool, lambda *_args, _result=result, **_kwargs: _result,
+                rpc_urls=["https://rpc.example"],
+            )
+            self.assertNotIn("event_id", attached[0])
 
     def test_rpc_request_budget_caps_endpoint_fallback_http_attempts(self):
         signature = "transaction-signature-http-budget"
