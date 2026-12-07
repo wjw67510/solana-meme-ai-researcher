@@ -1,0 +1,205 @@
+from __future__ import annotations
+
+import base64
+import os
+from collections import defaultdict
+from typing import Any, Callable
+
+RAYDIUM_CLMM_PROGRAM_ID = "CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK"
+RAYDIUM_CLMM_SWAP_EVENT_DISCRIMINATOR = bytes.fromhex("40c6cde8260871e2")
+ANCHOR_EVENT_CPI_TAG = bytes.fromhex("e445a52e51cb9a1d")
+_BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+
+
+def _base58_encode(raw: bytes) -> str:
+    zeroes = len(raw) - len(raw.lstrip(b"\x00"))
+    number = int.from_bytes(raw, "big")
+    encoded = ""
+    while number:
+        number, remainder = divmod(number, 58)
+        encoded = _BASE58_ALPHABET[remainder] + encoded
+    return ("1" * zeroes) + encoded
+
+
+def decode_raydium_clmm_swap_event(encoded: str) -> dict[str, Any] | None:
+    """Decode the stable identity fields from a Raydium CLMM Anchor SwapEvent."""
+    if not isinstance(encoded, str) or not encoded:
+        return None
+    try:
+        raw = base64.b64decode(encoded, validate=True)
+    except (ValueError, TypeError):
+        return None
+    if raw.startswith(ANCHOR_EVENT_CPI_TAG):
+        raw = raw[len(ANCHOR_EVENT_CPI_TAG):]
+    if not raw.startswith(RAYDIUM_CLMM_SWAP_EVENT_DISCRIMINATOR):
+        return None
+    # Current IDL layouts are 205 or 221 bytes (the latter adds two fee fields).
+    # The identity/direction prefix through zero_for_one is stable in both.
+    if len(raw) not in (205, 221):
+        return None
+    zero_for_one = raw[168]
+    if zero_for_one not in (0, 1):
+        return None
+    return {
+        "pool_state": _base58_encode(raw[8:40]),
+        "sender": _base58_encode(raw[40:72]),
+        "zero_for_one": bool(zero_for_one),
+    }
+
+
+def _raydium_events_from_logs(log_messages: Any) -> list[dict[str, Any]]:
+    if not isinstance(log_messages, list):
+        return []
+    stack: list[tuple[str, int]] = []
+    events: list[dict[str, Any]] = []
+    for raw_line in log_messages:
+        if not isinstance(raw_line, str):
+            continue
+        line = raw_line.strip()
+        if line.startswith("Program ") and " invoke [" in line:
+            parts = line.split()
+            if len(parts) >= 4:
+                program_id = parts[1]
+                try:
+                    depth = int(parts[-1].strip("[]"))
+                except ValueError:
+                    depth = len(stack) + 1
+                while stack and stack[-1][1] >= depth:
+                    stack.pop()
+                stack.append((program_id, depth))
+            continue
+        if line.startswith("Program data:"):
+            if stack and stack[-1][0] == RAYDIUM_CLMM_PROGRAM_ID:
+                encoded = line.partition(":")[2].strip()
+                event = decode_raydium_clmm_swap_event(encoded)
+                if event is not None:
+                    event["event_ordinal"] = len(events)
+                    events.append(event)
+            continue
+        if line.startswith("Program ") and (line.endswith(" success") or " failed:" in line):
+            parts = line.split()
+            if len(parts) >= 2:
+                program_id = parts[1]
+                for index in range(len(stack) - 1, -1, -1):
+                    if stack[index][0] == program_id:
+                        del stack[index:]
+                        break
+    return events
+
+
+def _fetch_transaction(
+    signature: str,
+    post_json: Callable[..., Any],
+    rpc_urls: list[str] | None = None,
+) -> dict[str, Any] | None:
+    endpoints = rpc_urls or [
+        os.getenv("SOLANA_RPC_URL", "").strip(),
+        "https://api.mainnet-beta.solana.com",
+        "https://solana-rpc.publicnode.com",
+    ]
+    for endpoint in dict.fromkeys(url for url in endpoints if isinstance(url, str) and url.startswith("https://")):
+        try:
+            payload = post_json(endpoint, {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "getTransaction",
+                "params": [
+                    signature,
+                    {
+                        "encoding": "json",
+                        "commitment": "confirmed",
+                        "maxSupportedTransactionVersion": 0,
+                    },
+                ],
+            }, timeout=15)
+        except Exception:
+            continue
+        if not isinstance(payload, dict) or payload.get("error"):
+            continue
+        result = payload.get("result")
+        if not isinstance(result, dict):
+            continue
+        meta = result.get("meta")
+        transaction = result.get("transaction")
+        signatures = transaction.get("signatures") if isinstance(transaction, dict) else None
+        if not isinstance(meta, dict) or meta.get("err") is not None:
+            continue
+        if not isinstance(signatures, list) or not signatures or signatures[0] != signature:
+            continue
+        return result
+    return None
+
+
+def attach_raydium_clmm_event_ids(
+    trades: list[dict[str, Any]],
+    pool_address: str,
+    post_json: Callable[..., Any],
+    rpc_urls: list[str] | None = None,
+    max_signatures: int = 20,
+) -> list[dict[str, Any]]:
+    """Attach IDs only when one Gecko row maps unambiguously to one on-chain CLMM event."""
+    if isinstance(max_signatures, bool) or not isinstance(max_signatures, int) or not 1 <= max_signatures <= 100:
+        raise ValueError("max_signatures must be an integer between 1 and 100")
+    if not isinstance(trades, list) or not isinstance(pool_address, str) or not pool_address:
+        return trades if isinstance(trades, list) else []
+    by_signature: dict[str, list[int]] = defaultdict(list)
+    for index, row in enumerate(trades):
+        if not isinstance(row, dict):
+            continue
+        signature = row.get("tx_hash") or row.get("signature")
+        if isinstance(signature, str) and signature.strip():
+            by_signature[signature.strip()].append(index)
+
+    for signature, row_indexes in list(by_signature.items())[:max_signatures]:
+        transaction = _fetch_transaction(signature, post_json, rpc_urls=rpc_urls)
+        if transaction is None:
+            continue
+        block_time = transaction.get("blockTime")
+        if isinstance(block_time, bool) or not isinstance(block_time, (int, float)):
+            continue
+        meta = transaction.get("meta")
+        events = _raydium_events_from_logs(meta.get("logMessages") if isinstance(meta, dict) else None)
+        pool_events = [
+            event for event in events
+            if event.get("pool_state") == pool_address and isinstance(event.get("sender"), str)
+        ]
+        if not pool_events:
+            continue
+
+        rows_by_wallet: dict[str, list[int]] = defaultdict(list)
+        for row_index in row_indexes:
+            row = trades[row_index]
+            wallet = row.get("wallet_address")
+            timestamp = row.get("timestamp")
+            if not isinstance(wallet, str) or not wallet:
+                continue
+            if isinstance(timestamp, bool) or not isinstance(timestamp, (int, float)):
+                continue
+            if abs(float(timestamp) - float(block_time)) > 10:
+                continue
+            rows_by_wallet[wallet].append(row_index)
+
+        events_by_wallet: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for event in pool_events:
+            events_by_wallet[event["sender"]].append(event)
+
+        for wallet, row_group in rows_by_wallet.items():
+            event_group = events_by_wallet.get(wallet, [])
+            # If either side has multiple same-wallet swaps, ordering/amount
+            # correlation is not proven. Leave every row unkeyed rather than guess.
+            if len(row_group) != 1 or len(event_group) != 1:
+                continue
+            row = trades[row_group[0]]
+            event = event_group[0]
+            row["signature"] = signature
+            row["event_id"] = (
+                f"{signature}:raydium-clmm:{event['event_ordinal']}"
+            )
+            row["event_index"] = event["event_ordinal"]
+            row["swap_event_source"] = "solana_rpc_raydium_clmm_anchor_swap_event"
+            row["swap_event_program_id"] = RAYDIUM_CLMM_PROGRAM_ID
+            row["swap_event_zero_for_one"] = event["zero_for_one"]
+            slot = transaction.get("slot")
+            if isinstance(slot, int) and not isinstance(slot, bool) and slot >= 0:
+                row["slot"] = slot
+    return trades
