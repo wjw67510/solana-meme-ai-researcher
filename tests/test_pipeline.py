@@ -398,6 +398,7 @@ class EarlyTokenDecisionTests(unittest.TestCase):
                     "status": "observed",
                     "flow_quality": {
                         "status": "BUY_SIDE_BUILDING", "evidence_complete": True,
+                        "feed_coverage_status": "provider_attested_complete",
                         "unique_buyers_5m": 5, "buy_sell_amount_ratio_5m": 1.8,
                         "top_buyer_token_share_5m_pct": 25,
                     },
