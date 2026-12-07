@@ -383,5 +383,41 @@ class StrictGoldenGateTests(unittest.TestCase):
         self.assertTrue(any("24小时价格下跌91.0%" in item for item in result["objections"]))
 
 
+    def test_nan_pool_age_cannot_pass_as_a_valid_early_pool(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["pool_age_hours"] = float("nan")
+        result = assess_token(candidate)
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+        self.assertTrue(any("交易池年龄数值无效" in item for item in result["objections"]))
+
+    def test_malformed_price_change_is_not_coerced_to_zero(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["price_change_5m_pct"] = "not-a-number"
+        result = assess_token(candidate)
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+        self.assertTrue(any("5分钟价格变化不是有效有限数值" in item for item in result["objections"]))
+
+    def test_negative_short_window_counts_are_hard_blocked(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["buyers_5m"] = -4
+        result = assess_token(candidate)
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+        self.assertTrue(any("5分钟独立买家数数值无效或为负数" in item for item in result["objections"]))
+
+    def test_boolean_liquidity_is_not_accepted_as_numeric_evidence(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["liquidity_usd"] = True
+        result = assess_token(candidate)
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+        self.assertTrue(any("流动性数值无效或为负数" in item for item in result["objections"]))
+
+    def test_out_of_range_gmgn_ratio_is_not_treated_as_clean(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["gmgn_rug_ratio"] = 1.7
+        result = assess_token(candidate)
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+        self.assertTrue(any("GMGN Rug风险比例超出有效范围" in item for item in result["objections"]))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -11,6 +11,71 @@ def _num(value: Any) -> float:
     return number if math.isfinite(number) else 0.0
 
 
+
+def _finite_number(value: Any) -> float | None:
+    """Parse an explicitly supplied finite number; never coerce malformed data to zero."""
+    if value is None or value == "" or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _invalid_numeric_observations(x: dict[str, Any]) -> list[str]:
+    """Hard-block malformed or impossible supplied market metrics from recommendation."""
+    blockers: list[str] = []
+    nonnegative_fields = {
+        "pool_age_hours": "交易池年龄",
+        "liquidity_usd": "流动性",
+        "volume_24h_usd": "24小时成交量",
+        "buys_24h": "24小时买入笔数",
+        "sells_24h": "24小时卖出笔数",
+        "buys_5m": "5分钟买入笔数",
+        "sells_5m": "5分钟卖出笔数",
+        "buyers_5m": "5分钟独立买家数",
+        "sellers_5m": "5分钟独立卖家数",
+        "buys_15m": "15分钟买入笔数",
+        "sells_15m": "15分钟卖出笔数",
+        "buyers_15m": "15分钟独立买家数",
+        "sellers_15m": "15分钟独立卖家数",
+        "volume_5m_usd": "5分钟成交额",
+        "volume_15m_usd": "15分钟成交额",
+    }
+    for key, label in nonnegative_fields.items():
+        raw = x.get(key)
+        if raw is None:
+            continue
+        number = _finite_number(raw)
+        if number is None or number < 0:
+            blockers.append(f"数据质量硬拦截：{label}数值无效或为负数，不能用于推荐")
+    for key, label in (
+        ("price_change_5m_pct", "5分钟价格变化"),
+        ("price_change_15m_pct", "15分钟价格变化"),
+        ("price_change_1h_pct", "1小时价格变化"),
+        ("price_change_24h_pct", "24小时价格变化"),
+        ("ave_price_change_24h_pct", "AVE 24小时价格变化"),
+    ):
+        raw = x.get(key)
+        if raw is not None and _finite_number(raw) is None:
+            blockers.append(f"数据质量硬拦截：{label}不是有效有限数值，不能当作0处理")
+    for key, label in (
+        ("gmgn_rug_ratio", "GMGN Rug风险比例"),
+        ("gmgn_top10_holder_rate", "GMGN前10持有人比例"),
+        ("gmgn_dev_team_hold_rate", "GMGN开发团队持仓比例"),
+        ("gmgn_insider_rate", "GMGN内幕交易比例"),
+        ("gmgn_bundler_rate", "GMGN Bundler比例"),
+    ):
+        raw = x.get(key)
+        if raw is None:
+            continue
+        number = _finite_number(raw)
+        if number is None or not 0 <= number <= 1:
+            blockers.append(f"数据质量硬拦截：{label}超出有效范围或格式无效")
+    return blockers
+
+
 def _truthy(value: Any) -> bool:
     if isinstance(value, bool):
         return value
@@ -184,14 +249,15 @@ def _blocker_categories(objections: list[str]) -> list[str]:
 
 def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     """Research shortlist: verified 15m–2h pool age plus liquidity/activity and transparent momentum evidence."""
-    age = x.get("pool_age_hours")
+    age_raw = x.get("pool_age_hours")
+    age = _finite_number(age_raw)
     liq, vol = _num(x.get("liquidity_usd")), _num(x.get("volume_24h_usd"))
     buys, sells = _num(x.get("buys_24h")), _num(x.get("sells_24h"))
     change = abs(_num(x.get("price_change_24h_pct") or x.get("ave_price_change_24h_pct")))
     change_1h = abs(_num(x.get("price_change_1h_pct")))
     flags = list(x.get("risk_flags") or [])
     reasons: list[str] = []
-    objections: list[str] = _critical_security_blockers(x) + _liquidity_exit_control_blockers(x)
+    objections: list[str] = _invalid_numeric_observations(x) + _critical_security_blockers(x) + _liquidity_exit_control_blockers(x)
     if x.get("creator_history_hard_block") is True:
         reason = str(x.get("creator_history_block_reason") or "创建者历史出现重复严重回撤模式")
         objections.append(reason)
