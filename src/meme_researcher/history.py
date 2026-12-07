@@ -69,6 +69,7 @@ def load_liquidity_observations(
     if not path.exists() or not chain or not token_address or limit <= 0:
         return []
     observations: list[dict[str, Any]] = []
+    reference_timestamp = datetime.now(timezone.utc).timestamp()
     target = token_identity(chain, token_address)
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
@@ -83,7 +84,7 @@ def load_liquidity_observations(
             continue
         generated_at = snapshot.get("generated_at")
         timestamp = _aware_timestamp(generated_at)
-        if timestamp is None:
+        if timestamp is None or timestamp > reference_timestamp:
             continue
         for item in snapshot.get("results", []):
             if not isinstance(item, dict):
@@ -123,6 +124,7 @@ def load_price_observations(
     if not path.exists() or not chain or not token_address or limit <= 0:
         return []
     observations: list[dict[str, Any]] = []
+    reference_timestamp = datetime.now(timezone.utc).timestamp()
     target = token_identity(chain, token_address)
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
@@ -137,7 +139,7 @@ def load_price_observations(
             continue
         generated_at = snapshot.get("generated_at")
         timestamp = _aware_timestamp(generated_at)
-        if timestamp is None:
+        if timestamp is None or timestamp > reference_timestamp:
             continue
         for item in snapshot.get("results", []):
             if not isinstance(item, dict):
@@ -176,6 +178,12 @@ def compare_candidate_rechecks(
 ) -> dict[str, Any]:
     """Compare current candidates with their latest prior persisted observation."""
     previous_by_identity: dict[tuple[str, str], dict[str, Any]] = {}
+    reference = now or datetime.now(timezone.utc)
+    if reference.tzinfo is None or reference.utcoffset() is None:
+        return {"checked_count": 0, "first_observation_count": 0, "risk_escalation_count": 0,
+                "risk_escalations": [], "observations": [],
+                "note": "参考时间无效，拒绝使用历史基线"}
+    reference_timestamp = reference.timestamp()
     if path.exists():
         try:
             lines = path.read_text(encoding="utf-8").splitlines()
@@ -188,8 +196,8 @@ def compare_candidate_rechecks(
                 continue
             if not isinstance(snapshot, dict):
                 continue
-            snapshot_timestamp = _aware_timestamp(snapshot.get("generated_at"), now=now)
-            if snapshot_timestamp is None:
+            snapshot_timestamp = _aware_timestamp(snapshot.get("generated_at"), now=reference)
+            if snapshot_timestamp is None or snapshot_timestamp > reference_timestamp:
                 continue
             for item in snapshot.get("results", []):
                 if not isinstance(item, dict) or not item.get("token_address"):
@@ -199,7 +207,7 @@ def compare_candidate_rechecks(
                     token_identity(item.get("chain") or "solana", item.get("token_address"))[1],
                 )
                 prior = previous_by_identity.get(key)
-                if prior is None or snapshot_timestamp > prior["_snapshot_timestamp"]:
+                if prior is None or snapshot_timestamp >= prior["_snapshot_timestamp"]:
                     previous_by_identity[key] = {**item, "_snapshot_timestamp": snapshot_timestamp}
 
     checked: list[dict[str, Any]] = []
@@ -282,6 +290,11 @@ def review_history(path: Path, now: datetime | None = None) -> dict[str, Any]:
     """Compare only adjacent snapshots: earlier score vs later observed price."""
     if not path.exists():
         return {"sample_count": 0, "average_forward_return_pct": None, "positive_rate_pct": None, "note": "尚无历史快照"}
+    reference = now or datetime.now(timezone.utc)
+    if reference.tzinfo is None or reference.utcoffset() is None:
+        return {"sample_count": 0, "average_forward_return_pct": None,
+                "positive_rate_pct": None, "note": "参考时间无效，拒绝计算历史表现"}
+    reference_timestamp = reference.timestamp()
     rows = []
     for line in path.read_text(encoding="utf-8").splitlines():
         try:
@@ -290,13 +303,15 @@ def review_history(path: Path, now: datetime | None = None) -> dict[str, Any]:
             continue
         if not isinstance(row, dict):
             continue
-        timestamp = _aware_timestamp(row.get("generated_at"), now=now)
-        if timestamp is None:
+        timestamp = _aware_timestamp(row.get("generated_at"), now=reference)
+        if timestamp is None or timestamp > reference_timestamp:
             continue
         rows.append((timestamp, row))
     rows.sort(key=lambda entry: entry[0])
     returns: list[float] = []
-    for (_, previous), (_, current) in zip(rows, rows[1:]):
+    for (previous_timestamp, previous), (current_timestamp, current) in zip(rows, rows[1:]):
+        if current_timestamp <= previous_timestamp:
+            continue
         current_prices = {
             token_identity(item.get("chain") or "solana", item.get("token_address")): float(item["price_usd"])
             for item in current.get("results", [])
