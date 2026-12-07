@@ -160,11 +160,24 @@ def _wallet_flow_confirmation(flow: Any) -> dict[str, Any]:
         and repeat_buy_transactions == buys - buyers
         and repeat_buyers <= repeat_buy_transactions
         and repeat_buyers <= buyers
+        and (repeat_buy_transactions == 0 or repeat_buyers > 0)
+        and (repeat_buy_transactions > 0 or buys == buyers)
         and repeat_rate is not None and buyers > 0
         and abs(repeat_rate - round(repeat_buyers / buyers * 100, 2)) <= 0.01
     )
+    buy_amount = _finite_number(five.get("buy_token_amount"))
+    sell_amount = _finite_number(five.get("sell_token_amount"))
+    amount_tolerance = max(1e-9, abs(buy_amount or 0) * 1e-10, abs(sell_amount or 0) * 1e-10)
+    amounts_consistent = (
+        buy_amount is not None and sell_amount is not None
+        and buy_amount > 0 and sell_amount > 0
+        and abs((buy_amount - sell_amount) - net_buy) <= amount_tolerance
+        and ratio is not None
+        and abs(ratio - round(buy_amount / sell_amount, 4)) <= 0.0001
+    )
     minimum_top_share = 100 / buyers if buyers > 0 else None
     if (net_buy is None or net_buy <= 0 or ratio is None or ratio < 1
+            or not amounts_consistent
             or not repeat_metrics_consistent or repeat_rate is None or not 0 <= repeat_rate < 50
             or top_share is None or not 0 < top_share < 50
             or minimum_top_share is None or top_share + 0.005 < minimum_top_share):
