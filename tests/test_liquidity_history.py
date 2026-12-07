@@ -83,5 +83,43 @@ class LiquidityHistoryTests(unittest.TestCase):
             self.assertEqual([row["liquidity_usd"] for row in lower], [200])
 
 
+    def test_horizon_diagnostics_report_real_drawdown_and_peak_to_trough(self):
+        result = analyze_early_wallet_flow([], 1000, liquidity_observations=[
+            {"timestamp": 1010, "liquidity_usd": 1000},
+            {"timestamp": 1150, "liquidity_usd": 1400},
+            {"timestamp": 1320, "liquidity_usd": 700},
+            {"timestamp": 1360, "liquidity_usd": 800},
+        ])
+        horizon = result["liquidity_horizon_diagnostics"]["5m"]
+        self.assertEqual(horizon["status"], "observed")
+        self.assertEqual(horizon["baseline_liquidity_usd"], 1000)
+        self.assertEqual(horizon["observed_liquidity_usd"], 700)
+        self.assertEqual(horizon["change_from_first_observation_pct"], -30.0)
+        self.assertEqual(horizon["max_peak_to_trough_drawdown_pct"], -50.0)
+        self.assertEqual(horizon["measure"], "observed_pool_liquidity_not_withdrawable_owner_balance")
+
+    def test_horizon_diagnostics_keep_missing_windows_pending_or_missed(self):
+        pending = analyze_early_wallet_flow([], 1000, liquidity_observations=[
+            {"timestamp": 1010, "liquidity_usd": 1000},
+            {"timestamp": 1100, "liquidity_usd": 900},
+        ])
+        missed = analyze_early_wallet_flow([], 1000, liquidity_observations=[
+            {"timestamp": 1010, "liquidity_usd": 1000},
+            {"timestamp": 1700, "liquidity_usd": 900},
+        ])
+        self.assertEqual(pending["liquidity_horizon_diagnostics"]["5m"]["status"], "pending")
+        self.assertEqual(missed["liquidity_horizon_diagnostics"]["5m"]["status"], "missed_window")
+        self.assertNotIn("change_from_first_observation_pct", missed["liquidity_horizon_diagnostics"]["5m"])
+
+    def test_horizon_diagnostics_do_not_claim_launch_baseline_or_zero_liquidity(self):
+        result = analyze_early_wallet_flow([], 1000, liquidity_observations=[
+            {"timestamp": 1010, "liquidity_usd": 0},
+            {"timestamp": 1320, "liquidity_usd": 500},
+        ])
+        horizon = result["liquidity_horizon_diagnostics"]["5m"]
+        self.assertEqual(horizon["status"], "observed")
+        self.assertIsNone(horizon["change_from_first_observation_pct"])
+        self.assertIn("首次有效快照", horizon["note"])
+
 if __name__ == "__main__":
     unittest.main()
