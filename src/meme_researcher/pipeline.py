@@ -1401,6 +1401,35 @@ def main() -> int:
             for item in tracked_targets
         ],
     )
+    # A revoked identity is excluded from the actual notification shortlist, not
+    # merely labelled in the follow-up tracker. This applies across later scans.
+    revoked = {
+        (str(item.get("chain") or "").lower(), str(item.get("token_address") or ""))
+        for item in (report.get("recommendation_followup") or {}).get("revoked_identities", [])
+        if isinstance(item, dict) and item.get("chain") and item.get("token_address")
+    }
+    if revoked:
+        summary = report.get("decision_summary") or {}
+        original_top = summary.get("top_candidates") or []
+        summary["top_candidates"] = [
+            candidate for candidate in original_top
+            if (str(candidate.get("chain") or "").lower(), str(candidate.get("token_address") or "")) not in revoked
+        ]
+        summary["revoked_excluded_count"] = len(original_top) - len(summary["top_candidates"])
+        summary["status"] = "STRONG_CANDIDATES_AVAILABLE" if summary["top_candidates"] else "NO_STRONG_CANDIDATES"
+        for chain, chain_decision in (summary.get("by_chain") or {}).items():
+            candidates = chain_decision.get("top_candidates") or []
+            chain_decision["top_candidates"] = [
+                candidate for candidate in candidates
+                if (str(chain).lower(), str(candidate.get("token_address") or "")) not in revoked
+            ]
+            if "shortlist_count" in chain_decision:
+                chain_decision["shortlist_count"] = len(chain_decision["top_candidates"])
+        if isinstance(report.get("scan_audit"), dict):
+            report["scan_audit"]["recommendation_count"] = sum(
+                int(item.get("shortlist_count") or 0)
+                for item in (summary.get("by_chain") or {}).values()
+            )
     report["recommendation_followup"]["lookup_errors"] = followup_lookup_errors
     report.setdefault("errors", []).extend(followup_lookup_errors)
     append_snapshot(history_path, report)
