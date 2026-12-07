@@ -203,6 +203,75 @@ class RaydiumClmmSwapEventTests(unittest.TestCase):
         self.assertNotIn("event_id", attached[0])
         self.assertNotIn("signature", attached[0])
 
+    def test_rpc_falls_back_after_endpoint_failure(self):
+        signature = "transaction-signature-fallback"
+        encoded = make_swap_event(self.pool_bytes, self.sender_bytes)
+        result = rpc_result(signature, 1001, logs_for(encoded))
+        calls = []
+
+        def fake_post(url, payload, timeout=15):
+            calls.append(url)
+            if url == "https://rpc-one.example":
+                raise RuntimeError("endpoint unavailable")
+            return result
+
+        row = {"timestamp": 1001, "wallet_address": self.sender, "tx_hash": signature,
+               "side": "buy", "token_delta": 10}
+        attached = attach_raydium_clmm_event_ids(
+            [row], self.pool, fake_post,
+            rpc_urls=["https://rpc-one.example", "https://rpc-two.example"],
+        )
+        self.assertEqual(attached[0]["event_index"], 0)
+        self.assertEqual(calls, ["https://rpc-one.example", "https://rpc-two.example"])
+
+    def test_transaction_with_missing_or_failed_meta_error_marker_is_rejected(self):
+        signature = "transaction-signature-meta"
+        encoded = make_swap_event(self.pool_bytes, self.sender_bytes)
+        for meta in (
+            {"logMessages": logs_for(encoded)},
+            {"err": {"InstructionError": [0, "Custom"]}, "logMessages": logs_for(encoded)},
+        ):
+            row = {"timestamp": 1001, "wallet_address": self.sender, "tx_hash": signature,
+                   "side": "buy", "token_delta": 10}
+            payload = {"result": {
+                "slot": 1, "blockTime": 1001,
+                "transaction": {"signatures": [signature]},
+                "meta": meta,
+            }}
+            attached = attach_raydium_clmm_event_ids(
+                [row], self.pool, lambda *_args, _payload=payload, **_kwargs: _payload,
+                rpc_urls=["https://rpc.example"],
+            )
+            self.assertNotIn("event_id", attached[0])
+
+    def test_signature_lookup_budget_leaves_unqueried_rows_unkeyed(self):
+        signature_a = "transaction-signature-budget-a"
+        signature_b = "transaction-signature-budget-b"
+        encoded = make_swap_event(self.pool_bytes, self.sender_bytes)
+        payloads = {
+            signature_a: rpc_result(signature_a, 1001, logs_for(encoded)),
+            signature_b: rpc_result(signature_b, 1001, logs_for(encoded)),
+        }
+        calls = []
+
+        def fake_post(url, payload, timeout=15):
+            signature = payload["params"][0]
+            calls.append(signature)
+            return payloads[signature]
+
+        rows = [
+            {"timestamp": 1001, "wallet_address": self.sender, "tx_hash": signature_a,
+             "side": "buy", "token_delta": 10},
+            {"timestamp": 1001, "wallet_address": self.sender, "tx_hash": signature_b,
+             "side": "buy", "token_delta": 10},
+        ]
+        attached = attach_raydium_clmm_event_ids(
+            rows, self.pool, fake_post, rpc_urls=["https://rpc.example"], max_signatures=1,
+        )
+        self.assertEqual(len(calls), 1)
+        self.assertIn("event_id", attached[0])
+        self.assertNotIn("event_id", attached[1])
+
     def test_signature_budget_is_bounded(self):
         with self.assertRaises(ValueError):
             attach_raydium_clmm_event_ids([], self.pool, lambda *_args: {}, max_signatures=True)
