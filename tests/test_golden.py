@@ -189,6 +189,42 @@ class GoldenTrackerTests(unittest.TestCase):
             self.assertEqual(result["tokens"]["solana:A"]["observations"], 1)
             self.assertIsInstance(result["tokens"]["solana:A"]["forward_checkpoints"], dict)
 
+    def test_forward_summary_respects_report_cutoff_for_persisted_future_checkpoint(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "golden.json"
+            path.write_text(json.dumps({"tokens": {
+                "ethereum:0xcutoff": {
+                    "chain": "ethereum", "address": "0xCutoff",
+                    "symbol": "CUT", "name": "Cutoff Token",
+                    "first_seen_at": "2026-12-07T00:15:30+00:00",
+                    "last_seen_at": "2026-12-07T10:28:02+00:00",
+                    "initial_market_cap_usd": 1000,
+                    "peak_market_cap_usd": 1100,
+                    "metric": "market_cap", "observations": 15,
+                    "forward_checkpoints": {
+                        "6h": {
+                            "observed_at": "2026-12-07T10:28:02+00:00",
+                            "elapsed_hours": 10.21,
+                            "multiple": 1.0516,
+                            "return_pct": 5.16,
+                            "metric": "market_cap",
+                        }
+                    },
+                }
+            }}), encoding="utf-8")
+
+            early = update_golden_tracker(path, [], "2026-12-07T08:32:00+00:00")
+            self.assertEqual(
+                early["forward_performance_24h_cohort"]["6h"]["sample_count"], 0
+            )
+            later = update_golden_tracker(path, [], "2026-12-07T12:34:00+00:00")
+            self.assertEqual(
+                later["forward_performance_24h_cohort"]["6h"]["sample_count"], 1
+            )
+            self.assertEqual(
+                later["forward_performance_24h_cohort"]["6h"]["average_return_pct"], 5.16
+            )
+
     def test_pool_creation_time_and_discovery_lag_are_recorded_separately_from_first_seen(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "golden.json"
