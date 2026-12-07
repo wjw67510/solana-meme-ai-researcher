@@ -138,8 +138,6 @@ class GeckoNewPoolTests(unittest.TestCase):
         self.assertEqual({row["token_address"] for row in rows}, {"A" * 32, "a" * 32})
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
     def test_future_pool_creation_time_is_not_used_as_zero_age(self):
@@ -213,3 +211,75 @@ if __name__ == "__main__":
         rows = fetch_gecko_pool_trades(lambda _: payload, "solana", "PoolA")
         self.assertEqual(len(rows), 1)
         self.assertIsNone(rows[0]["volume_usd"])
+
+
+    def test_solana_gecko_trade_gets_event_id_only_from_unique_rpc_decoded_swap(self):
+        import base64
+        from meme_researcher.solana_swap_events import (
+            RAYDIUM_CLMM_PROGRAM_ID, RAYDIUM_CLMM_SWAP_EVENT_DISCRIMINATOR, _base58_encode,
+        )
+        pool_bytes = bytes(range(1, 33))
+        sender_bytes = bytes(range(33, 65))
+        pool_address = _base58_encode(pool_bytes)
+        sender = _base58_encode(sender_bytes)
+        signature = "raydium-test-signature"
+        event = (
+            RAYDIUM_CLMM_SWAP_EVENT_DISCRIMINATOR + pool_bytes + sender_bytes + (b"\\x01" * 64)
+            + (1).to_bytes(8, "little") + (0).to_bytes(8, "little")
+            + (2).to_bytes(8, "little") + (0).to_bytes(8, "little")
+            + b"\\x01" + (3).to_bytes(16, "little") + (4).to_bytes(16, "little")
+            + (5).to_bytes(4, "little", signed=True)
+        )
+        encoded = base64.b64encode(event).decode("ascii")
+        trade_payload = {"data": [{
+            "id": signature,
+            "attributes": {
+                "kind": "buy", "tx_from_address": sender,
+                "block_timestamp": "2026-12-06T10:00:01Z",
+                "block_number": 123, "to_token_amount": "12.5",
+                "tx_hash": signature,
+            },
+        }]}
+        rpc_payload = {"result": {
+            "slot": 456, "blockTime": 1796551201,
+            "transaction": {"signatures": [signature]},
+            "meta": {"err": None, "logMessages": [
+                f"Program {RAYDIUM_CLMM_PROGRAM_ID} invoke [1]",
+                f"Program data: {encoded}",
+                f"Program {RAYDIUM_CLMM_PROGRAM_ID} success",
+            ]},
+        }}
+        # Match the exact unix time represented by the Gecko timestamp.
+        from datetime import datetime, timezone
+        block_time = int(datetime(2026, 12, 6, 10, 0, 1, tzinfo=timezone.utc).timestamp())
+        rpc_payload["result"]["blockTime"] = block_time
+        rows = fetch_gecko_pool_trades(
+            lambda _: trade_payload, "solana", pool_address,
+            post_json=lambda *_args, **_kwargs: rpc_payload,
+            rpc_urls=["https://rpc.example"],
+        )
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["event_id"], f"{signature}:raydium-clmm:0")
+        self.assertEqual(rows[0]["signature"], signature)
+        self.assertEqual(rows[0]["slot"], 456)
+
+    def test_non_solana_gecko_trade_does_not_call_solana_rpc(self):
+        payload = {"data": [{
+            "id": "evm-tx",
+            "attributes": {
+                "kind": "buy", "tx_from_address": "0xabc",
+                "block_timestamp": "2026-12-06T10:00:01Z",
+                "to_token_amount": "1", "tx_hash": "evm-tx",
+            },
+        }]}
+        called = []
+        rows = fetch_gecko_pool_trades(
+            lambda _: payload, "base", "0xpool",
+            post_json=lambda *args, **kwargs: called.append(args),
+        )
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(called, [])
+
+
+if __name__ == "__main__":
+    unittest.main()
