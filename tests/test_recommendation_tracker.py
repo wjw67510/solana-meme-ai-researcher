@@ -104,6 +104,28 @@ class RecommendationTrackerTests(unittest.TestCase):
             self.assertEqual(row["security_review"]["risk_flags"], ["known flag"])
             self.assertFalse(row["security_alert_this_run"])
 
+    def test_previous_run_security_alert_is_not_replayed_when_token_disappears(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            update_recommendation_tracker(path, [], [{
+                "chain": "solana", "token_address": "MintAlertReset", "price_usd": 1,
+                "security_checked_at": "2026-12-07T00:00:00+00:00",
+                "security_complete": True, "ave_risk_flags": [],
+            }], observed_at="2026-12-07T00:00:00+00:00")
+            flagged = update_recommendation_tracker(path, [{
+                "chain": "solana", "token_address": "MintAlertReset", "price_usd": 1,
+                "security_checked_at": "2026-12-07T00:05:00+00:00",
+                "security_complete": True, "ave_risk_flags": ["New risk"],
+            }], [], observed_at="2026-12-07T00:05:00+00:00")
+            self.assertTrue(flagged["records"][0]["security_alert_this_run"])
+            missing = update_recommendation_tracker(
+                path, [], [], observed_at="2026-12-07T00:10:00+00:00"
+            )
+            row = missing["records"][0]
+            self.assertFalse(row["security_alert_this_run"])
+            self.assertEqual(row["security_alert_reasons"], [])
+            self.assertIn("不代表当前安全", row["security_review_status"])
+
     def test_same_address_on_different_chains_is_not_mixed(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "recommendations.json"
