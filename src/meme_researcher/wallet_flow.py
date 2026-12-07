@@ -30,6 +30,10 @@ def analyze_early_wallet_flow(
         raise ValueError("launch_timestamp must be a finite Unix timestamp")
 
     valid: list[dict[str, Any]] = []
+    valid_rows_before_dedup = 0
+    duplicate_swap_events_removed = 0
+    unkeyed_swap_rows_retained = 0
+    seen_swap_events: set[tuple[str, str, str]] = set()
     for tx in transactions:
         if not isinstance(tx, dict) or tx.get("error"):
             continue
@@ -42,9 +46,41 @@ def analyze_early_wallet_flow(
             continue
         if timestamp is None or timestamp < launch_ts or not wallet or delta is None or delta <= 0:
             continue
+        valid_rows_before_dedup += 1
+        signature = str(tx.get("signature") or tx.get("tx_signature") or tx.get("transaction_signature") or "").strip()
+        event_id = str(tx.get("event_id") or tx.get("swap_id") or "").strip()
+        event_index = tx.get("log_index")
+        if event_index is None:
+            event_index = tx.get("event_index")
+        if event_index is None:
+            event_index = tx.get("swap_index")
+        if event_id:
+            event_key = ("event_id", signature, event_id)
+        elif signature and event_index is not None:
+            event_key = ("signature_index", signature, str(event_index))
+        else:
+            event_key = None
+            unkeyed_swap_rows_retained += 1
+        if event_key is not None:
+            if event_key in seen_swap_events:
+                duplicate_swap_events_removed += 1
+                continue
+            seen_swap_events.add(event_key)
         valid.append({**tx, "_ts": timestamp, "_slot": int(slot) if slot is not None else None,
                       "_wallet": wallet, "_delta": delta, "_side": side})
     valid.sort(key=lambda row: (row["_ts"], row["_slot"] or 0))
+    observed_timestamps = [row["_ts"] for row in valid]
+    observation_coverage = {
+        "source_rows_received": len(transactions),
+        "valid_swap_rows_before_dedup": valid_rows_before_dedup,
+        "unique_swap_rows_counted": len(valid),
+        "duplicate_swap_events_removed": duplicate_swap_events_removed,
+        "valid_rows_without_stable_event_id_retained": unkeyed_swap_rows_retained,
+        "first_observed_trade_timestamp": min(observed_timestamps) if observed_timestamps else None,
+        "last_observed_trade_timestamp": max(observed_timestamps) if observed_timestamps else None,
+        "observed_trade_span_seconds": round(max(observed_timestamps) - min(observed_timestamps), 2) if len(observed_timestamps) >= 2 else None,
+        "coverage_note": "仅说明本次接口返回并被识别的成交记录；近期成交接口可能截断或漏掉早期事件，不能据此证明完整覆盖整个1/3/5分钟窗口。",
+    }
 
     def window(seconds: int) -> dict[str, Any]:
         rows = [row for row in valid if row["_ts"] - launch_ts <= seconds]
@@ -339,6 +375,7 @@ def analyze_early_wallet_flow(
 
     return {
         "status": "observed" if any(row["_side"] == "buy" for row in valid) else "sell_only" if valid else "no_verified_pool_swaps",
+        "observation_coverage": observation_coverage,
         "flow_quality": flow_quality,
         "windows": windows,
         "unique_buyers_5m": window(300)["independent_buyers"],
