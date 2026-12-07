@@ -236,9 +236,10 @@ def compare_candidate_rechecks(
             for item in results:
                 if not isinstance(item, dict) or not item.get("token_address"):
                     continue
+                chain = str(item.get("chain") or "solana").lower()
                 key = (
-                    str(item.get("chain") or "solana").lower(),
-                    token_identity(item.get("chain") or "solana", item.get("token_address"))[1],
+                    chain,
+                    token_identity(chain, item.get("token_address"))[1],
                 )
                 prior = previous_by_identity.get(key)
                 if prior is None or snapshot_timestamp >= prior["_snapshot_timestamp"]:
