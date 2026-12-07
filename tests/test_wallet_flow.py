@@ -60,6 +60,23 @@ class EarlyWalletFlowTests(unittest.TestCase):
         self.assertEqual(result["creator_funded_wallets"], ["A", "B"])
         self.assertEqual(result["shared_funder_clusters"], {"CREATOR": ["A", "B"], "FUNDER": ["C", "D"]})
 
+    def test_creator_funding_evm_case_normalizes_to_buyer_identity_and_later_sell(self):
+        wallet = "0x" + "a" * 40
+        transfer_destination = "0x" + "A" * 40
+        rows = [
+            {"timestamp": 1001, "wallet_address": wallet, "side": "buy", "token_delta": 100,
+             "native_transfers": [{"source": "0x" + "b" * 40,
+                 "destination": transfer_destination, "amount": 0.5,
+                 "timestamp": 1000, "signature": "evm-funding"}]},
+            {"timestamp": 1300, "wallet_address": wallet, "side": "sell", "token_delta": 30},
+        ]
+        creator = "0x" + "B" * 40
+        result = analyze_early_wallet_flow(rows, 1000, creator_wallet=creator)
+        behavior = result["wallet_behavior"]
+        self.assertEqual(result["creator_funded_wallets"], [wallet])
+        self.assertEqual(behavior["creator_funded_early_buyers"], [wallet])
+        self.assertEqual(behavior["creator_funded_early_buyers_that_sold"], [wallet])
+
     def test_creator_funded_early_buyers_who_later_sell_are_identified_by_direct_transfer(self):
         rows = [
             {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 100,
