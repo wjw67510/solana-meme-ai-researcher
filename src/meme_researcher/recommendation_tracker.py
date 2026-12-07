@@ -830,6 +830,13 @@ def update_recommendation_tracker(
                             if interval_change <= -30:
                                 item["liquidity_alert_this_run"] = True
                                 item["liquidity_alert_reason"] = f"短时间流动性下降{abs(interval_change):.1f}%（{interval_minutes:.1f}分钟内）"
+                                # A rapid-liquidity event is a new append-only
+                                # follow-up message. Keep it pending even if an
+                                # earlier frozen security message is still retrying.
+                                pending_reasons = set(item.get("security_alert_pending_reasons") or [])
+                                pending_reasons.add("独立流动性事件：" + item["liquidity_alert_reason"])
+                                item["security_alert_pending_reasons"] = sorted(pending_reasons)
+                                item["security_alert_pending"] = True
                     except (TypeError, ValueError, OverflowError):
                         pass
             item["last_checked_at"] = timestamp
