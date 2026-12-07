@@ -340,9 +340,12 @@ def send_recommendation_followup_alerts(
         saved = state.get(key)
         if isinstance(event_id, str) and event_id and isinstance(saved, dict):
             if saved.get("event_id") == event_id and saved.get("complete") is True:
-                if identity[0] and identity[1]:
-                    sent_identity_set.add(identity)
-                continue
+                new_risks = set(observed_risks) - set(saved.get("observed_risks") or [])
+                new_reasons = set(pending_reasons) - set(saved.get("pending_reasons") or [])
+                if not new_risks and not new_reasons:
+                    if identity[0] and identity[1]:
+                        sent_identity_set.add(identity)
+                    continue
         elif saved == signature or (
             isinstance(saved, dict) and saved.get("signature") == signature
             and saved.get("complete") is True
