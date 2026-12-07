@@ -129,6 +129,29 @@ def update_golden_tracker(
         tokens = {}
     tokens = {key: value for key, value in tokens.items() if isinstance(key, str) and isinstance(value, dict)}
 
+    # Repair legacy persisted timing metadata even when a token is absent from
+    # this scan. A later pool observation must never rewrite first-seen age.
+    for saved_row in tokens.values():
+        first_observed = _dt(saved_row.get("first_seen_at"))
+        pool_created = _dt(saved_row.get("pool_created_at"))
+        if first_observed is None or pool_created is None:
+            saved_row["pool_age_hours_at_first_observation"] = None
+            saved_row["discovery_lag_seconds"] = None
+            saved_row["discovery_lag_source"] = "unknown"
+            continue
+        first_observation_lag = (first_observed - pool_created).total_seconds()
+        if first_observation_lag < 0:
+            saved_row["pool_age_hours_at_first_observation"] = None
+            saved_row["discovery_lag_seconds"] = None
+            saved_row["discovery_lag_source"] = "unknown_pool_created_after_first_observation"
+        else:
+            saved_row["pool_age_hours_at_first_observation"] = round(first_observation_lag / 3600, 4)
+            saved_row["discovery_lag_seconds"] = round(first_observation_lag, 1)
+            if saved_row.get("discovery_lag_source") not in {
+                "provider_pool_created_at", "derived_from_provider_pool_age"
+            }:
+                saved_row["discovery_lag_source"] = "unknown_pool_creation_source"
+
     new_count = 0
     processed: set[str] = set()
     for item in results if isinstance(results, list) else []:
