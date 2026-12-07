@@ -83,6 +83,25 @@ class HistoryEvidenceValidationTests(unittest.TestCase):
         self.assertEqual(observation["liquidity_delta_pct"], -40.0)
         self.assertIn("流动性较上次观察下降至少30%", observation["signals"])
 
+    def test_performance_review_ignores_invalid_times_and_sorts_by_timestamp(self):
+        from meme_researcher.history import review_history
+        rows = [
+            {"generated_at": "2026-12-07T11:00:00+00:00", "results": [
+                {"chain": "solana", "token_address": "Mint", "price_usd": 20}]},
+            {"generated_at": "2026-12-07T10:00:00", "results": [
+                {"chain": "solana", "token_address": "Mint", "price_usd": 5}]},
+            {"generated_at": "2999-01-01T00:00:00+00:00", "results": [
+                {"chain": "solana", "token_address": "Mint", "price_usd": 1000}]},
+            {"generated_at": "2026-12-07T10:00:00+00:00", "results": [
+                {"chain": "solana", "token_address": "Mint", "price_usd": 10}]},
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "history.jsonl"
+            path.write_text("".join(json.dumps(row) + "\\n" for row in rows), encoding="utf-8")
+            result = review_history(path)
+        self.assertEqual(result["sample_count"], 1)
+        self.assertEqual(result["average_forward_return_pct"], 100.0)
+
     def test_invalid_numeric_evidence_is_not_coerced_to_zero(self):
         for value in (True, False, "unknown", float("nan"), float("inf"), 10**10000):
             self.assertIsNone(_finite_number(value))
