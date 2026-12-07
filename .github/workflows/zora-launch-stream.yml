@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: zora-launch-radar
+  group: launchpad-event-ledger-persistence
   cancel-in-progress: false
 
 jobs:
@@ -31,7 +31,7 @@ jobs:
           ZORA_STATE_PATH: data/zora_launch_events.json
         run: python -m meme_researcher.zora_launch_stream
       - name: Persist Zora event ledger
-        if: always()
+        if: success()
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
