@@ -105,6 +105,27 @@ def _candidate_report_is_fresh(report: dict[str, Any], now: datetime | None = No
     return True, "fresh"
 
 
+def _candidate_security_is_fresh(candidate: dict[str, Any], now: datetime | None = None) -> tuple[bool, str]:
+    """Revalidate the underlying provider security timestamp at actual send time."""
+    raw = candidate.get("security_checked_at")
+    if not isinstance(raw, str) or not raw.strip():
+        return False, "缺少合约安全报告时间戳"
+    try:
+        checked = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+        if checked.tzinfo is None:
+            return False, "合约安全报告时间戳缺少时区"
+        checked = checked.astimezone(timezone.utc)
+    except (TypeError, ValueError, OverflowError):
+        return False, "合约安全报告时间戳格式无效"
+    current = now or datetime.now(timezone.utc)
+    age_seconds = (current.astimezone(timezone.utc) - checked).total_seconds()
+    if age_seconds < -60:
+        return False, "合约安全报告时间戳异常超前"
+    if age_seconds > 15 * 60:
+        return False, "合约安全证据超过15分钟，必须重新检查"
+    return True, "fresh"
+
+
 def send_candidate_alerts(
     report: dict[str, Any], state_path: Path,
     now_provider: Callable[[], datetime] | None = None,
@@ -167,13 +188,22 @@ def send_candidate_alerts(
     for key, item in pending:
         # A long batch (or slow Telegram response) must not let a later
         # candidate start after this scan has crossed the freshness window.
-        fresh, freshness_reason = _candidate_report_is_fresh(report, now=clock())
+        send_now = clock()
+        fresh, freshness_reason = _candidate_report_is_fresh(report, now=send_now)
         if not fresh:
             return {
                 "status": "stale_data",
                 "sent": sent_tokens,
                 "messages_sent": sent_messages,
                 "message": f"停止发送后续候选提醒：{freshness_reason}",
+            }
+        security_fresh, security_reason = _candidate_security_is_fresh(item, now=send_now)
+        if not security_fresh:
+            return {
+                "status": "stale_security_evidence",
+                "sent": sent_tokens,
+                "messages_sent": sent_messages,
+                "message": f"停止发送候选提醒：{security_reason}",
             }
         chain = str(item.get("chain") or "unknown").lower()
         address = str(item.get("token_address") or "").strip()
