@@ -862,6 +862,9 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             candidate["ave_risk_checked"] = False
             candidate["ave_security_complete"] = False
             candidate["ave_security_status"] = "所有独立安全来源均不可用，安全状态未知"
+        candidate["security_checked_at"] = (
+            datetime.now(timezone.utc).isoformat() if provider_results else None
+        )
         errors.extend(security_check_errors)
     total_security_checks = sum(security_checks_by_provider.values())
     gmgn_summary = enrich_with_gmgn(results)
