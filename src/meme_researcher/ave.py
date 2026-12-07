@@ -135,6 +135,16 @@ def _num(value: Any) -> float:
         return 0.0
 
 
+def _valid_ratio(value: Any) -> bool:
+    if value is None or isinstance(value, bool):
+        return False
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return False
+    return 0 <= number <= 1 and number == number and number not in (float("inf"), float("-inf"))
+
+
 def _age_hours(timestamp: Any) -> float | None:
     try:
         import time
@@ -180,14 +190,29 @@ def summarize_contract_risk(data: dict[str, Any]) -> dict[str, Any]:
         flags.append(f"买入税偏高：{buy_tax:g}%")
     if sell_tax > 10:
         flags.append(f"卖出税偏高：{sell_tax:g}%")
-    creator_pct = _num(data.get("creator_percent"))
-    if creator_pct > 5:
+    raw_creator_pct = data.get("creator_percent")
+    creator_pct = None
+    if raw_creator_pct is not None and not isinstance(raw_creator_pct, bool):
+        try:
+            parsed_creator_pct = float(raw_creator_pct)
+            if parsed_creator_pct == parsed_creator_pct and 0 <= parsed_creator_pct <= 100:
+                creator_pct = parsed_creator_pct
+        except (TypeError, ValueError, OverflowError):
+            pass
+    if creator_pct is not None and creator_pct > 5:
         flags.append(f"创建者持仓比例偏高：{creator_pct:g}%")
     holders = data.get("token_holders_rank") or []
     if isinstance(holders, list):
-        top10 = sum(_num(x.get("percent")) * 100 for x in holders[:10] if isinstance(x, dict) and not x.get("is_lp"))
-        if top10 > 40:
-            flags.append(f"前十持有人集中度偏高：约{top10:.1f}%")
+        valid_top10 = all(
+            isinstance(row, dict) and row.get("percent") is not None
+            and not isinstance(row.get("percent"), bool)
+            and _valid_ratio(row.get("percent"))
+            for row in holders[:10]
+        ) and len(holders) >= 10
+        if valid_top10:
+            top10 = sum(float(row.get("percent")) * 100 for row in holders[:10] if not row.get("is_lp"))
+            if top10 > 40:
+                flags.append(f"前十持有人集中度偏高：约{top10:.1f}%")
     # AVE can use -1 (and other non-binary sentinels) for "not checked".
     # Presence alone must never turn an unknown security result into a clean pass.
     required_binary_fields = (
@@ -201,6 +226,8 @@ def summarize_contract_risk(data: dict[str, Any]) -> dict[str, Any]:
     for key in ("creator_percent", "token_holders_rank"):
         if key not in data or data.get(key) is None:
             missing_fields.append(key)
+    if raw_creator_pct is not None and creator_pct is None:
+        missing_fields.append("creator_percent（比例无效）")
 
     # Apply an explicit project policy to AVE's numeric risk score as well as
     # its categorical label. This is OUR conservative shortlist cutoff, not an
@@ -249,14 +276,18 @@ def summarize_contract_risk(data: dict[str, Any]) -> dict[str, Any]:
     holder_rows = data.get("token_holders_rank")
     if not isinstance(holder_rows, list) or len(holder_rows) < 10:
         missing_fields.append("token_holders_rank（不足10条持有人记录）")
-    elif any(not isinstance(row, dict) or row.get("percent") is None for row in holder_rows[:10]):
-        missing_fields.append("token_holders_rank.percent（前10持有人比例不完整）")
+    elif any(not isinstance(row, dict) or row.get("percent") is None
+             or isinstance(row.get("percent"), bool) or not _valid_ratio(row.get("percent"))
+             for row in holder_rows[:10]):
+        missing_fields.append("token_holders_rank.percent（前10持有人比例无效或不完整）")
     top10_holder_percent = None
-    if isinstance(holder_rows, list):
+    if isinstance(holder_rows, list) and len(holder_rows) >= 10 and not any(
+        "token_holders_rank.percent" in item for item in missing_fields
+    ):
         top10_holder_percent = round(sum(
-            _num(row.get("percent")) * 100
+            float(row.get("percent")) * 100
             for row in holder_rows[:10]
-            if isinstance(row, dict) and not row.get("is_lp")
+            if not row.get("is_lp")
         ), 2)
     if data.get("err_code") not in (None, 0, "0"):
         status = "AVE 风险接口返回异常，未完成检查"
