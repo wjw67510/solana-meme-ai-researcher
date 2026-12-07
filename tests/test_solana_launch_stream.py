@@ -294,6 +294,8 @@ class SolanaSignatureGapBackfillTests(unittest.TestCase):
         self.assertTrue(state["gap_backfill"]["Program"]["ready_to_replay"])
         self.assertEqual(state["gap_backfill"]["Program"]["signatures"][0]["signature"], "newest")
         self.assertEqual(first["programs"]["Program"]["retry_errors"], 1)
+        self.assertEqual(first["programs"]["Program"]["replayed"], 0)
+        self.assertEqual(first["programs"]["Program"]["buffered"], 1)
 
         tx_available["value"] = True
         second = replay_program_gaps(state, ("Program",), rpc_call=fake_rpc, limit=10)
