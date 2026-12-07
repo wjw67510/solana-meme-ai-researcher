@@ -106,6 +106,15 @@ class StrictGoldenGateTests(unittest.TestCase):
         self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
         self.assertTrue(any("源码验证状态未知" in item for item in result["objections"]))
 
+    def test_unreviewed_evm_proxy_is_hard_blocked_even_when_source_is_verified(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["chain"] = "base"
+        candidate["contract_source_verified"] = True
+        candidate["evm_proxy_detected"] = True
+        result = assess_token(candidate)
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+        self.assertTrue(any("代理实现与管理员权限" in item for item in result["objections"]))
+
     def test_evm_verified_open_source_can_continue_to_other_gates(self):
         candidate = strong_candidate(security_checked=True)
         candidate["chain"] = "bsc"

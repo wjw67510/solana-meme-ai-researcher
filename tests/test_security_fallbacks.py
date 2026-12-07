@@ -34,6 +34,65 @@ class SecurityFallbackTests(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertTrue(result["risk_flags"])
 
+    def test_token2022_rpc_decodes_dangerous_mint_extensions(self):
+        raw = bytearray(166)
+        raw[165] = 1  # Token-2022 Mint account type
+        extensions = [
+            (12, bytes([9]) * 32),  # PermanentDelegate
+            (6, bytes([2])),        # DefaultAccountState = Frozen
+            (14, bytes([8]) * 64),  # TransferHook
+        ]
+        for extension_type, payload in extensions:
+            raw.extend(extension_type.to_bytes(2, "little"))
+            raw.extend(len(payload).to_bytes(2, "little"))
+            raw.extend(payload)
+        encoded = base64.b64encode(bytes(raw)).decode("ascii")
+        owner = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
+        result = fetch_solana_mint_authority_rpc(
+            "Mint2022",
+            lambda url, payload, timeout=15: {"result": {"value": {
+                "owner": owner, "data": [encoded, "base64"],
+            }}},
+            ["https://mirror.example"],
+        )
+        self.assertTrue(result["checked"])
+        self.assertEqual(result["token_program_kind"], "Token-2022")
+        self.assertTrue(result["token_2022_extensions_checked"])
+        self.assertEqual(
+            [item["name"] for item in result["token_2022_extensions"]],
+            ["PermanentDelegate", "DefaultAccountState", "TransferHook"],
+        )
+        self.assertEqual(len(result["risk_flags"]), 3)
+
+    def test_unknown_token2022_extension_is_reported_as_risk(self):
+        from meme_researcher.security_fallbacks import _decode_token_2022_mint_extensions
+        raw = bytearray(166)
+        raw[165] = 1
+        raw.extend((65000).to_bytes(2, "little"))
+        raw.extend((2).to_bytes(2, "little"))
+        raw.extend(b"??")
+        result = _decode_token_2022_mint_extensions(bytes(raw))
+        self.assertEqual(result["unknown_extension_types"], [65000])
+        self.assertTrue(any("未知扩展类型 65000" in flag for flag in result["risk_flags"]))
+
+    def test_token2022_rpc_rejects_malformed_extension_length(self):
+        raw = bytearray(166)
+        raw[165] = 1
+        raw.extend((12).to_bytes(2, "little"))
+        raw.extend((64).to_bytes(2, "little"))
+        raw.extend(bytes([1]) * 32)
+        encoded = base64.b64encode(bytes(raw)).decode("ascii")
+        owner = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
+        result = fetch_solana_mint_authority_rpc(
+            "MintMalformed2022",
+            lambda url, payload, timeout=15: {"result": {"value": {
+                "owner": owner, "data": [encoded, "base64"],
+            }}},
+            ["https://mirror.example"],
+        )
+        self.assertFalse(result["checked"])
+        self.assertEqual(result["status"], "unavailable")
+
     def test_solana_rpc_mirror_rejects_non_token_program_owner(self):
         raw = base64.b64encode(bytes(82)).decode("ascii")
         result = fetch_solana_mint_authority_rpc(
@@ -60,6 +119,7 @@ class SecurityFallbackTests(unittest.TestCase):
             "hidden_owner": "0",
             "can_take_back_ownership": "0",
             "is_open_source": "1",
+            "is_proxy": "1",
             "creator_percent": "0.02",
             "holders": [{"percent": "0.01", "is_locked": 0} for _ in range(10)],
             "buy_tax": "0.12",
@@ -78,6 +138,7 @@ class SecurityFallbackTests(unittest.TestCase):
         self.assertEqual(len(result["normalized"]["token_holders_rank"]), 10)
         self.assertEqual(result["normalized"]["buy_tax"], 12.0)
         self.assertEqual(result["normalized"]["sell_tax"], 3.0)
+        self.assertEqual(result["normalized"]["is_proxy"], "1")
 
     def test_goplus_integer_zero_open_source_is_flagged(self):
         address = "0xclosedsource"
