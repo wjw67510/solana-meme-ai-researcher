@@ -286,12 +286,17 @@ def review_history(path: Path) -> dict[str, Any]:
     for line in path.read_text(encoding="utf-8").splitlines():
         try:
             row = json.loads(line)
-            if isinstance(row, dict):
-                rows.append(row)
         except json.JSONDecodeError:
             continue
+        if not isinstance(row, dict):
+            continue
+        timestamp = _aware_timestamp(row.get("generated_at"))
+        if timestamp is None:
+            continue
+        rows.append((timestamp, row))
+    rows.sort(key=lambda entry: entry[0])
     returns: list[float] = []
-    for previous, current in zip(rows, rows[1:]):
+    for (_, previous), (_, current) in zip(rows, rows[1:]):
         current_prices = {
             token_identity(item.get("chain") or "solana", item.get("token_address")): float(item["price_usd"])
             for item in current.get("results", [])
