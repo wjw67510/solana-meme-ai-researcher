@@ -299,8 +299,6 @@ def summarize_contract_risk(data: dict[str, Any]) -> dict[str, Any]:
         )
     ):
         invalid_fields.append("token_holders_rank.percent")
-    if isinstance(lp_rows, list) and lp_rows and lp_analysis.get("invalid_percentage_rows", 0):
-        invalid_fields.append("lp_holder_percentages")
     if data.get("err_code") not in (None, 0, "0"):
         status = "AVE 风险接口返回异常，未完成检查"
     elif not data:
