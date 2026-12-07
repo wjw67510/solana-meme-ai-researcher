@@ -477,12 +477,31 @@ def send_recommendation_followup_alerts(
             for piece in _split_telegram_message(raw_message)
         ]
 
+    def _build_liquidity_message(row: dict[str, Any], reasons: list[str]) -> list[str]:
+        token_label = f"【{str(row.get('chain') or '').upper()}】" + "$" + str(row.get("token_symbol") or "未知")
+        lines = [
+            "🚨 快速流动性撤出告警｜独立事件消息",
+            token_label,
+            "告警依据：" + "；".join(reasons),
+            f"最近有效流动性：{_money(row.get('current_liquidity_usd'))}",
+            f"最近观察时间：{row.get('last_checked_at') or '未知'}",
+            f"合约：{row.get('token_address')}",
+            "说明：流动性快速下降可能导致无法退出；这不是买入建议。",
+        ]
+        return _split_telegram_message("\n".join(lines))
+
     sent = 0
     messages_sent = 0
     failures = 0
     to_send = pending_to_send[:10]
     for (row, key, identity, signature, event_id, pending_reasons,
          observed_risks, delivered_chunks, saved) in to_send:
+        liquidity_reasons = [
+            reason for reason in pending_reasons if reason.startswith("流动性警报：")
+        ]
+        security_reasons = [
+            reason for reason in pending_reasons if not reason.startswith("流动性警报：")
+        ]
         if (isinstance(event_id, str) and event_id and isinstance(saved, dict)
                 and saved.get("event_id") == event_id
                 and isinstance(saved.get("messages"), list)):
@@ -490,15 +509,23 @@ def send_recommendation_followup_alerts(
             known_risks = set(saved.get("observed_risks") or [])
             known_reasons = set(saved.get("pending_reasons") or [])
             added_risks = [risk for risk in observed_risks if risk not in known_risks]
-            added_reasons = [reason for reason in pending_reasons if reason not in known_reasons]
+            added_reasons = [reason for reason in security_reasons if reason not in known_reasons]
+            added_liquidity_reasons = [reason for reason in liquidity_reasons if reason not in known_reasons]
             if added_risks or added_reasons:
                 messages.extend(_build_messages(row, added_reasons, added_risks, continuation=True))
+            if added_liquidity_reasons:
+                messages.extend(_build_liquidity_message(row, added_liquidity_reasons))
             known_risks.update(observed_risks)
             known_reasons.update(pending_reasons)
             stored_risks = sorted(known_risks)
             stored_reasons = sorted(known_reasons)
         else:
-            messages = _build_messages(row, pending_reasons, observed_risks)
+            messages = (
+                _build_messages(row, security_reasons, observed_risks)
+                if security_reasons or observed_risks else []
+            )
+            if liquidity_reasons:
+                messages.extend(_build_liquidity_message(row, liquidity_reasons))
             stored_risks = sorted(set(observed_risks))
             stored_reasons = sorted(set(pending_reasons))
             delivered_chunks = set()
