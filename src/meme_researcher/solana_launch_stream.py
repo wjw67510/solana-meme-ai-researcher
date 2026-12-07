@@ -185,7 +185,10 @@ def fetch_direct_funding_edges(
     stats["status"] = (
         "partial" if stats["signature_lookup_failures"] or stats["invalid_signature_responses"]
         or stats["transaction_lookup_failures"] or stats["invalid_transaction_responses"]
-        else "sampled" if stats["wallets_checked"] else "unavailable"
+        or stats["failed_onchain_transactions"] or stats["truncated_signature_pages"]
+        else "sampled_with_edges" if stats["inbound_transfer_edges"]
+        else "sampled_no_transfer_observed" if stats["wallets_checked"]
+        else "unavailable"
     )
     stats["note"] = (
         "仅检查每个钱包最近一页签名和限定时间窗；没有观察到转账不等于没有资金来源，"
