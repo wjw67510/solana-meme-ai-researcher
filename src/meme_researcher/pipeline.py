@@ -38,6 +38,34 @@ DEX_BASE = "https://api.dexscreener.com"
 USER_AGENT = "solana-meme-ai-researcher/0.2 (+https://github.com/wjw67510/solana-meme-ai-researcher)"
 
 
+def merge_recommendation_followup_row(
+    current_row: dict[str, Any] | None,
+    fetched_market_row: dict[str, Any],
+    chain: str,
+) -> dict[str, Any]:
+    """Fill missing market values without replacing this scan's security evidence."""
+    merged = dict(fetched_market_row)
+    if isinstance(current_row, dict):
+        merged.update(current_row)
+        for field in ("price_usd", "liquidity_usd"):
+            current_value = _number(current_row.get(field))
+            fetched_value = _number(fetched_market_row.get(field))
+            valid_current = current_value is not None and (
+                current_value > 0 if field == "price_usd" else current_value >= 0
+            )
+            valid_fetched = fetched_value is not None and (
+                fetched_value > 0 if field == "price_usd" else fetched_value >= 0
+            )
+            if valid_current:
+                merged[field] = current_row[field]
+            elif valid_fetched:
+                merged[field] = fetched_market_row[field]
+            else:
+                merged[field] = None
+    merged["chain"] = chain
+    return merged
+
+
 def merge_security_invalid_fields(ave: dict[str, Any], goplus_normalized: dict[str, Any]) -> list[str]:
     """Preserve explicit invalid evidence from every provider; completeness fallback cannot erase it."""
     invalid_sets = (
@@ -1477,8 +1505,9 @@ def main() -> int:
             ]
             if analyzed:
                 best = max(analyzed, key=_pair_rank_key)
-                best["chain"] = tracked["chain"]
-                followup_rows.append(best)
+                followup_rows.append(
+                    merge_recommendation_followup_row(current_row, best, tracked["chain"])
+                )
                 current_ids.add(identity)
             else:
                 followup_lookup_errors.append(f"{tracked['chain']}:{tracked['token_address'][:8]}… no current public pool data")
