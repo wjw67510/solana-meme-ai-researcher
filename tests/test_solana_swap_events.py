@@ -172,6 +172,22 @@ class RaydiumClmmSwapEventTests(unittest.TestCase):
         )
         self.assertNotIn("event_id", attached_events[0])
 
+    def test_same_wallet_row_outside_timestamp_tolerance_keeps_both_rows_unkeyed(self):
+        signature = "transaction-signature-time-ambiguity"
+        encoded = make_swap_event(self.pool_bytes, self.sender_bytes)
+        result = rpc_result(signature, 1001, logs_for(encoded))
+        rows = [
+            {"timestamp": 1001, "wallet_address": self.sender, "tx_hash": signature,
+             "side": "buy", "token_delta": 10},
+            {"timestamp": 1020, "wallet_address": self.sender, "tx_hash": signature,
+             "side": "buy", "token_delta": 11},
+        ]
+        attached = attach_raydium_clmm_event_ids(
+            rows, self.pool, lambda *_args, **_kwargs: result,
+            rpc_urls=["https://rpc.example"],
+        )
+        self.assertTrue(all("event_id" not in row for row in attached))
+
     def test_mismatched_signature_pool_sender_or_timestamp_remains_unkeyed(self):
         signature = "transaction-signature-4"
         encoded = make_swap_event(self.pool_bytes, self.sender_bytes)
