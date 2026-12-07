@@ -374,5 +374,179 @@ class RecommendationTrackerTests(unittest.TestCase):
             self.assertIn("-40.0%", message)
 
 
+    def test_explicit_honeypot_evidence_revokes_existing_recommendation(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            update_recommendation_tracker(path, [], [{
+                "chain": "base", "token_address": "0xHoney", "price_usd": 1,
+                "security_checked_at": "2026-12-07T00:00:00+00:00",
+                "security_complete": True,
+                "honeypot_is_result": {"is_honeypot": False},
+            }], observed_at="2026-12-07T00:00:00+00:00")
+            result = update_recommendation_tracker(path, [{
+                "chain": "base", "token_address": "0xHoney", "price_usd": 1,
+                "security_checked_at": "2026-12-07T00:05:00+00:00",
+                "security_complete": True,
+                "honeypot_is_result": {"is_honeypot": True},
+            }], [], observed_at="2026-12-07T00:05:00+00:00")
+            row = result["records"][0]
+            self.assertTrue(row["recommendation_revoked"])
+            self.assertTrue(row["recommendation_revoked_this_run"])
+            self.assertEqual(row["status"], "已撤销推荐资格")
+            self.assertIn("Honeypot", row["recommendation_revoked_reason"])
+            self.assertEqual(result["revoked_this_run_count"], 1)
+
+    def test_explicit_cannot_sell_permission_revokes_recommendation(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            update_recommendation_tracker(path, [], [{
+                "chain": "solana", "token_address": "MintCannotSell", "price_usd": 1,
+                "security_checked_at": "2026-12-07T00:00:00+00:00",
+                "ave_permissions": {"cannot_sell_all": False},
+            }], observed_at="2026-12-07T00:00:00+00:00")
+            result = update_recommendation_tracker(path, [{
+                "chain": "solana", "token_address": "MintCannotSell", "price_usd": 1,
+                "security_checked_at": "2026-12-07T00:05:00+00:00",
+                "ave_permissions": {"cannot_sell_all": True},
+            }], [], observed_at="2026-12-07T00:05:00+00:00")
+            row = result["records"][0]
+            self.assertTrue(row["recommendation_revoked"])
+            self.assertIn("无法正常全部卖出", row["recommendation_revoked_reason"])
+
+    def test_missing_or_stale_security_does_not_revoke_and_revocation_is_sticky(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            update_recommendation_tracker(path, [], [{
+                "chain": "base", "token_address": "0xSticky", "price_usd": 1,
+                "security_checked_at": "2026-12-07T00:00:00+00:00",
+                "honeypot_is_result": {"is_honeypot": False},
+            }], observed_at="2026-12-07T00:00:00+00:00")
+            flagged = update_recommendation_tracker(path, [{
+                "chain": "base", "token_address": "0xSticky", "price_usd": 1,
+                "security_checked_at": "2026-12-07T00:05:00+00:00",
+                "honeypot_is_result": {"is_honeypot": True},
+            }], [], observed_at="2026-12-07T00:05:00+00:00")
+            self.assertTrue(flagged["records"][0]["recommendation_revoked"])
+            missing = update_recommendation_tracker(path, [], [], observed_at="2026-12-07T00:10:00+00:00")
+            row = missing["records"][0]
+            self.assertTrue(row["recommendation_revoked"])
+            self.assertFalse(row["recommendation_revoked_this_run"])
+            self.assertEqual(row["status"], "已撤销推荐资格")
+            self.assertIn("Honeypot", row["recommendation_revoked_reason"])
+
+    def test_revocation_does_not_trigger_from_incomplete_or_noncritical_risk_only(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            update_recommendation_tracker(path, [], [{
+                "chain": "base", "token_address": "0xRiskOnly", "price_usd": 1,
+                "security_checked_at": "2026-12-07T00:00:00+00:00",
+                "security_complete": False, "ave_risk_flags": ["Mint authority active"],
+                "ave_permissions": {"has_mint_method": True},
+            }], observed_at="2026-12-07T00:00:00+00:00")
+            result = update_recommendation_tracker(path, [{
+                "chain": "base", "token_address": "0xRiskOnly", "price_usd": 1,
+                "security_checked_at": "2026-12-07T00:05:00+00:00",
+                "security_complete": False, "ave_risk_flags": ["Mint authority active"],
+                "ave_permissions": {"has_mint_method": True},
+            }], [], observed_at="2026-12-07T00:05:00+00:00")
+            self.assertFalse(result["records"][0]["recommendation_revoked"])
+
+    def test_telegram_sends_explicit_revocation_notification(self):
+        import os
+        from unittest.mock import patch
+        from meme_researcher.telegram import send_recommendation_followup_alerts
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "alerts.json"
+            summary = {"records": [{
+                "chain": "base", "token_address": "0xRevoked", "token_symbol": "BAD",
+                "checked_this_run": True, "status": "已撤销推荐资格",
+                "recommendation_revoked": True, "recommendation_revoked_this_run": True,
+                "recommendation_revoked_reason": "Honeypot 检测明确返回是",
+                "security_alert_this_run": True,
+                "security_alert_reasons": ["推荐资格撤销：Honeypot 检测明确返回是"],
+                "security_review": {"status": "danger", "complete": True},
+            }]}
+            with patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "test-chat"}):
+                with patch("meme_researcher.telegram._send_text", return_value={"status": "sent"}) as sender:
+                    result = send_recommendation_followup_alerts(summary, path)
+            self.assertEqual(result["sent"], 1)
+            message = sender.call_args.args[2]
+            self.assertIn("已撤销推荐资格", message)
+            self.assertIn("Honeypot 检测明确返回是", message)
+
+
+    def test_revoked_identity_remains_excluded_after_display_record_is_pruned(self):
+        import json
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            update_recommendation_tracker(path, [], [{
+                "chain": "base", "token_address": "0xPersist", "price_usd": 1,
+                "security_checked_at": "2026-12-07T00:00:00+00:00",
+                "honeypot_is_result": {"is_honeypot": False},
+            }], observed_at="2026-12-07T00:00:00+00:00")
+            revoked = update_recommendation_tracker(path, [{
+                "chain": "base", "token_address": "0xPersist", "price_usd": 0.01,
+                "security_checked_at": "2026-12-07T00:05:00+00:00",
+                "honeypot_is_result": {"is_honeypot": True},
+            }], [], observed_at="2026-12-07T00:05:00+00:00")
+            self.assertEqual(revoked["revoked_count"], 1)
+
+            # Simulate bounded display-history pruning: durable identity ledger remains.
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            saved["recommendations"] = []
+            path.write_text(json.dumps(saved), encoding="utf-8")
+
+            later = update_recommendation_tracker(path, [], [{
+                "chain": "base", "token_address": "0xPersist", "price_usd": 1.2,
+                "security_checked_at": "2026-12-07T00:10:00+00:00",
+                "honeypot_is_result": {"is_honeypot": False},
+            }], observed_at="2026-12-07T00:10:00+00:00")
+            self.assertEqual(later["newly_tracked_count"], 0)
+            self.assertEqual(later["records"], [])
+            self.assertEqual(later["revoked_identities"], [
+                {"chain": "base", "token_address": "0xpersist"}
+            ])
+
+    def test_decision_summary_excludes_revoked_tokens_from_global_and_chain_shortlists(self):
+        from meme_researcher.recommendation_tracker import exclude_revoked_from_decision_summary
+        summary = {
+            "status": "STRONG_CANDIDATES_AVAILABLE",
+            "top_candidates": [
+                {"chain": "base", "token_address": "0xBAD"},
+                {"chain": "base", "token_address": "0xGOOD"},
+                {"chain": "solana", "token_address": "CaseSensitiveMint"},
+            ],
+            "by_chain": {
+                "base": {"shortlist_count": 7, "top_candidates": [
+                    {"token_address": "0xbad"}, {"token_address": "0xgood"}
+                ]},
+                "solana": {"shortlist_count": 2, "top_candidates": [
+                    {"token_address": "CaseSensitiveMint"}
+                ]},
+            },
+        }
+        excluded = exclude_revoked_from_decision_summary(
+            summary, {("base", "0xbad"), ("solana", "OtherMint")}
+        )
+        self.assertEqual(excluded, 1)
+        self.assertEqual(summary["revoked_excluded_count"], 1)
+        self.assertEqual(summary["by_chain"]["base"]["shortlist_count"], 6)
+        self.assertEqual(len(summary["top_candidates"]), 2)
+        self.assertEqual(len(summary["by_chain"]["base"]["top_candidates"]), 1)
+        self.assertEqual(summary["status"], "STRONG_CANDIDATES_AVAILABLE")
+
+    def test_revoked_candidate_filter_is_chain_scoped_and_case_normalized(self):
+        from meme_researcher.recommendation_tracker import filter_revoked_candidates
+        revoked = {("base", "0xdead")}
+        rows = [
+            {"chain": "base", "token_address": "0xDEAD", "token_symbol": "BAD"},
+            {"chain": "ethereum", "token_address": "0xDEAD", "token_symbol": "OTHER"},
+            {"chain": "base", "token_address": "0xgood", "token_symbol": "GOOD"},
+        ]
+        kept, excluded = filter_revoked_candidates(rows, revoked)
+        self.assertEqual(excluded, 1)
+        self.assertEqual([row["token_symbol"] for row in kept], ["OTHER", "GOOD"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -82,6 +82,72 @@ def _security_snapshot(row: dict[str, Any], observed_at: str) -> dict[str, Any] 
     }
 
 
+def _critical_security_revocation_reasons(snapshot: dict[str, Any] | None) -> list[str]:
+    """Return only explicit, high-confidence sellability/contract danger evidence."""
+    if not isinstance(snapshot, dict):
+        return []
+    permissions = snapshot.get("permissions")
+    if not isinstance(permissions, dict):
+        return []
+    reasons: list[str] = []
+    ave = permissions.get("ave_permissions")
+    if isinstance(ave, dict):
+        for key, label in (
+            ("cannot_sell_all", "检测到无法正常全部卖出"),
+            ("cannot_buy", "检测到无法正常买入"),
+            ("has_black_method", "检测到合约黑名单/限制方法"),
+            ("can_take_back_ownership", "检测到可重新夺回合约所有权"),
+            ("selfdestruct", "检测到合约自毁能力"),
+        ):
+            if _enabled(ave.get(key)):
+                reasons.append(label)
+    honeypot = permissions.get("honeypot_is_result")
+    if isinstance(honeypot, dict) and _enabled(honeypot.get("is_honeypot")):
+        reasons.append("Honeypot 检测明确返回是")
+    return reasons
+
+
+def filter_revoked_candidates(
+    candidates: list[dict[str, Any]],
+    revoked_identities: set[tuple[str, str]],
+    default_chain: str | None = None,
+) -> tuple[list[dict[str, Any]], int]:
+    """Remove permanently revoked chain-scoped token identities from a candidate list."""
+    kept: list[dict[str, Any]] = []
+    excluded = 0
+    for candidate in candidates or []:
+        if not isinstance(candidate, dict):
+            continue
+        chain = candidate.get("chain") or default_chain
+        address = candidate.get("token_address")
+        if chain and address and token_identity(chain, address) in revoked_identities:
+            excluded += 1
+            continue
+        kept.append(candidate)
+    return kept, excluded
+
+
+def exclude_revoked_from_decision_summary(
+    summary: dict[str, Any],
+    revoked_identities: set[tuple[str, str]],
+) -> int:
+    """Apply the durable revocation ledger to global and per-chain alert shortlists."""
+    original_top = summary.get("top_candidates") or []
+    summary["top_candidates"], excluded = filter_revoked_candidates(original_top, revoked_identities)
+    summary["revoked_excluded_count"] = excluded
+    summary["status"] = "STRONG_CANDIDATES_AVAILABLE" if summary["top_candidates"] else "NO_STRONG_CANDIDATES"
+    for chain, chain_decision in (summary.get("by_chain") or {}).items():
+        candidates = chain_decision.get("top_candidates") or []
+        chain_decision["top_candidates"], chain_excluded = filter_revoked_candidates(
+            candidates, revoked_identities, default_chain=chain
+        )
+        if "shortlist_count" in chain_decision:
+            chain_decision["shortlist_count"] = max(
+                0, int(chain_decision.get("shortlist_count") or 0) - chain_excluded
+            )
+    return excluded
+
+
 def load_recommendation_targets(path: Path, limit: int = 20) -> list[dict[str, Any]]:
     """Return most recently checked recommendation identities for bounded price refresh."""
     state = _load(path)
@@ -129,6 +195,18 @@ def update_recommendation_tracker(
     if not isinstance(records, list):
         records = []
 
+    # Keep revoked identities independently of the bounded 500-record display history.
+    # A later clean scan must never silently restore recommendation eligibility.
+    revoked_identities: set[tuple[str, str]] = set()
+    stored_revocations = state.get("revoked_identities")
+    if isinstance(stored_revocations, list):
+        for saved in stored_revocations:
+            if isinstance(saved, dict) and saved.get("chain") and saved.get("token_address"):
+                revoked_identities.add(token_identity(saved.get("chain"), saved.get("token_address")))
+    for saved in records:
+        if isinstance(saved, dict) and saved.get("recommendation_revoked") is True:
+            revoked_identities.add(token_identity(saved.get("chain"), saved.get("token_address")))
+
     market: dict[str, dict[str, Any]] = {}
     for row in current_rows or []:
         if not isinstance(row, dict):
@@ -152,6 +230,7 @@ def update_recommendation_tracker(
             item["last_attempt_at"] = timestamp
         item["security_alert_this_run"] = False
         item["security_alert_reasons"] = []
+        item["recommendation_revoked_this_run"] = False
         item["security_new_risk_flags"] = []
         item["liquidity_alert_this_run"] = False
         item["liquidity_alert_reason"] = None
@@ -173,6 +252,17 @@ def update_recommendation_tracker(
             item["security_alert_reasons"] = []
             item["security_new_risk_flags"] = []
             if current_security is not None:
+                critical_reasons = _critical_security_revocation_reasons(current_security)
+                if critical_reasons:
+                    item["recommendation_revoked"] = True
+                    revoked_identities.add(identity)
+                    item["recommendation_revoked_reason"] = "；".join(critical_reasons)
+                    item["recommendation_revoked_at"] = timestamp
+                    item["recommendation_revoked_this_run"] = True
+                    item["security_alert_reasons"].extend(
+                        "推荐资格撤销：" + reason for reason in critical_reasons
+                    )
+                    item["security_alert_this_run"] = True
                 previous_flags = set(previous_security.get("risk_flags") or []) if previous_security else set()
                 current_flags = set(current_security.get("risk_flags") or [])
                 new_flags = sorted(current_flags - previous_flags) if previous_security else []
@@ -309,6 +399,9 @@ def update_recommendation_tracker(
                 item["status"] = "数据不足"
         else:
             item["status"] = "本轮未取得数据"
+        if item.get("recommendation_revoked"):
+            item["status_before_revocation"] = item.get("status")
+            item["status"] = "已撤销推荐资格"
         output.append(item)
 
     existing = {
@@ -323,7 +416,7 @@ def update_recommendation_tracker(
         if not chain or not address:
             continue
         identity = token_identity(chain, address)
-        if identity in existing:
+        if identity in existing or identity in revoked_identities:
             continue
         price = _finite(candidate.get("price_usd"))
         liquidity = _finite(candidate.get("liquidity_usd"))
@@ -353,6 +446,10 @@ def update_recommendation_tracker(
             ),
             "security_alert_this_run": False,
             "security_alert_reasons": [],
+            "recommendation_revoked": False,
+            "recommendation_revoked_this_run": False,
+            "recommendation_revoked_reason": None,
+            "recommendation_revoked_at": None,
             "security_new_risk_flags": [],
             "liquidity_alert_this_run": False,
             "liquidity_alert_reason": None,
@@ -368,7 +465,15 @@ def update_recommendation_tracker(
 
     # Retain a bounded history while keeping newest recommendations.
     output = output[-500:]
-    state = {"schema_version": 1, "updated_at": timestamp, "recommendations": output}
+    state = {
+        "schema_version": 2,
+        "updated_at": timestamp,
+        "recommendations": output,
+        "revoked_identities": [
+            {"chain": chain, "token_address": address}
+            for chain, address in sorted(revoked_identities)
+        ],
+    }
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
 
@@ -387,6 +492,12 @@ def update_recommendation_tracker(
         "active_count": len(output),
         "checked_count": checked,
         "newly_tracked_count": newly_tracked,
+        "revoked_count": sum(1 for item in output if item.get("recommendation_revoked")),
+        "revoked_this_run_count": sum(1 for item in output if item.get("recommendation_revoked_this_run")),
+        "revoked_identities": [
+            {"chain": chain, "token_address": address}
+            for chain, address in sorted(revoked_identities)
+        ],
         "records": records_for_report,
         "note": "每轮先回验既有推荐，再登记本轮新推荐；倍数以推荐时首个有效价格为基准。缺失行情不视为归零，疑似跑路仅为风险预警。",
     }

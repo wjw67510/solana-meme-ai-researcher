@@ -29,7 +29,7 @@ from meme_researcher.wallets import monitor_smart_wallets, append_wallet_snapsho
 from meme_researcher.team import run_team_review
 from meme_researcher.public_wallets import monitor_public_wallets, append_public_wallet_snapshot
 from meme_researcher.cross_token_wallets import record_cross_token_early_buyers, update_wallet_forward_performance, build_cross_token_association_graph, load_cross_token_wallet_history
-from meme_researcher.recommendation_tracker import load_recommendation_targets, update_recommendation_tracker
+from meme_researcher.recommendation_tracker import exclude_revoked_from_decision_summary, load_recommendation_targets, update_recommendation_tracker
 from meme_researcher.identity import normalize_chain_address, token_identity
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -1401,6 +1401,21 @@ def main() -> int:
             for item in tracked_targets
         ],
     )
+    # A revoked identity is excluded from the actual notification shortlist, not
+    # merely labelled in the follow-up tracker. This applies across later scans.
+    revoked = {
+        (str(item.get("chain") or "").lower(), str(item.get("token_address") or ""))
+        for item in (report.get("recommendation_followup") or {}).get("revoked_identities", [])
+        if isinstance(item, dict) and item.get("chain") and item.get("token_address")
+    }
+    if revoked:
+        summary = report.get("decision_summary") or {}
+        exclude_revoked_from_decision_summary(summary, revoked)
+        if isinstance(report.get("scan_audit"), dict):
+            report["scan_audit"]["recommendation_count"] = sum(
+                int(item.get("shortlist_count") or 0)
+                for item in (summary.get("by_chain") or {}).values()
+            )
     report["recommendation_followup"]["lookup_errors"] = followup_lookup_errors
     report.setdefault("errors", []).extend(followup_lookup_errors)
     append_snapshot(history_path, report)
