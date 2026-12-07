@@ -48,6 +48,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           # A manual dispatch from a feature branch must test that branch's code.
           # Scheduled production scans still resolve to main automatically.
           ref: ${{ github.sha }}
