@@ -204,16 +204,22 @@ def summarize_contract_risk(data: dict[str, Any]) -> dict[str, Any]:
         flags.append(f"创建者持仓比例偏高：{creator_pct:g}%")
     holders = data.get("token_holders_rank") or []
     if isinstance(holders, list):
-        valid_top10 = all(
-            isinstance(row, dict) and row.get("percent") is not None
-            and not isinstance(row.get("percent"), bool)
+        # A partial holder list cannot establish the full top-10 concentration,
+        # but its valid observed non-LP balances are still a lower bound. Keep
+        # that known risk visible without presenting it as a complete top-10.
+        observed_non_lp = [
+            row for row in holders[:10]
+            if isinstance(row, dict) and not row.get("is_lp")
             and _valid_ratio(row.get("percent"))
-            for row in holders[:10]
-        ) and len(holders) >= 10
-        if valid_top10:
-            top10 = sum(float(row.get("percent")) * 100 for row in holders[:10] if not row.get("is_lp"))
-            if top10 > 40:
-                flags.append(f"前十持有人集中度偏高：约{top10:.1f}%")
+        ]
+        observed_concentration = sum(float(row["percent"]) * 100 for row in observed_non_lp)
+        if observed_concentration > 40:
+            if len(holders) >= 10 and len(observed_non_lp) == 10:
+                flags.append(f"前十持有人集中度偏高：约{observed_concentration:.1f}%")
+            else:
+                flags.append(
+                    f"已观测持有人集中度下限偏高：至少约{observed_concentration:.1f}%（名单不完整，实际集中度可能更高）"
+                )
     # AVE can use -1 (and other non-binary sentinels) for "not checked".
     # Presence alone must never turn an unknown security result into a clean pass.
     required_binary_fields = (
