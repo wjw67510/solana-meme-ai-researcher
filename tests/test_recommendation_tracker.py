@@ -1033,13 +1033,20 @@ class RecommendationTrackerTests(unittest.TestCase):
         from meme_researcher.recommendation_tracker import acknowledge_security_alerts
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "recommendations.json"
-            first = update_recommendation_tracker(path, [{
+            update_recommendation_tracker(path, [], [{
                 "chain": "solana", "token_address": "MintConcurrentAck", "price_usd": 1,
                 "security_checked_at": "2026-12-07T01:00:00+00:00",
                 "security_complete": True,
+                "ave_risk_flags": [],
+            }], observed_at="2026-12-07T01:00:00+00:00")
+            first = update_recommendation_tracker(path, [{
+                "chain": "solana", "token_address": "MintConcurrentAck", "price_usd": 1,
+                "security_checked_at": "2026-12-07T01:05:00+00:00",
+                "security_complete": True,
                 "ave_risk_flags": ["原始风险A"],
-            }], [], observed_at="2026-12-07T01:00:00+00:00")["records"][0]
+            }], [], observed_at="2026-12-07T01:05:00+00:00")["records"][0]
             event_id = first["security_alert_pending_event_id"]
+            self.assertTrue(event_id)
             sent_snapshot = {
                 "chain": "solana", "token_address": "MintConcurrentAck",
                 "event_id": event_id,
