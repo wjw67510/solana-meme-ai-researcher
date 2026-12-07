@@ -524,6 +524,18 @@ class StrictGoldenGateTests(unittest.TestCase):
 
 
 
+    def test_invalid_security_evidence_cannot_be_overridden_by_fallback_completeness(self):
+        for invalid_field in ("creator_percent", "token_holders_rank.percent", "lp_holder_percentages"):
+            with self.subTest(invalid_field=invalid_field):
+                candidate = strong_candidate(security_checked=True)
+                candidate["ave_security_complete"] = True
+                candidate["ave_security_invalid_fields"] = [invalid_field]
+                result = assess_token(candidate)
+                self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+                self.assertEqual(result["trade_action"], "不买")
+                self.assertTrue(any("明确无效" in item for item in result["objections"]))
+                self.assertEqual(build_decisions([candidate])["shortlist_count"], 0)
+
     def test_high_gmgn_creator_hold_rate_blocks_strong_watch(self):
         candidate = strong_candidate(security_checked=True)
         candidate["gmgn_creator_hold_rate"] = 0.08
