@@ -119,6 +119,10 @@ def _wallet_flow_confirmation(flow: Any) -> dict[str, Any]:
     conflicting_rows = integer(coverage.get("conflicting_swap_rows_rejected"))
     conflicting_event_ids = integer(coverage.get("conflicting_swap_event_ids"))
     unkeyed_rows = integer(coverage.get("valid_rows_without_stable_event_id_retained"))
+    if unkeyed_rows is not None and unkeyed_rows > 0:
+        result = dict(failed)
+        result["reason"] = "部分成交缺少可验证的事件级身份；保持观察，不进入严格强推荐"
+        return result
     if (source_rows is None or invalid_source_rows is None or invalid_source_rows != 0
             or valid_rows is None or unique_rows is None
             or duplicate_rows is None or conflicting_rows is None
