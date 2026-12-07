@@ -633,5 +633,17 @@ class StrictGoldenGateTests(unittest.TestCase):
         self.assertTrue(any("GMGN Rug风险比例超出有效范围" in item for item in result["objections"]))
 
 
+    def test_missing_net_buy_amount_fails_closed_without_raising(self):
+        from meme_researcher.decision import _wallet_flow_confirmation
+
+        flow = observed_wallet_flow()
+        flow["windows"]["5m"]["net_buy_token_amount"] = None
+
+        result = _wallet_flow_confirmation(flow)
+
+        self.assertFalse(result["passed"])
+        self.assertEqual(result["status"], "missing_or_incomplete")
+
+
 if __name__ == "__main__":
     unittest.main()
