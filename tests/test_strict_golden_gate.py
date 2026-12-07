@@ -503,17 +503,23 @@ class StrictGoldenGateTests(unittest.TestCase):
                 self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
                 self.assertTrue(any("GoPlus LP锁定份额" in item for item in result["objections"]))
 
-    def test_valid_boundary_holder_and_lp_percentages_remain_numeric(self):
-        for key in ("ave_creator_percent", "ave_top10_holder_percent", "rugcheck_lp_locked_pct"):
-            for value in (0, 100):
-                with self.subTest(key=key, value=value):
-                    candidate = strong_candidate(security_checked=True)
-                    candidate[key] = value
-                    result = assess_token(candidate)
-                    if key == "rugcheck_lp_locked_pct":
-                        self.assertEqual(result["gem_grade"], "STRONG_WATCH")
-                    else:
-                        self.assertEqual(result["gem_grade"], "STRONG_WATCH")
+    def test_valid_zero_holder_percentages_and_full_lp_lock_remain_numeric(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["ave_creator_percent"] = 0
+        candidate["ave_top10_holder_percent"] = 0
+        candidate["rugcheck_lp_locked_pct"] = 100
+        result = assess_token(candidate)
+        self.assertEqual(result["gem_grade"], "STRONG_WATCH")
+        self.assertFalse(any("数据质量硬拦截" in item for item in result["objections"]))
+
+    def test_valid_but_extreme_holder_concentration_is_a_risk_not_bad_data(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["ave_creator_percent"] = 100
+        candidate["ave_top10_holder_percent"] = 100
+        result = assess_token(candidate)
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+        self.assertTrue(any("创建者持仓达到" in item for item in result["objections"]))
+        self.assertTrue(any("前10持有人合计达到" in item for item in result["objections"]))
 
 
 
