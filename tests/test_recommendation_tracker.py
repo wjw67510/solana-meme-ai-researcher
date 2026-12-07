@@ -312,5 +312,66 @@ class RecommendationTrackerTests(unittest.TestCase):
             self.assertEqual(len(load_recommendation_targets(path, limit=7)), 7)
 
 
+    def test_rapid_liquidity_drop_within_15_minutes_triggers_alert(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            update_recommendation_tracker(path, [], [
+                {"chain": "solana", "token_address": "MintFastDrain", "price_usd": 1, "liquidity_usd": 100000}
+            ], observed_at="2026-12-07T00:00:00+00:00")
+            update_recommendation_tracker(path, [
+                {"chain": "solana", "token_address": "MintFastDrain", "price_usd": 1, "liquidity_usd": 100000}
+            ], [], observed_at="2026-12-07T00:05:00+00:00")
+            result = update_recommendation_tracker(path, [
+                {"chain": "solana", "token_address": "MintFastDrain", "price_usd": 1, "liquidity_usd": 60000}
+            ], [], observed_at="2026-12-07T00:10:00+00:00")
+            row = result["records"][0]
+            self.assertTrue(row["liquidity_alert_this_run"])
+            self.assertEqual(row["liquidity_interval_change_pct"], -40.0)
+            self.assertEqual(row["liquidity_interval_minutes"], 5.0)
+            self.assertEqual(row["status"], "流动性快速撤出预警")
+
+    def test_liquidity_drop_outside_15_minute_window_is_not_called_rapid(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            update_recommendation_tracker(path, [], [
+                {"chain": "solana", "token_address": "MintSlowDrain", "price_usd": 1, "liquidity_usd": 100000}
+            ], observed_at="2026-12-07T00:00:00+00:00")
+            update_recommendation_tracker(path, [
+                {"chain": "solana", "token_address": "MintSlowDrain", "price_usd": 1, "liquidity_usd": 100000}
+            ], [], observed_at="2026-12-07T00:05:00+00:00")
+            result = update_recommendation_tracker(path, [
+                {"chain": "solana", "token_address": "MintSlowDrain", "price_usd": 1, "liquidity_usd": 60000}
+            ], [], observed_at="2026-12-07T00:25:00+00:00")
+            row = result["records"][0]
+            self.assertFalse(row["liquidity_alert_this_run"])
+            self.assertIsNone(row["liquidity_interval_change_pct"])
+
+    def test_telegram_followup_sends_rapid_liquidity_drain_alert(self):
+        import os
+        from unittest.mock import patch
+        from meme_researcher.telegram import send_recommendation_followup_alerts
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "alerts.json"
+            summary = {"records": [{
+                "chain": "solana", "token_address": "MintFastAlert", "token_symbol": "FAST",
+                "checked_this_run": False, "attempted_this_run": False,
+                "liquidity_alert_this_run": True,
+                "liquidity_alert_reason": "短时间流动性下降40.0%（5.0分钟内）",
+                "liquidity_interval_change_pct": -40.0,
+                "liquidity_interval_minutes": 5.0,
+                "status": "流动性快速撤出预警",
+                "entry_price_usd": 1, "current_price_usd": 1,
+                "current_multiple": 1.0, "max_multiple": 1.0,
+                "max_drawdown_pct": 0.0, "liquidity_change_pct": -40.0,
+            }]}
+            with patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "test-chat"}):
+                with patch("meme_researcher.telegram._send_text", return_value={"status": "sent"}) as sender:
+                    result = send_recommendation_followup_alerts(summary, path)
+            self.assertEqual(result["sent"], 1)
+            message = sender.call_args.args[2]
+            self.assertIn("短时间流动性下降40.0%", message)
+            self.assertIn("-40.0%", message)
+
+
 if __name__ == "__main__":
     unittest.main()
