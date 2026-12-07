@@ -202,3 +202,14 @@ if __name__ == "__main__":
         self.assertIsNone(rows[0]["volume_usd"])
         self.assertIsNone(rows[1]["volume_usd"])
         self.assertEqual(rows[2]["volume_usd"], 12.5)
+
+
+    def test_boolean_usd_volume_is_not_treated_as_one_dollar(self):
+        payload = {"data": [{"id": "bool", "attributes": {
+            "kind": "buy", "tx_from_address": "A",
+            "block_timestamp": "2026-12-06T10:00:01Z",
+            "to_token_amount": "10", "volume_in_usd": True
+        }}]}
+        rows = fetch_gecko_pool_trades(lambda _: payload, "solana", "PoolA")
+        self.assertEqual(len(rows), 1)
+        self.assertIsNone(rows[0]["volume_usd"])
