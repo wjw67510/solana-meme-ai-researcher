@@ -34,6 +34,20 @@ def strong_candidate(security_checked=True):
         "ave_risk_flags": [],
         "rugcheck_lp_locked_pct": 100,
         "goplus_lp_holder_analysis": {"lock_coverage_complete": True, "locked_lp_share_pct": 100},
+        "wallet_flow": {
+            "status": "observed",
+            "flow_quality": {
+                "status": "BUY_SIDE_BUILDING",
+                "evidence_complete": True,
+                "unique_buyers_5m": 8,
+                "buy_sell_amount_ratio_5m": 2.5,
+                "top_buyer_token_share_5m_pct": 20,
+            },
+            "wallet_behavior": {
+                "creator_wallet": "VerifiedCreatorWallet",
+                "creator_sell_status": "no_creator_sell_in_observed_feed",
+            },
+        },
         "research_score": 80,
     }
 
