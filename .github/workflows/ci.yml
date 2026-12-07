@@ -92,11 +92,12 @@ jobs:
           TELEGRAM_TEST_MESSAGE: ${{ inputs.telegram_test }}
         run: python -m meme_researcher.pipeline
       - name: Save long-term history
-        if: success() && github.ref == 'refs/heads/main'
+        # Persist sent-alert and pending-alert state even when a later report step fails.
+        if: always() && github.ref == 'refs/heads/main'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/snapshots.jsonl
+          if [ -f data/snapshots.jsonl ]; then git add data/snapshots.jsonl; fi
           if [ -f data/golden_tracker.json ]; then git add data/golden_tracker.json; fi
           if [ -f data/telegram_sent.json ]; then git add data/telegram_sent.json; fi
           if [ -f data/growth_alert_state.json ]; then git add data/growth_alert_state.json; fi
