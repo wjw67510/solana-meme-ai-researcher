@@ -192,3 +192,41 @@ class GoldenTrackerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_pool_creation_time_and_discovery_lag_are_recorded_separately_from_first_seen(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "golden.json"
+            result = update_golden_tracker(path, [{
+                "chain": "bsc", "token_address": "0xLag", "market_cap_usd": 1000,
+                "pool_created_at_unix": 1796515200,
+            }], "2026-12-06T02:00:00+00:00")
+            row = result["tokens"]["bsc:0xlag"]
+            self.assertEqual(row["first_seen_at"], "2026-12-06T02:00:00+00:00")
+            self.assertIsNotNone(row["pool_created_at"])
+            self.assertEqual(row["discovery_lag_source"], "provider_pool_created_at")
+            self.assertGreater(row["discovery_lag_seconds"], 0)
+            self.assertGreater(row["pool_age_hours_at_first_observation"], 0)
+
+    def test_invalid_or_future_pool_creation_time_remains_unknown(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "golden.json"
+            result = update_golden_tracker(path, [{
+                "chain": "bsc", "token_address": "0xFuture", "market_cap_usd": 1000,
+                "pool_created_at_unix": 9999999999,
+            }], "2026-12-06T02:00:00+00:00")
+            row = result["tokens"]["bsc:0xfuture"]
+            self.assertIsNone(row["pool_created_at"])
+            self.assertIsNone(row["discovery_lag_seconds"])
+            self.assertEqual(row["discovery_lag_source"], "unknown")
+
+    def test_pool_age_fallback_is_explicitly_marked_as_derived(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "golden.json"
+            result = update_golden_tracker(path, [{
+                "chain": "bsc", "token_address": "0xAge", "market_cap_usd": 1000,
+                "pool_age_hours": 2.5,
+            }], "2026-12-06T02:00:00+00:00")
+            row = result["tokens"]["bsc:0xage"]
+            self.assertAlmostEqual(row["pool_age_hours_at_first_observation"], 2.5)
+            self.assertEqual(row["discovery_lag_source"], "derived_from_provider_pool_age")
