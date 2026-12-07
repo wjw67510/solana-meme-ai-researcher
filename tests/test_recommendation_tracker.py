@@ -162,7 +162,7 @@ class RecommendationTrackerTests(unittest.TestCase):
             }], [], observed_at="2026-12-07T00:05:00+00:00")
             self.assertTrue(flagged["records"][0]["security_alert_this_run"])
             missing = update_recommendation_tracker(
-                path, [], [], observed_at="2026-12-07T00:10:00+00:00"
+                path, [], [], observed_at="2026-12-07T00:15:00+00:00"
             )
             row = missing["records"][0]
             self.assertFalse(row["security_alert_this_run"])
@@ -1232,12 +1232,18 @@ class RecommendationTrackerTests(unittest.TestCase):
             }
             update_recommendation_tracker(path, [baseline], [baseline],
                                           observed_at="2026-12-07T00:00:00+00:00")
-            dropped = update_recommendation_tracker(path, [{
+            update_recommendation_tracker(path, [{
                 "chain": "solana", "token_address": "MintLiquidityPending",
-                "price_usd": 1, "liquidity_usd": 6000,
+                "price_usd": 1, "liquidity_usd": 10000,
                 "security_checked_at": "2026-12-07T00:05:00+00:00",
                 "security_complete": True,
             }], [], observed_at="2026-12-07T00:05:00+00:00")
+            dropped = update_recommendation_tracker(path, [{
+                "chain": "solana", "token_address": "MintLiquidityPending",
+                "price_usd": 1, "liquidity_usd": 6000,
+                "security_checked_at": "2026-12-07T00:10:00+00:00",
+                "security_complete": True,
+            }], [], observed_at="2026-12-07T00:10:00+00:00")
             first = dropped["records"][0]
             self.assertTrue(first["liquidity_alert_this_run"])
             self.assertTrue(first["security_alert_pending"])
