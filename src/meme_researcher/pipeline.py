@@ -610,6 +610,8 @@ def run_research(limit: int = 30) -> dict[str, Any]:
     wallet_flow_budget_skipped = 0
     wallet_flow_request_cap = 12
     wallet_flow_requests = 0
+    wallet_flow_rpc_signature_cap = 40
+    wallet_flow_rpc_signatures_checked = 0
     gecko_trade_rate_limited = False
     gecko_trade_skipped_after_limit = 0
     funding_wallet_lookup_cap = 10
@@ -638,10 +640,26 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             wallet_flow_requests += 1
             address = str(target.get("token_address") or "")
             try:
+                remaining_rpc_budget = max(
+                    0, wallet_flow_rpc_signature_cap - wallet_flow_rpc_signatures_checked
+                )
+                rpc_signatures_for_pool = min(30, remaining_rpc_budget)
                 trades = fetch_gecko_pool_trades(
                     get_json, chain, str(target.get("pair_address")),
-                    post_json=post_json, max_rpc_signatures=20,
+                    post_json=post_json if chain == "solana" and rpc_signatures_for_pool else None,
+                    max_rpc_signatures=max(1, rpc_signatures_for_pool),
                 )
+                if chain == "solana" and rpc_signatures_for_pool:
+                    unique_signatures = {
+                        str(trade.get("tx_hash") or trade.get("signature")).strip()
+                        for trade in trades
+                        if isinstance(trade, dict)
+                        and isinstance(trade.get("tx_hash") or trade.get("signature"), str)
+                        and str(trade.get("tx_hash") or trade.get("signature")).strip()
+                    }
+                    wallet_flow_rpc_signatures_checked += min(
+                        len(unique_signatures), rpc_signatures_for_pool
+                    )
                 funding_lookup_wallets = {}
                 if chain == "solana":
                     first_buys = {}
@@ -813,6 +831,8 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "max_requests_per_scan": wallet_flow_request_cap,
         "pool_trade_feeds_requested": wallet_flow_requests,
         "pool_trade_feeds_skipped_by_request_budget": wallet_flow_budget_skipped,
+        "rpc_signature_lookups_attempted": wallet_flow_rpc_signatures_checked,
+        "rpc_signature_lookup_budget": wallet_flow_rpc_signature_cap,
         "gecko_terminal_rate_limited": gecko_trade_rate_limited,
         "pool_trade_feeds_skipped_after_rate_limit": gecko_trade_skipped_after_limit,
         "max_pools_per_chain": 3,
