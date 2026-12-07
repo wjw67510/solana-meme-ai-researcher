@@ -36,8 +36,17 @@ def analyze_creator_history(results: list[dict[str, Any]], snapshot_path: Path) 
                 if not creator or not chain or not address or price is None:
                     continue
                 creator_key = (chain, creator)
-                entry = history.setdefault(creator_key, {}).setdefault(address, {"first_price": price, "last_price": price, "observations": 0})
+                entry = history.setdefault(creator_key, {}).setdefault(address, {
+                    "first_price": price,
+                    "last_price": price,
+                    "peak_price": price,
+                    "max_drawdown_pct": 0.0,
+                    "observations": 0,
+                })
                 entry["last_price"] = price
+                entry["peak_price"] = max(entry["peak_price"], price)
+                drawdown_pct = (price / entry["peak_price"] - 1) * 100 if entry["peak_price"] > 0 else 0.0
+                entry["max_drawdown_pct"] = min(entry["max_drawdown_pct"], drawdown_pct)
                 entry["observations"] += 1
 
     by_creator: dict[str, dict[str, Any]] = {}
@@ -56,7 +65,9 @@ def analyze_creator_history(results: list[dict[str, Any]], snapshot_path: Path) 
         creator = normalize_chain_address(chain, creator)
         creator_key = (chain, creator)
         prior = {token: data for token, data in history.get(creator_key, {}).items() if token != address}
-        returns = [(data["last_price"] / data["first_price"] - 1) * 100 for data in prior.values() if data["observations"] >= 2 and data["first_price"] > 0]
+        measured = [data for data in prior.values() if data["observations"] >= 2 and data["first_price"] > 0]
+        returns = [(data["last_price"] / data["first_price"] - 1) * 100 for data in measured]
+        drawdowns = [data["max_drawdown_pct"] for data in measured]
         summary = {
             "status": "observed" if prior else "no_prior_observed_tokens",
             "chain": chain,
@@ -65,7 +76,11 @@ def analyze_creator_history(results: list[dict[str, Any]], snapshot_path: Path) 
             "prior_tokens_with_multiple_price_observations": len(returns),
             "observed_return_avg_pct": round(sum(returns) / len(returns), 2) if returns else None,
             "observed_return_positive_count": sum(value > 0 for value in returns) if returns else None,
-            "note": "仅统计本系统此前实际记录且有明确相同创建者地址的代币；不是完整发行清单，也不是胜率或未来收益预测。",
+            "observed_max_drawdown_avg_pct": round(sum(drawdowns) / len(drawdowns), 2) if drawdowns else None,
+            "prior_tokens_with_50pct_observed_drawdown": sum(value <= -50 for value in drawdowns) if drawdowns else None,
+            "prior_tokens_with_80pct_observed_drawdown": sum(value <= -80 for value in drawdowns) if drawdowns else None,
+            "drawdown_sample_count": len(drawdowns),
+            "note": "回撤按本系统已记录的价格序列从此前观察峰值到后续观察价格计算；未观测到的盘中高低点不会补猜。样本不代表创建者完整发行清单，也不是未来收益预测。",
         }
         item["creator_history"] = summary
         item["creator_history_status"] = summary["status"]

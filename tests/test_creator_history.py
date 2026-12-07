@@ -93,5 +93,36 @@ class CreatorHistoryTests(unittest.TestCase):
             self.assertEqual(rows[0]["creator_history"]["prior_observed_token_count"], 0)
 
 
+    def test_creator_history_reports_observed_peak_to_trough_drawdown(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "snapshots.jsonl"
+            for price in (10.0, 20.0, 5.0, 15.0):
+                append_snapshot(path, {"results": [
+                    {"chain": "solana", "token_address": "OLD", "creator_address": "CREATOR", "price_usd": price}
+                ]})
+            rows = [{"chain": "solana", "token_address": "NEW", "creator_address": "CREATOR"}]
+            analyze_creator_history(rows, path)
+            history = rows[0]["creator_history"]
+            self.assertEqual(history["prior_tokens_with_multiple_price_observations"], 1)
+            self.assertEqual(history["observed_return_avg_pct"], 50.0)
+            self.assertEqual(history["observed_max_drawdown_avg_pct"], -75.0)
+            self.assertEqual(history["prior_tokens_with_50pct_observed_drawdown"], 1)
+            self.assertEqual(history["prior_tokens_with_80pct_observed_drawdown"], 0)
+            self.assertEqual(history["drawdown_sample_count"], 1)
+
+    def test_creator_drawdown_requires_multiple_observations(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "snapshots.jsonl"
+            append_snapshot(path, {"results": [
+                {"chain": "solana", "token_address": "OLD", "creator_address": "CREATOR", "price_usd": 1.0}
+            ]})
+            rows = [{"chain": "solana", "token_address": "NEW", "creator_address": "CREATOR"}]
+            analyze_creator_history(rows, path)
+            history = rows[0]["creator_history"]
+            self.assertIsNone(history["observed_max_drawdown_avg_pct"])
+            self.assertIsNone(history["prior_tokens_with_50pct_observed_drawdown"])
+            self.assertEqual(history["drawdown_sample_count"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()
