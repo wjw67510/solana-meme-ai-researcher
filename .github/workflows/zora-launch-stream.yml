@@ -9,8 +9,9 @@ permissions:
   contents: write
 
 concurrency:
-  group: launchpad-zora-event-ledger
+  group: zora-launch-radar
   cancel-in-progress: false
+  queue: max
 
 jobs:
   scan:
