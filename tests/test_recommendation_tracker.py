@@ -116,6 +116,30 @@ class RecommendationTrackerTests(unittest.TestCase):
                 (item["chain"], item["token_address"]) for item in second_batch
             })
 
+    def test_telegram_followup_digest_includes_previous_recommendation_before_new_pick(self):
+        import os
+        from unittest.mock import patch
+        from meme_researcher.telegram import send_recommendation_followup_alerts
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "alerts.json"
+            summary = {"records": [
+                {"chain": "solana", "token_address": "NEW", "checked_this_run": False,
+                 "status": "刚推荐/等待下轮回验"},
+                {"chain": "solana", "token_address": "OLD", "token_symbol": "OLD",
+                 "checked_this_run": True, "status": "上涨", "entry_price_usd": 0.01,
+                 "current_price_usd": 0.025, "current_multiple": 2.5,
+                 "max_multiple": 3.0, "max_drawdown_pct": -16.7,
+                 "liquidity_change_pct": 10.0},
+            ]}
+            with patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "test-chat"}):
+                with patch("meme_researcher.telegram._send_text", return_value={"status": "sent"}) as sender:
+                    result = send_recommendation_followup_alerts(summary, path, include_all=True)
+            self.assertEqual(result["sent"], 1)
+            message = sender.call_args.args[2]
+            self.assertIn("上一轮推荐回验结果", message)
+            self.assertIn("2.5x", message)
+            self.assertIn("上涨", message)
+
     def test_targets_are_bounded(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "recommendations.json"
