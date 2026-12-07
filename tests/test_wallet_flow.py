@@ -562,7 +562,21 @@ class ChainAwareWalletFlowSamplingIdentityTests(unittest.TestCase):
              "pool_age_hours": 2, "buyers_5m": 2},
         ]
         selected = select_wallet_flow_targets(rows, limit=3)
+        self.assertEqual(len(selected), 2)
         self.assertEqual({row["token_address"] for row in selected}, {"AbCd", "aBcD"})
+
+    def test_boolean_liquidity_cannot_win_a_single_sampling_slot(self):
+        from meme_researcher.wallet_flow import select_wallet_flow_targets
+
+        rows = [
+            {"chain": "solana", "token_address": "invalid-bool", "liquidity_usd": True,
+             "pool_age_hours": 1, "buyers_5m": 1, "volume_24h_usd": 0},
+            {"chain": "solana", "token_address": "valid-number", "liquidity_usd": 0.5,
+             "pool_age_hours": 1, "buyers_5m": 1, "volume_24h_usd": 0},
+        ]
+        selected = select_wallet_flow_targets(rows, limit=1)
+        self.assertEqual(len(selected), 1)
+        self.assertEqual(selected[0]["token_address"], "valid-number")
 
     def test_evm_hex_token_addresses_remain_case_insensitive_for_deduplication(self):
         from meme_researcher.wallet_flow import select_wallet_flow_targets
@@ -659,5 +673,4 @@ class WashTradeRoundTripTests(unittest.TestCase):
         ], 1000)
         self.assertEqual(result["wash_trade_diagnostics"]["status"], "NO_PATTERN_OBSERVED")
         self.assertEqual(result["wash_trade_diagnostics"]["rapid_same_wallet_round_trips_30s"], 0)
-
 
