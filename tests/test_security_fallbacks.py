@@ -64,6 +64,17 @@ class SecurityFallbackTests(unittest.TestCase):
         )
         self.assertEqual(len(result["risk_flags"]), 3)
 
+    def test_unknown_token2022_extension_is_reported_as_risk(self):
+        from meme_researcher.security_fallbacks import _decode_token_2022_mint_extensions
+        raw = bytearray(166)
+        raw[165] = 1
+        raw.extend((65000).to_bytes(2, "little"))
+        raw.extend((2).to_bytes(2, "little"))
+        raw.extend(b"??")
+        result = _decode_token_2022_mint_extensions(bytes(raw))
+        self.assertEqual(result["unknown_extension_types"], [65000])
+        self.assertTrue(any("未知扩展类型 65000" in flag for flag in result["risk_flags"]))
+
     def test_token2022_rpc_rejects_malformed_extension_length(self):
         raw = bytearray(166)
         raw[165] = 1
