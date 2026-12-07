@@ -224,10 +224,10 @@ class GeckoNewPoolTests(unittest.TestCase):
         sender = _base58_encode(sender_bytes)
         signature = "raydium-test-signature"
         event = (
-            RAYDIUM_CLMM_SWAP_EVENT_DISCRIMINATOR + pool_bytes + sender_bytes + (b"\\x01" * 64)
+            RAYDIUM_CLMM_SWAP_EVENT_DISCRIMINATOR + pool_bytes + sender_bytes + (bytes([1]) * 64)
             + (1).to_bytes(8, "little") + (0).to_bytes(8, "little")
             + (2).to_bytes(8, "little") + (0).to_bytes(8, "little")
-            + b"\\x01" + (3).to_bytes(16, "little") + (4).to_bytes(16, "little")
+            + bytes([1]) + (3).to_bytes(16, "little") + (4).to_bytes(16, "little")
             + (5).to_bytes(4, "little", signed=True)
         )
         encoded = base64.b64encode(event).decode("ascii")
