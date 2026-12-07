@@ -34,11 +34,44 @@ def _enabled(value: Any) -> bool:
 
 
 def _risk_flag_identity(value: str) -> str:
-    """Map wording variants of the same risk to a stable identity for follow-up alerts."""
+    """Map wording/value variants of the same provider risk to a stable identity."""
     normalized = " ".join(str(value).strip().lower().split())
-    if ("持有人集中度" in normalized or "持仓集中度" in normalized) and "偏高" in normalized:
+
+    # Provider-specific named risks must be parsed before generic authority
+    # keywords; otherwise distinct RugCheck names containing "mint authority"
+    # collapse into the same generic identity.
+    rugcheck_prefixes = (
+        "rugcheck 高风险：", "rugcheck 警告：",
+        "rugcheck high risk:", "rugcheck warning:",
+        "rugcheck：", "rugcheck:",
+    )
+    for prefix in rugcheck_prefixes:
+        if normalized.startswith(prefix):
+            risk_name = normalized[len(prefix):].strip()
+            if risk_name:
+                return f"rugcheck:{risk_name}"
+
+    # These Honeypot.is alerts include dynamic measurements in their display
+    # text. Identity follows the risk category, not a changing numeric value.
+    honeypot_stable_prefixes = (
+        ("honeypot.is 综合风险等级偏高：", "honeypot_is:overall_risk_high"),
+        ("honeypot.is 持有人卖出测试失败：", "honeypot_is:holder_sell_test_failure"),
+        ("honeypot.is 买入税偏高：", "honeypot_is:buy_tax_high"),
+        ("honeypot.is 卖出税偏高：", "honeypot_is:sell_tax_high"),
+        ("honeypot.is 模拟失败：", "honeypot_is:simulation_failed"),
+    )
+    for prefix, identity in honeypot_stable_prefixes:
+        if normalized.startswith(prefix):
+            return identity
+    if normalized.startswith("honeypot.is 模拟/分析检测为 honeypot"):
+        return "honeypot_is:honeypot_detected"
+
+    if (("持有人集中度" in normalized or "持仓集中度" in normalized)
+            and "偏高" in normalized):
         return "holder_concentration_high"
-    if "创建者" in normalized and ("持仓比例" in normalized or "集中度" in normalized) and "偏高" in normalized:
+    if ("创建者" in normalized
+            and ("持仓比例" in normalized or "集中度" in normalized)
+            and "偏高" in normalized):
         return "creator_concentration_high"
     if "mint authority" in normalized:
         return "mint_authority_risk"
@@ -53,15 +86,6 @@ def _risk_flag_identity(value: str) -> str:
             field = normalized[len(prefix):].split("=", 1)[0].strip()
             if field:
                 return f"goplus_solana:{field}"
-
-    # RugCheck's severity label may change while the underlying named risk
-    # remains the same. Use the risk name, not the generic provider prefix.
-    rugcheck_prefixes = ("rugcheck 高风险：", "rugcheck 警告：", "rugcheck high risk:", "rugcheck warning:")
-    for prefix in rugcheck_prefixes:
-        if normalized.startswith(prefix):
-            risk_name = normalized[len(prefix):].strip()
-            if risk_name:
-                return f"rugcheck:{risk_name}"
 
     # Unknown flags retain their full normalized text. Collapsing them to a
     # provider prefix would make unrelated risks share one identity.
@@ -569,12 +593,17 @@ def update_recommendation_tracker(
                     item["security_alert_this_run"] = True
                 previous_flags = set(previous_security.get("risk_flags") or []) if previous_security else set()
                 current_flags = set(current_security.get("risk_flags") or [])
-                previous_flag_ids = set(previous_security.get("risk_flag_ids") or {
-                    _risk_flag_identity(value) for value in previous_flags
-                }) if previous_security else set()
-                current_flag_ids = set(current_security.get("risk_flag_ids") or {
+                if previous_security and isinstance(previous_security.get("risk_flags"), list):
+                    # Recompute from source labels so legacy generic IDs migrate
+                    # without replaying every unchanged risk as a new alert.
+                    previous_flag_ids = {
+                        _risk_flag_identity(value) for value in previous_flags
+                    }
+                else:
+                    previous_flag_ids = set(previous_security.get("risk_flag_ids") or []) if previous_security else set()
+                current_flag_ids = {
                     _risk_flag_identity(value) for value in current_flags
-                })
+                }
                 new_flag_ids = current_flag_ids - previous_flag_ids if previous_security else set()
                 new_flags = sorted(
                     value for value in current_flags
