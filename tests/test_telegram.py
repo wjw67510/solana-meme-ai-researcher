@@ -1066,7 +1066,7 @@ class RadarIntegratedFlowQualityTests(unittest.TestCase):
             self.assertEqual(mocked.call_count, 10)
 
             changed_records = [
-                {**row, "current_multiple": 1.0 + index / 10}
+                {**row, "current_multiple": 1.5 + index / 10}
                 if index < 10 else row
                 for index, row in enumerate(records)
             ]
