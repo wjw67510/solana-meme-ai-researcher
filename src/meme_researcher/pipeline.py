@@ -38,6 +38,21 @@ DEX_BASE = "https://api.dexscreener.com"
 USER_AGENT = "solana-meme-ai-researcher/0.2 (+https://github.com/wjw67510/solana-meme-ai-researcher)"
 
 
+def merge_security_invalid_fields(ave: dict[str, Any], goplus_normalized: dict[str, Any]) -> list[str]:
+    """Preserve explicit invalid evidence from every provider; completeness fallback cannot erase it."""
+    invalid_sets = (
+        ave.get("ave_security_invalid_fields") or [],
+        goplus_normalized.get("invalid_fields") or [],
+    )
+    return sorted({
+        str(field)
+        for fields in invalid_sets
+        if isinstance(fields, (list, tuple, set))
+        for field in fields
+        if isinstance(field, str) and field.strip()
+    })
+
+
 def _is_http_429(exc: Exception) -> bool:
     """Recognize an explicit provider rate-limit response; do not infer from message text."""
     return isinstance(exc, HTTPError) and exc.code == 429
@@ -886,11 +901,9 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             candidate["ave_security_missing_fields"] = sorted(set(
                 field for group in missing_sets for field in group
             ))
-            invalid_sets = [ave.get("ave_security_invalid_fields") or [],
-                            gp_normalized.get("invalid_fields") or []]
-            candidate["ave_security_invalid_fields"] = sorted(set(
-                field for group in invalid_sets for field in group
-            ))
+            candidate["ave_security_invalid_fields"] = merge_security_invalid_fields(
+                ave, gp_normalized
+            )
             risk_flags = []
             for source_summary in (ave, gp_summary):
                 risk_flags.extend(source_summary.get("ave_risk_flags") or [])
