@@ -44,6 +44,7 @@ def update_recommendation_tracker(
     current_rows: list[dict[str, Any]],
     new_recommendations: list[dict[str, Any]],
     observed_at: str | None = None,
+    attempted_identities: list[tuple[str, str]] | None = None,
 ) -> dict[str, Any]:
     """Recheck prior recommendations before registering this scan's new recommendations.
 
@@ -65,15 +66,17 @@ def update_recommendation_tracker(
             market[token_identity(chain, address)] = row
 
     checked = 0
+    attempted = set(attempted_identities or [])
     output: list[dict[str, Any]] = []
     for original in records:
         if not isinstance(original, dict):
             continue
         item = dict(original)
         item["checked_this_run"] = False
-        item["last_attempt_at"] = timestamp
         identity = token_identity(item.get("chain"), item.get("token_address"))
         row = market.get(identity)
+        if row is not None or identity in attempted:
+            item["last_attempt_at"] = timestamp
         if row is not None:
             price = _finite(row.get("price_usd"))
             liquidity = _finite(row.get("liquidity_usd"))
