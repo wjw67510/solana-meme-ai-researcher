@@ -78,6 +78,26 @@ class RecommendationTrackerTests(unittest.TestCase):
             self.assertEqual(result["records"][0]["chain"], "solana")
             self.assertEqual(result["records"][0]["current_multiple"], 1.0)
 
+    def test_unavailable_attempts_rotate_to_other_recommendations(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            update_recommendation_tracker(path, [], [
+                {"chain": "solana", "token_address": f"Mint{i}", "price_usd": 1}
+                for i in range(15)
+            ], observed_at="2026-12-07T00:00:00+00:00")
+            first_batch = load_recommendation_targets(path, limit=5)
+            attempted = [
+                (item["chain"], item["token_address"]) for item in first_batch
+            ]
+            update_recommendation_tracker(
+                path, [], [], observed_at="2026-12-07T00:05:00+00:00",
+                attempted_identities=attempted,
+            )
+            second_batch = load_recommendation_targets(path, limit=5)
+            self.assertFalse(set(attempted) & {
+                (item["chain"], item["token_address"]) for item in second_batch
+            })
+
     def test_targets_are_bounded(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "recommendations.json"
