@@ -24,6 +24,14 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(result, {"status": "test_mode", "sent": 0})
         send.assert_not_called()
 
+    def test_no_recommendation_state_is_saved_even_when_research_step_fails(self):
+        from pathlib import Path
+        workflow = (Path(__file__).parents[1] / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        save_step = workflow.split("- name: Save long-term history", 1)[1].split("- name: Upload research report", 1)[0]
+        self.assertIn("if: always() && github.ref == 'refs/heads/main'", save_step)
+        self.assertIn("data/no_recommendation_digest_state.json", save_step)
+        self.assertIn("if [ -f data/snapshots.jsonl ]", save_step)
+
     def test_boolean_market_fields_are_not_accepted_as_numeric_evidence(self):
         result = analyze_pair({
             "baseToken": {"address": "MINT", "name": "Bool", "symbol": "BOOL"},
