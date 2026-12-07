@@ -48,13 +48,13 @@ class EarlyWalletFlowTests(unittest.TestCase):
     def test_creator_funding_and_shared_funder_are_explicit_edges_only(self):
         rows = [
             {"timestamp": 1001, "slot": 11, "buyer_wallet": "A", "token_delta": 1,
-             "native_transfers": [{"source": "CREATOR", "destination": "A", "amount": 0.2}]},
+             "native_transfers": [{"source": "CREATOR", "destination": "A", "amount": 0.2, "timestamp": 1000, "signature": "sig-a"}]},
             {"timestamp": 1002, "slot": 12, "buyer_wallet": "B", "token_delta": 1,
-             "native_transfers": [{"source": "CREATOR", "destination": "B", "amount": 0.2}]},
+             "native_transfers": [{"source": "CREATOR", "destination": "B", "amount": 0.2, "timestamp": 1000, "signature": "sig-b"}]},
             {"timestamp": 1003, "slot": 13, "buyer_wallet": "C", "token_delta": 1,
-             "native_transfers": [{"source": "FUNDER", "destination": "C", "amount": 0.1}]},
+             "native_transfers": [{"source": "FUNDER", "destination": "C", "amount": 0.1, "timestamp": 1000, "signature": "sig-c"}]},
             {"timestamp": 1004, "slot": 14, "buyer_wallet": "D", "token_delta": 1,
-             "native_transfers": [{"source": "FUNDER", "destination": "D", "amount": 0.1}]},
+             "native_transfers": [{"source": "FUNDER", "destination": "D", "amount": 0.1, "timestamp": 1000, "signature": "sig-d"}]},
         ]
         result = analyze_early_wallet_flow(rows, 1000, launch_slot=10, creator_wallet="CREATOR")
         self.assertEqual(result["creator_funded_wallets"], ["A", "B"])
@@ -63,11 +63,11 @@ class EarlyWalletFlowTests(unittest.TestCase):
     def test_creator_funded_early_buyers_who_later_sell_are_identified_by_direct_transfer(self):
         rows = [
             {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 100,
-             "native_transfers": [{"source": "CREATOR", "destination": "A", "amount": 0.5}]},
+             "native_transfers": [{"source": "CREATOR", "destination": "A", "amount": 0.5, "timestamp": 1000, "signature": "sig-a"}]},
             {"timestamp": 1002, "wallet_address": "B", "side": "buy", "token_delta": 100,
-             "native_transfers": [{"source": "CREATOR", "destination": "B", "amount": 0.5}]},
+             "native_transfers": [{"source": "CREATOR", "destination": "B", "amount": 0.5, "timestamp": 1000, "signature": "sig-b"}]},
             {"timestamp": 1003, "wallet_address": "C", "side": "buy", "token_delta": 100,
-             "native_transfers": [{"source": "FUNDER", "destination": "C", "amount": 0.2}]},
+             "native_transfers": [{"source": "FUNDER", "destination": "C", "amount": 0.2, "timestamp": 1000, "signature": "sig-c"}]},
             {"timestamp": 1300, "wallet_address": "A", "side": "sell", "token_delta": 30},
             {"timestamp": 1301, "wallet_address": "B", "side": "sell", "token_delta": 40},
         ]
@@ -78,6 +78,87 @@ class EarlyWalletFlowTests(unittest.TestCase):
         self.assertEqual(behavior["shared_funder_early_seller_clusters"], {"CREATOR": ["A", "B"]})
         self.assertEqual(behavior["funding_link_status"], "observed")
         self.assertEqual(behavior["decoded_native_transfer_rows"], 3)
+        self.assertNotIn("decoded_native_transfers", result["missing"])
+
+    def test_funding_edges_without_signature_or_timestamp_are_not_evidence(self):
+        rows = [
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 1,
+             "native_transfers": [{"source": "CREATOR", "destination": "A", "amount": 0.5,
+                                   "timestamp": 1000}]},
+            {"timestamp": 1002, "wallet_address": "B", "side": "buy", "token_delta": 1,
+             "native_transfers": [{"source": "CREATOR", "destination": "B", "amount": 0.5,
+                                   "signature": "sig-b"}]},
+        ]
+        behavior = analyze_early_wallet_flow(rows, 1000, creator_wallet="CREATOR")["wallet_behavior"]
+        self.assertEqual(behavior["decoded_native_transfer_rows"], 0)
+        self.assertEqual(behavior["creator_funded_early_buyers"], [])
+        self.assertEqual(behavior["funding_link_status"], "unknown_no_decoded_native_transfers")
+
+    def test_funding_transfer_after_associated_buy_is_rejected(self):
+        rows = [
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 1,
+             "native_transfers": [{"source": "CREATOR", "destination": "A", "amount": 0.5,
+                                   "timestamp": 1002, "signature": "future-funding"}]},
+        ]
+        behavior = analyze_early_wallet_flow(rows, 1000, creator_wallet="CREATOR")["wallet_behavior"]
+        self.assertEqual(behavior["decoded_native_transfer_rows"], 0)
+        self.assertEqual(behavior["creator_funded_early_buyers"], [])
+
+    def test_rejected_funding_edges_are_reported_as_missing_evidence(self):
+        result = analyze_early_wallet_flow([
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 1,
+             "native_transfers": [{"source": "CREATOR", "destination": "A", "amount": 0.5,
+                                   "timestamp": 1000}]},
+        ], 1000, creator_wallet="CREATOR")
+        self.assertEqual(result["wallet_behavior"]["decoded_native_transfer_rows"], 0)
+        self.assertEqual(result["wallet_behavior"]["funding_link_status"], "unknown_no_decoded_native_transfers")
+        self.assertIn("decoded_native_transfers", result["missing"])
+
+    def test_valid_funding_edges_cover_24_hour_window_boundaries(self):
+        for transfer_ts in (92800, 13600, 100000):
+            with self.subTest(transfer_timestamp=transfer_ts):
+                result = analyze_early_wallet_flow([
+                    {"timestamp": 100000, "wallet_address": "A", "side": "buy", "token_delta": 1,
+                     "native_transfers": [{"source": "CREATOR", "destination": "A", "amount": 0.5,
+                                           "timestamp": transfer_ts, "signature": f"sig-{transfer_ts}"}]},
+                ], 100000, creator_wallet="CREATOR")
+                self.assertEqual(result["wallet_behavior"]["decoded_native_transfer_rows"], 1)
+                self.assertEqual(result["creator_funded_wallets"], ["A"])
+                self.assertNotIn("decoded_native_transfers", result["missing"])
+
+    def test_funding_edges_outside_24_hour_window_are_rejected(self):
+        for transfer_ts in (13599, 100001):
+            with self.subTest(transfer_timestamp=transfer_ts):
+                result = analyze_early_wallet_flow([
+                    {"timestamp": 100000, "wallet_address": "A", "side": "buy", "token_delta": 1,
+                     "native_transfers": [{"source": "CREATOR", "destination": "A", "amount": 0.5,
+                                           "timestamp": transfer_ts, "signature": f"sig-{transfer_ts}"}]},
+                ], 100000, creator_wallet="CREATOR")
+                self.assertEqual(result["wallet_behavior"]["decoded_native_transfer_rows"], 0)
+                self.assertEqual(result["creator_funded_wallets"], [])
+                self.assertIn("decoded_native_transfers", result["missing"])
+
+    def test_malformed_funding_timestamps_are_rejected(self):
+        for transfer_ts in (float("nan"), float("inf"), float("-inf"), "not-a-time", 10 ** 400):
+            with self.subTest(transfer_timestamp=transfer_ts):
+                result = analyze_early_wallet_flow([
+                    {"timestamp": 100000, "wallet_address": "A", "side": "buy", "token_delta": 1,
+                     "native_transfers": [{"source": "CREATOR", "destination": "A", "amount": 0.5,
+                                           "timestamp": transfer_ts, "signature": "bad-time"}]},
+                ], 100000, creator_wallet="CREATOR")
+                self.assertEqual(result["wallet_behavior"]["decoded_native_transfer_rows"], 0)
+                self.assertEqual(result["creator_funded_wallets"], [])
+                self.assertIn("decoded_native_transfers", result["missing"])
+
+    def test_funding_transfer_older_than_24_hours_is_not_linked(self):
+        rows = [
+            {"timestamp": 100000, "wallet_address": "A", "side": "buy", "token_delta": 1,
+             "native_transfers": [{"source": "CREATOR", "destination": "A", "amount": 0.5,
+                                   "timestamp": 1000, "signature": "stale-funding"}]},
+        ]
+        behavior = analyze_early_wallet_flow(rows, 1000, creator_wallet="CREATOR")["wallet_behavior"]
+        self.assertEqual(behavior["decoded_native_transfer_rows"], 0)
+        self.assertEqual(behavior["creator_funded_early_buyers"], [])
 
     def test_funding_relationships_are_unknown_without_decoded_transfer_evidence(self):
         result = analyze_early_wallet_flow(
@@ -526,7 +607,7 @@ class WalletFlowSamplingTests(unittest.TestCase):
         selected = select_wallet_flow_targets(rows, limit=3)
         self.assertEqual({row["token_address"] for row in selected}, {"deep", "fresh", "active"})
 
-    def test_sampling_deduplicates_chain_address_and_ignores_invalid_metrics(self):
+    def test_sampling_preserves_case_sensitive_solana_addresses_and_ignores_invalid_metrics(self):
         from meme_researcher.wallet_flow import select_wallet_flow_targets
         rows = [
             {"chain": "solana", "token_address": "MintA", "liquidity_usd": True,
@@ -537,8 +618,11 @@ class WalletFlowSamplingTests(unittest.TestCase):
              "pool_age_hours": 0.7, "buyers_5m": 3},
         ]
         selected = select_wallet_flow_targets(rows, limit=3)
-        self.assertEqual(len(selected), 2)
-        self.assertEqual(len({(row["chain"], row["token_address"].lower()) for row in selected}), 2)
+        self.assertEqual(len(selected), 3)
+        self.assertEqual(
+            {(row["chain"], row["token_address"]) for row in selected},
+            {("solana", "MintA"), ("solana", "minta"), ("bsc", "0xA")},
+        )
 
     def test_sampling_limit_rejects_boolean_and_out_of_range_values(self):
         from meme_researcher.wallet_flow import select_wallet_flow_targets
@@ -546,6 +630,46 @@ class WalletFlowSamplingTests(unittest.TestCase):
             with self.subTest(invalid=invalid):
                 with self.assertRaises(ValueError):
                     select_wallet_flow_targets([], limit=invalid)
+
+
+class ChainAwareWalletFlowSamplingIdentityTests(unittest.TestCase):
+    def test_solana_base58_case_distinct_token_addresses_are_not_deduplicated(self):
+        from meme_researcher.wallet_flow import select_wallet_flow_targets
+
+        rows = [
+            {"chain": "solana", "token_address": "AbCd", "liquidity_usd": 100,
+             "pool_age_hours": 1, "buyers_5m": 1},
+            {"chain": "solana", "token_address": "aBcD", "liquidity_usd": 90,
+             "pool_age_hours": 2, "buyers_5m": 2},
+        ]
+        selected = select_wallet_flow_targets(rows, limit=3)
+        self.assertEqual(len(selected), 2)
+        self.assertEqual({row["token_address"] for row in selected}, {"AbCd", "aBcD"})
+
+    def test_boolean_liquidity_cannot_win_a_single_sampling_slot(self):
+        from meme_researcher.wallet_flow import select_wallet_flow_targets
+
+        rows = [
+            {"chain": "solana", "token_address": "invalid-bool", "liquidity_usd": True,
+             "pool_age_hours": 1, "buyers_5m": 1, "volume_24h_usd": 0},
+            {"chain": "solana", "token_address": "valid-number", "liquidity_usd": 0.5,
+             "pool_age_hours": 1, "buyers_5m": 1, "volume_24h_usd": 0},
+        ]
+        selected = select_wallet_flow_targets(rows, limit=1)
+        self.assertEqual(len(selected), 1)
+        self.assertEqual(selected[0]["token_address"], "valid-number")
+
+    def test_evm_hex_token_addresses_remain_case_insensitive_for_deduplication(self):
+        from meme_researcher.wallet_flow import select_wallet_flow_targets
+
+        rows = [
+            {"chain": "ethereum", "token_address": "0xAbCd", "liquidity_usd": 100,
+             "pool_age_hours": 1, "buyers_5m": 1},
+            {"chain": "ethereum", "token_address": "0xabcd", "liquidity_usd": 90,
+             "pool_age_hours": 2, "buyers_5m": 2},
+        ]
+        selected = select_wallet_flow_targets(rows, limit=3)
+        self.assertEqual(len(selected), 1)
 
 
 class UsdTurnoverEvidenceTests(unittest.TestCase):
@@ -632,8 +756,7 @@ class WashTradeRoundTripTests(unittest.TestCase):
         self.assertEqual(result["wash_trade_diagnostics"]["rapid_same_wallet_round_trips_30s"], 0)
 
 
-
-
+class TxHashLogIndexIdentityTests(unittest.TestCase):
     def test_tx_hash_with_distinct_nonnegative_log_indexes_is_per_swap_identity(self):
         rows = [
             {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 10,
@@ -648,6 +771,7 @@ class WashTradeRoundTripTests(unittest.TestCase):
         self.assertEqual(result["windows"]["5m"]["buy_transactions"], 2)
         self.assertEqual(coverage["duplicate_swap_events_removed"], 1)
         self.assertEqual(coverage["valid_rows_without_stable_event_id_retained"], 0)
+
 
 
 class ConflictingSwapEventIdentityTests(unittest.TestCase):
