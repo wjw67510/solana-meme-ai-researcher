@@ -82,7 +82,7 @@ class CrossTokenWalletPerformanceTests(unittest.TestCase):
                 "15m": {"status": "observed", "return_pct": float("nan"),
                         "elapsed_seconds": 900, "observed_at": 1000}
             }
-            path.write_text(json.dumps(row) + "\\n", encoding="utf-8")
+            path.write_text(json.dumps(row) + "\n", encoding="utf-8")
             result = update_wallet_forward_performance(path, [], observed_at=1200)
             self.assertEqual(result["wallets_with_horizon_data"], 0)
             self.assertEqual(result["invalid_forward_observations"], 1)
@@ -95,7 +95,7 @@ class CrossTokenWalletPerformanceTests(unittest.TestCase):
                 "15m": {"status": "observed", "return_pct": -101,
                         "elapsed_seconds": 900, "observed_at": 1000}
             }
-            path.write_text(json.dumps(row) + "\\n", encoding="utf-8")
+            path.write_text(json.dumps(row) + "\n", encoding="utf-8")
             result = update_wallet_forward_performance(path, [], observed_at=1200)
             self.assertEqual(result["wallets_with_horizon_data"], 0)
             self.assertEqual(result["invalid_forward_observations"], 1)
@@ -108,7 +108,7 @@ class CrossTokenWalletPerformanceTests(unittest.TestCase):
                 "15m": {"status": "observed", "return_pct": 50,
                         "elapsed_seconds": 900, "observed_at": 500}
             }
-            path.write_text(json.dumps(row) + "\\n", encoding="utf-8")
+            path.write_text(json.dumps(row) + "\n", encoding="utf-8")
             result = update_wallet_forward_performance(path, [], observed_at=1200)
             self.assertEqual(result["wallets_with_horizon_data"], 0)
             self.assertEqual(result["invalid_forward_observations"], 1)
@@ -127,7 +127,7 @@ class CrossTokenWalletPerformanceTests(unittest.TestCase):
                         "elapsed_seconds": 900, "observed_at": 1000}
             }
             path.write_text(
-                json.dumps(row) + "\\n" + json.dumps(valid) + "\\n",
+                json.dumps(row) + "\n" + json.dumps(valid) + "\n",
                 encoding="utf-8",
             )
             result = update_wallet_forward_performance(path, [], observed_at=1200)
