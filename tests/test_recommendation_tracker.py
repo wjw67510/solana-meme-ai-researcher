@@ -507,6 +507,34 @@ class RecommendationTrackerTests(unittest.TestCase):
                 {"chain": "base", "token_address": "0xpersist"}
             ])
 
+    def test_decision_summary_excludes_revoked_tokens_from_global_and_chain_shortlists(self):
+        from meme_researcher.recommendation_tracker import exclude_revoked_from_decision_summary
+        summary = {
+            "status": "STRONG_CANDIDATES_AVAILABLE",
+            "top_candidates": [
+                {"chain": "base", "token_address": "0xBAD"},
+                {"chain": "base", "token_address": "0xGOOD"},
+                {"chain": "solana", "token_address": "CaseSensitiveMint"},
+            ],
+            "by_chain": {
+                "base": {"shortlist_count": 7, "top_candidates": [
+                    {"token_address": "0xbad"}, {"token_address": "0xgood"}
+                ]},
+                "solana": {"shortlist_count": 2, "top_candidates": [
+                    {"token_address": "CaseSensitiveMint"}
+                ]},
+            },
+        }
+        excluded = exclude_revoked_from_decision_summary(
+            summary, {("base", "0xbad"), ("solana", "OtherMint")}
+        )
+        self.assertEqual(excluded, 1)
+        self.assertEqual(summary["revoked_excluded_count"], 1)
+        self.assertEqual(summary["by_chain"]["base"]["shortlist_count"], 6)
+        self.assertEqual(len(summary["top_candidates"]), 2)
+        self.assertEqual(len(summary["by_chain"]["base"]["top_candidates"]), 1)
+        self.assertEqual(summary["status"], "STRONG_CANDIDATES_AVAILABLE")
+
     def test_revoked_candidate_filter_is_chain_scoped_and_case_normalized(self):
         from meme_researcher.recommendation_tracker import filter_revoked_candidates
         revoked = {("base", "0xdead")}
