@@ -74,5 +74,67 @@ class CrossTokenWalletPerformanceTests(unittest.TestCase):
             self.assertEqual(result["wallet_samples"]["WALLET"]["15m"]["evidence_grade"], "PRELIMINARY")
 
 
+    def test_invalid_nan_return_is_excluded_from_wallet_profile(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = self._ledger(folder)
+            row = json.loads(path.read_text().strip())
+            row["forward_returns"] = {
+                "15m": {"status": "observed", "return_pct": float("nan"),
+                        "elapsed_seconds": 900, "observed_at": 1000}
+            }
+            path.write_text(json.dumps(row) + "\n", encoding="utf-8")
+            result = update_wallet_forward_performance(path, [], observed_at=1200)
+            self.assertEqual(result["wallets_with_horizon_data"], 0)
+            self.assertEqual(result["invalid_forward_observations"], 1)
+
+    def test_impossible_below_minus_100_return_is_excluded(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = self._ledger(folder)
+            row = json.loads(path.read_text().strip())
+            row["forward_returns"] = {
+                "15m": {"status": "observed", "return_pct": -101,
+                        "elapsed_seconds": 900, "observed_at": 1000}
+            }
+            path.write_text(json.dumps(row) + "\n", encoding="utf-8")
+            result = update_wallet_forward_performance(path, [], observed_at=1200)
+            self.assertEqual(result["wallets_with_horizon_data"], 0)
+            self.assertEqual(result["invalid_forward_observations"], 1)
+
+    def test_wrong_horizon_timestamp_is_excluded(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = self._ledger(folder)
+            row = json.loads(path.read_text().strip())
+            row["forward_returns"] = {
+                "15m": {"status": "observed", "return_pct": 50,
+                        "elapsed_seconds": 900, "observed_at": 500}
+            }
+            path.write_text(json.dumps(row) + "\n", encoding="utf-8")
+            result = update_wallet_forward_performance(path, [], observed_at=1200)
+            self.assertEqual(result["wallets_with_horizon_data"], 0)
+            self.assertEqual(result["invalid_forward_observations"], 1)
+
+    def test_duplicate_invalid_sample_does_not_hide_later_valid_sample(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = self._ledger(folder)
+            row = json.loads(path.read_text().strip())
+            row["forward_returns"] = {
+                "15m": {"status": "observed", "return_pct": "bad",
+                        "elapsed_seconds": 900, "observed_at": 1000}
+            }
+            valid = dict(row)
+            valid["forward_returns"] = {
+                "15m": {"status": "observed", "return_pct": 25,
+                        "elapsed_seconds": 900, "observed_at": 1000}
+            }
+            path.write_text(
+                json.dumps(row) + "\n" + json.dumps(valid) + "\n",
+                encoding="utf-8",
+            )
+            result = update_wallet_forward_performance(path, [], observed_at=1200)
+            self.assertEqual(result["wallet_samples"]["WALLET"]["15m"]["sample_count"], 1)
+            self.assertEqual(result["wallet_samples"]["WALLET"]["15m"]["average_token_return_pct"], 25)
+            self.assertEqual(result["invalid_forward_observations"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()

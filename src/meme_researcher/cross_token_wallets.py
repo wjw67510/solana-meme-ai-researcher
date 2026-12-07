@@ -161,6 +161,18 @@ def record_cross_token_early_buyers(
 
 
 
+
+def _finite_number(value: Any) -> float | None:
+    if value is None or value == "" or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+
 def _finite_positive(value: Any) -> float | None:
     try:
         number = float(value)
@@ -252,23 +264,43 @@ def update_wallet_forward_performance(
 
     by_wallet: dict[tuple[str, str], dict[str, list[float]]] = {}
     seen_performance: set[tuple[str, str, str, str]] = set()
+    invalid_forward_observations = 0
     for row in rows:
         chain = str(row.get("chain") or "").strip().lower()
         wallet = _wallet_identity(chain, row.get("wallet_address"))
         if not wallet:
             continue
         token = normalize_chain_address(chain, row.get("token_address"))
-        for label in horizons:
+        entry_at = _finite_positive(row.get("price_observed_at"))
+        if not chain or not token or entry_at is None:
+            continue
+        for label, seconds in horizons.items():
             sample_key = (wallet, chain, token, label)
             result = (row.get("forward_returns") or {}).get(label)
-            if isinstance(result, dict) and result.get("status") == "observed" and sample_key not in seen_performance:
-                seen_performance.add(sample_key)
-                try:
-                    value = float(result.get("return_pct"))
-                except (TypeError, ValueError):
-                    continue
-                if value == value and value not in (float("inf"), float("-inf")):
-                    by_wallet.setdefault((chain, wallet), {}).setdefault(label, []).append(value)
+            if not isinstance(result, dict) or result.get("status") != "observed" or sample_key in seen_performance:
+                continue
+            value = _finite_number(result.get("return_pct"))
+            result_at = _finite_positive(result.get("observed_at"))
+            elapsed = _finite_positive(result.get("elapsed_seconds"))
+            try:
+                grace = int(grace_seconds.get(label, seconds))
+            except (TypeError, ValueError, OverflowError):
+                grace = -1
+            actual_elapsed = result_at - entry_at if result_at is not None else None
+            valid_timing = (
+                elapsed is not None
+                and result_at is not None
+                and grace >= 0
+                and seconds <= elapsed <= seconds + grace
+                and actual_elapsed is not None
+                and seconds <= actual_elapsed <= seconds + grace
+                and abs(actual_elapsed - elapsed) <= 2.0
+            )
+            if value is None or value < -100.0 or not valid_timing:
+                invalid_forward_observations += 1
+                continue
+            seen_performance.add(sample_key)
+            by_wallet.setdefault((chain, wallet), {}).setdefault(label, []).append(value)
 
     profiles: dict[str, Any] = {}
     for (chain, wallet), horizon_data in by_wallet.items():
@@ -308,6 +340,7 @@ def update_wallet_forward_performance(
         "wallets_with_horizon_data": len(by_wallet),
         "matched_updates": updated,
         "malformed_history_rows": history["malformed_rows"],
+        "invalid_forward_observations": invalid_forward_observations,
         "wallet_samples": profiles,
         "note": "统计的是代币池价代理表现，不是钱包真实成交盈亏；中位数、正负样本数与极值用于展示分布，不代表可复制收益。只有固定期限窗口内取得有效价格才记样本；缺失价格不补零；不足5个样本标记为初步观察。",
     }
