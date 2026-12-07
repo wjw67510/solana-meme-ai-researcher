@@ -44,10 +44,9 @@ def _security_snapshot(row: dict[str, Any], observed_at: str) -> dict[str, Any] 
         return None
 
     flags = set()
-    for key in ("ave_risk_flags", "risk_flags"):
-        values = row.get(key)
-        if isinstance(values, list):
-            flags.update(str(value).strip() for value in values if str(value).strip())
+    values = row.get("ave_risk_flags")
+    if isinstance(values, list):
+        flags.update(str(value).strip() for value in values if str(value).strip())
     permissions = {
         key: row.get(key)
         for key in (
@@ -164,11 +163,16 @@ def update_recommendation_tracker(
                 if old_source == "verified_open_source" and new_source in {"unverified_or_closed", "unknown"}:
                     alert_reasons.append("合约源码状态不再维持已验证开源")
                 item["security_review"] = current_security
+                item["security_review_status"] = "本轮已取得新安全复核"
                 item["security_new_risk_flags"] = new_flags
                 item["security_alert_reasons"] = alert_reasons
                 item["security_alert_this_run"] = bool(alert_reasons)
             else:
                 item["security_review_checked_this_run"] = False
+                item["security_review_status"] = (
+                    "本轮未取得新安全复核；仅保留历史记录，不代表当前安全"
+                    if previous_security else "尚无有效安全基线"
+                )
             price = _finite(row.get("price_usd"))
             liquidity = _finite(row.get("liquidity_usd"))
             if price is not None and price > 0:
@@ -262,6 +266,10 @@ def update_recommendation_tracker(
             "status": "刚推荐/等待下轮回验",
             "security_review": _security_snapshot(candidate, timestamp),
             "security_review_checked_this_run": _security_snapshot(candidate, timestamp) is not None,
+            "security_review_status": (
+                "已取得首次安全基线" if _security_snapshot(candidate, timestamp)
+                else "尚无有效安全基线"
+            ),
             "security_alert_this_run": False,
             "security_alert_reasons": [],
             "security_new_risk_flags": [],
