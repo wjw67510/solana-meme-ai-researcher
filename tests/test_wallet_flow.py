@@ -652,7 +652,7 @@ class TurnoverMetricConsistencyTests(unittest.TestCase):
 
     def test_integer_counts_reject_precision_losing_decimal_strings(self):
         from meme_researcher.wallet_flow import assess_turnover_quality
-        for value in ("5.00000000000000001", "9007199254740993"):
+        for value in ("9.00000000000000001", "9007199254740993"):
             with self.subTest(value=value):
                 window = self.valid_window()
                 window["independent_buyers"] = value
@@ -662,9 +662,45 @@ class TurnoverMetricConsistencyTests(unittest.TestCase):
     def test_underflowed_negative_percentage_is_rejected(self):
         from meme_researcher.wallet_flow import assess_turnover_quality
         window = self.valid_window()
+        window.update({
+            "transactions": 15, "buy_transactions": 9, "sell_transactions": 6,
+            "independent_buyers": 9, "repeat_buyers": 0,
+            "repeat_buy_transactions": 0, "repeat_buyer_rate_pct": 0,
+        })
+        baseline = assess_turnover_quality(window)
+        self.assertEqual(baseline["status"], "BROAD_PARTICIPATION")
         window["repeat_buyer_rate_pct"] = "-1e-400"
         result = assess_turnover_quality(window)
         self.assertEqual(result["status"], "UNKNOWN")
+
+
+class InvalidTradeEvidenceTests(unittest.TestCase):
+    def test_malformed_provider_trade_blocks_positive_flow_classification(self):
+        result = analyze_early_wallet_flow([
+            {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 20},
+            {"timestamp": 1002, "wallet_address": "B", "side": "sell", "token_delta": 10},
+            {"_invalid_trade_rows": 1, "source": "GeckoTerminal"},
+        ], 1000)
+        self.assertEqual(result["observation_coverage"]["invalid_trade_rows_rejected"], 1)
+        self.assertEqual(result["observation_coverage"]["evidence_status"], "INCOMPLETE")
+        self.assertEqual(result["flow_quality"]["status"], "INSUFFICIENT_EVIDENCE")
+        self.assertEqual(result["flow_quality"]["turnover_quality"]["status"], "UNKNOWN")
+
+    def test_rejected_trade_count_must_be_a_valid_nonnegative_integer(self):
+        from meme_researcher.wallet_flow import assess_turnover_quality
+        window = {
+            "transactions": 18, "buy_transactions": 12, "sell_transactions": 6,
+            "independent_buyers": 9, "independent_sellers": 4,
+            "wallets": [f"wallet-{i}" for i in range(10)],
+            "repeat_buyers": 1, "repeat_buy_transactions": 3,
+            "repeat_buyer_rate_pct": 11.11,
+            "token_amount_concentration": {"top1_share_pct": 18},
+            "net_buy_token_amount": 125, "buy_sell_amount_ratio": 1.8,
+            "invalid_trade_rows": 1,
+        }
+        result = assess_turnover_quality(window)
+        self.assertEqual(result["status"], "UNKNOWN")
+        self.assertTrue(any("异常记录" in flag for flag in result["flags"]))
 
 
 class TurnoverRoundingBoundaryTests(unittest.TestCase):
