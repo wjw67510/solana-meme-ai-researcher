@@ -204,6 +204,7 @@ def send_recommendation_followup_alerts(
             f"最大回撤：{row.get('max_drawdown_pct') if row.get('max_drawdown_pct') is not None else '未知'}%；流动性变化：{row.get('liquidity_change_pct') if row.get('liquidity_change_pct') is not None else '未知'}%",
             f"合约：{row.get('token_address')}",
             f"安全复核：{(row.get('security_review') or {}).get('status') or '未知'}；完整检查={((row.get('security_review') or {}).get('complete'))}",
+            f"本轮安全数据：{row.get('security_review_status') or ('已更新' if row.get('security_review_checked_this_run') else '未取得新复核')}",
             f"安全变化：{'；'.join(row.get('security_alert_reasons') or []) or '无新增安全变化'}",
             "说明：安全变化提醒表示数据/风险信号发生变化，不等于已链上确认跑路；数据缺失不会视为安全。",
         ])
