@@ -202,8 +202,34 @@ def summarize_contract_risk(data: dict[str, Any]) -> dict[str, Any]:
         if key not in data or data.get(key) is None:
             missing_fields.append(key)
 
-    # Keep AVE's own categorical high-risk labels; do not invent a numeric
-    # risk_score threshold because AVE's public API reference does not define one.
+    # Apply an explicit project policy to AVE's numeric risk score as well as
+    # its categorical label. This is OUR conservative shortlist cutoff, not an
+    # AVE-published threshold. AVE deployments may encode the score as 0..1 or
+    # 0..100; normalize both forms and leave malformed/out-of-range values unknown.
+    raw_risk_score = data.get("risk_score", data.get("ave_risk_score"))
+    risk_score_pct = None
+    try:
+        score_text = str(raw_risk_score).strip()
+        if score_text.endswith("%"):
+            score_text = score_text[:-1].strip()
+        numeric_score = float(score_text)
+        if 0 <= numeric_score <= 1:
+            risk_score_pct = numeric_score * 100
+        elif 1 < numeric_score <= 100:
+            risk_score_pct = numeric_score
+    except (TypeError, ValueError, OverflowError):
+        pass
+    try:
+        score_block_threshold = float(os.getenv("AVE_RISK_SCORE_BLOCK_THRESHOLD", "70"))
+    except (TypeError, ValueError, OverflowError):
+        score_block_threshold = 70.0
+    if not 1 <= score_block_threshold <= 100:
+        score_block_threshold = 70.0
+    if risk_score_pct is not None and risk_score_pct >= score_block_threshold:
+        flags.append(
+            f"AVE 数值风险评分达到本项目高风险拦截线：{risk_score_pct:.1f}/100（阈值 {score_block_threshold:.1f}/100）"
+        )
+
     risk_level = data.get("risk_level", data.get("ave_risk_level"))
     categorical_risk = str(risk_level or "").strip().lower()
     if categorical_risk in {"high", "very high", "danger", "critical", "高风险", "极高风险", "危险"}:
@@ -245,6 +271,8 @@ def summarize_contract_risk(data: dict[str, Any]) -> dict[str, Any]:
         "ave_security_complete": bool(data) and not missing_fields and data.get("err_code") in (None, 0, "0"),
         "ave_security_missing_fields": missing_fields,
         "ave_risk_score": data.get("risk_score"),
+        "ave_risk_score_pct": round(risk_score_pct, 2) if risk_score_pct is not None else None,
+        "ave_risk_score_block_threshold": score_block_threshold,
         "ave_risk_level": data.get("risk_level", data.get("ave_risk_level")),
         "ave_risk_info": data.get("risk_info"),
         "ave_honeypot": data.get("is_honeypot"),
