@@ -11,22 +11,50 @@ from urllib.request import Request, urlopen
 import websockets
 
 
-SOLANA_RPC_HTTP = os.getenv("SOLANA_RPC_HTTP", "https://api.mainnet-beta.solana.com")
-SOLANA_RPC_WS = os.getenv("SOLANA_RPC_WS", "wss://api.mainnet-beta.solana.com")
+SOLANA_RPC_HTTP = os.getenv("SOLANA_RPC_HTTP", "https://solana-rpc.publicnode.com")
+SOLANA_RPC_WS = os.getenv("SOLANA_RPC_WS", "wss://solana-rpc.publicnode.com")
 PUMP_PROGRAM = "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P"
 RAYDIUM_LAUNCHLAB_PROGRAM = "LanMV9sAd7wArD4vJFi2qDdfnVhFxYSUg6eADduJ3uj"
 METEORA_DBC_PROGRAM = "dbcij3LWUppWqq96dh6gJWwBifmcGfLSB5D4DuSMaqN"
 HEAVEN_PROGRAM = "HEAVENoP2qxoeuF8Dj2oT1GHEnu49U5mJYkdeC8BAX2o"
 
 
+def _rpc_http_endpoints() -> list[str]:
+    configured = os.getenv("SOLANA_RPC_HTTP_FALLBACKS", "")
+    candidates = [SOLANA_RPC_HTTP]
+    candidates.extend(value.strip() for value in configured.split(",") if value.strip())
+    candidates.extend([
+        "https://api.mainnet-beta.solana.com",
+        "https://solana-rpc.publicnode.com",
+    ])
+    return list(dict.fromkeys(value for value in candidates if value))
+
+
+def _rpc_ws_endpoints() -> list[str]:
+    configured = os.getenv("SOLANA_RPC_WS_FALLBACKS", "")
+    candidates = [SOLANA_RPC_WS]
+    candidates.extend(value.strip() for value in configured.split(",") if value.strip())
+    candidates.append("wss://api.mainnet-beta.solana.com")
+    return list(dict.fromkeys(value for value in candidates if value))
+
+
 def _rpc(method: str, params: list[Any], timeout: int = 12) -> Any:
     body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode()
-    request = Request(SOLANA_RPC_HTTP, data=body, headers={"Content-Type": "application/json", "User-Agent": "meme-researcher/1.0"})
-    with urlopen(request, timeout=timeout) as response:
-        payload = json.loads(response.read().decode("utf-8"))
-    if payload.get("error"):
-        raise RuntimeError(str(payload["error"])[:180])
-    return payload.get("result")
+    errors = []
+    for endpoint in _rpc_http_endpoints():
+        try:
+            request = Request(endpoint, data=body, headers={"Content-Type": "application/json", "User-Agent": "meme-researcher/1.0"})
+            with urlopen(request, timeout=timeout) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+            if not isinstance(payload, dict):
+                raise RuntimeError("RPC returned a non-object response")
+            if payload.get("error"):
+                raise RuntimeError(str(payload["error"])[:180])
+            return payload.get("result")
+        except Exception as exc:
+            # Try the next public/configured endpoint on 429, timeout, DNS or RPC errors.
+            errors.append(f"{type(exc).__name__}: {str(exc)[:100]}")
+    raise RuntimeError("All Solana RPC HTTP endpoints failed: " + " | ".join(errors[:3]))
 
 
 def extract_native_transfers(tx: dict[str, Any]) -> list[dict[str, Any]]:
@@ -348,6 +376,8 @@ async def run_listener(state_path: Path, seconds: int = 210) -> dict[str, Any]:
     added = 0
     errors: list[str] = []
     deadline = time.monotonic() + max(20, seconds)
+    ws_endpoints = _rpc_ws_endpoints()
+    ws_endpoint_index = 0
     programs = (PUMP_PROGRAM, RAYDIUM_LAUNCHLAB_PROGRAM, METEORA_DBC_PROGRAM, HEAVEN_PROGRAM)
     gap_replay = await asyncio.to_thread(replay_program_gaps, state, programs)
     added += int(gap_replay.get("new_launch_tokens") or 0)
@@ -355,8 +385,9 @@ async def run_listener(state_path: Path, seconds: int = 210) -> dict[str, Any]:
 
     while time.monotonic() < deadline:
         try:
+            websocket_endpoint = ws_endpoints[ws_endpoint_index]
             async with websockets.connect(
-                SOLANA_RPC_WS, open_timeout=12, close_timeout=4,
+                websocket_endpoint, open_timeout=12, close_timeout=4,
                 ping_interval=20, ping_timeout=20, max_size=2**20,
             ) as socket:
                 for index, program_id in enumerate(programs, 1):
@@ -416,6 +447,8 @@ async def run_listener(state_path: Path, seconds: int = 210) -> dict[str, Any]:
             raise
         except Exception as exc:
             errors.append(f"Solana websocket: {type(exc).__name__}: {str(exc)[:140]}")
+            # Rotate endpoints after a rejected connection or dropped stream.
+            ws_endpoint_index = (ws_endpoint_index + 1) % len(ws_endpoints)
             await asyncio.sleep(min(5, max(1, deadline - time.monotonic())))
 
     _save(state_path, state)

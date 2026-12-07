@@ -1,6 +1,11 @@
 import tempfile
 import unittest
+import os
 from pathlib import Path
+from unittest.mock import patch
+from urllib.error import HTTPError
+
+import meme_researcher.solana_launch_stream as solana_stream
 
 from meme_researcher.solana_launch_stream import (
     PUMP_PROGRAM,
@@ -19,6 +24,44 @@ from meme_researcher.solana_launch_stream import (
 
 
 class SolanaLaunchStreamTests(unittest.TestCase):
+    def test_http_rpc_fails_over_after_rate_limit(self):
+        class Response:
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def read(self):
+                return b'{"jsonrpc":"2.0","id":1,"result":{"ok":true}}'
+
+        calls = []
+        def fake_urlopen(request, timeout):
+            calls.append(request.full_url)
+            if request.full_url == "https://primary.example":
+                raise HTTPError(request.full_url, 429, "Too Many Requests", {}, None)
+            return Response()
+
+        with patch.object(solana_stream, "SOLANA_RPC_HTTP", "https://primary.example"), \
+             patch.dict(os.environ, {"SOLANA_RPC_HTTP_FALLBACKS": "https://secondary.example"}), \
+             patch.object(solana_stream, "urlopen", side_effect=fake_urlopen):
+            result = solana_stream._rpc("getHealth", [])
+
+        self.assertEqual(result, {"ok": True})
+        self.assertEqual(calls, ["https://primary.example", "https://secondary.example"])
+
+    def test_rpc_endpoint_lists_deduplicate_configured_fallbacks(self):
+        with patch.object(solana_stream, "SOLANA_RPC_HTTP", "https://primary.example"), \
+             patch.object(solana_stream, "SOLANA_RPC_WS", "wss://primary.example"), \
+             patch.dict(os.environ, {
+                 "SOLANA_RPC_HTTP_FALLBACKS": "https://backup.example,https://primary.example",
+                 "SOLANA_RPC_WS_FALLBACKS": "wss://backup.example,wss://primary.example",
+             }):
+            self.assertEqual(solana_stream._rpc_http_endpoints()[:2], [
+                "https://primary.example", "https://backup.example"
+            ])
+            self.assertEqual(solana_stream._rpc_ws_endpoints()[:2], [
+                "wss://primary.example", "wss://backup.example"
+            ])
+
     def test_detects_pump_create_and_raydium_initialize_logs(self):
         self.assertEqual(_launch_kind(PUMP_PROGRAM, ["Program log: Instruction: CreateV2"]), "Pump.fun")
         self.assertEqual(_launch_kind(RAYDIUM_LAUNCHLAB_PROGRAM, ["Program log: Instruction: Initialize"]), "Raydium LaunchLab")
