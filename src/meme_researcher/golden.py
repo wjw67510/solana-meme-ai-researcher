@@ -42,16 +42,22 @@ def _finite_return(value: Any) -> float | None:
         return None
 
 
-def _forward_summary(cohort: list[dict[str, Any]]) -> dict[str, Any]:
+def _forward_summary(cohort: list[dict[str, Any]], as_of: datetime) -> dict[str, Any]:
     summary: dict[str, Any] = {}
     for hours in FORWARD_HORIZONS:
         key = f"{hours}h"
-        rows = [
-            token["forward_checkpoints"][key]
-            for token in cohort
-            if isinstance(token.get("forward_checkpoints"), dict)
-            and isinstance(token["forward_checkpoints"].get(key), dict)
-        ]
+        rows = []
+        for token in cohort:
+            checkpoints = token.get("forward_checkpoints")
+            checkpoint = checkpoints.get(key) if isinstance(checkpoints, dict) else None
+            if not isinstance(checkpoint, dict):
+                continue
+            observed_at = _dt(checkpoint.get("observed_at"))
+            # Historical reports must not consume a checkpoint observed after
+            # their own cutoff, even when the persistent tracker was refreshed later.
+            if observed_at is None or observed_at > as_of:
+                continue
+            rows.append(checkpoint)
         returns = [
             value for row in rows
             if (value := _finite_return(row.get("return_pct"))) is not None
@@ -258,7 +264,7 @@ def update_golden_tracker(
                 isinstance(row.get("observations"), int) and not isinstance(row.get("observations"), bool)
                 and row.get("observations", 0) >= 2 for row in chain_rows
             ),
-            "forward_performance": _forward_summary(chain_rows),
+            "forward_performance": _forward_summary(chain_rows, now),
         }
 
     keep = now - timedelta(days=7)
@@ -291,7 +297,7 @@ def update_golden_tracker(
         "tokens": tokens,
         "observed_count_24h": len(observed),
         "awaiting_followup_count_24h": len(cohort) - len(observed),
-        "forward_performance_24h_cohort": _forward_summary(cohort),
+        "forward_performance_24h_cohort": _forward_summary(cohort, now),
         "forward_performance_by_chain": by_chain,
         "note": (
             "按首次观测后的市值倍数排序；无市值时使用FDV代理并单独标记；包含失败样本。"
