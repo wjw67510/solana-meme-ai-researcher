@@ -996,6 +996,7 @@ def analyze_early_wallet_flow(
                 ("decoded_native_transfers", native_transfer_rows > 0),
                 ("creator_wallet", bool(creator_wallet)),
                 ("two_or_more_liquidity_snapshots", len(liquidity) >= 2),
+                ("stable_swap_event_ids", unkeyed_swap_rows_retained == 0),
                 ("launch_slot", launch_slot is not None),
                 ("verified_sell_swaps", any(row["_side"] == "sell" for row in valid)),
             ) if not present
