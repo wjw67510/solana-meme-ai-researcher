@@ -73,6 +73,30 @@ def _invalid_numeric_observations(x: dict[str, Any]) -> list[str]:
         number = _finite_number(raw)
         if number is None or not 0 <= number <= 1:
             blockers.append(f"数据质量硬拦截：{label}超出有效范围或格式无效")
+
+    # Holder concentration and LP-lock percentages are security evidence, not
+    # optional display fields once a provider has supplied them. Reject booleans,
+    # malformed strings, non-finite values and impossible percentages rather
+    # than silently treating them as absent/clean.
+    for key, label in (
+        ("ave_creator_percent", "AVE创建者持仓比例"),
+        ("ave_top10_holder_percent", "AVE前10持有人比例"),
+        ("rugcheck_lp_locked_pct", "RugCheck LP锁仓比例"),
+    ):
+        raw = x.get(key)
+        if raw is None:
+            continue
+        number = _finite_number(raw)
+        if number is None or not 0 <= number <= 100:
+            blockers.append(f"数据质量硬拦截：{label}超出0–100%有效范围或格式无效")
+
+    lp_analysis = x.get("goplus_lp_holder_analysis")
+    if isinstance(lp_analysis, dict):
+        raw = lp_analysis.get("locked_lp_share_pct")
+        if raw is not None:
+            number = _finite_number(raw)
+            if number is None or not 0 <= number <= 100:
+                blockers.append("数据质量硬拦截：GoPlus LP锁定份额超出0–100%有效范围或格式无效")
     return blockers
 
 
