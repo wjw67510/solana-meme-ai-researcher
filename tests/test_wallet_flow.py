@@ -516,3 +516,37 @@ class WalletFlowSamplingTests(unittest.TestCase):
             with self.subTest(invalid=invalid):
                 with self.assertRaises(ValueError):
                     select_wallet_flow_targets([], limit=invalid)
+
+
+class TurnoverQualityTests(unittest.TestCase):
+    def test_high_trade_count_with_few_wallets_is_flagged(self):
+        from meme_researcher.wallet_flow import assess_turnover_quality
+        result = assess_turnover_quality({
+            "transactions": 48, "buy_transactions": 30, "sell_transactions": 18,
+            "independent_buyers": 2, "independent_sellers": 2,
+            "wallets": ["wallet-a", "wallet-b"], "repeat_buyer_rate_pct": 100,
+            "token_amount_concentration": {"top1_share_pct": 72},
+            "net_buy_token_amount": 10, "buy_sell_amount_ratio": 1.1,
+        })
+        self.assertEqual(result["status"], "LOW_QUALITY_TURNOVER")
+        self.assertTrue(any("循环交易" in flag for flag in result["flags"]))
+
+    def test_broad_participation_requires_new_wallets_and_positive_net_flow(self):
+        from meme_researcher.wallet_flow import assess_turnover_quality
+        result = assess_turnover_quality({
+            "transactions": 18, "buy_transactions": 12, "sell_transactions": 6,
+            "independent_buyers": 9, "independent_sellers": 4,
+            "wallets": [f"wallet-{i}" for i in range(10)],
+            "repeat_buyer_rate_pct": 11, "token_amount_concentration": {"top1_share_pct": 18},
+            "net_buy_token_amount": 125, "buy_sell_amount_ratio": 1.8,
+        })
+        self.assertEqual(result["status"], "BROAD_PARTICIPATION")
+        self.assertEqual(result["flags"], [])
+
+    def test_missing_or_invalid_metrics_remain_unknown(self):
+        from meme_researcher.wallet_flow import assess_turnover_quality
+        result = assess_turnover_quality({"transactions": True, "buy_transactions": None,
+                                          "sell_transactions": 4, "independent_buyers": 2,
+                                          "independent_sellers": 1})
+        self.assertEqual(result["status"], "UNKNOWN")
+        self.assertTrue(result["flags"])
