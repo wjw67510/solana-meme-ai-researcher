@@ -347,6 +347,62 @@ def update_wallet_forward_performance(
 
 
 
+
+def attach_wallet_track_records(
+    repeat_wallets: list[dict[str, Any]],
+    wallet_samples: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Attach chain-scoped fixed-horizon token-price history to repeat early buyers.
+
+    These are scanner-observed token price proxies, not wallet execution PnL,
+    proof of skill, or a recommendation signal.
+    """
+    samples = wallet_samples if isinstance(wallet_samples, dict) else {}
+    enriched: list[dict[str, Any]] = []
+    for profile in repeat_wallets if isinstance(repeat_wallets, list) else []:
+        if not isinstance(profile, dict):
+            continue
+        chain = str(profile.get("chain") or "").strip().lower()
+        wallet = _wallet_identity(chain, profile.get("wallet_address"))
+        if not chain or not wallet:
+            continue
+        history = samples.get(f"{chain}:{wallet}")
+        if not isinstance(history, dict):
+            history = {}
+        horizons = history.get("horizons")
+        if not isinstance(horizons, dict):
+            horizons = {}
+        valid_horizons: dict[str, dict[str, Any]] = {}
+        for label, values in horizons.items():
+            if not isinstance(values, dict):
+                continue
+            try:
+                count = int(values.get("sample_count"))
+                average = _finite_number(values.get("average_token_return_pct"))
+                median_value = _finite_number(values.get("median_token_return_pct"))
+                positive_rate = _finite_number(values.get("positive_rate_pct"))
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if isinstance(values.get("sample_count"), bool) or count < 1:
+                continue
+            if average is None or median_value is None or positive_rate is None or not 0 <= positive_rate <= 100:
+                continue
+            valid_horizons[str(label)] = {
+                "sample_count": count,
+                "average_token_return_pct": average,
+                "median_token_return_pct": median_value,
+                "positive_rate_pct": positive_rate,
+                "evidence_grade": "PRELIMINARY" if count < 5 else "OBSERVED_5_PLUS",
+            }
+        enriched.append({
+            **profile,
+            "historical_price_track_record_status": "observed" if valid_horizons else "no_valid_horizon_history",
+            "historical_price_track_record": valid_horizons,
+            "interpretation": "跨币重复早期买家地址可用于调查线索；固定期限价格是扫描器观察到的池价代理，不是该钱包实际成交盈亏，也不证明其具备预测能力。",
+        })
+    return enriched
+
+
 def build_cross_token_association_graph(
     observations: list[dict[str, Any]],
     *,
