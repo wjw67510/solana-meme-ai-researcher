@@ -13,6 +13,8 @@ class AveTests(unittest.TestCase):
         self.assertEqual(_strict_count("1e3"), 1000)
         self.assertEqual(_strict_count("0"), 0)
         self.assertEqual(_strict_count(0), 0)
+        self.assertEqual(_strict_count("1000000000000000"), 1_000_000_000_000_000)
+        self.assertIsNone(_strict_count("1000000000000001"))
         self.assertIsNone(_strict_count("1e1000000000"))
         self.assertIsNone(_strict_count(10**16))
 
