@@ -526,7 +526,7 @@ class WalletFlowSamplingTests(unittest.TestCase):
         selected = select_wallet_flow_targets(rows, limit=3)
         self.assertEqual({row["token_address"] for row in selected}, {"deep", "fresh", "active"})
 
-    def test_sampling_deduplicates_chain_address_and_ignores_invalid_metrics(self):
+    def test_sampling_preserves_case_sensitive_solana_addresses_and_ignores_invalid_metrics(self):
         from meme_researcher.wallet_flow import select_wallet_flow_targets
         rows = [
             {"chain": "solana", "token_address": "MintA", "liquidity_usd": True,
@@ -537,8 +537,11 @@ class WalletFlowSamplingTests(unittest.TestCase):
              "pool_age_hours": 0.7, "buyers_5m": 3},
         ]
         selected = select_wallet_flow_targets(rows, limit=3)
-        self.assertEqual(len(selected), 2)
-        self.assertEqual(len({(row["chain"], row["token_address"].lower()) for row in selected}), 2)
+        self.assertEqual(len(selected), 3)
+        self.assertEqual(
+            {(row["chain"], row["token_address"]) for row in selected},
+            {("solana", "MintA"), ("solana", "minta"), ("bsc", "0xA")},
+        )
 
     def test_sampling_limit_rejects_boolean_and_out_of_range_values(self):
         from meme_researcher.wallet_flow import select_wallet_flow_targets
