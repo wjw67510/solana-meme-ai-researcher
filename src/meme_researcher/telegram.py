@@ -90,9 +90,25 @@ def send_candidate_alerts(report: dict[str, Any], state_path: Path) -> dict[str,
     if not token or not chat_id:
         return {"status": "not_configured", "sent": 0, "message": "Telegram secrets not configured"}
 
-    candidates = (report.get("decision_summary") or {}).get("top_candidates") or []
+    raw_candidates = (report.get("decision_summary") or {}).get("top_candidates") or []
+    # Defense in depth: Telegram may only send a token that passed the complete
+    # strict gate in this exact scan. Missing/false evidence is never upgraded.
+    candidates = [
+        item for item in raw_candidates
+        if isinstance(item, dict)
+        and item.get("gem_grade") == "STRONG_WATCH"
+        and item.get("trade_action") == "可考虑买入"
+        and item.get("security_checked") is True
+        and item.get("security_complete") is True
+        and item.get("security_fresh") is True
+    ]
     if not candidates:
-        return {"status": "no_candidates", "sent": 0, "message": "No shortlisted tokens this scan"}
+        return {
+            "status": "no_strict_golden_candidates" if raw_candidates else "no_candidates",
+            "sent": 0,
+            "message": "No token passed the complete strict recommendation gate this scan",
+            "rejected_non_strict_count": len(raw_candidates),
+        }
 
     try:
         state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
