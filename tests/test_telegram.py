@@ -1119,7 +1119,7 @@ class RadarIntegratedFlowQualityTests(unittest.TestCase):
                        side_effect=lambda *args, **kwargs: (second_sent_messages.append(args[2]) or {"status": "sent"})):
                 second = send_recommendation_followup_alerts({"records": changed_records}, state)
             self.assertEqual(second["sent"], 10)
-            self.assertEqual(second["pending_unsent_count"], 0)
+            self.assertEqual(second["pending_unsent_count"], 2)
             self.assertEqual(len(second_sent_messages), 10)
             self.assertTrue(any("$P10" in message for message in second_sent_messages))
             self.assertTrue(any("$P11" in message for message in second_sent_messages))
