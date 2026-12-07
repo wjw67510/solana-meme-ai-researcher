@@ -5,6 +5,7 @@ from meme_researcher.flap_stream import (
     format_launch_event,
     record_trade_event,
     prune_state,
+    mark_trade_alert_delivered,
 )
 
 
@@ -89,6 +90,31 @@ class FlapStatePruningTests(unittest.TestCase):
         self.assertNotIn("old_alert", state)
         self.assertIn("fresh_alert", state)
 
+
+
+    def test_activity_cooldown_starts_only_after_delivery_is_confirmed(self):
+        state = {}
+        base = {
+            "type": "buy", "protocol": "FLAP", "launchpad": "FLAP",
+            "token": "0xabc", "symbol": "EARLY", "name": "Early Token",
+            "timestamp": 1000
+        }
+        record_trade_event(state, {**base, "trader": "0xwallet-a", "txHash": "tx1"}, now=1000)
+        record_trade_event(state, {**base, "trader": "0xwallet-a", "txHash": "tx2"}, now=1001)
+        result = record_trade_event(state, {**base, "trader": "0xwallet-b", "txHash": "tx3"}, now=1002)
+        self.assertIsNotNone(result)
+        token_state = state["_trade_windows"]["0xabc"]
+        self.assertEqual(token_state["last_alert"], 0)
+        # A timeout or failed second Telegram message leaves the alert retryable.
+        self.assertIsNone(record_trade_event(state, {**base, "trader": "0xwallet-c", "txHash": "tx4"}, now=1003))
+        self.assertEqual(token_state["last_alert"], 0)
+        self.assertTrue(mark_trade_alert_delivered(state, "0xabc", now=1004))
+        self.assertEqual(token_state["last_alert"], 1004)
+        # Once both messages were delivered, the cooldown suppresses repeats.
+        self.assertIsNone(record_trade_event(state, {**base, "trader": "0xwallet-d", "txHash": "tx5"}, now=1005))
+
+    def test_delivery_marker_requires_existing_token_state(self):
+        self.assertFalse(mark_trade_alert_delivered({}, "0xmissing", now=1000))
 
 
 class FlapWorkflowPersistenceTests(unittest.TestCase):
