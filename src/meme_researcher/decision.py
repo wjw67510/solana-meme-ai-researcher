@@ -115,8 +115,10 @@ def _wallet_flow_confirmation(flow: Any) -> dict[str, Any]:
     valid_rows = integer(coverage.get("valid_swap_rows_before_dedup"))
     unique_rows = integer(coverage.get("unique_swap_rows_counted"))
     duplicate_rows = integer(coverage.get("duplicate_swap_events_removed"))
+    unkeyed_rows = integer(coverage.get("valid_rows_without_stable_event_id_retained"))
     if (source_rows is None or valid_rows is None or unique_rows is None
-            or duplicate_rows is None or source_rows < valid_rows
+            or duplicate_rows is None or unkeyed_rows is None
+            or source_rows < valid_rows or unkeyed_rows != 0
             or valid_rows != unique_rows + duplicate_rows):
         return failed
 
