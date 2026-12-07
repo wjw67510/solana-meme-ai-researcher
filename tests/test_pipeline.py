@@ -459,7 +459,7 @@ class EarlyRadarTests(unittest.TestCase):
             "priceUsd": "nan",
         })
         self.assertIsNone(result["liquidity_usd"])
-        self.assertEqual(result["volume_24h_usd"], 0.0)
+        self.assertIsNone(result["volume_24h_usd"])
         self.assertEqual(result["token_address"], "")
         self.assertIsNone(result["price_usd"])
         self.assertIn("缺少代币地址", result["risk_flags"])
@@ -474,6 +474,6 @@ class EarlyRadarTests(unittest.TestCase):
             "priceUsd": float("inf"),
         })
         self.assertIsNone(result["liquidity_usd"])
-        self.assertEqual(result["volume_24h_usd"], 0.0)
-        self.assertEqual(result["buys_1h"], 0)
+        self.assertIsNone(result["volume_24h_usd"])
+        self.assertIsNone(result["buys_1h"])
         self.assertIsNone(result["price_usd"])
