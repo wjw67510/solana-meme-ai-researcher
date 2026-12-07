@@ -57,6 +57,15 @@ Launchpad coverage is broader but not uniformly live-verified: Pump.fun, Raydium
 - 名称填写 `AVE_API_KEY`，值粘贴 AVE Cloud 生成的 Key。不要把 Key 发到聊天、写进代码或提交到仓库。
 - 配置后，每轮扫描才会实际读取 AVE 排行榜与合约风险报告；未配置时只运行 DexScreener 公共数据，并在报告/Telegram 状态中明确提示。
 
+## 已推荐代币逐轮回验
+
+- 每次扫描先复查此前进入严格推荐名单的代币，再登记本轮新推荐。
+- 按链 + 完整合约地址隔离，记录推荐时基准价、当前价、当前倍数、历史最高倍数、最大回撤和流动性变化。
+- 代币离开最新发现列表后，最多每轮补查 20 个历史推荐合约的公开交易池；只接受合约地址精确匹配的池子。
+- 价格或流动性大幅异常会在报告中标记“疑似跑路/严重崩盘”并发送去重 Telegram 警报；这只是风险预警，不等于链上确认。
+- 公开行情源查不到、限流或数据缺失时显示“本轮未取得数据”，不会将未知价格/流动性当成零，也不会伪造涨幅倍数。
+- 跟踪状态保存在 `data/recommendation_tracker.json`，告警去重状态保存在 `data/recommendation_followup_alerts.json`。
+
 ## Telegram 新币提醒（可选）
 
 - 配置 GitHub Actions Secrets：`TELEGRAM_BOT_TOKEN` 与 `TELEGRAM_CHAT_ID`。也可直接打开 https://github.com/wjw67510/solana-meme-ai-researcher/settings/secrets/actions 。
