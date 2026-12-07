@@ -346,6 +346,13 @@ def send_recommendation_followup_alerts(
                 row.get("security_alert_pending_reasons") or row.get("security_alert_reasons") or []
             ) if isinstance(value, str) and value
         ]
+        # Backward compatibility for same-run liquidity alerts created before
+        # the durable pending-event migration.
+        liquidity_reason = row.get("liquidity_alert_reason")
+        if row.get("liquidity_alert_this_run") and isinstance(liquidity_reason, str) and liquidity_reason:
+            legacy_liquidity_reason = "流动性警报：" + liquidity_reason
+            if legacy_liquidity_reason not in pending_reasons:
+                pending_reasons.append(legacy_liquidity_reason)
         observed_risks = [
             str(value) for value in (row.get("security_alert_pending_observed_risks") or [])
             if isinstance(value, str) and value
@@ -477,6 +484,25 @@ def send_recommendation_followup_alerts(
             for piece in _split_telegram_message(raw_message)
         ]
 
+    def _build_market_message(row: dict[str, Any]) -> list[str]:
+        token_label = f"【{str(row.get('chain') or '').upper()}】" + "$" + str(row.get("token_symbol") or "未知")
+        lines = [
+            f"📊 上一轮推荐回验结果｜{token_label}",
+            f"合约：{row.get('token_address')}",
+            f"状态：{row.get('status') or '未知'}",
+            f"入选价格：{_money(row.get('entry_price_usd'))}",
+            f"当前价格：{_money(row.get('current_price_usd'))}",
+            f"当前倍数：{row.get('current_multiple') if row.get('current_multiple') is not None else '未知'}x",
+            f"历史最高倍数：{row.get('max_multiple') if row.get('max_multiple') is not None else '未知'}x",
+            f"最大回撤：{row.get('max_drawdown_pct') if row.get('max_drawdown_pct') is not None else '未知'}%",
+            f"流动性变化：{row.get('liquidity_change_pct') if row.get('liquidity_change_pct') is not None else '未知'}%",
+        ]
+        if not row.get("checked_this_run"):
+            lines.append("本轮行情未取得；以上仅为最近一次已保存的回验结果。")
+        else:
+            lines.append("本轮行情已更新。")
+        return _split_telegram_message("\n".join(lines))
+
     def _build_liquidity_message(row: dict[str, Any], reasons: list[str]) -> list[str]:
         token_label = f"【{str(row.get('chain') or '').upper()}】" + "$" + str(row.get("token_symbol") or "未知")
         lines = [
@@ -520,10 +546,12 @@ def send_recommendation_followup_alerts(
             stored_risks = sorted(known_risks)
             stored_reasons = sorted(known_reasons)
         else:
-            messages = (
-                _build_messages(row, security_reasons, observed_risks)
-                if security_reasons or observed_risks else []
-            )
+            if security_reasons or observed_risks:
+                messages = _build_messages(row, security_reasons, observed_risks)
+            elif row.get("checked_this_run") or row.get("attempted_this_run") or include_all:
+                messages = _build_market_message(row)
+            else:
+                messages = []
             if liquidity_reasons:
                 messages.extend(_build_liquidity_message(row, liquidity_reasons))
             stored_risks = sorted(set(observed_risks))
