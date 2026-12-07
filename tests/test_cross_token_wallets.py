@@ -236,5 +236,30 @@ class CrossTokenWalletTests(unittest.TestCase):
             self.assertNotIn("forward_returns", json.loads(path.read_text().strip()))
 
 
+    def test_default_forward_performance_includes_five_minute_horizon_only_after_due_time(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "wallets.jsonl"
+            path.write_text(json.dumps({
+                "chain": "solana", "token_address": "TOKEN", "wallet_address": "W",
+                "price_observed_at": 100, "entry_price_usd": 2.0,
+            }) + "\\n", encoding="utf-8")
+            early = update_wallet_forward_performance(
+                path, [{"chain": "solana", "token_address": "TOKEN", "price_usd": 3.0}],
+                observed_at=399,
+            )
+            self.assertEqual(early["matched_updates"], 0)
+            self.assertNotIn("forward_returns", json.loads(path.read_text().strip()))
+
+            due = update_wallet_forward_performance(
+                path, [{"chain": "solana", "token_address": "TOKEN", "price_usd": 3.0}],
+                observed_at=400,
+            )
+            row = json.loads(path.read_text().strip())
+            self.assertEqual(due["matched_updates"], 1)
+            self.assertEqual(row["forward_returns"]["5m"]["return_pct"], 50.0)
+            self.assertEqual(row["forward_returns"]["5m"]["elapsed_seconds"], 300.0)
+            self.assertEqual(due["wallet_samples"]["W"]["5m"]["sample_count"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()
