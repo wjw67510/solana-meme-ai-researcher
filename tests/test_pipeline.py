@@ -402,8 +402,9 @@ class EarlyTokenDecisionTests(unittest.TestCase):
                         "independent_buyers": 5, "independent_sellers": 2,
                         "wallets": ["buyer-1", "buyer-2", "buyer-3", "buyer-4", "buyer-5", "seller-1", "seller-2"],
                         "net_buy_token_amount": 125, "buy_sell_amount_ratio": 1.8,
-                        "repeat_buyer_rate_pct": 11,
-                        "token_amount_concentration": {"top1_share_pct": 18},
+                        "repeat_buyers": 0, "repeat_buy_transactions": 0,
+                        "repeat_buyer_rate_pct": 0,
+                        "token_amount_concentration": {"top1_share_pct": 20},
                     }},
                 }}
 
