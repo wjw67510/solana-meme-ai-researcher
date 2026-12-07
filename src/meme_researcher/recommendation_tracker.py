@@ -128,6 +128,16 @@ def _risk_flag_identity(value: str) -> str:
     return normalized
 
 
+def _risk_flag_severity(value: str) -> int:
+    """Return an ordered severity for named RugCheck risks; wording is not severity."""
+    normalized = " ".join(str(value).strip().lower().split())
+    if normalized.startswith(("rugcheck 高风险：", "rugcheck high risk:")):
+        return 2
+    if normalized.startswith(("rugcheck 警告：", "rugcheck warning:")):
+        return 1
+    return 0
+
+
 def _security_snapshot(row: dict[str, Any], observed_at: str) -> dict[str, Any] | None:
     """Capture only timestamped, fresh security evidence; never infer safety from missing fields."""
     checked_at = row.get("security_checked_at")
@@ -623,15 +633,23 @@ def update_recommendation_tracker(
             if current_security is not None:
                 critical_reasons = _critical_security_revocation_reasons(current_security)
                 if critical_reasons:
+                    was_revoked = item.get("recommendation_revoked") is True
+                    prior_reasons = {
+                        value.strip()
+                        for value in str(item.get("recommendation_revoked_reason") or "").split("；")
+                        if value.strip()
+                    }
+                    newly_revoked_reasons = [reason for reason in critical_reasons if reason not in prior_reasons]
                     item["recommendation_revoked"] = True
                     revoked_identities.add(identity)
                     item["recommendation_revoked_reason"] = "；".join(critical_reasons)
-                    item["recommendation_revoked_at"] = timestamp
-                    item["recommendation_revoked_this_run"] = True
-                    item["security_alert_reasons"].extend(
-                        "推荐资格撤销：" + reason for reason in critical_reasons
-                    )
-                    item["security_alert_this_run"] = True
+                    item.setdefault("recommendation_revoked_at", timestamp)
+                    item["recommendation_revoked_this_run"] = not was_revoked or bool(newly_revoked_reasons)
+                    if item["recommendation_revoked_this_run"]:
+                        item["security_alert_reasons"].extend(
+                            "推荐资格撤销：" + reason for reason in newly_revoked_reasons or critical_reasons
+                        )
+                        item["security_alert_this_run"] = True
                 previous_flags = set(previous_security.get("risk_flags") or []) if previous_security else set()
                 current_flags = set(current_security.get("risk_flags") or [])
                 current_flag_ids = {
@@ -653,9 +671,26 @@ def update_recommendation_tracker(
                 else:
                     previous_flag_ids = set()
                 new_flag_ids = current_flag_ids - previous_flag_ids if previous_security else set()
+                previous_severity_by_id: dict[str, int] = {}
+                current_severity_by_id: dict[str, int] = {}
+                for value in previous_flags:
+                    risk_id = _risk_flag_identity(value)
+                    previous_severity_by_id[risk_id] = max(
+                        previous_severity_by_id.get(risk_id, 0), _risk_flag_severity(value)
+                    )
+                for value in current_flags:
+                    risk_id = _risk_flag_identity(value)
+                    current_severity_by_id[risk_id] = max(
+                        current_severity_by_id.get(risk_id, 0), _risk_flag_severity(value)
+                    )
+                severity_upgrades = {
+                    risk_id for risk_id, severity in current_severity_by_id.items()
+                    if severity > previous_severity_by_id.get(risk_id, 0)
+                }
+                alert_flag_ids = new_flag_ids | severity_upgrades
                 new_flags = sorted(
                     value for value in current_flags
-                    if _risk_flag_identity(value) in new_flag_ids
+                    if _risk_flag_identity(value) in alert_flag_ids
                 )
                 alert_reasons = list(item.get("security_alert_reasons") or [])
                 if legacy_risk_identity_rebased:
