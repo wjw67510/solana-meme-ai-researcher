@@ -35,7 +35,21 @@ def load_recommendation_targets(path: Path, limit: int = 20) -> list[dict[str, A
         row for row in rows
         if isinstance(row, dict) and row.get("chain") and row.get("token_address")
     ]
-    valid.sort(key=lambda row: str(row.get("last_attempt_at") or row.get("last_checked_at") or row.get("recommended_at") or ""))
+    def _epoch(value: Any) -> float:
+        try:
+            parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            return parsed.timestamp()
+        except (TypeError, ValueError, OverflowError, OSError):
+            return 0.0
+
+    # Always check the newest never-rechecked recommendation first. Once attempted,
+    # rotate older attempts fairly so an unavailable pool cannot monopolize the queue.
+    valid.sort(key=lambda row: (
+        0 if not row.get("last_attempt_at") else 1,
+        -_epoch(row.get("recommended_at")) if not row.get("last_attempt_at") else _epoch(row.get("last_attempt_at")),
+    ))
     return valid[:max(0, min(int(limit), 50))]
 
 
