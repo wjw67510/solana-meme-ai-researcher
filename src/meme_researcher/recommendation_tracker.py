@@ -40,14 +40,27 @@ def _risk_flag_identity(value: str) -> str:
     # Provider-specific named risks must be parsed before generic authority
     # keywords; otherwise distinct RugCheck names containing "mint authority"
     # collapse into the same generic identity.
-    rugcheck_prefixes = (
+    rugcheck_named_prefixes = (
         "rugcheck 高风险：", "rugcheck 警告：",
         "rugcheck high risk:", "rugcheck warning:",
-        "rugcheck：", "rugcheck:",
     )
-    for prefix in rugcheck_prefixes:
+    for prefix in rugcheck_named_prefixes:
         if normalized.startswith(prefix):
             risk_name = normalized[len(prefix):].strip()
+            if risk_name:
+                return f"rugcheck:{risk_name}"
+
+    # RugCheck's generic authority summary describes the same on-chain
+    # permission state as the Solana RPC mirror. Share that identity across
+    # providers to avoid a duplicate alert when RugCheck recovers.
+    rugcheck_generic_prefixes = ("rugcheck：", "rugcheck:")
+    for prefix in rugcheck_generic_prefixes:
+        if normalized.startswith(prefix):
+            risk_name = normalized[len(prefix):].strip()
+            if "mint authority" in risk_name:
+                return "mint_authority_risk"
+            if "freeze authority" in risk_name:
+                return "freeze_authority_risk"
             if risk_name:
                 return f"rugcheck:{risk_name}"
 
@@ -593,23 +606,35 @@ def update_recommendation_tracker(
                     item["security_alert_this_run"] = True
                 previous_flags = set(previous_security.get("risk_flags") or []) if previous_security else set()
                 current_flags = set(current_security.get("risk_flags") or [])
+                current_flag_ids = {
+                    _risk_flag_identity(value) for value in current_flags
+                }
+                legacy_risk_identity_rebased = False
                 if previous_security and isinstance(previous_security.get("risk_flags"), list):
                     # Recompute from source labels so legacy generic IDs migrate
                     # without replaying every unchanged risk as a new alert.
                     previous_flag_ids = {
                         _risk_flag_identity(value) for value in previous_flags
                     }
+                elif previous_security and previous_security.get("risk_flag_ids"):
+                    # Without the old raw labels, a generic ID cannot be mapped
+                    # safely to today's provider-specific names. Re-baseline the
+                    # current state once and emit a data-quality warning instead
+                    # of replaying every current risk as if it were newly added.
+                    previous_flag_ids = set(current_flag_ids)
+                    legacy_risk_identity_rebased = True
                 else:
-                    previous_flag_ids = set(previous_security.get("risk_flag_ids") or []) if previous_security else set()
-                current_flag_ids = {
-                    _risk_flag_identity(value) for value in current_flags
-                }
+                    previous_flag_ids = set()
                 new_flag_ids = current_flag_ids - previous_flag_ids if previous_security else set()
                 new_flags = sorted(
                     value for value in current_flags
                     if _risk_flag_identity(value) in new_flag_ids
                 )
                 alert_reasons = []
+                if legacy_risk_identity_rebased:
+                    alert_reasons.append(
+                        "历史安全快照缺少原始风险标记，无法准确比较新增风险；本轮已重建风险身份基线"
+                    )
                 if new_flags:
                     alert_reasons.append("新增安全风险标记：" + "；".join(new_flags[:6]))
                 previous_invalid = set(previous_security.get("invalid_fields") or []) if previous_security else set()
