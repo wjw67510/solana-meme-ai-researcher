@@ -78,6 +78,63 @@ def decode_raydium_clmm_swap_event(encoded: str) -> dict[str, Any] | None:
     return _decode_raydium_clmm_swap_event_bytes(raw)
 
 
+def _rpc_account_keys(transaction: Any, meta: Any) -> list[str]:
+    message = (
+        ((transaction.get("transaction") or {}).get("message") or {})
+        if isinstance(transaction, dict) else {}
+    )
+    static_keys = message.get("accountKeys") if isinstance(message, dict) else []
+    account_keys: list[str] = []
+    if isinstance(static_keys, list):
+        for key in static_keys:
+            if isinstance(key, str):
+                account_keys.append(key)
+            elif isinstance(key, dict) and isinstance(key.get("pubkey"), str):
+                account_keys.append(key["pubkey"])
+            else:
+                account_keys.append("")
+    loaded = meta.get("loadedAddresses") if isinstance(meta, dict) else None
+    if isinstance(loaded, dict):
+        for section in ("writable", "readonly"):
+            values = loaded.get(section)
+            if isinstance(values, list):
+                account_keys.extend(value if isinstance(value, str) else "" for value in values)
+    return account_keys
+
+
+def _event_channels_available(meta: Any, transaction: Any) -> bool:
+    """Both RPC channels must be explicitly present and structurally complete."""
+    if not isinstance(meta, dict):
+        return False
+    logs = meta.get("logMessages")
+    if not isinstance(logs, list) or any(not isinstance(line, str) for line in logs):
+        return False
+    groups = meta.get("innerInstructions")
+    if not isinstance(groups, list):
+        return False
+    account_keys = _rpc_account_keys(transaction, meta)
+    for group in groups:
+        if not isinstance(group, dict):
+            return False
+        outer_index = group.get("index")
+        instructions = group.get("instructions")
+        if (isinstance(outer_index, bool) or not isinstance(outer_index, int)
+                or outer_index < 0 or not isinstance(instructions, list)):
+            return False
+        for instruction in instructions:
+            if not isinstance(instruction, dict) or not isinstance(instruction.get("data"), str):
+                return False
+            program_id = instruction.get("programId")
+            if isinstance(program_id, str) and program_id:
+                continue
+            program_index = instruction.get("programIdIndex")
+            if (isinstance(program_index, bool) or not isinstance(program_index, int)
+                    or program_index < 0 or program_index >= len(account_keys)
+                    or not account_keys[program_index]):
+                return False
+    return True
+
+
 def _raydium_events_from_logs(log_messages: Any) -> list[dict[str, Any]]:
     if not isinstance(log_messages, list):
         return []
@@ -127,27 +184,7 @@ def _raydium_events_from_inner_instructions(
     groups = meta.get("innerInstructions")
     if not isinstance(groups, list):
         return []
-    message = (
-        ((transaction.get("transaction") or {}).get("message") or {})
-        if isinstance(transaction, dict) else {}
-    )
-    static_keys = message.get("accountKeys") if isinstance(message, dict) else []
-    account_keys: list[str] = []
-    if isinstance(static_keys, list):
-        for key in static_keys:
-            if isinstance(key, str):
-                account_keys.append(key)
-            elif isinstance(key, dict) and isinstance(key.get("pubkey"), str):
-                account_keys.append(key["pubkey"])
-            else:
-                account_keys.append("")
-    loaded = meta.get("loadedAddresses")
-    if isinstance(loaded, dict):
-        for section in ("writable", "readonly"):
-            values = loaded.get(section)
-            if isinstance(values, list):
-                account_keys.extend(value if isinstance(value, str) else "" for value in values)
-
+    account_keys = _rpc_account_keys(transaction, meta)
     events: list[dict[str, Any]] = []
     for group in groups:
         if not isinstance(group, dict) or not isinstance(group.get("instructions"), list):
@@ -276,11 +313,13 @@ def attach_raydium_clmm_event_ids(
             isinstance(log_messages, list)
             and any(isinstance(line, str) and "log truncated" in line.lower() for line in log_messages)
         )
-        log_events = [] if truncated_logs else _raydium_events_from_logs(log_messages)
+        if not _event_channels_available(meta, transaction) or truncated_logs:
+            continue
+        log_events = _raydium_events_from_logs(log_messages)
         cpi_events = _raydium_events_from_inner_instructions(meta, transaction)
         # If both event channels contain data, we cannot prove they are a
         # duplicate view of the same swaps. Treat the transaction as ambiguous.
-        events = [] if truncated_logs or (log_events and cpi_events) else (log_events or cpi_events)
+        events = [] if log_events and cpi_events else (log_events or cpi_events)
         pool_events = [
             event for event in events
             if event.get("pool_state") == pool_address and isinstance(event.get("sender"), str)
