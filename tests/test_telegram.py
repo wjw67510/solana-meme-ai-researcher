@@ -377,7 +377,7 @@ class RadarActivityAlertTests(unittest.TestCase):
         row = {
             "gecko_new_pool": True, "chain": "base", "token_address": "0xearly",
             "token_symbol": "EARLY", "token_name": "Early pool",
-            "pool_age_hours": 0.08, "token_age_hours": 0.08, "liquidity_usd": 12000,
+            "pool_age_hours": 0.0, "token_age_hours": 0.08, "token_age_hours": 0.08, "liquidity_usd": 12000,
             "buyers_5m": 8, "buys_5m": 9, "sells_5m": 3,
             "price_change_5m_pct": 8.5, "price_change_15m_pct": 12,
         }
@@ -391,7 +391,7 @@ class RadarActivityAlertTests(unittest.TestCase):
                 result = send_radar_activity_alerts([row], Path(folder) / "radar.json")
         self.assertEqual(result["status"], "sent")
         self.assertIn("新池早期", calls[0])
-        self.assertIn("池龄：4.8 分钟", calls[0])
+        self.assertIn("交易池年龄：4.8 分钟", calls[0])
         self.assertEqual(calls[1], "0xearly")
 
     def test_first_minutes_radar_rejects_weak_buy_side(self):
@@ -402,7 +402,7 @@ class RadarActivityAlertTests(unittest.TestCase):
 
         row = {
             "gecko_new_pool": True, "chain": "solana", "token_address": "MintWeak",
-            "token_symbol": "WEAK", "pool_age_hours": 0.08, "token_age_hours": 0.08, "liquidity_usd": 12000,
+            "token_symbol": "WEAK", "pool_age_hours": 0.0, "token_age_hours": 0.08, "token_age_hours": 0.08, "liquidity_usd": 12000,
             "buyers_5m": 4, "buys_5m": 5, "sells_5m": 4,
         }
         env = {"TELEGRAM_BOT_TOKEN": "test", "TELEGRAM_CHAT_ID": "chat"}
@@ -422,7 +422,7 @@ class RadarActivityAlertTests(unittest.TestCase):
         row = {
             "gecko_new_pool": True, "chain": "bsc", "token_address": "0xabc",
             "token_symbol": "ALM", "token_name": "Example",
-            "pool_age_hours": 1.0, "token_age_hours": 1.0, "liquidity_usd": 12000, "buyers_5m": 2, "buys_5m": 2, "sells_5m": 1,
+            "pool_age_hours": 1., "token_age_hours": 1.0, "token_age_hours": 1.0, "liquidity_usd": 12000, "buyers_5m": 2, "buys_5m": 2, "sells_5m": 1,
             "price_change_5m_pct": 12.5, "price_change_15m_pct": 20
         }
         calls = []
@@ -450,7 +450,7 @@ class RadarActivityAlertTests(unittest.TestCase):
 
         base = {
             "chain": "base", "token_address": "0xb0cfd5a47237772f4f72ec0e3645dd3ff8172d9c",
-            "token_symbol": "XCHAT", "pool_age_hours": 17.7 / 60, "liquidity_usd": 9900,
+            "token_symbol": "XCHAT", "pool_age_hours": 17.7, "token_age_hours": 17.7 / 60, "liquidity_usd": 9900,
             "buyers_5m": 13, "buys_5m": 14, "sells_5m": 8,
             "price_change_5m_pct": -99.99, "price_change_15m_pct": -99.99,
         }
@@ -469,7 +469,7 @@ class RadarActivityAlertTests(unittest.TestCase):
 
         base = {
             "chain": "base", "token_address": "0xcrash", "token_symbol": "CRASH",
-            "pool_age_hours": 0.8, "token_age_hours": 0.8, "liquidity_usd": 12000,
+            "pool_age_hours": 0., "token_age_hours": 0.8, "token_age_hours": 0.8, "liquidity_usd": 12000,
             "buyers_5m": 8, "buys_5m": 9, "sells_5m": 3,
         }
         env = {"TELEGRAM_BOT_TOKEN": "test", "TELEGRAM_CHAT_ID": "chat"}
@@ -494,7 +494,7 @@ class RadarActivityAlertTests(unittest.TestCase):
 
         base = {
             "chain": "base", "token_address": "0xrecover-observation", "token_symbol": "REC",
-            "pool_age_hours": 0.8, "token_age_hours": 0.8, "liquidity_usd": 12000,
+            "pool_age_hours": 0., "token_age_hours": 0.8, "token_age_hours": 0.8, "liquidity_usd": 12000,
             "buyers_5m": 8, "buys_5m": 9, "sells_5m": 3,
             "price_change_5m_pct": -99.99,
         }
@@ -521,7 +521,7 @@ class RadarActivityAlertTests(unittest.TestCase):
         from meme_researcher.telegram import send_radar_activity_alerts
         row = {
             "chain": "ethereum", "token_address": "0xold-pei", "token_symbol": "PEI",
-            "pool_age_hours": 33.2 / 60, "token_age_hours": 15 * 24 + 6,
+            "pool_age_hours": 33.2, "token_age_hours": 33.2 / 60, "token_age_hours": 15 * 24 + 6,
             "liquidity_usd": 3800, "buyers_5m": 6, "buys_5m": 7, "sells_5m": 4,
             "price_change_5m_pct": 78.01, "price_change_15m_pct": 323.83,
         }
@@ -539,7 +539,7 @@ class RadarActivityAlertTests(unittest.TestCase):
         from meme_researcher.telegram import send_radar_activity_alerts
         row = {
             "chain": "base", "token_address": "0xunknown-age", "token_symbol": "UNKNOWN",
-            "pool_age_hours": 0.2, "liquidity_usd": 12000,
+            "pool_age_hours": 0.2, "token_age_hours": 0.2, "liquidity_usd": 12000,
             "buyers_5m": 8, "buys_5m": 9, "sells_5m": 3,
             "price_change_5m_pct": 8.0, "price_change_15m_pct": 12.0,
         }
@@ -560,7 +560,7 @@ class RadarWalletFlowFallbackTests(unittest.TestCase):
         row = {
             "chain": "solana", "token_address": "MintFromLaunchpad",
             "token_symbol": "FLOW", "token_name": "Launchpad pool",
-            "pool_age_hours": 0.8, "liquidity_usd": 12000,
+            "pool_age_hours": 0.8, "token_age_hours": 0.8, "liquidity_usd": 12000,
             "wallet_flow": {"windows": {
                 "5m": {"independent_buyers": 3, "buy_transactions": 4, "sell_transactions": 1},
                 "15m": {"independent_buyers": 5, "buy_transactions": 8, "sell_transactions": 3},
@@ -589,7 +589,7 @@ class RadarWalletFlowFallbackTests(unittest.TestCase):
 
         row = {
             "chain": "base", "token_address": "0xunknown-sells",
-            "pool_age_hours": 1.0, "liquidity_usd": 12000,
+            "pool_age_hours": 1.0, "token_age_hours": 1.0, "liquidity_usd": 12000,
             "wallet_flow": {"windows": {
                 "5m": {"independent_buyers": 5, "buy_transactions": 9},
             }},
@@ -617,7 +617,7 @@ class RadarDataQualityGateTests(unittest.TestCase):
     def _base(self):
         return {
             "chain": "base", "token_address": "0xquality", "token_symbol": "QUALITY",
-            "pool_age_hours": 0.8, "liquidity_usd": 12000,
+            "pool_age_hours": 0.8, "token_age_hours": 0.8, "liquidity_usd": 12000,
             "buyers_5m": 8, "buys_5m": 9, "sells_5m": 3,
             "price_change_5m_pct": 3.0, "price_change_15m_pct": 5.0,
         }
@@ -676,7 +676,7 @@ class RadarIntegratedFlowQualityTests(unittest.TestCase):
     def _base(self):
         return {
             "chain": "base", "token_address": "0xquality-integrated", "token_symbol": "QUALITY",
-            "pool_age_hours": 0.8, "liquidity_usd": 12000,
+            "pool_age_hours": 0.8, "token_age_hours": 0.8, "liquidity_usd": 12000,
             "buyers_5m": 8, "buys_5m": 9, "sells_5m": 3,
             "price_change_5m_pct": 3.0, "price_change_15m_pct": 5.0,
             "wallet_flow": {"windows": {"5m": {
