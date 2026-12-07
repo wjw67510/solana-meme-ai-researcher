@@ -167,7 +167,7 @@ def send_recommendation_followup_alerts(
     records = summary.get("records") or []
     urgent = [
         row for row in records
-        if row.get("security_alert_this_run") or (
+        if row.get("security_alert_this_run") or row.get("liquidity_alert_this_run") or (
             (row.get("checked_this_run") or (include_all and row.get("attempted_this_run"))) and (
                 include_all
                 or row.get("status") == "疑似跑路/严重崩盘"
@@ -189,7 +189,8 @@ def send_recommendation_followup_alerts(
         key = f"{row.get('chain')}:{row.get('token_address')}"
         signature = (
             f"{row.get('status')}|{row.get('current_multiple')}|{row.get('liquidity_change_pct')}|"
-            f"{'；'.join(row.get('security_alert_reasons') or [])}"
+            f"{'；'.join(row.get('security_alert_reasons') or [])}|"
+            f"{row.get('liquidity_interval_change_pct')}|{row.get('liquidity_alert_reason')}"
         )
         if state.get(key) == signature:
             continue
@@ -201,7 +202,8 @@ def send_recommendation_followup_alerts(
             f"推荐基准价：{row.get('entry_price_usd') if row.get('entry_price_usd') is not None else '未知'}",
             f"最近有效价格：{row.get('current_price_usd') if row.get('current_price_usd') is not None else '未知'}",
             f"当前倍数：{row.get('current_multiple') if row.get('current_multiple') is not None else '未知'}x；历史最高：{row.get('max_multiple') if row.get('max_multiple') is not None else '未知'}x",
-            f"最大回撤：{row.get('max_drawdown_pct') if row.get('max_drawdown_pct') is not None else '未知'}%；流动性变化：{row.get('liquidity_change_pct') if row.get('liquidity_change_pct') is not None else '未知'}%",
+            f"最大回撤：{row.get('max_drawdown_pct') if row.get('max_drawdown_pct') is not None else '未知'}%；相对推荐时流动性变化：{row.get('liquidity_change_pct') if row.get('liquidity_change_pct') is not None else '未知'}%",
+            f"短时流动性变化：{row.get('liquidity_interval_change_pct') if row.get('liquidity_interval_change_pct') is not None else '未知'}% / {row.get('liquidity_interval_minutes') if row.get('liquidity_interval_minutes') is not None else '未知'}分钟；警报：{row.get('liquidity_alert_reason') or '无'}",
             f"合约：{row.get('token_address')}",
             f"安全复核：{(row.get('security_review') or {}).get('status') or '未知'}；完整检查={((row.get('security_review') or {}).get('complete'))}",
             f"本轮安全数据：{row.get('security_review_status') or ('已更新' if row.get('security_review_checked_this_run') else '未取得新复核')}",
