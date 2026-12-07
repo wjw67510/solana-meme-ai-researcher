@@ -66,6 +66,45 @@ def _forward_summary(cohort: list[dict[str, Any]]) -> dict[str, Any]:
     return summary
 
 
+def _pool_timing(item: dict[str, Any], now: datetime) -> dict[str, Any]:
+    """Capture pool age/creation only from explicit provider evidence."""
+    created = None
+    source = None
+    raw_created = item.get("pool_created_at_unix")
+    if raw_created is not None and not isinstance(raw_created, bool):
+        try:
+            seconds = float(raw_created)
+            if math.isfinite(seconds) and seconds > 0:
+                candidate = datetime.fromtimestamp(seconds, timezone.utc)
+                if candidate <= now:
+                    created, source = candidate, "provider_pool_created_at"
+        except (TypeError, ValueError, OverflowError, OSError):
+            pass
+    if created is None:
+        age = item.get("pool_age_hours")
+        if age is not None and not isinstance(age, bool):
+            try:
+                hours = float(age)
+                if math.isfinite(hours) and 0 <= hours <= 24 * 365:
+                    created, source = now - timedelta(hours=hours), "derived_from_provider_pool_age"
+            except (TypeError, ValueError, OverflowError):
+                pass
+    if created is None:
+        return {
+            "pool_created_at": None,
+            "pool_age_hours_at_first_observation": None,
+            "discovery_lag_seconds": None,
+            "discovery_lag_source": "unknown",
+        }
+    lag = max(0.0, (now - created).total_seconds())
+    return {
+        "pool_created_at": created.isoformat(),
+        "pool_age_hours_at_first_observation": round(lag / 3600, 4),
+        "discovery_lag_seconds": round(lag, 1),
+        "discovery_lag_source": source,
+    }
+
+
 def update_golden_tracker(
     path: Path,
     results: list[dict[str, Any]],
@@ -135,6 +174,7 @@ def update_golden_tracker(
                 "symbol": item.get("token_symbol", "N/A"),
                 "name": item.get("token_name", "Unknown"),
                 "first_seen_at": now.isoformat(),
+                **_pool_timing(item, now),
                 "initial_market_cap_usd": metric,
                 "peak_market_cap_usd": metric,
                 "peak_at": now.isoformat(),
@@ -144,6 +184,12 @@ def update_golden_tracker(
             }
             tokens[key] = row
             new_count += 1
+
+        # Enrich old records once when a source later supplies pool timing.
+        if row.get("pool_created_at") is None:
+            timing = _pool_timing(item, now)
+            if timing.get("pool_created_at") is not None:
+                row.update(timing)
 
         # Never mix market-cap observations with FDV proxies for the same token.
         if row.get("metric") != metric_name:
