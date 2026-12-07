@@ -156,6 +156,25 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("平均 -25.0%", text)
         self.assertIn("不是可成交收益", text)
 
+    def test_missing_market_metrics_are_reported_as_unknown_not_zero(self):
+        from meme_researcher.decision import assess_token
+        result = assess_token({
+            "pool_age_hours": 1,
+            "liquidity_usd": 50000,
+            "volume_24h_usd": None,
+            "buys_24h": None,
+            "sells_24h": None,
+            "price_change_24h_pct": None,
+            "price_change_1h_pct": None,
+            "risk_flags": [],
+        })
+        joined = "；".join(result["objections"])
+        self.assertIn("24小时成交量数据未知", joined)
+        self.assertIn("24小时买入/卖出笔数数据未知", joined)
+        self.assertIn("24小时价格变化数据未知", joined)
+        self.assertNotIn("24小时成交量低于USD 10,000", joined)
+        self.assertNotIn("24小时买卖活跃度低于80笔", joined)
+
     def test_extreme_price_move_never_enters_shortlist(self):
         from meme_researcher.decision import assess_token
         x = {"pool_age_hours": 1, "liquidity_usd": 50000, "volume_24h_usd": 50000,
