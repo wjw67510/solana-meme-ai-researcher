@@ -115,7 +115,7 @@ class EarlyWalletFlowTests(unittest.TestCase):
         self.assertIn("decoded_native_transfers", result["missing"])
 
     def test_valid_funding_edges_cover_24_hour_window_boundaries(self):
-        for transfer_ts in (92800, 13600, 100000):
+        for transfer_ts in (92800, 13600):
             with self.subTest(transfer_timestamp=transfer_ts):
                 result = analyze_early_wallet_flow([
                     {"timestamp": 100000, "wallet_address": "A", "side": "buy", "token_delta": 1,
@@ -127,7 +127,7 @@ class EarlyWalletFlowTests(unittest.TestCase):
                 self.assertNotIn("decoded_native_transfers", result["missing"])
 
     def test_funding_edges_outside_24_hour_window_are_rejected(self):
-        for transfer_ts in (13599, 100001):
+        for transfer_ts in (13599, 100000, 100001):
             with self.subTest(transfer_timestamp=transfer_ts):
                 result = analyze_early_wallet_flow([
                     {"timestamp": 100000, "wallet_address": "A", "side": "buy", "token_delta": 1,
