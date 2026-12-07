@@ -328,7 +328,7 @@ class HistoryEvidenceValidationTests(unittest.TestCase):
         ]
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "history.jsonl"
-            path.write_text("".join(json.dumps(row) + "\\n" for row in rows), encoding="utf-8")
+            path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
             result = compare_candidate_rechecks(path, [{
                 "chain": "solana", "token_address": "MintMultiBase", "buys_1h": 15, "sells_1h": 10
             }], now=now)
@@ -347,7 +347,7 @@ class HistoryEvidenceValidationTests(unittest.TestCase):
             for invalid in invalid_values:
                 with self.subTest(field=field, value=repr(invalid)), tempfile.TemporaryDirectory() as folder:
                     path = Path(folder) / "history.jsonl"
-                    path.write_text(json.dumps(baseline) + "\\n", encoding="utf-8")
+                    path.write_text(json.dumps(baseline) + "\n", encoding="utf-8")
                     current = {"chain": "solana", "token_address": "MintInvalidCurrent",
                                "buys_1h": 15, "sells_1h": 10}
                     current[field] = invalid
@@ -359,7 +359,7 @@ class HistoryEvidenceValidationTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "history.jsonl"
-            path.write_text(json.dumps(baseline) + "\\n", encoding="utf-8")
+            path.write_text(json.dumps(baseline) + "\n", encoding="utf-8")
             valid_zero = compare_candidate_rechecks(path, [{
                 "chain": "solana", "token_address": "MintInvalidCurrent",
                 "buys_1h": 0, "sells_1h": 10,
