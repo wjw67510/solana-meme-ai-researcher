@@ -391,6 +391,30 @@ class EarlyTokenDecisionTests(unittest.TestCase):
         self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
         self.assertTrue(any("5分钟买卖方向与独立钱包同时显示卖压" in item for item in result["objections"]))
 
+    def test_synchronized_shared_funder_sells_reduce_score_and_are_explained(self):
+        from meme_researcher.decision import assess_token
+        base = self.candidate(1.0)
+        baseline = assess_token(base)
+        linked = self.candidate(1.0)
+        linked["wallet_flow"] = {
+            "wallet_behavior": {
+                "shared_funder_early_seller_sync_clusters": [{
+                    "funder_wallet": "FUNDER",
+                    "seller_wallets": ["A", "B", "C"],
+                    "seller_count": 3,
+                    "first_to_last_sell_spread_seconds": 75.0,
+                    "window_seconds": 120,
+                    "interpretation": "共同资金来源下的早期买家出现接近时间的卖出；仅为关联线索，不证明同一控制人",
+                }],
+                "shared_funder_early_seller_clusters": {},
+            },
+            "windows": {},
+        }
+        result = assess_token(linked)
+        self.assertEqual(result["gem_score"], baseline["gem_score"] - 8)
+        self.assertEqual(len(result["wallet_risk"]["synchronized_shared_funder_sell_clusters"]), 1)
+        self.assertTrue(any("集中卖出" in item and "不证明同一控制人" in item for item in result["objections"]))
+
     def test_five_minute_volume_share_can_confirm_acceleration(self):
         from meme_researcher.decision import assess_token
         x = self.candidate(1.0)
