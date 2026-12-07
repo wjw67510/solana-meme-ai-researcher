@@ -370,5 +370,25 @@ class HistoryEvidenceValidationTests(unittest.TestCase):
         self.assertEqual(valid_zero["buy_pressure_delta_pct"], -100.0)
 
 
+    def test_buy_pressure_is_not_compared_across_different_pools(self):
+        now = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
+        row = {"generated_at": "2026-12-07T11:00:00+00:00", "results": [{
+            "chain": "solana", "token_address": "MintPoolSwitch",
+            "pair_address": "OldPool", "buys_1h": 30, "sells_1h": 10,
+        }]}
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "history.jsonl"
+            path.write_text(json.dumps(row) + "\n", encoding="utf-8")
+            observation = compare_candidate_rechecks(path, [{
+                "chain": "solana", "token_address": "MintPoolSwitch",
+                "pair_address": "NewPool", "buys_1h": 0, "sells_1h": 10,
+            }], now=now)["observations"][0]
+        self.assertFalse(observation["buy_pressure_evaluated"])
+        self.assertIsNone(observation["buy_pressure_delta_pct"])
+        self.assertIsNone(observation["buy_pressure_baseline_timestamp"])
+        self.assertIn("同一交易池", observation["buy_pressure_comparison_scope"])
+
+
+
 if __name__ == "__main__":
     unittest.main()
