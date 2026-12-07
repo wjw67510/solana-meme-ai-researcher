@@ -395,6 +395,7 @@ class StrictGoldenGateTests(unittest.TestCase):
     def test_wallet_flow_deduplication_count_must_balance(self):
         candidate = strong_candidate(security_checked=True)
         coverage = candidate["wallet_flow"]["observation_coverage"]
+        coverage["source_rows_received"] = 8
         coverage["valid_swap_rows_before_dedup"] = 8
         coverage["unique_swap_rows_counted"] = 7
         coverage["duplicate_swap_events_removed"] = 0
