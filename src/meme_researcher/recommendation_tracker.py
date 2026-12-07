@@ -44,7 +44,28 @@ def _risk_flag_identity(value: str) -> str:
         return "mint_authority_risk"
     if "freeze authority" in normalized:
         return "freeze_authority_risk"
-    return normalized.split("：", 1)[0].split(":", 1)[0].strip()
+
+    # GoPlus emits one flag per permission field. Keep the field name in the
+    # identity so a newly enabled permission is not hidden by an earlier flag.
+    goplus_prefixes = ("goplus solana 风险信号：", "goplus solana 风险信号:")
+    for prefix in goplus_prefixes:
+        if normalized.startswith(prefix):
+            field = normalized[len(prefix):].split("=", 1)[0].strip()
+            if field:
+                return f"goplus_solana:{field}"
+
+    # RugCheck's severity label may change while the underlying named risk
+    # remains the same. Use the risk name, not the generic provider prefix.
+    rugcheck_prefixes = ("rugcheck 高风险：", "rugcheck 警告：", "rugcheck high risk:", "rugcheck warning:")
+    for prefix in rugcheck_prefixes:
+        if normalized.startswith(prefix):
+            risk_name = normalized[len(prefix):].strip()
+            if risk_name:
+                return f"rugcheck:{risk_name}"
+
+    # Unknown flags retain their full normalized text. Collapsing them to a
+    # provider prefix would make unrelated risks share one identity.
+    return normalized
 
 
 def _security_snapshot(row: dict[str, Any], observed_at: str) -> dict[str, Any] | None:
