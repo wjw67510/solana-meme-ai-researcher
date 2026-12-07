@@ -682,6 +682,8 @@ class RecommendationTrackerTests(unittest.TestCase):
             self.assertEqual(evidence["contract_source_group"], "verified_open_source")
             self.assertEqual(evidence["security_audit_group"], "complete")
             self.assertEqual(evidence["entry_liquidity_usd"], 25000)
+            self.assertEqual(evidence["entry_liquidity_group"], "10k_to_50k")
+            self.assertEqual(evidence["captured_at"], "2026-12-07T00:00:00+00:00")
             self.assertIn("outcome_attribution", result)
 
 
