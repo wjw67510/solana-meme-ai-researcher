@@ -197,10 +197,13 @@ def update_golden_tracker(
         key: row for key, row in tokens.items()
         if (
             (first_seen := _dt(row.get("first_seen_at"))) is not None
-            and first_seen <= now
             and (
-                first_seen >= keep
-                or ((last_seen := _dt(row.get("last_seen_at"))) is not None and last_seen <= now and last_seen >= keep)
+                first_seen > now
+                or first_seen >= keep
+                or (
+                    (last_seen := _dt(row.get("last_seen_at"))) is not None
+                    and (last_seen > now or last_seen >= keep)
+                )
             )
         )
     }
