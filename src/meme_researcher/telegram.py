@@ -307,17 +307,24 @@ def send_no_recommendation_digest(report: dict[str, Any], state_path: Path, cool
     except (OSError, ValueError):
         state = {}
     now = datetime.now(timezone.utc)
-    last_sent = state.get("last_sent_at") or state.get("last_attempt_at")
-    if last_sent:
-        try:
-            previous = datetime.fromisoformat(str(last_sent).replace("Z", "+00:00"))
-            if previous.tzinfo is None:
+    # Cool down from the latest successful send OR attempted send. A failed or
+    # uncertain delivery must not allow a rapid retry just because an older
+    # successful-send timestamp is still present.
+    cooldown_values = []
+    for field in ("last_sent_at", "last_attempt_at"):
+        raw_timestamp = state.get(field)
+        if raw_timestamp:
+            try:
+                parsed = datetime.fromisoformat(str(raw_timestamp).replace("Z", "+00:00"))
+                if parsed.tzinfo is None:
+                    return {"status": "invalid_cooldown_state", "sent": 0}
+                cooldown_values.append((parsed.astimezone(timezone.utc), raw_timestamp))
+            except (TypeError, ValueError, OverflowError):
                 return {"status": "invalid_cooldown_state", "sent": 0}
-            previous = previous.astimezone(timezone.utc)
-            if (now - previous).total_seconds() < max(1, cooldown_hours) * 3600:
-                return {"status": "cooldown", "sent": 0, "last_sent_at": last_sent}
-        except (TypeError, ValueError, OverflowError):
-            return {"status": "invalid_cooldown_state", "sent": 0}
+    if cooldown_values:
+        previous, previous_raw = max(cooldown_values, key=lambda item: item[0])
+        if (now - previous).total_seconds() < max(1, cooldown_hours) * 3600:
+            return {"status": "cooldown", "sent": 0, "last_attempt_or_sent_at": previous_raw}
 
     by_chain = summary.get("by_chain") or {}
     diagnostics = summary.get("diagnostics") or {}
