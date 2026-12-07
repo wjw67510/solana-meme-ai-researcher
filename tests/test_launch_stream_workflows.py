@@ -25,7 +25,7 @@ class LaunchStreamWorkflowPersistenceTests(unittest.TestCase):
         for workflow in WORKFLOWS:
             with self.subTest(workflow=workflow):
                 content = (Path(__file__).resolve().parents[1] / workflow).read_text(encoding="utf-8")
-                match = re.search(r"(?m)^  group: ([^\\n]+)$", content)
+                match = re.search(r"(?m)^  group: (.+)$", content)
                 self.assertIsNotNone(match)
                 groups.append(match.group(1))
                 self.assertIn("  cancel-in-progress: false", content)
