@@ -1416,9 +1416,11 @@ def main() -> int:
         summary["status"] = "STRONG_CANDIDATES_AVAILABLE" if summary["top_candidates"] else "NO_STRONG_CANDIDATES"
         for chain, chain_decision in (summary.get("by_chain") or {}).items():
             candidates = chain_decision.get("top_candidates") or []
-            chain_decision["top_candidates"], _ = filter_revoked_candidates(candidates, revoked, default_chain=chain)
+            chain_decision["top_candidates"], chain_excluded = filter_revoked_candidates(candidates, revoked, default_chain=chain)
             if "shortlist_count" in chain_decision:
-                chain_decision["shortlist_count"] = len(chain_decision["top_candidates"])
+                chain_decision["shortlist_count"] = max(
+                    0, int(chain_decision.get("shortlist_count") or 0) - chain_excluded
+                )
         if isinstance(report.get("scan_audit"), dict):
             report["scan_audit"]["recommendation_count"] = sum(
                 int(item.get("shortlist_count") or 0)
