@@ -948,7 +948,9 @@ class RadarIntegratedFlowQualityTests(unittest.TestCase):
             self.assertEqual(failed["status"], "partial_or_failed")
             self.assertEqual(failed["sent"], 0)
             self.assertEqual(failed["sent_identities"], [])
-            self.assertFalse(state.exists())
+            # Failed sends retain an incomplete checkpoint so the next run can
+            # resume the same alert without losing the pending security evidence.
+            self.assertTrue(state.exists())
 
             with patch("meme_researcher.telegram._send_text", return_value={"status": "sent"}) as mocked:
                 sent = send_recommendation_followup_alerts(summary, state)
