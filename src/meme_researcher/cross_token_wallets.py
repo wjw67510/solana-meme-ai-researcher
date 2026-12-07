@@ -289,9 +289,23 @@ def update_wallet_forward_performance(
                 "worst_observed_token_return_pct": round(min(values), 3),
                 "evidence_grade": "PRELIMINARY" if len(values) < 5 else "OBSERVED_5_PLUS",
             }
+    # Backward-compatible address-only aliases are emitted only when the
+    # address occurs on exactly one chain. If the same text exists on multiple
+    # chains, no ambiguous legacy alias is created.
+    wallets_by_address: dict[str, list[tuple[str, dict[str, list[float]]]]] = {}
+    for (chain, wallet), horizon_data in by_wallet.items():
+        wallets_by_address.setdefault(wallet, []).append((chain, horizon_data))
+    for wallet, entries in wallets_by_address.items():
+        if len(entries) == 1:
+            _chain, horizon_data = entries[0]
+            profiles[wallet] = {
+                label: profiles[f"{_chain}:{wallet}"]["horizons"][label]
+                for label in horizon_data
+            }
+
     return {
-        "status": "observed" if profiles else "awaiting_horizon_data",
-        "wallets_with_horizon_data": len(profiles),
+        "status": "observed" if by_wallet else "awaiting_horizon_data",
+        "wallets_with_horizon_data": len(by_wallet),
         "matched_updates": updated,
         "malformed_history_rows": history["malformed_rows"],
         "wallet_samples": profiles,
