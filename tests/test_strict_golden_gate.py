@@ -32,11 +32,57 @@ def strong_candidate(security_checked=True):
         "ave_security_missing_fields": [] if security_checked else ["is_honeypot"],
         "ave_security_status": "已取得 AVE 合约风险报告；仍需人工复核" if security_checked else None,
         "ave_risk_flags": [],
+        "rugcheck_lp_locked_pct": 100,
+        "goplus_lp_holder_analysis": {"lock_coverage_complete": True, "locked_lp_share_pct": 100},
         "research_score": 80,
     }
 
 
 class StrictGoldenGateTests(unittest.TestCase):
+
+    def test_unknown_solana_lp_lock_blocks_recommendation(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate.pop("rugcheck_lp_locked_pct")
+        result = assess_token(candidate)
+        self.assertEqual(result["gem_grade"], "NO_RECOMMENDATION")
+        self.assertTrue(any("LP 锁仓比例未知" in item for item in result["objections"]))
+
+    def test_low_solana_lp_lock_blocks_recommendation(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["rugcheck_lp_locked_pct"] = 72
+        result = assess_token(candidate)
+        self.assertEqual(result["gem_grade"], "NO_RECOMMENDATION")
+        self.assertTrue(any("低于90%严格门槛" in item for item in result["objections"]))
+
+    def test_unknown_evm_lp_lock_coverage_blocks_recommendation(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["chain"] = "base"
+        candidate["goplus_lp_holder_analysis"] = {"lock_coverage_complete": False, "locked_lp_share_pct": 100}
+        result = assess_token(candidate)
+        self.assertEqual(result["gem_grade"], "NO_RECOMMENDATION")
+        self.assertTrue(any("LP 持有人锁仓覆盖不完整" in item for item in result["objections"]))
+
+    def test_low_evm_lp_lock_share_blocks_recommendation(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["chain"] = "bsc"
+        candidate["goplus_lp_holder_analysis"] = {"lock_coverage_complete": True, "locked_lp_share_pct": 45}
+        result = assess_token(candidate)
+        self.assertEqual(result["gem_grade"], "NO_RECOMMENDATION")
+        self.assertTrue(any("低于90%严格门槛" in item for item in result["objections"]))
+
+    def test_creator_concentration_blocks_recommendation(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["ave_creator_percent"] = 12
+        result = assess_token(candidate)
+        self.assertEqual(result["gem_grade"], "NO_RECOMMENDATION")
+        self.assertTrue(any("创建者持仓达到" in item for item in result["objections"]))
+
+    def test_top10_holder_concentration_blocks_recommendation(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["ave_top10_holder_percent"] = 65
+        result = assess_token(candidate)
+        self.assertEqual(result["gem_grade"], "NO_RECOMMENDATION")
+        self.assertTrue(any("前10持有人合计达到" in item for item in result["objections"]))
 
     def test_ave_explicit_high_risk_flag_blocks_strong_candidate(self):
         candidate = strong_candidate(security_checked=True)
