@@ -471,5 +471,89 @@ class StrictGoldenGateTests(unittest.TestCase):
         self.assertTrue(any("GMGN Rug风险比例超出有效范围" in item for item in result["objections"]))
 
 
+    def test_malformed_creator_holder_and_lp_percentages_hard_block(self):
+        cases = (
+            ("ave_creator_percent", "NaN", "AVE创建者持仓比例"),
+            ("ave_creator_percent", True, "AVE创建者持仓比例"),
+            ("ave_creator_percent", 101, "AVE创建者持仓比例"),
+            ("ave_top10_holder_percent", "unknown", "AVE前10持有人比例"),
+            ("ave_top10_holder_percent", -0.1, "AVE前10持有人比例"),
+            ("rugcheck_lp_locked_pct", "not-reported", "RugCheck LP锁仓比例"),
+            ("rugcheck_lp_locked_pct", float("inf"), "RugCheck LP锁仓比例"),
+            ("rugcheck_lp_locked_pct", 100.1, "RugCheck LP锁仓比例"),
+        )
+        for key, value, label in cases:
+            with self.subTest(key=key, value=value):
+                candidate = strong_candidate(security_checked=True)
+                candidate[key] = value
+                result = assess_token(candidate)
+                self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+                self.assertTrue(any(label in item and "数据质量硬拦截" in item for item in result["objections"]))
+
+    def test_malformed_goplus_lp_share_hard_blocks_even_with_complete_coverage(self):
+        for value in ("NaN", True, -1, 100.01):
+            with self.subTest(value=value):
+                candidate = strong_candidate(security_checked=True)
+                candidate["chain"] = "base"
+                candidate["goplus_lp_holder_analysis"] = {
+                    "lock_coverage_complete": True,
+                    "locked_lp_share_pct": value,
+                }
+                result = assess_token(candidate)
+                self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+                self.assertTrue(any("GoPlus LP锁定份额" in item for item in result["objections"]))
+
+    def test_valid_zero_holder_percentages_and_full_lp_lock_remain_numeric(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["ave_creator_percent"] = 0
+        candidate["ave_top10_holder_percent"] = 0
+        candidate["rugcheck_lp_locked_pct"] = 100
+        result = assess_token(candidate)
+        self.assertEqual(result["gem_grade"], "STRONG_WATCH")
+        self.assertFalse(any("数据质量硬拦截" in item for item in result["objections"]))
+
+    def test_valid_but_extreme_holder_concentration_is_a_risk_not_bad_data(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["ave_creator_percent"] = 100
+        candidate["ave_top10_holder_percent"] = 100
+        result = assess_token(candidate)
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+        self.assertTrue(any("创建者持仓达到" in item for item in result["objections"]))
+        self.assertTrue(any("前10持有人合计达到" in item for item in result["objections"]))
+
+
+
+
+    def test_invalid_security_evidence_cannot_be_overridden_by_fallback_completeness(self):
+        for invalid_field in ("creator_percent", "token_holders_rank.percent", "lp_holder_percentages"):
+            with self.subTest(invalid_field=invalid_field):
+                candidate = strong_candidate(security_checked=True)
+                candidate["ave_security_complete"] = True
+                candidate["ave_security_invalid_fields"] = [invalid_field]
+                result = assess_token(candidate)
+                self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+                self.assertEqual(result["trade_action"], "不买")
+                self.assertTrue(any("明确无效" in item for item in result["objections"]))
+                self.assertEqual(build_decisions([candidate])["shortlist_count"], 0)
+
+    def test_high_gmgn_creator_hold_rate_blocks_strong_watch(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["gmgn_creator_hold_rate"] = 0.08
+        result = assess_token(candidate)
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+        self.assertTrue(any("GMGN 创建者持仓比例偏高" in item for item in result["objections"]))
+
+    def test_malformed_gmgn_creator_hold_rate_hard_blocks(self):
+        for value in (True, "unknown", "NaN", -0.01, 1.01):
+            with self.subTest(value=value):
+                candidate = strong_candidate(security_checked=True)
+                candidate["gmgn_creator_hold_rate"] = value
+                result = assess_token(candidate)
+                self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+                self.assertTrue(any("GMGN创建者持仓比例" in item and "数据质量硬拦截" in item
+                                    for item in result["objections"]))
+
+
+
 if __name__ == "__main__":
     unittest.main()

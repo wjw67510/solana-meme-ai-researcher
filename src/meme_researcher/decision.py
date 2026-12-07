@@ -66,6 +66,7 @@ def _invalid_numeric_observations(x: dict[str, Any]) -> list[str]:
         ("gmgn_dev_team_hold_rate", "GMGN开发团队持仓比例"),
         ("gmgn_insider_rate", "GMGN内幕交易比例"),
         ("gmgn_bundler_rate", "GMGN Bundler比例"),
+        ("gmgn_creator_hold_rate", "GMGN创建者持仓比例"),
     ):
         raw = x.get(key)
         if raw is None:
@@ -73,6 +74,30 @@ def _invalid_numeric_observations(x: dict[str, Any]) -> list[str]:
         number = _finite_number(raw)
         if number is None or not 0 <= number <= 1:
             blockers.append(f"数据质量硬拦截：{label}超出有效范围或格式无效")
+
+    # Holder concentration and LP-lock percentages are security evidence, not
+    # optional display fields once a provider has supplied them. Reject booleans,
+    # malformed strings, non-finite values and impossible percentages rather
+    # than silently treating them as absent/clean.
+    for key, label in (
+        ("ave_creator_percent", "AVE创建者持仓比例"),
+        ("ave_top10_holder_percent", "AVE前10持有人比例"),
+        ("rugcheck_lp_locked_pct", "RugCheck LP锁仓比例"),
+    ):
+        raw = x.get(key)
+        if raw is None:
+            continue
+        number = _finite_number(raw)
+        if number is None or not 0 <= number <= 100:
+            blockers.append(f"数据质量硬拦截：{label}超出0–100%有效范围或格式无效")
+
+    lp_analysis = x.get("goplus_lp_holder_analysis")
+    if isinstance(lp_analysis, dict):
+        raw = lp_analysis.get("locked_lp_share_pct")
+        if raw is not None:
+            number = _finite_number(raw)
+            if number is None or not 0 <= number <= 100:
+                blockers.append("数据质量硬拦截：GoPlus LP锁定份额超出0–100%有效范围或格式无效")
     return blockers
 
 
@@ -546,6 +571,9 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     gmgn_dev = x.get("gmgn_dev_team_hold_rate")
     if gmgn_dev is not None and _num(gmgn_dev) > 0.30:
         objections.append(f"GMGN 开发团队持仓比例偏高（{_num(gmgn_dev):.1%}）")
+    gmgn_creator = x.get("gmgn_creator_hold_rate")
+    if gmgn_creator is not None and _num(gmgn_creator) > 0.05:
+        objections.append(f"GMGN 创建者持仓比例偏高（{_num(gmgn_creator):.1%}）")
     gmgn_insider = x.get("gmgn_insider_rate")
     if gmgn_insider is not None and _num(gmgn_insider) > 0.30:
         objections.append(f"GMGN 内幕/老鼠仓交易占比偏高（{_num(gmgn_insider):.1%}）")
@@ -566,6 +594,11 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     # Unknown security is a hard blocker; missing data is never interpreted as safe.
     security_checked = _truthy(x.get("ave_risk_checked"))
     security_complete = _truthy(x.get("ave_security_complete"))
+    invalid_security_fields = list(x.get("ave_security_invalid_fields") or [])
+    if invalid_security_fields:
+        objections.append(
+            "安全数据源返回明确无效的字段，备用来源不能覆盖该异常：" + ",".join(invalid_security_fields)
+        )
     # Security evidence is only valid for a short window. A previous scan must
     # never keep a candidate eligible after its provider report has gone stale.
     checked_at_raw = x.get("security_checked_at")

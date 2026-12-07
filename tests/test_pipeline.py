@@ -613,3 +613,34 @@ class EarlyRadarTests(unittest.TestCase):
         self.assertIsNone(result["volume_24h_usd"])
         self.assertIsNone(result["buys_1h"])
         self.assertIsNone(result["price_usd"])
+
+    def test_invalid_security_evidence_survives_complete_fallback_provider(self):
+        from meme_researcher.pipeline import merge_security_invalid_fields
+        from meme_researcher.decision import assess_token
+
+        provider_cases = (
+            (
+                {"ave_security_invalid_fields": ["creator_percent"]},
+                {"complete": True, "invalid_fields": []},
+                "creator_percent",
+            ),
+            (
+                {"ave_security_invalid_fields": []},
+                {"complete": True, "invalid_fields": ["token_holders_rank.percent"]},
+                "token_holders_rank.percent",
+            ),
+        )
+        for ave, goplus, expected_field in provider_cases:
+            with self.subTest(expected_field=expected_field):
+                invalid_fields = merge_security_invalid_fields(ave, goplus)
+                candidate = self.candidate(1.0)
+                candidate["ave_security_invalid_fields"] = invalid_fields
+                result = assess_token(candidate)
+                self.assertIn(expected_field, invalid_fields)
+                self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+                self.assertEqual(result["trade_action"], "不买")
+                self.assertTrue(any(
+                    expected_field in objection
+                    and "备用来源不能覆盖" in objection
+                    for objection in result["objections"]
+                ))

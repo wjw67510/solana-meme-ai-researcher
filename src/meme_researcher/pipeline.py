@@ -29,13 +29,28 @@ from meme_researcher.wallets import monitor_smart_wallets, append_wallet_snapsho
 from meme_researcher.team import run_team_review
 from meme_researcher.public_wallets import monitor_public_wallets, append_public_wallet_snapshot
 from meme_researcher.cross_token_wallets import record_cross_token_early_buyers, update_wallet_forward_performance, build_cross_token_association_graph, load_cross_token_wallet_history, attach_wallet_track_records
-from meme_researcher.recommendation_tracker import exclude_revoked_from_decision_summary, load_recommendation_targets, update_recommendation_tracker
+from meme_researcher.recommendation_tracker import acknowledge_security_alerts, exclude_revoked_from_decision_summary, load_recommendation_targets, update_recommendation_tracker
 from meme_researcher.identity import normalize_chain_address, token_identity
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 DEX_BASE = "https://api.dexscreener.com"
 USER_AGENT = "solana-meme-ai-researcher/0.2 (+https://github.com/wjw67510/solana-meme-ai-researcher)"
+
+
+def merge_security_invalid_fields(ave: dict[str, Any], goplus_normalized: dict[str, Any]) -> list[str]:
+    """Preserve explicit invalid evidence from every provider; completeness fallback cannot erase it."""
+    invalid_sets = (
+        ave.get("ave_security_invalid_fields") or [],
+        goplus_normalized.get("invalid_fields") or [],
+    )
+    return sorted({
+        str(field)
+        for fields in invalid_sets
+        if isinstance(fields, (list, tuple, set))
+        for field in fields
+        if isinstance(field, str) and field.strip()
+    })
 
 
 def _is_http_429(exc: Exception) -> bool:
@@ -886,6 +901,9 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             candidate["ave_security_missing_fields"] = sorted(set(
                 field for group in missing_sets for field in group
             ))
+            candidate["ave_security_invalid_fields"] = merge_security_invalid_fields(
+                ave, gp_normalized
+            )
             risk_flags = []
             for source_summary in (ave, gp_summary):
                 risk_flags.extend(source_summary.get("ave_risk_flags") or [])
@@ -1520,6 +1538,11 @@ def main() -> int:
             history_path.parent / "recommendation_followup_alerts.json",
             include_all=False,
         )
+        sent_security_identities = report["recommendation_followup_alerts"].get("sent_identities") or []
+        if sent_security_identities:
+            report["recommendation_followup_alerts"]["pending_security_alerts_acknowledged"] = (
+                acknowledge_security_alerts(recommendation_tracker_path, sent_security_identities)
+            )
     else:
         report["recommendation_followup_alerts"] = {"status": "test_mode", "sent": 0}
     notification = send_test_message() if os.getenv('TELEGRAM_TEST_MESSAGE', '').strip().lower() == 'true' else send_candidate_alerts(report, sent_path)

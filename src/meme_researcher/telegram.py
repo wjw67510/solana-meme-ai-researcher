@@ -223,42 +223,59 @@ def send_candidate_alerts(
 def send_recommendation_followup_alerts(
     summary: dict[str, Any], state_path: Path, include_all: bool = False
 ) -> dict[str, Any]:
-    """Send deduplicated outcome alerts for previously recommended tokens."""
+    """Send durable, deduplicated alerts; pending rows remain queued until delivery succeeds."""
     token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
     if not token or not chat_id:
-        return {"status": "not_configured", "sent": 0}
+        return {"status": "not_configured", "sent": 0, "sent_identities": []}
     records = summary.get("records") or []
     urgent = [
         row for row in records
-        if row.get("security_alert_this_run") or row.get("liquidity_alert_this_run") or (
-            (row.get("checked_this_run") or (include_all and row.get("attempted_this_run"))) and (
-                include_all
-                or row.get("status") == "疑似跑路/严重崩盘"
-                or (row.get("max_drawdown_pct") is not None and row["max_drawdown_pct"] <= -30)
-                or (row.get("liquidity_change_pct") is not None and row["liquidity_change_pct"] <= -50)
+        if isinstance(row, dict) and (
+            row.get("security_alert_pending") or row.get("security_alert_this_run")
+            or row.get("liquidity_alert_this_run") or (
+                (row.get("checked_this_run") or (include_all and row.get("attempted_this_run"))) and (
+                    include_all
+                    or row.get("status") == "疑似跑路/严重崩盘"
+                    or (row.get("max_drawdown_pct") is not None and row["max_drawdown_pct"] <= -30)
+                    or (row.get("liquidity_change_pct") is not None and row["liquidity_change_pct"] <= -50)
+                )
             )
         )
     ]
     if not urgent:
-        return {"status": "no_material_change", "sent": 0}
+        return {"status": "no_material_change", "sent": 0, "sent_identities": []}
     try:
         state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
         if not isinstance(state, dict):
             state = {}
     except (OSError, ValueError):
         state = {}
-    sent = 0
-    for row in urgent[:10]:
+
+    pending_to_send = []
+    sent_identity_set: set[str] = set()
+    for row in urgent:
         key = f"{row.get('chain')}:{row.get('token_address')}"
+        identity = token_identity(row.get("chain"), row.get("token_address"))
+        pending_reasons = row.get("security_alert_pending_reasons") or row.get("security_alert_reasons") or []
+        observed_risks = row.get("security_alert_pending_observed_risks") or []
         signature = (
             f"{row.get('status')}|{row.get('current_multiple')}|{row.get('liquidity_change_pct')}|"
-            f"{'；'.join(row.get('security_alert_reasons') or [])}|"
+            f"{'；'.join(pending_reasons)}|{'；'.join(observed_risks)}|"
             f"{row.get('liquidity_interval_change_pct')}|{row.get('liquidity_alert_reason')}"
         )
         if state.get(key) == signature:
+            if identity:
+                sent_identity_set.add(identity)
             continue
-        message = "\n".join([
+        pending_to_send.append((row, key, identity, signature, pending_reasons, observed_risks))
+
+    sent = 0
+    # Apply the send limit after removing already-delivered signatures. Otherwise
+    # the first ten completed rows would starve every later pending alert forever.
+    to_send = pending_to_send[:10]
+    for row, key, identity, signature, pending_reasons, observed_risks in to_send:
+        message_lines = [
             "🔁 上一轮推荐回验结果（研究跟踪，不代表Telegram提醒已发送）" if include_all and row.get("status") not in {"疑似跑路/严重崩盘", "严重回撤/风险升高"} else "🔁 已推荐代币回验警报（研究跟踪，不代表Telegram提醒已发送）",
             f"【{str(row.get('chain') or '').upper()}】${row.get('token_symbol') or '未知'}",
             f"回验结论：{row.get('status')}",
@@ -271,17 +288,38 @@ def send_recommendation_followup_alerts(
             f"合约：{row.get('token_address')}",
             f"安全复核：{(row.get('security_review') or {}).get('status') or '未知'}；完整检查={((row.get('security_review') or {}).get('complete'))}",
             f"本轮安全数据：{row.get('security_review_status') or ('已更新' if row.get('security_review_checked_this_run') else '未取得新复核')}",
-            f"安全变化：{'；'.join(row.get('security_alert_reasons') or []) or '无新增安全变化'}",
-            "说明：安全变化提醒表示数据/风险信号发生变化，不等于已链上确认跑路；数据缺失不会视为安全。",
-        ])
-        result = _send_text(token, chat_id, message)
+            f"安全变化：{'；'.join(pending_reasons) or '无新增安全变化'}",
+        ]
+        if observed_risks:
+            message_lines.append(
+                "本轮观察到的风险（不代表已确认新增）：" + "；".join(observed_risks[:12])
+            )
+        message_lines.append(
+            "说明：安全变化提醒表示数据/风险信号发生变化；历史资料缺失时列出的风险仅代表本轮观察，不等于确认本轮新出现。数据缺失不会视为安全。"
+        )
+        result = _send_text(token, chat_id, "\n".join(message_lines))
         if result.get("status") != "sent":
-            return {"status": "partial_or_failed", "sent": sent, "message": result.get("message", "Telegram follow-up alert failed")}
+            return {
+                "status": "partial_or_failed", "sent": sent,
+                "sent_identities": sorted(sent_identity_set),
+                "pending_unsent_count": len(pending_to_send) - sent,
+                "message": result.get("message", "Telegram follow-up alert failed"),
+            }
         state[key] = signature
+        # Persist each successful delivery before attempting the next row. If a
+        # later send fails or the process exits, already-sent alerts won't replay.
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+        if identity:
+            sent_identity_set.add(identity)
         sent += 1
-    state_path.parent.mkdir(parents=True, exist_ok=True)
-    state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
-    return {"status": "sent" if sent else "already_sent", "sent": sent}
+
+    return {
+        "status": "sent" if sent else "already_sent",
+        "sent": sent,
+        "sent_identities": sorted(sent_identity_set),
+        "pending_unsent_count": max(0, len(pending_to_send) - len(to_send)),
+    }
 
 
 def send_no_recommendation_digest(report: dict[str, Any], state_path: Path, cooldown_hours: int = 6) -> dict[str, Any]:

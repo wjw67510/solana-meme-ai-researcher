@@ -33,6 +33,78 @@ def _enabled(value: Any) -> bool:
     return False
 
 
+def _risk_flag_identity(value: str) -> str:
+    """Map wording/value variants of the same provider risk to a stable identity."""
+    normalized = " ".join(str(value).strip().lower().split())
+
+    # Provider-specific named risks must be parsed before generic authority
+    # keywords; otherwise distinct RugCheck names containing "mint authority"
+    # collapse into the same generic identity.
+    rugcheck_named_prefixes = (
+        "rugcheck 高风险：", "rugcheck 警告：",
+        "rugcheck high risk:", "rugcheck warning:",
+    )
+    for prefix in rugcheck_named_prefixes:
+        if normalized.startswith(prefix):
+            risk_name = normalized[len(prefix):].strip()
+            if risk_name:
+                return f"rugcheck:{risk_name}"
+
+    # RugCheck's generic authority summary describes the same on-chain
+    # permission state as the Solana RPC mirror. Share that identity across
+    # providers to avoid a duplicate alert when RugCheck recovers.
+    rugcheck_generic_prefixes = ("rugcheck：", "rugcheck:")
+    for prefix in rugcheck_generic_prefixes:
+        if normalized.startswith(prefix):
+            risk_name = normalized[len(prefix):].strip()
+            if "mint authority" in risk_name:
+                return "mint_authority_risk"
+            if "freeze authority" in risk_name:
+                return "freeze_authority_risk"
+            if risk_name:
+                return f"rugcheck:{risk_name}"
+
+    # These Honeypot.is alerts include dynamic measurements in their display
+    # text. Identity follows the risk category, not a changing numeric value.
+    honeypot_stable_prefixes = (
+        ("honeypot.is 综合风险等级偏高：", "honeypot_is:overall_risk_high"),
+        ("honeypot.is 持有人卖出测试失败：", "honeypot_is:holder_sell_test_failure"),
+        ("honeypot.is 买入税偏高：", "honeypot_is:buy_tax_high"),
+        ("honeypot.is 卖出税偏高：", "honeypot_is:sell_tax_high"),
+        ("honeypot.is 模拟失败：", "honeypot_is:simulation_failed"),
+    )
+    for prefix, identity in honeypot_stable_prefixes:
+        if normalized.startswith(prefix):
+            return identity
+    if normalized.startswith("honeypot.is 模拟/分析检测为 honeypot"):
+        return "honeypot_is:honeypot_detected"
+
+    if (("持有人集中度" in normalized or "持仓集中度" in normalized)
+            and "偏高" in normalized):
+        return "holder_concentration_high"
+    if ("创建者" in normalized
+            and ("持仓比例" in normalized or "集中度" in normalized)
+            and "偏高" in normalized):
+        return "creator_concentration_high"
+    if "mint authority" in normalized:
+        return "mint_authority_risk"
+    if "freeze authority" in normalized:
+        return "freeze_authority_risk"
+
+    # GoPlus emits one flag per permission field. Keep the field name in the
+    # identity so a newly enabled permission is not hidden by an earlier flag.
+    goplus_prefixes = ("goplus solana 风险信号：", "goplus solana 风险信号:")
+    for prefix in goplus_prefixes:
+        if normalized.startswith(prefix):
+            field = normalized[len(prefix):].split("=", 1)[0].strip()
+            if field:
+                return f"goplus_solana:{field}"
+
+    # Unknown flags retain their full normalized text. Collapsing them to a
+    # provider prefix would make unrelated risks share one identity.
+    return normalized
+
+
 def _security_snapshot(row: dict[str, Any], observed_at: str) -> dict[str, Any] | None:
     """Capture only timestamped, fresh security evidence; never infer safety from missing fields."""
     checked_at = row.get("security_checked_at")
@@ -55,6 +127,11 @@ def _security_snapshot(row: dict[str, Any], observed_at: str) -> dict[str, Any] 
     values = row.get("ave_risk_flags")
     if isinstance(values, list):
         flags.update(str(value).strip() for value in values if str(value).strip())
+    invalid_values = row.get("ave_security_invalid_fields")
+    invalid_fields = sorted({
+        value.strip() for value in invalid_values
+        if isinstance(value, str) and value.strip()
+    }) if isinstance(invalid_values, (list, tuple, set)) else []
     permissions = {
         key: row.get(key)
         for key in (
@@ -78,6 +155,8 @@ def _security_snapshot(row: dict[str, Any], observed_at: str) -> dict[str, Any] 
         "ave_risk_score_pct": row.get("ave_risk_score_pct"),
         "ave_risk_level": row.get("ave_risk_level"),
         "risk_flags": sorted(flags),
+        "risk_flag_ids": sorted({_risk_flag_identity(value) for value in flags}),
+        "invalid_fields": invalid_fields,
         "permissions": permissions,
     }
 
@@ -492,6 +571,9 @@ def update_recommendation_tracker(
             item["last_attempt_at"] = timestamp
         item["security_alert_this_run"] = False
         item["security_alert_reasons"] = []
+        item.setdefault("security_alert_pending", False)
+        item.setdefault("security_alert_pending_reasons", [])
+        item.setdefault("security_alert_pending_observed_risks", [])
         item["recommendation_revoked_this_run"] = False
         item["security_new_risk_flags"] = []
         item["liquidity_alert_this_run"] = False
@@ -527,10 +609,43 @@ def update_recommendation_tracker(
                     item["security_alert_this_run"] = True
                 previous_flags = set(previous_security.get("risk_flags") or []) if previous_security else set()
                 current_flags = set(current_security.get("risk_flags") or [])
-                new_flags = sorted(current_flags - previous_flags) if previous_security else []
-                alert_reasons = []
+                current_flag_ids = {
+                    _risk_flag_identity(value) for value in current_flags
+                }
+                legacy_risk_identity_rebased = False
+                if previous_security and isinstance(previous_security.get("risk_flags"), list):
+                    # Recompute from source labels so legacy generic IDs migrate
+                    # without replaying every unchanged risk as a new alert.
+                    previous_flag_ids = {
+                        _risk_flag_identity(value) for value in previous_flags
+                    }
+                elif previous_security:
+                    # Without the old raw labels, old IDs may be provider-generic
+                    # or absent. Re-baseline once and explicitly report the
+                    # comparison gap instead of guessing which risks are new.
+                    previous_flag_ids = set(current_flag_ids)
+                    legacy_risk_identity_rebased = True
+                else:
+                    previous_flag_ids = set()
+                new_flag_ids = current_flag_ids - previous_flag_ids if previous_security else set()
+                new_flags = sorted(
+                    value for value in current_flags
+                    if _risk_flag_identity(value) in new_flag_ids
+                )
+                alert_reasons = list(item.get("security_alert_reasons") or [])
+                if legacy_risk_identity_rebased:
+                    alert_reasons.append(
+                        "历史安全快照缺少原始风险标记，无法准确比较新增风险；本轮已重建风险身份基线"
+                    )
                 if new_flags:
                     alert_reasons.append("新增安全风险标记：" + "；".join(new_flags[:6]))
+                previous_invalid = set(previous_security.get("invalid_fields") or []) if previous_security else set()
+                current_invalid = set(current_security.get("invalid_fields") or [])
+                new_invalid = sorted(current_invalid - previous_invalid) if previous_security else []
+                if new_invalid:
+                    alert_reasons.append(
+                        "安全数据质量异常（不是已确认的持仓比例/集中度测量）：" + "、".join(new_invalid[:8])
+                    )
                 if previous_security:
                     old_permissions = previous_security.get("permissions") or {}
                     new_permissions = current_security.get("permissions") or {}
@@ -578,6 +693,16 @@ def update_recommendation_tracker(
                 item["security_new_risk_flags"] = new_flags
                 item["security_alert_reasons"] = alert_reasons
                 item["security_alert_this_run"] = bool(alert_reasons)
+                pending_reasons = set(item.get("security_alert_pending_reasons") or [])
+                pending_reasons.update(alert_reasons)
+                pending_observed_risks = set(item.get("security_alert_pending_observed_risks") or [])
+                if legacy_risk_identity_rebased:
+                    pending_observed_risks.update(current_flags)
+                else:
+                    pending_observed_risks.update(new_flags)
+                item["security_alert_pending_reasons"] = sorted(pending_reasons)
+                item["security_alert_pending_observed_risks"] = sorted(pending_observed_risks)
+                item["security_alert_pending"] = bool(pending_reasons or pending_observed_risks)
             else:
                 item["security_review_checked_this_run"] = False
                 item["security_review_status"] = (
@@ -771,3 +896,32 @@ def update_recommendation_tracker(
         "adverse_outcome_diagnostics": _adverse_outcome_diagnostics(output),
         "note": "固定期限结果只统计窗口内真实取得的池价代理；错过窗口单独计数，缺失不补零。它不是钱包真实成交盈亏，也不代表可复制收益。",
     }
+
+def acknowledge_security_alerts(path: Path, sent_identities: list[str] | set[str]) -> int:
+    """Clear durable security alerts only after Telegram confirms delivery."""
+    identities = {value for value in sent_identities if isinstance(value, str) and value}
+    if not identities:
+        return 0
+    state = _load(path)
+    recommendations = state.get("recommendations")
+    if not isinstance(recommendations, list):
+        return 0
+    acknowledged = 0
+    sent_at = datetime.now(timezone.utc).isoformat()
+    for item in recommendations:
+        if not isinstance(item, dict) or not item.get("security_alert_pending"):
+            continue
+        identity = token_identity(item.get("chain"), item.get("token_address"))
+        if identity not in identities:
+            continue
+        item["security_alert_pending"] = False
+        item["security_alert_pending_reasons"] = []
+        item["security_alert_pending_observed_risks"] = []
+        item["security_alert_last_sent_at"] = sent_at
+        acknowledged += 1
+    if acknowledged:
+        state["updated_at"] = sent_at
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    return acknowledged
+

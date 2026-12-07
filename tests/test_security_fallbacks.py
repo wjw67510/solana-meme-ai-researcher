@@ -446,5 +446,166 @@ class SecurityFallbackTests(unittest.TestCase):
         self.assertFalse(result["checked"])
         self.assertFalse(result["complete"])
 
+
+    def test_goplus_rejects_boolean_and_out_of_range_creator_ratio_before_conversion(self):
+        for raw in (False, True, "1.01", -0.01, "NaN", "unknown"):
+            with self.subTest(raw=raw):
+                address = "0xcreator-invalid"
+                row = {
+                    "is_honeypot": "0", "cannot_buy": "0", "cannot_sell_all": "0",
+                    "is_blacklisted": "0", "is_mintable": "0", "hidden_owner": "0",
+                    "can_take_back_ownership": "0", "is_open_source": "1",
+                    "creator_percent": raw,
+                    "holders": [{"percent": "0.01"} for _ in range(10)],
+                }
+                result = fetch_goplus_security("base", address, lambda url, timeout=20: {
+                    "code": 1, "result": {address: row}
+                })
+                self.assertFalse(result["complete"])
+                self.assertIsNone(result["normalized"]["creator_percent"])
+                self.assertTrue(any("creator_percent" in item for item in result["missing_fields"]))
+
+    def test_goplus_invalid_lp_percentage_invalidates_aggregate_lock_coverage(self):
+        address = "0xlp-invalid"
+        row = {
+            "is_honeypot": "0", "cannot_buy": "0", "cannot_sell_all": "0",
+            "is_blacklisted": "0", "is_mintable": "0", "hidden_owner": "0",
+            "can_take_back_ownership": "0", "is_open_source": "1",
+            "creator_percent": "0.01",
+            "holders": [{"percent": "0.01"} for _ in range(10)],
+            "lp_holders": [
+                {"percent": "0.95", "is_locked": 1},
+                {"percent": "unknown", "is_locked": 0},
+            ],
+        }
+        result = fetch_goplus_security("base", address, lambda url, timeout=20: {
+            "code": 1, "result": {address: row}
+        })
+        analysis = result["normalized"]["lp_holder_analysis"]
+        self.assertFalse(analysis["lock_coverage_complete"])
+        self.assertEqual(analysis["invalid_percentage_rows"], 1)
+        self.assertIsNone(analysis["locked_lp_share_pct"])
+
+    def test_goplus_invalid_top_holder_percentage_prevents_complete_report(self):
+        address = "0xholder-invalid"
+        row = {
+            "is_honeypot": "0", "cannot_buy": "0", "cannot_sell_all": "0",
+            "is_blacklisted": "0", "is_mintable": "0", "hidden_owner": "0",
+            "can_take_back_ownership": "0", "is_open_source": "1",
+            "creator_percent": "0.01",
+            "holders": [{"percent": "unknown"}] + [{"percent": "0.01"} for _ in range(9)],
+        }
+        result = fetch_goplus_security("base", address, lambda url, timeout=20: {
+            "code": 1, "result": {address: row}
+        })
+        self.assertFalse(result["complete"])
+        self.assertIsNone(result["normalized"]["token_holders_rank"][0]["percent"])
+        self.assertIn("token_holders_rank.percent", result["normalized"]["invalid_fields"])
+
+
+
+    def test_goplus_short_valid_holder_list_is_incomplete_not_malformed(self):
+        address = "0xshort-valid-holders"
+        row = {
+            "is_honeypot": "0", "cannot_buy": "0", "cannot_sell_all": "0",
+            "is_blacklisted": "0", "is_mintable": "0", "hidden_owner": "0",
+            "can_take_back_ownership": "0", "is_open_source": "1",
+            "creator_percent": "0.01",
+            "holders": [{"percent": "0.01"} for _ in range(5)],
+        }
+        result = fetch_goplus_security(
+            "base", address,
+            lambda url, timeout=20: {"code": 1, "result": {address: row}},
+        )
+        self.assertTrue(result["checked"])
+        self.assertFalse(result["complete"])
+        self.assertIn("token_holders_rank", " ".join(result["missing_fields"]))
+        self.assertNotIn("token_holders_rank.percent", result["normalized"]["invalid_fields"])
+
+    def test_goplus_short_holder_list_with_malformed_row_remains_invalid(self):
+        address = "0xshort-invalid-holders"
+        row = {
+            "is_honeypot": "0", "cannot_buy": "0", "cannot_sell_all": "0",
+            "is_blacklisted": "0", "is_mintable": "0", "hidden_owner": "0",
+            "can_take_back_ownership": "0", "is_open_source": "1",
+            "creator_percent": "0.01",
+            "holders": [{"percent": "0.01"} for _ in range(4)] + [{"percent": "unknown"}],
+        }
+        result = fetch_goplus_security(
+            "base", address,
+            lambda url, timeout=20: {"code": 1, "result": {address: row}},
+        )
+        self.assertFalse(result["complete"])
+        self.assertIn("token_holders_rank.percent", result["normalized"]["invalid_fields"])
+
+
+    def test_goplus_unknown_lp_lock_state_cannot_count_as_covered(self):
+        address = "0xlp-unknown-lock"
+        row = {
+            "is_honeypot": "0", "cannot_buy": "0", "cannot_sell_all": "0",
+            "is_blacklisted": "0", "is_mintable": "0", "hidden_owner": "0",
+            "can_take_back_ownership": "0", "is_open_source": "1",
+            "creator_percent": "0.01",
+            "holders": [{"percent": "0.01"} for _ in range(10)],
+            "lp_holders": [
+                {"percent": "0.95", "is_locked": "1"},
+                {"percent": "0.05", "is_locked": "unknown"},
+            ],
+        }
+        result = fetch_goplus_security("base", address, lambda url, timeout=20: {
+            "code": 1, "result": {address: row}
+        })
+        analysis = result["normalized"]["lp_holder_analysis"]
+        self.assertFalse(analysis["lock_coverage_complete"])
+        self.assertEqual(analysis["invalid_lock_state_rows"], 1)
+        self.assertIsNone(analysis["locked_lp_share_pct"])
+
+    def test_goplus_undocumented_lp_lock_encodings_remain_unknown(self):
+        # Official GoPlus response docs define only 1=true and 0=false.
+        # Decimal strings, floats and generic truthy words must not expand coverage.
+        for raw_lock in ("1.0", "0.0", "true", "yes", 1.0, 0.0):
+            with self.subTest(raw_lock=raw_lock):
+                address = "0xlp-undocumented-lock"
+                row = {
+                    "is_honeypot": "0", "cannot_buy": "0", "cannot_sell_all": "0",
+                    "is_blacklisted": "0", "is_mintable": "0", "hidden_owner": "0",
+                    "can_take_back_ownership": "0", "is_open_source": "1",
+                    "creator_percent": "0.01",
+                    "holders": [{"percent": "0.01"} for _ in range(10)],
+                    "lp_holders": [
+                        {"percent": "0.95", "is_locked": "1"},
+                        {"percent": "0.05", "is_locked": raw_lock},
+                    ],
+                }
+                result = fetch_goplus_security("base", address, lambda url, timeout=20: {
+                    "code": 1, "result": {address: row}
+                })
+                analysis = result["normalized"]["lp_holder_analysis"]
+                self.assertFalse(analysis["lock_coverage_complete"])
+                self.assertEqual(analysis["invalid_lock_state_rows"], 1)
+                self.assertIsNone(analysis["locked_lp_share_pct"])
+
+
+    def test_goplus_lp_holder_aggregate_above_100_percent_is_incomplete(self):
+        address = "0xlp-overallocated"
+        row = {
+            "is_honeypot": "0", "cannot_buy": "0", "cannot_sell_all": "0",
+            "is_blacklisted": "0", "is_mintable": "0", "hidden_owner": "0",
+            "can_take_back_ownership": "0", "is_open_source": "1",
+            "creator_percent": "0.01",
+            "holders": [{"percent": "0.01"} for _ in range(10)],
+            "lp_holders": [
+                {"percent": "0.95", "is_locked": "1"},
+                {"percent": "0.80", "is_locked": "0"},
+            ],
+        }
+        result = fetch_goplus_security("base", address, lambda url, timeout=20: {
+            "code": 1, "result": {address: row}
+        })
+        analysis = result["normalized"]["lp_holder_analysis"]
+        self.assertTrue(analysis["invalid_aggregate_total"])
+        self.assertFalse(analysis["lock_coverage_complete"])
+        self.assertIsNone(analysis["locked_lp_share_pct"])
+
 if __name__ == "__main__":
     unittest.main()
