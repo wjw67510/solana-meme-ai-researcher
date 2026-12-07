@@ -1567,10 +1567,10 @@ def main() -> int:
             history_path.parent / "recommendation_followup_alerts.json",
             include_all=False,
         )
-        sent_security_identities = report["recommendation_followup_alerts"].get("sent_identities") or []
-        if sent_security_identities:
+        sent_security_events = report["recommendation_followup_alerts"].get("sent_events") or []
+        if sent_security_events:
             report["recommendation_followup_alerts"]["pending_security_alerts_acknowledged"] = (
-                acknowledge_security_alerts(recommendation_tracker_path, sent_security_identities)
+                acknowledge_security_alerts(recommendation_tracker_path, sent_security_events)
             )
     else:
         report["recommendation_followup_alerts"] = {"status": "test_mode", "sent": 0}
