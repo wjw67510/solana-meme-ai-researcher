@@ -32,7 +32,7 @@ jobs:
           ZORA_STATE_PATH: data/zora_launch_events.json
         run: python -m meme_researcher.zora_launch_stream
       - name: Persist Zora event ledger
-        if: always() && steps.scan.outcome == 'success'
+        if: always()
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
