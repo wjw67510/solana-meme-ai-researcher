@@ -1402,6 +1402,13 @@ def render_markdown(report: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _dispatch_no_recommendation_digest(report: dict[str, Any], state_path: Path, test_mode: bool = False) -> dict[str, Any]:
+    """Send a rate-limited diagnostic when strict gates produce no candidates."""
+    if test_mode:
+        return {"status": "test_mode", "sent": 0}
+    return send_no_recommendation_digest(report, state_path)
+
+
 def main() -> int:
     limit = int(os.getenv("TOKEN_LIMIT", "30"))
     limit = max(1, min(limit, 50))
@@ -1526,7 +1533,11 @@ def main() -> int:
     report["golden_telegram"] = {"status": "disabled_recommendation_only_mode", "sent": 0}
     report["growth_alerts"] = {"status": "disabled_recommendation_only_mode", "sent": 0}
     report["radar_activity_alerts"] = {"status": "disabled_recommendation_only_mode", "sent": 0}
-    no_recommendation_digest = {"status": "disabled_recommendation_only_mode", "sent": 0}
+    no_recommendation_digest = _dispatch_no_recommendation_digest(
+        report,
+        history_path.parent / "no_recommendation_digest_state.json",
+        test_mode=os.getenv("TELEGRAM_TEST_MESSAGE", "").strip().lower() == "true",
+    )
     report["no_recommendation_digest"] = no_recommendation_digest
     report["telegram_notification"] = notification
     report["notification_audit"] = {
