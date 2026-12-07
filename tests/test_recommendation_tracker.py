@@ -1224,12 +1224,14 @@ class RecommendationTrackerTests(unittest.TestCase):
     def test_rapid_liquidity_alert_remains_pending_after_this_run_flag_clears(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "recommendations.json"
-            update_recommendation_tracker(path, [], [{
+            baseline = {
                 "chain": "solana", "token_address": "MintLiquidityPending",
                 "price_usd": 1, "liquidity_usd": 10000,
                 "security_checked_at": "2026-12-07T00:00:00+00:00",
                 "security_complete": True,
-            }], observed_at="2026-12-07T00:00:00+00:00")
+            }
+            update_recommendation_tracker(path, [baseline], [baseline],
+                                          observed_at="2026-12-07T00:00:00+00:00")
             dropped = update_recommendation_tracker(path, [{
                 "chain": "solana", "token_address": "MintLiquidityPending",
                 "price_usd": 1, "liquidity_usd": 6000,
