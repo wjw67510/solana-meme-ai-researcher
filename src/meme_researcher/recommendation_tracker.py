@@ -256,6 +256,102 @@ def exclude_revoked_from_decision_summary(
     return excluded
 
 
+
+def _recommendation_evidence(
+    candidate: dict[str, Any],
+    security: dict[str, Any] | None,
+    liquidity: float | None,
+    captured_at: str,
+) -> dict[str, Any]:
+    """Freeze a small, explicit set of recommendation-time evidence for later review."""
+    creator = candidate.get("creator_history")
+    creator = creator if isinstance(creator, dict) else {}
+    prior_count = _finite(creator.get("prior_observed_token_count"))
+    if candidate.get("creator_history_hard_block") is True or creator.get("creator_rug_pattern_hard_block") is True:
+        creator_group = "prior_rug_pattern"
+    elif prior_count is not None and prior_count > 0:
+        creator_group = "prior_history_no_hard_block"
+    elif creator.get("status") == "no_prior_observed_tokens":
+        creator_group = "no_prior_history"
+    else:
+        creator_group = "unknown"
+
+    source = candidate.get("contract_source_status")
+    if source not in {"verified_open_source", "unverified_or_closed", "unknown"}:
+        source = (security or {}).get("contract_source_status")
+    if source not in {"verified_open_source", "unverified_or_closed", "unknown"}:
+        source = "unknown"
+
+    complete = (security or {}).get("complete")
+    audit_group = "complete" if complete is True else "incomplete" if complete is False else "unknown"
+    risk_flags = (security or {}).get("risk_flags")
+    return {
+        "creator_history_group": creator_group,
+        "contract_source_group": source,
+        "security_audit_group": audit_group,
+        "security_risk_flag_count": len(risk_flags) if isinstance(risk_flags, list) else None,
+        "entry_liquidity_usd": liquidity if liquidity is not None and liquidity >= 0 else None,
+        "entry_liquidity_group": (
+            "under_10k" if liquidity is not None and liquidity < 10_000 else
+            "10k_to_50k" if liquidity is not None and liquidity < 50_000 else
+            "50k_to_250k" if liquidity is not None and liquidity < 250_000 else
+            "250k_plus" if liquidity is not None else "unknown"
+        ),
+        "captured_at": captured_at,
+        "note": "仅保存推荐当时可见证据；未知字段保持未知，不用后续数据回填。",
+    }
+
+
+def _outcome_attribution(records: list[dict[str, Any]], min_sample: int = 5) -> dict[str, Any]:
+    """Describe historical price-proxy outcomes by frozen evidence cohorts; never rank tokens."""
+    axes = {
+        "creator_history_group": "创建者历史",
+        "contract_source_group": "合约源码状态",
+        "security_audit_group": "安全审计完整性",
+        "entry_liquidity_group": "推荐时流动性区间",
+    }
+    result: dict[str, Any] = {"minimum_sample_for_pattern": min_sample, "axes": {}}
+    for axis, label in axes.items():
+        groups: dict[str, dict[str, list[float]]] = {}
+        for record in records:
+            evidence = record.get("recommendation_evidence")
+            group = evidence.get(axis) if isinstance(evidence, dict) else None
+            group = group if isinstance(group, str) and group else "unknown"
+            horizons = record.get("forward_horizons")
+            if not isinstance(horizons, dict):
+                continue
+            for horizon in ("5m", "15m", "1h", "6h"):
+                outcome = horizons.get(horizon)
+                if not isinstance(outcome, dict) or outcome.get("status") != "observed":
+                    continue
+                value = _finite(outcome.get("return_pct"))
+                if value is None:
+                    continue
+                groups.setdefault(group, {}).setdefault(horizon, []).append(value)
+
+        axis_result: dict[str, Any] = {"label": label, "groups": {}}
+        for group, by_horizon in sorted(groups.items()):
+            horizon_result = {}
+            for horizon, values in sorted(by_horizon.items()):
+                count = len(values)
+                horizon_result[horizon] = {
+                    "observed_count": count,
+                    "positive_count": sum(value > 0 for value in values),
+                    "negative_count": sum(value < 0 for value in values),
+                    "flat_count": sum(value == 0 for value in values),
+                    "positive_rate_pct": round(sum(value > 0 for value in values) / count * 100, 2),
+                    "average_return_pct": round(sum(values) / count, 4),
+                    "sample_status": "样本达到最低观察数" if count >= min_sample else "样本不足，仅作记录",
+                }
+            axis_result["groups"][group] = horizon_result
+        result["axes"][axis] = axis_result
+    result["note"] = (
+        "这是历史推荐的池价代理结果分组，不是因果证明、买入信号或钱包真实盈亏；"
+        "只统计已观测固定期限结果，未观测、错过窗口和缺失价格均不补零。"
+    )
+    return result
+
+
 def load_recommendation_targets(path: Path, limit: int = 20) -> list[dict[str, Any]]:
     """Return most recently checked recommendation identities for bounded price refresh."""
     state = _load(path)
@@ -529,6 +625,8 @@ def update_recommendation_tracker(
             continue
         price = _finite(candidate.get("price_usd"))
         liquidity = _finite(candidate.get("liquidity_usd"))
+        security_baseline = _security_snapshot(candidate, timestamp)
+        evidence_snapshot = _recommendation_evidence(candidate, security_baseline, liquidity, timestamp)
         output.append({
             "chain": str(chain).lower(),
             "token_address": str(address),
@@ -548,10 +646,11 @@ def update_recommendation_tracker(
             "liquidity_change_pct": 0.0 if liquidity is not None and liquidity > 0 else None,
             "status": "刚推荐/等待下轮回验",
             "forward_horizons": {},
-            "security_review": _security_snapshot(candidate, timestamp),
-            "security_review_checked_this_run": _security_snapshot(candidate, timestamp) is not None,
+            "recommendation_evidence": evidence_snapshot,
+            "security_review": security_baseline,
+            "security_review_checked_this_run": security_baseline is not None,
             "security_review_status": (
-                "已取得首次安全基线" if _security_snapshot(candidate, timestamp)
+                "已取得首次安全基线" if security_baseline
                 else "尚无有效安全基线"
             ),
             "security_alert_this_run": False,
@@ -610,5 +709,6 @@ def update_recommendation_tracker(
         ],
         "records": records_for_report,
         "forward_performance": _forward_horizon_summary(output),
+        "outcome_attribution": _outcome_attribution(output),
         "note": "固定期限结果只统计窗口内真实取得的池价代理；错过窗口单独计数，缺失不补零。它不是钱包真实成交盈亏，也不代表可复制收益。",
     }
