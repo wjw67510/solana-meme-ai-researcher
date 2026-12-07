@@ -427,6 +427,13 @@ class EarlyTokenDecisionTests(unittest.TestCase):
         self.assertTrue(any("深度池内成交钱包流缺失、覆盖不足或指标不一致" in item
                             for item in result["objections"]))
 
+    def test_conflicting_swap_event_id_counter_cannot_be_hidden_by_zero_conflict_rows(self):
+        from meme_researcher.decision import assess_token
+        x = self.candidate(1.0)
+        x["wallet_flow"]["observation_coverage"]["conflicting_swap_event_ids"] = 1
+        result = assess_token(x)
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+
     def test_fresh_active_token_can_be_recommended_for_research(self):
         from meme_researcher.decision import assess_token
         result = assess_token(self.candidate(1.0))
