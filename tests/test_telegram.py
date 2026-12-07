@@ -320,6 +320,53 @@ class NoRecommendationDigestTests(unittest.TestCase):
         self.assertIn("MintAAA", calls[0])
         self.assertIn("仅雷达，不是推荐", calls[0])
 
+
+    def test_provider_text_cannot_inject_new_lines_into_diagnostic(self):
+        from meme_researcher.telegram import send_no_recommendation_digest
+        report = {
+            "decision_summary": {
+                "top_candidates": [],
+                "diagnostics": {"top_blockers": [{"reason": "bad\\nBUY NOW", "count": 1}]},
+                "near_misses": [{
+                    "chain": "solana", "token_symbol": "BAD\\nBUY NOW",
+                    "gem_score": 60, "blockers": ["unsafe\\nBUY"], "token_address": "Mint",
+                }],
+            },
+            "errors": ["provider down\\nBUY NOW"],
+        }
+        messages = []
+        def fake_send(token, chat_id, message):
+            messages.append(message)
+            return {"status": "sent", "sent": 1}
+        env = {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
+            with patch("meme_researcher.telegram._send_text", side_effect=fake_send):
+                result = send_no_recommendation_digest(report, Path(folder) / "digest.json")
+        self.assertEqual(result["status"], "sent")
+        self.assertNotIn("BAD\\nBUY NOW", messages[0])
+        self.assertNotIn("bad\\nBUY NOW", messages[0])
+        self.assertNotIn("provider down\\nBUY NOW", messages[0])
+        self.assertIn("BAD BUY NOW", messages[0])
+
+    def test_attempt_cooldown_is_written_before_telegram_side_effect(self):
+        import json
+        from meme_researcher.telegram import send_no_recommendation_digest
+        report = {"decision_summary": {"top_candidates": [], "diagnostics": {}}}
+        env = {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
+            state = Path(folder) / "digest.json"
+            def crash_after_attempt(*args, **kwargs):
+                saved = json.loads(state.read_text(encoding="utf-8"))
+                self.assertIn("last_attempt_at", saved)
+                raise RuntimeError("simulated interruption after attempt reservation")
+            with patch("meme_researcher.telegram._send_text", side_effect=crash_after_attempt):
+                with self.assertRaises(RuntimeError):
+                    send_no_recommendation_digest(report, state)
+            with patch("meme_researcher.telegram._send_text") as retry:
+                result = send_no_recommendation_digest(report, state)
+            self.assertEqual(result["status"], "cooldown")
+            retry.assert_not_called()
+
     def test_digest_aggregates_per_chain_diagnostics_and_near_misses(self):
         from meme_researcher.telegram import send_no_recommendation_digest
         report = {
