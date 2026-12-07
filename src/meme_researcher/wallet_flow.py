@@ -301,9 +301,12 @@ def analyze_early_wallet_flow(
     shared_funder_early_seller_sync_clusters = []
     for funder, wallets in shared_funder_early_seller_clusters.items():
         observed = sorted(
-            (wallet, first_sell_by_wallet[wallet])
-            for wallet in wallets if wallet in first_sell_by_wallet
-        , key=lambda item: item[1])
+            [
+                (wallet, first_sell_by_wallet[wallet])
+                for wallet in wallets if wallet in first_sell_by_wallet
+            ],
+            key=lambda item: item[1],
+        )
         if len(observed) < 2:
             continue
         spread_seconds = observed[-1][1] - observed[0][1]
