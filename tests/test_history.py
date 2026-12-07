@@ -1,0 +1,278 @@
+import json
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+
+from meme_researcher.history import (
+    _aware_timestamp,
+    _finite_number,
+    compare_candidate_rechecks,
+    load_liquidity_observations,
+    load_price_observations,
+)
+
+
+class HistoryEvidenceValidationTests(unittest.TestCase):
+    def test_timestamp_requires_timezone_and_rejects_far_future(self):
+        now = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
+        self.assertIsNone(_aware_timestamp("2026-12-07T11:00:00", now=now))
+        self.assertIsNone(_aware_timestamp("2026-12-08T12:00:00+00:00", now=now))
+        self.assertIsNone(_aware_timestamp(True, now=now))
+        self.assertIsNone(_aware_timestamp("not-a-date", now=now))
+        self.assertIsNotNone(_aware_timestamp("2026-12-07T11:00:00+00:00", now=now))
+
+    def test_liquidity_history_rejects_naive_and_far_future_timestamps(self):
+        now = datetime.now(timezone.utc)
+        valid_time = now.replace(microsecond=0).isoformat()
+        rows = [
+            {"generated_at": "2026-12-07T10:00:00", "results": [{"chain": "solana", "token_address": "Mint", "liquidity_usd": 100}]},
+            {"generated_at": "2999-01-01T00:00:00+00:00", "results": [{"chain": "solana", "token_address": "Mint", "liquidity_usd": 1}]},
+            {"generated_at": valid_time, "results": [{"chain": "solana", "token_address": "Mint", "liquidity_usd": 0}]},
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "history.jsonl"
+            path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+            observations = load_liquidity_observations(path, "solana", "Mint")
+        self.assertEqual(len(observations), 1)
+        self.assertEqual(observations[0]["liquidity_usd"], 0)
+
+    def test_liquidity_history_rejects_each_invalid_value_independently(self):
+        now = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+        for invalid in (True, float("inf"), float("nan"), -1, "not-a-number"):
+            with self.subTest(invalid=repr(invalid)), tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "history.jsonl"
+                row = {"generated_at": now, "results": [
+                    {"chain": "solana", "token_address": "Mint", "liquidity_usd": invalid}
+                ]}
+                path.write_text(json.dumps(row) + "\n", encoding="utf-8")
+                self.assertEqual(load_liquidity_observations(path, "solana", "Mint"), [])
+
+    def test_price_history_rejects_naive_and_future_timestamps(self):
+        rows = [
+            {"generated_at": "2026-12-07T10:00:00", "results": [{"chain": "solana", "token_address": "Mint", "price_usd": 1}]},
+            {"generated_at": "2999-01-01T00:00:00+00:00", "results": [{"chain": "solana", "token_address": "Mint", "price_usd": 99}]},
+            {"generated_at": datetime.now(timezone.utc).isoformat(), "results": [{"chain": "solana", "token_address": "Mint", "price_usd": 2}]},
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "history.jsonl"
+            path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+            observations = load_price_observations(path, "solana", "Mint")
+        self.assertEqual(len(observations), 1)
+        self.assertEqual(observations[0]["price_usd"], 2)
+
+    def test_price_history_rejects_each_invalid_value_independently(self):
+        now = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
+        for invalid in (True, False, float("inf"), float("nan"), 0, -1, "not-a-number"):
+            with self.subTest(invalid=repr(invalid)), tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "history.jsonl"
+                row = {"generated_at": now.isoformat(), "results": [
+                    {"chain": "solana", "token_address": "Mint", "price_usd": invalid}
+                ]}
+                path.write_text(json.dumps(row) + "\n", encoding="utf-8")
+                self.assertEqual(
+                    load_price_observations(path, "solana", "Mint", now=now), []
+                )
+
+    def test_recheck_uses_latest_timestamp_not_last_file_line(self):
+        now = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
+        newer = {
+            "generated_at": "2026-12-07T11:00:00+00:00",
+            "results": [{"chain": "solana", "token_address": "Mint", "liquidity_usd": 100,
+                         "buys_1h": 10, "sells_1h": 5}],
+        }
+        older = {
+            "generated_at": "2026-12-07T10:00:00+00:00",
+            "results": [{"chain": "solana", "token_address": "Mint", "liquidity_usd": 200,
+                         "buys_1h": 10, "sells_1h": 5}],
+        }
+        future = {
+            "generated_at": "2026-12-08T10:00:00+00:00",
+            "results": [{"chain": "solana", "token_address": "Mint", "liquidity_usd": 1,
+                         "buys_1h": 1, "sells_1h": 10}],
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "history.jsonl"
+            path.write_text("".join(json.dumps(row) + "\n" for row in (newer, future, older)), encoding="utf-8")
+            result = compare_candidate_rechecks(
+                path, [{"chain": "solana", "token_address": "Mint", "liquidity_usd": 60}],
+                now=now,
+            )
+        observation = result["observations"][0]
+        self.assertEqual(observation["liquidity_delta_pct"], -40.0)
+        self.assertIn("流动性较上次观察下降至少30%", observation["signals"])
+
+    def test_recheck_skips_tolerated_future_timestamp_and_keeps_last_equal_timestamp(self):
+        now = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
+        rows = [
+            {"generated_at": "2026-12-07T11:59:00+00:00", "results": [
+                {"chain": "solana", "token_address": "Mint", "liquidity_usd": 100}]},
+            {"generated_at": "2026-12-07T11:59:00+00:00", "results": [
+                {"chain": "solana", "token_address": "Mint", "liquidity_usd": 150}]},
+            {"generated_at": "2026-12-07T12:04:00+00:00", "results": [
+                {"chain": "solana", "token_address": "Mint", "liquidity_usd": 60}]},
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "history.jsonl"
+            path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+            result = compare_candidate_rechecks(
+                path, [{"chain": "solana", "token_address": "Mint", "liquidity_usd": 60}],
+                now=now,
+            )
+        self.assertEqual(result["observations"][0]["liquidity_delta_pct"], -60.0)
+        self.assertIn("流动性较上次观察下降至少30%", result["observations"][0]["signals"])
+
+    def test_performance_review_ignores_invalid_times_and_sorts_by_timestamp(self):
+        from meme_researcher.history import review_history
+        now = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
+        rows = [
+            {"generated_at": "2026-12-07T11:00:00+00:00", "results": [
+                {"chain": "solana", "token_address": "Mint", "price_usd": 20}]},
+            {"generated_at": "2026-12-07T10:00:00", "results": [
+                {"chain": "solana", "token_address": "Mint", "price_usd": 5}]},
+            {"generated_at": "2999-01-01T00:00:00+00:00", "results": [
+                {"chain": "solana", "token_address": "Mint", "price_usd": 1000}]},
+            {"generated_at": "2026-12-07T10:00:00+00:00", "results": [
+                {"chain": "solana", "token_address": "Mint", "price_usd": 10}]},
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "history.jsonl"
+            path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+            result = review_history(path, now=now)
+        self.assertEqual(result["sample_count"], 1)
+        self.assertEqual(result["average_forward_return_pct"], 100.0)
+
+    def test_performance_review_does_not_create_samples_from_equal_timestamps(self):
+        from meme_researcher.history import review_history
+        now = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
+        rows = [
+            {"generated_at": "2026-12-07T10:00:00+00:00", "results": [
+                {"chain": "solana", "token_address": "Mint", "price_usd": 10}]},
+            {"generated_at": "2026-12-07T11:00:00+00:00", "results": [
+                {"chain": "solana", "token_address": "Other", "price_usd": 1}]},
+            {"generated_at": "2026-12-07T10:00:00+00:00", "results": [
+                {"chain": "solana", "token_address": "Mint", "price_usd": 20}]},
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "history.jsonl"
+            path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+            result = review_history(path, now=now)
+        self.assertEqual(result["sample_count"], 0)
+
+    def test_consumers_reject_future_timestamps_inside_parser_tolerance(self):
+        from datetime import timedelta
+        now = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
+        timestamps = [
+            (now + timedelta(seconds=1)).isoformat(),
+            (now + timedelta(seconds=300)).isoformat(),
+            now.isoformat(),
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            liquidity_path = Path(folder) / "liquidity.jsonl"
+            price_path = Path(folder) / "price.jsonl"
+            liquidity_rows = []
+            price_rows = []
+            for index, timestamp in enumerate(timestamps, start=1):
+                liquidity_rows.append({
+                    "generated_at": timestamp,
+                    "results": [{"chain": "solana", "token_address": "Mint", "liquidity_usd": index * 100}],
+                })
+                price_rows.append({
+                    "generated_at": timestamp,
+                    "results": [{"chain": "solana", "token_address": "Mint", "price_usd": index}],
+                })
+            liquidity_path.write_text("".join(json.dumps(row) + "\n" for row in liquidity_rows), encoding="utf-8")
+            price_path.write_text("".join(json.dumps(row) + "\n" for row in price_rows), encoding="utf-8")
+            liquidity = load_liquidity_observations(liquidity_path, "solana", "Mint", now=now)
+            prices = load_price_observations(price_path, "solana", "Mint", now=now)
+        self.assertEqual([row["liquidity_usd"] for row in liquidity], [300])
+        self.assertEqual([row["price_usd"] for row in prices], [3])
+
+    def test_parser_tolerance_and_history_review_consumer_boundary_are_distinct(self):
+        from datetime import timedelta
+        from meme_researcher.history import review_history
+        now = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
+        self.assertIsNotNone(_aware_timestamp((now + timedelta(seconds=300)).isoformat(), now=now))
+        self.assertIsNone(_aware_timestamp((now + timedelta(seconds=301)).isoformat(), now=now))
+        rows = [
+            {"generated_at": (now - timedelta(seconds=60)).isoformat(), "results": [
+                {"chain": "solana", "token_address": "Mint", "price_usd": 10}]},
+            {"generated_at": (now + timedelta(seconds=1)).isoformat(), "results": [
+                {"chain": "solana", "token_address": "Mint", "price_usd": 100}]},
+            {"generated_at": (now + timedelta(seconds=300)).isoformat(), "results": [
+                {"chain": "solana", "token_address": "Mint", "price_usd": 1000}]},
+            {"generated_at": now.isoformat(), "results": [
+                {"chain": "solana", "token_address": "Mint", "price_usd": 20}]},
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "history.jsonl"
+            path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+            result = review_history(path, now=now)
+        self.assertEqual(result["sample_count"], 1)
+        self.assertEqual(result["average_forward_return_pct"], 100.0)
+
+    def test_invalid_numeric_evidence_is_not_coerced_to_zero(self):
+        for value in (True, False, "unknown", float("nan"), float("inf"), 10**10000):
+            self.assertIsNone(_finite_number(value))
+
+
+    def test_recheck_uses_latest_usable_liquidity_when_newer_row_is_price_only(self):
+        now = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
+        rows = [
+            {"generated_at": "2026-12-07T10:00:00+00:00", "results": [
+                {"chain": "solana", "token_address": "Mint", "liquidity_usd": 100}]},
+            {"generated_at": "2026-12-07T11:00:00+00:00", "results": [
+                {"chain": "solana", "token_address": "Mint", "price_usd": 2}]},
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "history.jsonl"
+            path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+            result = compare_candidate_rechecks(
+                path, [{"chain": "solana", "token_address": "Mint", "liquidity_usd": 60}],
+                now=now,
+            )
+        observation = result["observations"][0]
+        self.assertEqual(observation["liquidity_delta_pct"], -40.0)
+        self.assertIn("流动性较上次观察下降至少30%", observation["signals"])
+
+    def test_performance_review_merges_same_timestamp_rows_before_pairing(self):
+        from meme_researcher.history import review_history
+        now = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
+        rows = [
+            {"generated_at": "2026-12-07T10:00:00+00:00", "results": [
+                {"chain": "solana", "token_address": "Mint", "price_usd": 10}]},
+            {"generated_at": "2026-12-07T11:00:00+00:00", "results": [
+                {"chain": "solana", "token_address": "Other", "price_usd": 1}]},
+            {"generated_at": "2026-12-07T11:00:00+00:00", "results": [
+                {"chain": "solana", "token_address": "Mint", "price_usd": 20}]},
+            {"generated_at": "2026-12-07T12:00:00+00:00", "results": [
+                {"chain": "solana", "token_address": "Mint", "price_usd": 30}]},
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "history.jsonl"
+            path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+            result = review_history(path, now=now)
+        self.assertEqual(result["sample_count"], 2)
+        self.assertEqual(result["average_forward_return_pct"], 75.0)
+
+
+    def test_history_readers_ignore_malformed_results_containers(self):
+        from meme_researcher.history import review_history
+        now = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
+        for malformed in (None, "not-a-list", {"token_address": "Mint"}):
+            with self.subTest(results=repr(malformed)), tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "history.jsonl"
+                row = {"generated_at": now.isoformat(), "results": malformed}
+                path.write_text(json.dumps(row) + "\n", encoding="utf-8")
+                self.assertEqual(load_liquidity_observations(path, "solana", "Mint", now=now), [])
+                self.assertEqual(load_price_observations(path, "solana", "Mint", now=now), [])
+                recheck = compare_candidate_rechecks(
+                    path, [{"chain": "solana", "token_address": "Mint", "liquidity_usd": 10}],
+                    now=now,
+                )
+                self.assertEqual(recheck["first_observation_count"], 1)
+                self.assertEqual(review_history(path, now=now)["sample_count"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

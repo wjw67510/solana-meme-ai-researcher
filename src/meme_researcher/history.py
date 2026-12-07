@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 import math
@@ -9,9 +9,33 @@ import math
 from meme_researcher.identity import token_identity
 
 
+def _aware_timestamp(value: Any, now: datetime | None = None) -> float | None:
+    """Parse an ISO timestamp only when timezone-aware, finite, positive and not future-dated."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            return None
+        timestamp = parsed.timestamp()
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+    if not math.isfinite(timestamp) or timestamp <= 0:
+        return None
+    reference = now or datetime.now(timezone.utc)
+    if reference.tzinfo is None or reference.utcoffset() is None:
+        return None
+    if timestamp > reference.timestamp() + 300:
+        return None
+    return timestamp
+
+
 def append_snapshot(path: Path, report: dict[str, Any]) -> None:
     """Append one timestamped observation. Never rewrites or fabricates prior data."""
     path.parent.mkdir(parents=True, exist_ok=True)
+    source_results = report.get("results")
+    if not isinstance(source_results, list):
+        source_results = []
     row = {
         "generated_at": report.get("generated_at"),
         "results": [
@@ -30,7 +54,7 @@ def append_snapshot(path: Path, report: dict[str, Any]) -> None:
                 "decision": item.get("decision"),
                 "wallet_risk_level": (item.get("wallet_risk") or {}).get("level"),
             }
-            for item in report.get("results", [])
+            for item in source_results
             if item.get("token_address") and (_positive(item.get("price_usd")) or _positive(item.get("liquidity_usd")))
         ],
     }
@@ -43,11 +67,17 @@ def load_liquidity_observations(
     chain: str,
     token_address: str,
     limit: int = 20,
+    now: datetime | None = None,
 ) -> list[dict[str, Any]]:
     """Read only persisted, timestamped liquidity snapshots for this chain/token."""
+
     if not path.exists() or not chain or not token_address or limit <= 0:
         return []
     observations: list[dict[str, Any]] = []
+    reference = now or datetime.now(timezone.utc)
+    if reference.tzinfo is None or reference.utcoffset() is None:
+        return []
+    reference_timestamp = reference.timestamp()
     target = token_identity(chain, token_address)
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
@@ -60,22 +90,27 @@ def load_liquidity_observations(
             continue
         if not isinstance(snapshot, dict):
             continue
-        generated_at = snapshot.get("generated_at")
-        try:
-            timestamp = datetime.fromisoformat(str(generated_at).replace("Z", "+00:00")).timestamp()
-        except (TypeError, ValueError, OverflowError):
+        results = snapshot.get("results")
+        if not isinstance(results, list):
             continue
-        for item in snapshot.get("results", []):
+        generated_at = snapshot.get("generated_at")
+        timestamp = _aware_timestamp(generated_at, now=reference)
+        if timestamp is None or timestamp > reference_timestamp:
+            continue
+        for item in results:
             if not isinstance(item, dict):
                 continue
             identity = token_identity(item.get("chain") or "solana", item.get("token_address"))
             if identity != target:
                 continue
-            try:
-                liquidity = float(item.get("liquidity_usd"))
-            except (TypeError, ValueError):
+            raw_liquidity = item.get("liquidity_usd")
+            if isinstance(raw_liquidity, bool) or raw_liquidity in (None, ""):
                 continue
-            if liquidity < 0 or liquidity != liquidity or liquidity == float("inf"):
+            try:
+                liquidity = float(raw_liquidity)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if not math.isfinite(liquidity) or liquidity < 0:
                 continue
             observations.append({
                 "timestamp": timestamp,
@@ -95,11 +130,17 @@ def load_price_observations(
     chain: str,
     token_address: str,
     limit: int = 20,
+    now: datetime | None = None,
 ) -> list[dict[str, Any]]:
     """Read only persisted, timestamped positive-price snapshots for this token."""
+
     if not path.exists() or not chain or not token_address or limit <= 0:
         return []
     observations: list[dict[str, Any]] = []
+    reference = now or datetime.now(timezone.utc)
+    if reference.tzinfo is None or reference.utcoffset() is None:
+        return []
+    reference_timestamp = reference.timestamp()
     target = token_identity(chain, token_address)
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
@@ -112,19 +153,24 @@ def load_price_observations(
             continue
         if not isinstance(snapshot, dict):
             continue
-        generated_at = snapshot.get("generated_at")
-        try:
-            timestamp = datetime.fromisoformat(str(generated_at).replace("Z", "+00:00")).timestamp()
-        except (TypeError, ValueError, OverflowError):
+        results = snapshot.get("results")
+        if not isinstance(results, list):
             continue
-        for item in snapshot.get("results", []):
+        generated_at = snapshot.get("generated_at")
+        timestamp = _aware_timestamp(generated_at, now=reference)
+        if timestamp is None or timestamp > reference_timestamp:
+            continue
+        for item in results:
             if not isinstance(item, dict):
                 continue
             identity = token_identity(item.get("chain") or "solana", item.get("token_address"))
             if identity != target:
                 continue
+            raw_price = item.get("price_usd")
+            if isinstance(raw_price, bool) or raw_price in (None, ""):
+                continue
             try:
-                price = float(item.get("price_usd"))
+                price = float(raw_price)
             except (TypeError, ValueError, OverflowError):
                 continue
             if not math.isfinite(price) or price <= 0:
@@ -137,20 +183,30 @@ def load_price_observations(
     return list(deduplicated.values())[-limit:]
 
 def _positive(value: Any) -> bool:
+    if isinstance(value, bool) or value in (None, ""):
+        return False
     try:
         number = float(value)
-        return math.isfinite(number) and number > 0
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return False
+    return math.isfinite(number) and number > 0
 
 
 
 def compare_candidate_rechecks(
     path: Path,
     current_results: list[dict[str, Any]],
+    now: datetime | None = None,
 ) -> dict[str, Any]:
     """Compare current candidates with their latest prior persisted observation."""
     previous_by_identity: dict[tuple[str, str], dict[str, Any]] = {}
+    previous_liquidity_by_identity: dict[tuple[str, str], dict[str, Any]] = {}
+    reference = now or datetime.now(timezone.utc)
+    if reference.tzinfo is None or reference.utcoffset() is None:
+        return {"checked_count": 0, "first_observation_count": 0, "risk_escalation_count": 0,
+                "risk_escalations": [], "observations": [],
+                "note": "参考时间无效，拒绝使用历史基线"}
+    reference_timestamp = reference.timestamp()
     if path.exists():
         try:
             lines = path.read_text(encoding="utf-8").splitlines()
@@ -163,14 +219,33 @@ def compare_candidate_rechecks(
                 continue
             if not isinstance(snapshot, dict):
                 continue
-            for item in snapshot.get("results", []):
+            results = snapshot.get("results")
+            if not isinstance(results, list):
+                continue
+            snapshot_timestamp = _aware_timestamp(snapshot.get("generated_at"), now=reference)
+            if snapshot_timestamp is None or snapshot_timestamp > reference_timestamp:
+                continue
+            for item in results:
                 if not isinstance(item, dict) or not item.get("token_address"):
                     continue
                 key = (
                     str(item.get("chain") or "solana").lower(),
                     token_identity(item.get("chain") or "solana", item.get("token_address"))[1],
                 )
-                previous_by_identity[key] = item
+                prior = previous_by_identity.get(key)
+                if prior is None or snapshot_timestamp >= prior["_snapshot_timestamp"]:
+                    previous_by_identity[key] = {**item, "_snapshot_timestamp": snapshot_timestamp}
+
+                # Keep the latest usable liquidity baseline independently from
+                # the latest general row: a newer price-only row must not erase
+                # an earlier valid liquidity observation.
+                liquidity_value = _finite_number(item.get("liquidity_usd"))
+                if liquidity_value is not None and liquidity_value >= 0:
+                    liquidity_prior = previous_liquidity_by_identity.get(key)
+                    if liquidity_prior is None or snapshot_timestamp >= liquidity_prior["_snapshot_timestamp"]:
+                        previous_liquidity_by_identity[key] = {
+                            **item, "_snapshot_timestamp": snapshot_timestamp
+                        }
 
     checked: list[dict[str, Any]] = []
     for item in current_results:
@@ -188,7 +263,8 @@ def compare_candidate_rechecks(
             continue
 
         signals: list[str] = []
-        old_liq = _finite_number(previous.get("liquidity_usd"))
+        liquidity_previous = previous_liquidity_by_identity.get(token_identity(chain, address))
+        old_liq = _finite_number((liquidity_previous or {}).get("liquidity_usd"))
         new_liq = _finite_number(item.get("liquidity_usd"))
         liquidity_delta_pct = None
         if old_liq is not None and old_liq > 0 and new_liq is not None:
@@ -239,44 +315,69 @@ def compare_candidate_rechecks(
 
 
 def _finite_number(value: Any) -> float | None:
+    if value is None or value == "" or isinstance(value, bool):
+        return None
     try:
         number = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
-    if number != number or number in (float("inf"), float("-inf")):
-        return None
-    return number
+    return number if math.isfinite(number) else None
 
 
-def review_history(path: Path) -> dict[str, Any]:
-    """Compare only adjacent snapshots: earlier score vs later observed price."""
+def review_history(path: Path, now: datetime | None = None) -> dict[str, Any]:
+    """Compare adjacent distinct-time snapshot groups without losing token rows to ties."""
     if not path.exists():
         return {"sample_count": 0, "average_forward_return_pct": None, "positive_rate_pct": None, "note": "尚无历史快照"}
-    rows = []
-    for line in path.read_text(encoding="utf-8").splitlines():
+    reference = now or datetime.now(timezone.utc)
+    if reference.tzinfo is None or reference.utcoffset() is None:
+        return {"sample_count": 0, "average_forward_return_pct": None,
+                "positive_rate_pct": None, "note": "参考时间无效，拒绝计算历史表现"}
+    reference_timestamp = reference.timestamp()
+
+    # Merge all rows sharing a timestamp into one snapshot group. A later
+    # persisted row wins only for the same token at the same timestamp.
+    grouped: dict[float, dict[tuple[str, str], float]] = {}
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        lines = []
+    for line in lines:
         try:
             row = json.loads(line)
-            if isinstance(row, dict):
-                rows.append(row)
         except json.JSONDecodeError:
             continue
-    returns: list[float] = []
-    for previous, current in zip(rows, rows[1:]):
-        current_prices = {
-            token_identity(item.get("chain") or "solana", item.get("token_address")): float(item["price_usd"])
-            for item in current.get("results", [])
-            if item.get("token_address") and _positive(item.get("price_usd"))
-        }
-        for item in previous.get("results", []):
+        if not isinstance(row, dict):
+            continue
+        timestamp = _aware_timestamp(row.get("generated_at"), now=reference)
+        if timestamp is None or timestamp > reference_timestamp:
+            continue
+        results = row.get("results")
+        if not isinstance(results, list):
+            continue
+        group = grouped.setdefault(timestamp, {})
+        for item in results:
+            if not isinstance(item, dict) or not item.get("token_address"):
+                continue
+            price = item.get("price_usd")
+            if not _positive(price):
+                continue
             identity = token_identity(item.get("chain") or "solana", item.get("token_address"))
-            old_price = item.get("price_usd")
-            if identity in current_prices and _positive(old_price):
-                returns.append((current_prices[identity] / float(old_price) - 1.0) * 100.0)
+            group[identity] = float(price)
+
+    ordered_groups = sorted(grouped.items(), key=lambda entry: entry[0])
+    returns: list[float] = []
+    for (_, previous_prices), (_, current_prices) in zip(ordered_groups, ordered_groups[1:]):
+        for identity, old_price in previous_prices.items():
+            new_price = current_prices.get(identity)
+            if new_price is not None and old_price > 0:
+                returns.append((new_price / old_price - 1.0) * 100.0)
+
     if not returns:
-        return {"sample_count": 0, "average_forward_return_pct": None, "positive_rate_pct": None, "note": "连续快照尚未匹配到相同代币；继续积累数据"}
+        return {"sample_count": 0, "average_forward_return_pct": None, "positive_rate_pct": None, "note": "连续不同时间的快照组尚未匹配到相同代币；继续积累数据"}
     return {
         "sample_count": len(returns),
         "average_forward_return_pct": round(sum(returns) / len(returns), 4),
         "positive_rate_pct": round(sum(1 for value in returns if value > 0) / len(returns) * 100, 2),
-        "note": "仅为相邻采集时点的观察结果，不代表可交易收益；样本可能存在幸存者偏差",
+        "note": "仅为相邻不同采集时点快照组的观察结果；同一时点重复记录按最后写入值处理，不代表可交易收益；样本可能存在幸存者偏差",
     }
+
