@@ -628,9 +628,8 @@ class TurnoverRoundingBoundaryTests(unittest.TestCase):
         from meme_researcher.wallet_flow import analyze_early_wallet_flow
         rows = [
             {"timestamp": 1001, "wallet_address": "buyer-1", "side": "buy", "token_delta": 1},
-            {"timestamp": 1002, "wallet_address": "buyer-2", "side": "buy", "token_delta": 1},
+            {"timestamp": 1002, "wallet_address": "buyer-2", "side": "buy", "token_delta": 1.0000000000002},
             {"timestamp": 1003, "wallet_address": "seller-1", "side": "sell", "token_delta": 2.0000000000004},
-            {"timestamp": 1004, "wallet_address": "seller-2", "side": "sell", "token_delta": 0.0000000000001},
         ]
         result = analyze_early_wallet_flow(rows, 1000)
         quality = result["flow_quality"]["turnover_quality"]
