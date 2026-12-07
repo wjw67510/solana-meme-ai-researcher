@@ -213,6 +213,24 @@ class GeckoNewPoolTests(unittest.TestCase):
         self.assertIsNone(rows[0]["volume_usd"])
 
 
+    def test_malformed_provider_rows_are_reported_alongside_valid_rows(self):
+        payload = {"data": [
+            {"id": "good", "attributes": {
+                "kind": "buy", "tx_from_address": "WalletA",
+                "block_timestamp": "2026-12-06T10:00:01Z",
+                "to_token_amount": "10", "tx_hash": "SIG1",
+            }},
+            {"id": "bad", "attributes": {
+                "kind": "buy", "tx_from_address": "WalletB",
+                "block_timestamp": "2026-12-06T10:00:02Z",
+                "to_token_amount": "not-a-number", "tx_hash": "SIG2",
+            }},
+        ]}
+        rows = fetch_gecko_pool_trades(lambda _: payload, "base", "PoolA")
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["provider_source_rows_received"], 2)
+        self.assertEqual(rows[0]["provider_invalid_rows_count"], 1)
+
     def test_solana_gecko_trade_gets_event_id_only_from_unique_rpc_decoded_swap(self):
         import base64
         from meme_researcher.solana_swap_events import (
