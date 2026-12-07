@@ -638,7 +638,10 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             wallet_flow_requests += 1
             address = str(target.get("token_address") or "")
             try:
-                trades = fetch_gecko_pool_trades(get_json, chain, str(target.get("pair_address")))
+                trades = fetch_gecko_pool_trades(
+                    get_json, chain, str(target.get("pair_address")),
+                    post_json=post_json, max_rpc_signatures=20,
+                )
                 funding_lookup_wallets = {}
                 if chain == "solana":
                     first_buys = {}
