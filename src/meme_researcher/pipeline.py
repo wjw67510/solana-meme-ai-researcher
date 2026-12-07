@@ -764,6 +764,11 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             risk_flags.extend(gp.get("raw_risk_flags") or [])
             risk_flags.extend(hp.get("risk_flags") or [])
             candidate["ave_risk_flags"] = sorted(set(risk_flags))
+            # Preserve AVE's raw risk evidence even when GoPlus also returns
+            # a normalized report; previously the AVE score/level could be lost.
+            candidate["ave_risk_score"] = ave.get("ave_risk_score")
+            candidate["ave_risk_level"] = ave.get("ave_risk_level")
+            candidate["ave_risk_info"] = ave.get("ave_risk_info")
             candidate["ave_security_status"] = (
                 f"多源检查：{candidate['security_provider']}；"
                 + ("至少一个完整权限/持有人报告已取得，仍需人工复核"
