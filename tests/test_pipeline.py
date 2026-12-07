@@ -1,6 +1,8 @@
 import unittest
 from datetime import datetime, timezone, timedelta
 
+from meme_researcher.telegram import send_candidate_alerts
+
 from meme_researcher.pipeline import analyze_pair, render_markdown
 
 class PipelineTests(unittest.TestCase):
@@ -417,6 +419,69 @@ class EarlyTokenDecisionTests(unittest.TestCase):
         self.assertEqual(result["gem_grade"], "STRONG_WATCH")
         self.assertGreaterEqual(result["gem_score"], 70)
 
+
+    def test_wallet_gate_numeric_boundaries_and_malformed_values_fail_closed(self):
+        from copy import deepcopy
+        from meme_researcher.decision import assess_token
+
+        boundary_pass = self.candidate(1.0)
+        boundary_pass["wallet_flow"]["flow_quality"].update({
+            "unique_buyers_5m": 3,
+            "buy_sell_amount_ratio_5m": 1.01,
+            "top_buyer_token_share_5m_pct": 49.99,
+        })
+        self.assertEqual(assess_token(boundary_pass)["gem_grade"], "STRONG_WATCH")
+
+        for key, value in (
+            ("unique_buyers_5m", 2),
+            ("buy_sell_amount_ratio_5m", 1),
+            ("top_buyer_token_share_5m_pct", 50),
+        ):
+            candidate = deepcopy(self.candidate(1.0))
+            candidate["wallet_flow"]["flow_quality"][key] = value
+            with self.subTest(key=key, value=value):
+                self.assertEqual(assess_token(candidate)["gem_grade"], "WATCH")
+
+        for key in ("unique_buyers_5m", "buy_sell_amount_ratio_5m", "top_buyer_token_share_5m_pct"):
+            for value in (None, True, float("nan"), float("inf")):
+                candidate = deepcopy(self.candidate(1.0))
+                candidate["wallet_flow"]["flow_quality"][key] = value
+                with self.subTest(key=key, malformed=value):
+                    self.assertEqual(assess_token(candidate)["gem_grade"], "WATCH")
+
+    def test_unattested_recent_trade_sample_cannot_pass_strict_wallet_gate(self):
+        from meme_researcher.decision import assess_token
+        candidate = self.candidate(1.0)
+        candidate["wallet_flow"]["flow_quality"]["feed_coverage_status"] = "unknown_recent_feed_may_be_truncated"
+        result = assess_token(candidate)
+        self.assertEqual(result["gem_grade"], "WATCH")
+        self.assertEqual(result["trade_action"], "不买")
+        self.assertTrue(any("未证明完整覆盖5分钟窗口" in reason for reason in result["wallet_quality_gate"]["blockers"]))
+
+    def test_wallet_gate_failure_reaches_decision_and_telegram_without_false_security_warning(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from datetime import datetime, timezone
+        from meme_researcher.decision import build_decisions
+
+        candidate = self.candidate(1.0)
+        candidate.pop("wallet_flow")
+        summary = build_decisions([candidate])
+        self.assertEqual(summary["top_candidates"], [])
+        self.assertTrue(any("独立钱包成交尚未核验" in row["reason"] for row in summary["diagnostics"]["top_blockers"]))
+        self.assertTrue(any("独立钱包成交尚未核验" in row["blockers"][0] for row in summary["near_misses"]))
+        self.assertFalse(any("合约安全尚未验证" in reason for reason in summary["near_misses"][0]["blockers"]))
+
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "test", "TELEGRAM_CHAT_ID": "chat"
+        }), patch("meme_researcher.telegram._send_text") as mocked:
+            result = send_candidate_alerts({
+                "generated_at": datetime.now(timezone.utc).isoformat(),
+                "decision_summary": summary,
+            }, Path(folder) / "sent.json")
+        self.assertEqual(result["status"], "no_candidates")
+        mocked.assert_not_called()
 
     def test_missing_independent_wallet_flow_never_reaches_strong_watch(self):
         from meme_researcher.decision import assess_token
