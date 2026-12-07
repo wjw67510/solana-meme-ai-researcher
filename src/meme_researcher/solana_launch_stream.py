@@ -379,8 +379,8 @@ def replay_program_gaps(state: dict[str, Any], programs: tuple[str, ...], rpc_ca
         summaries[program] = {
             "status": gap.get("status", "unknown"),
             "checked": gap.get("checked", 0),
-            "replayed": len(combined) if gap.get("status") == "complete" else 0,
-            "buffered": len(combined) if gap.get("status") != "complete" else 0,
+            "replayed": len(combined) if gap.get("status") == "complete" and not replay_errors else 0,
+            "buffered": len(combined) if gap.get("status") != "complete" or replay_errors else 0,
             "pages": int(active.get("pages") or 0) if isinstance(active, dict) else 0,
             "new_launch_tokens": added,
             "cursor_found": gap.get("cursor_found"),
