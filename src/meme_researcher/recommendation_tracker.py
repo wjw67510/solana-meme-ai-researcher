@@ -873,8 +873,8 @@ def update_recommendation_tracker(
             event_material = json.dumps(
                 [
                     identity[0], identity[1],
-                    sorted(set(item.get("security_alert_pending_reasons") or [])),
-                    sorted(set(item.get("security_alert_pending_observed_risks") or [])),
+                    sorted({value for value in (item.get("security_alert_pending_reasons") or []) if isinstance(value, str) and value}),
+                    sorted({value for value in (item.get("security_alert_pending_observed_risks") or []) if isinstance(value, str) and value}),
                 ],
                 ensure_ascii=False, separators=(",", ":"),
             )
