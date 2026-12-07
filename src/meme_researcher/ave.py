@@ -85,7 +85,7 @@ def discover_market_tokens(limit_per_chain: int = 50) -> tuple[list[dict[str, An
                     "token_address": address,
                     "token_name": row.get("name") or row.get("token_name") or "Unknown",
                     "token_symbol": row.get("symbol") or "N/A",
-                    "price_usd": row.get("current_price_usd") or row.get("price"),
+                    "price_usd": _strict_num(row.get("current_price_usd") if row.get("current_price_usd") is not None else row.get("price")),
                     "liquidity_usd": _strict_num(row.get("main_pair_tvl") if row.get("main_pair_tvl") is not None else row.get("tvl")),
                     "volume_24h_usd": _strict_num(row.get("token_tx_volume_usd_24h") if row.get("token_tx_volume_usd_24h") is not None else row.get("tx_volume_u_24h")),
                     "buys_24h": _strict_count(row.get("token_buy_tx_count_24h") if row.get("token_buy_tx_count_24h") is not None else row.get("buy_tx_count_24h")),
@@ -107,7 +107,7 @@ def discover_market_tokens(limit_per_chain: int = 50) -> tuple[list[dict[str, An
             item["ave_source_topics"].append(topic)
             # Keep the freshest non-empty board values without erasing known values.
             for field, value in (
-                ("price_usd", row.get("current_price_usd") or row.get("price")),
+                ("price_usd", _strict_num(row.get("current_price_usd") if row.get("current_price_usd") is not None else row.get("price"))),
                 ("liquidity_usd", _strict_num(row.get("main_pair_tvl") if row.get("main_pair_tvl") is not None else row.get("tvl"))),
                 ("volume_24h_usd", _strict_num(row.get("token_tx_volume_usd_24h") if row.get("token_tx_volume_usd_24h") is not None else row.get("tx_volume_u_24h"))),
                 ("price_change_24h_pct", _strict_num(row.get("token_price_change_24h") if row.get("token_price_change_24h") is not None else row.get("price_change_24h"))),
@@ -235,6 +235,9 @@ def summarize_contract_risk(data: dict[str, Any]) -> dict[str, Any]:
         if score_text.endswith("%"):
             score_text = score_text[:-1].strip()
         numeric_score = float(score_text)
+        import math
+        if isinstance(raw_risk_score, bool) or not math.isfinite(numeric_score):
+            raise ValueError("invalid AVE risk score")
         if 0 <= numeric_score <= 1:
             risk_score_pct = numeric_score * 100
         elif 1 < numeric_score <= 100:
