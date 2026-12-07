@@ -319,7 +319,8 @@ def analyze_early_wallet_flow(
                 duplicate_swap_events_removed += 1
                 continue
             seen_swap_events.add(event_key)
-        volume_usd = _number(tx.get("volume_usd"))
+        raw_volume_usd = tx.get("volume_usd")
+        volume_usd = None if isinstance(raw_volume_usd, bool) else _number(raw_volume_usd)
         if volume_usd is not None and volume_usd <= 0:
             volume_usd = None
         valid.append({**tx, "_ts": timestamp, "_slot": int(slot) if slot is not None else None,
