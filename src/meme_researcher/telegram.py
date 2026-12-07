@@ -690,16 +690,16 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
             continue
         concentration = selected_flow.get("token_amount_concentration")
         if isinstance(concentration, dict):
+            whale_dominated = False
             for field, limit in (("top1_share_pct", 70.0), ("top3_share_pct", 90.0)):
                 try:
                     share = float(concentration.get(field))
                 except (TypeError, ValueError, OverflowError):
                     continue
                 if math.isfinite(share) and share >= limit:
+                    whale_dominated = True
                     break
-            else:
-                share = None
-            if share is not None:
+            if whale_dominated:
                 continue
 
         symbol = escape(str(row.get("token_symbol") or "未知"))
