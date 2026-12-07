@@ -3345,7 +3345,7 @@
     "risk_peak_at": "2026-12-07T02:19:09.255599+00:00"
   },
   "solana:CKwQRjstPx26hpUQ4smZHAPziNTemFERyMq5qiwhpump": {
-    "last_milestone": 1.5,
+    "last_milestone": 2,
     "last_acceleration_at": "2026-12-07T03:04:24.574906+00:00",
     "risk_peak_at": "2026-12-07T03:04:24.253691+00:00"
   },
@@ -3934,7 +3934,7 @@
   "base:0x86e559cdc7fa6b0efa7aeb5df3b724c1dec6f777": {},
   "bsc:0x8b97ae83361a0fe4831d84228f3235b4c7fa7777": {
     "last_milestone": 2,
-    "last_acceleration_at": "2026-12-07T02:51:05.328507+00:00"
+    "last_acceleration_at": "2026-12-07T03:54:04.926794+00:00"
   },
   "bsc:0xa0ac47a9048e06a3d98fb5e44c8a80dcb2340777": {},
   "bsc:0xc4321460ae8ebcc0afc1a9803239794432c87777": {},
@@ -4640,20 +4640,34 @@
   "solana:sinp3FLUBfTbB95YbpErcaWMhseckaaP9Z2LYjxpump": {},
   "bsc:0xb14b0d3afb5bc78d5c1f1223efe41cef53c89b5e": {},
   "base:0x02bf77742ad99d9a145dc512505a15eb25ef66d5": {},
-  "bsc:0xa03c74224052d9c843dd05ed157ca433e9ec9b5d": {},
+  "bsc:0xa03c74224052d9c843dd05ed157ca433e9ec9b5d": {
+    "last_milestone": 1.5,
+    "last_acceleration_at": "2026-12-07T03:54:04.927737+00:00"
+  },
   "ethereum:0xb9cd45ac75363d1d16bbcbc9ac3ac65acf30870e": {},
-  "bsc:0x6561c07247a54ebf89bb1b1124f8ac3a1838f0d5": {},
+  "bsc:0x6561c07247a54ebf89bb1b1124f8ac3a1838f0d5": {
+    "last_milestone": 1.2,
+    "last_acceleration_at": "2026-12-07T03:54:04.927764+00:00"
+  },
   "solana:37V3mPH9hjMBTHPZpbdSEMqGxj6appSkVFndkGzum85y": {},
   "solana:7t23jeKQNd4M1yXecaTdSgC1PDrJpAM2zD4oBhZ9ehYG": {},
   "base:0xfec8cc2919e100f854100112f291310cfcfe4d0e": {},
-  "base:0xf7f9c8acb6f1dc70d8baf551e2fad8fa21147777": {},
+  "base:0xf7f9c8acb6f1dc70d8baf551e2fad8fa21147777": {
+    "last_milestone": 1.2,
+    "last_acceleration_at": "2026-12-07T03:54:04.927790+00:00"
+  },
   "bsc:0xb01462b3411a3e839d7d6f998ce12d9906c40777": {},
-  "bsc:0xee58138168aa9478f68db436305f6625a79e7777": {},
+  "bsc:0xee58138168aa9478f68db436305f6625a79e7777": {
+    "last_milestone": 1.2,
+    "last_acceleration_at": "2026-12-07T03:54:04.927811+00:00"
+  },
   "bsc:0x825cb07138ab84fcf617bde5c6f48b7e578b7777": {},
   "ethereum:0x13aa4e54c4dfe1f4040d9037645ed5920d863b95": {},
   "bsc:0x0513d83ca3fdfc062751e45dea41dab360a85ab9": {},
   "solana:6UPwrSEkmeGiN2Tc3pDjsPPU4H83xWfyDPqjsgMrjFpQ": {},
-  "base:0x8e17942e4948b5d54a8848040edf90c247fc7939": {},
+  "base:0x8e17942e4948b5d54a8848040edf90c247fc7939": {
+    "risk_peak_at": "2026-12-07T03:48:12.942143+00:00"
+  },
   "base:0xb200000000000000000000178fae3d80f7576201": {},
   "solana:2zvApd6F8bkuxQMXDc4MQVm3RYKnV65N2s6wnfXTpump": {},
   "base:0xb2000000000000000000006e742ff53c50591e56": {},
@@ -4664,10 +4678,18 @@
   "bsc:0xe12e3875e4133363388281747b0516d48e33ffff": {},
   "bsc:0x401db141f7ba82d2870dc05bc888aa3df47bffff": {},
   "bsc:0xd9a7660b6203705d60ea60e066987cf09e0effff": {},
-  "bsc:0x54ddbcdd4baeb30bad45293a3b9cc210475e28b3": {},
-  "bsc:0x5de162b0563d654aea49d4e1782c55282fe37657": {},
+  "bsc:0x54ddbcdd4baeb30bad45293a3b9cc210475e28b3": {
+    "last_milestone": 1.2,
+    "last_acceleration_at": "2026-12-07T03:54:04.927869+00:00"
+  },
+  "bsc:0x5de162b0563d654aea49d4e1782c55282fe37657": {
+    "last_milestone": 1.5,
+    "last_acceleration_at": "2026-12-07T03:54:04.927888+00:00"
+  },
   "solana:CUQgNskzer8HLexYbZJA3Ujt2G33zDVrdyPQCUNTpump": {},
-  "bsc:0x535ae340f84fb37bf6ba6790f693d38d81e26374": {},
+  "bsc:0x535ae340f84fb37bf6ba6790f693d38d81e26374": {
+    "last_milestone": 1.2
+  },
   "solana:BdTRHbKkfVgH55ooUUWdg5foUChCKtkt7nRj4kxhpump": {},
   "solana:C6pKgd4BnkPspCsMAZUcW4Sgr9AZQHQ9CE7FHh2Mpump": {},
   "solana:7ZHW2WeBz1Af6UnFyB4HPFv7cWACNU8FQh4gWA7c2fVL": {},
@@ -4753,5 +4775,31 @@
   "solana:28YtT9qaUNu7YNECDob3jm7PgUJXz3rQgSKWRxfQpump": {},
   "solana:28Yutx7Tdh56eXBHUtfj9WJmoLmkHJ5tvxCYCXTgpump": {},
   "solana:28YuKneGwSqrsRJaDnDp7sC63er5S3g9TVUQQjGgpump": {},
-  "solana:28Ytx4uP5BVDp49aQzSZ8StZMzRrLtrRYrX3Bzfdpump": {}
+  "solana:28Ytx4uP5BVDp49aQzSZ8StZMzRrLtrRYrX3Bzfdpump": {},
+  "solana:C7VcXdVyyqMfXfiK6TpCkHLriKQ5jGRX2cXWCxpPpump": {},
+  "solana:if9vpFEwnFUp9QkfG2HNbuVgj2yRUA1vCgA4DVwyqjR": {},
+  "solana:AMKTsxm64UPXFsa2Pe13ejCUja1SfA4QgvRE7811ZWZn": {},
+  "bsc:0x1e08698c9d1c2c44ebaab9445755ce7aaac87777": {},
+  "bsc:0x4613c0f8e455412b5e712b187aa851a35fd14777": {},
+  "base:0x68bf3736eb81322b0cc7d74080d303f42da14777": {},
+  "solana:7m18soJ262Y14wnGV1tiSNak3JgKgJVuvBntRnMBT8NF": {},
+  "solana:Dqyu3zmTqcrekSVnWVJG97iSxzdbu1Kc44k7WhPzNtFj": {},
+  "bsc:0x8bfbab3b3082920b5583a7c769f32ccd65eb7ef9": {},
+  "ethereum:0xfec5ac3dedbeece3ab7c49c62ac25eb0385374f0": {},
+  "solana:5M6nGD8R1kgtqNvkBRSBrsNaS95jCVeY6XKfjLXZpump": {},
+  "solana:29c1f36JasZMWrSwLxwuL4pWzyqZTcixMLB5iKuapump": {},
+  "solana:4VBbcgiEoodbq9LqWN28apyHszyz3C6oEtB9fyfZpump": {},
+  "solana:9oC1wzdECT3A2TeJcsa8CovczgyaCo8thuWMkrXMpump": {},
+  "bsc:0xb5bc5920d93b5f411c0c74c90fb111f976ddffff": {},
+  "solana:7TKuWE3GJvsd5fTuE3dNaSwwSkKLgGaXAGbQ92mpump": {},
+  "solana:5nfeUUxhFo8T8zEgov5dkcyoF3VsS9jAaxoH8B51Ze8S": {},
+  "solana:9KrfZ52h3NtuxAJ56C8VSkBHgmCPFpGDK2PnGsNwpump": {},
+  "solana:9tE4RuNPqUzGGenvVQ2PdUhkxpWr7pgJikn3XeoL5Nm5": {},
+  "solana:2qALqFyHN1HUuCzTb28hMKdfvYTdYt7UDB5Koofepump": {},
+  "solana:9AGqserbYS4476W28uueLCZLmqsiHdRqWhAyLJ6ipump": {},
+  "solana:BkFnBPomVkBPKBt6NjAZyuwwsbdYv3VRi4E9HrC7pump": {},
+  "solana:Hoej9RrMQ5jpkQRD8A6dwegVJpjDUS7e6EieeFovpump": {},
+  "solana:9cjRf4hp82VjbaPYvGaaasBa89et6HSwBWHhxRwWpump": {},
+  "bsc:0x1caf4ce8086c0865295f78cafcf5726422fefcb5": {},
+  "bsc:0xfa5b8323b462013cf2f7eb5503a1d68ca4271111": {}
 }
