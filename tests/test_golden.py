@@ -203,6 +203,44 @@ class GoldenTrackerTests(unittest.TestCase):
             self.assertGreater(row["discovery_lag_seconds"], 0)
             self.assertGreater(row["pool_age_hours_at_first_observation"], 0)
 
+    def test_late_pool_timing_after_first_seen_is_reported_as_unknown_age(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "golden.json"
+            update_golden_tracker(path, [{
+                "chain": "ethereum", "token_address": "0xLatePool",
+                "market_cap_usd": 1000,
+            }], "2026-12-07T00:00:00+00:00")
+            result = update_golden_tracker(path, [{
+                "chain": "ethereum", "token_address": "0xLatePool",
+                "market_cap_usd": 1100, "pool_created_at_unix": 1796616000,
+            }], "2026-12-07T06:00:00+00:00")
+            row = result["tokens"]["ethereum:0xlatepool"]
+            self.assertEqual(row["first_seen_at"], "2026-12-07T00:00:00+00:00")
+            self.assertEqual(row["pool_created_at"], "2026-12-07T04:00:00+00:00")
+            self.assertIsNone(row["pool_age_hours_at_first_observation"])
+            self.assertIsNone(row["discovery_lag_seconds"])
+            self.assertEqual(
+                row["discovery_lag_source"],
+                "unknown_pool_created_after_first_observation",
+            )
+
+    def test_late_pool_timing_is_rebased_to_immutable_first_seen_time(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "golden.json"
+            update_golden_tracker(path, [{
+                "chain": "ethereum", "token_address": "0xKnownLag",
+                "market_cap_usd": 1000,
+            }], "2026-12-07T06:00:00+00:00")
+            result = update_golden_tracker(path, [{
+                "chain": "ethereum", "token_address": "0xKnownLag",
+                "market_cap_usd": 1100, "pool_created_at_unix": 1796619600,
+            }], "2026-12-07T10:00:00+00:00")
+            row = result["tokens"]["ethereum:0xknownlag"]
+            self.assertEqual(row["first_seen_at"], "2026-12-07T06:00:00+00:00")
+            self.assertEqual(row["pool_age_hours_at_first_observation"], 1.0)
+            self.assertEqual(row["discovery_lag_seconds"], 3600.0)
+            self.assertEqual(row["discovery_lag_source"], "provider_pool_created_at")
+
     def test_invalid_or_future_pool_creation_time_remains_unknown(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "golden.json"
