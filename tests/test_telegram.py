@@ -9,6 +9,21 @@ from meme_researcher.telegram import send_candidate_alerts, send_test_message, _
 
 
 class TelegramTests(unittest.TestCase):
+    def test_candidate_message_uses_plain_buy_or_no_buy_and_lists_community_links(self):
+        from meme_researcher.telegram import _message
+        message = _message({"generated_at": "2026-12-07T00:00:00Z"}, [{
+            "chain": "solana", "token_name": "Example", "token_symbol": "EX",
+            "token_address": "MintExample", "trade_action": "不买",
+            "trade_action_reason": "LP锁仓比例未知",
+            "community_activity_status": "仅发现联系方式；社区活跃度尚未核验",
+            "x_url": "https://x.com/example", "telegram_url": "https://t.me/example",
+            "github_url": "https://github.com/example/project",
+        }])
+        self.assertIn("🔴 不买", message)
+        self.assertIn("LP锁仓比例未知", message)
+        self.assertIn("社区活跃度尚未核验", message)
+        self.assertIn("https://github.com/example/project", message)
+
     def test_growth_alert_rejects_missing_tracker_timestamp(self):
         tracker = {"updated_at": None, "tokens": {
             "solana:abc": {"chain": "solana", "symbol": "AAA", "address": "ABC123",
