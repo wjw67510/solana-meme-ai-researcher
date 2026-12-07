@@ -401,6 +401,76 @@ class RadarActivityAlertTests(unittest.TestCase):
             self.assertEqual(len(calls), 2)
 
 
+    def test_radar_suppresses_activity_alert_after_extreme_5m_and_15m_crash(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from meme_researcher.telegram import send_radar_activity_alerts
+
+        base = {
+            "chain": "base", "token_address": "0xb0cfd5a47237772f4f72ec0e3645dd3ff8172d9c",
+            "token_symbol": "XCHAT", "pool_age_hours": 17.7 / 60, "liquidity_usd": 9900,
+            "buyers_5m": 13, "buys_5m": 14, "sells_5m": 8,
+            "price_change_5m_pct": -99.99, "price_change_15m_pct": -99.99,
+        }
+        env = {"TELEGRAM_BOT_TOKEN": "test", "TELEGRAM_CHAT_ID": "chat"}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
+            with patch("meme_researcher.telegram._send_text") as mocked:
+                result = send_radar_activity_alerts([base], Path(folder) / "radar.json")
+        self.assertEqual(result["status"], "no_new_signal")
+        mocked.assert_not_called()
+
+    def test_radar_suppresses_each_observed_crash_horizon_independently(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from meme_researcher.telegram import send_radar_activity_alerts
+
+        base = {
+            "chain": "base", "token_address": "0xcrash", "token_symbol": "CRASH",
+            "pool_age_hours": 0.8, "liquidity_usd": 12000,
+            "buyers_5m": 8, "buys_5m": 9, "sells_5m": 3,
+        }
+        env = {"TELEGRAM_BOT_TOKEN": "test", "TELEGRAM_CHAT_ID": "chat"}
+        for field, value in (
+            ("price_change_5m_pct", -35.0),
+            ("price_change_15m_pct", -50.0),
+            ("price_change_1h_pct", -60.0),
+            ("price_change_24h_pct", -80.0),
+        ):
+            row = {**base, field: value}
+            with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
+                with patch("meme_researcher.telegram._send_text") as mocked:
+                    result = send_radar_activity_alerts([row], Path(folder) / "radar.json")
+            self.assertEqual(result["status"], "no_new_signal", field)
+            mocked.assert_not_called()
+
+    def test_radar_does_not_mark_suppressed_crash_as_already_alerted(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from meme_researcher.telegram import send_radar_activity_alerts
+
+        base = {
+            "chain": "base", "token_address": "0xrecover-observation", "token_symbol": "REC",
+            "pool_age_hours": 0.8, "liquidity_usd": 12000,
+            "buyers_5m": 8, "buys_5m": 9, "sells_5m": 3,
+            "price_change_5m_pct": -99.99,
+        }
+        env = {"TELEGRAM_BOT_TOKEN": "test", "TELEGRAM_CHAT_ID": "chat"}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
+            state = Path(folder) / "radar.json"
+            with patch("meme_researcher.telegram._send_text") as mocked:
+                blocked = send_radar_activity_alerts([base], state)
+            self.assertEqual(blocked["status"], "no_new_signal")
+            self.assertFalse(state.exists())
+            healthy = {**base, "price_change_5m_pct": 4.5}
+            with patch("meme_researcher.telegram._send_text", return_value={"status": "sent"}) as mocked:
+                allowed = send_radar_activity_alerts([healthy], state)
+            self.assertEqual(allowed["status"], "sent")
+            self.assertEqual(mocked.call_count, 2)
+
+
 
 class RadarWalletFlowFallbackTests(unittest.TestCase):
     def test_non_gecko_candidate_can_alert_from_verified_wallet_flow_windows(self):
