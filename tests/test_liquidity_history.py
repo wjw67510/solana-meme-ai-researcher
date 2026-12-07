@@ -126,7 +126,7 @@ class LiquidityHistoryTests(unittest.TestCase):
     def test_load_price_observations_is_token_scoped_and_rejects_invalid_values(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "snapshots.jsonl"
-            path.write_text("\\n".join([
+            path.write_text("\n".join([
                 json.dumps({"generated_at": "2026-12-06T10:00:00+00:00", "results": [
                     {"chain": "solana", "token_address": "A" * 32, "price_usd": 0.5},
                     {"chain": "solana", "token_address": "a" * 32, "price_usd": 1.5},
