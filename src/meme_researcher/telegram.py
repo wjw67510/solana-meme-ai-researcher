@@ -29,15 +29,17 @@ def _message(report: dict[str, Any], candidates: list[dict[str, Any]]) -> str:
             f"流动性：{item.get('liquidity_usd', '未知')} USD",
             f"24h成交量：{item.get('volume_24h_usd', '未知')} USD",
             f"买/卖笔数：{item.get('buys_24h', '?')}/{item.get('sells_24h', '?')}",
-            f"观察结论：{item.get('decision', '待复核')}",
-            f"社交：{item.get('social_status') or '未知'}；X：{item.get('x_url') or '未提供'}；TG：{item.get('telegram_url') or '未提供'}",
+            f"最终结论：{'🟢 可考虑买入' if item.get('trade_action') == '可考虑买入' else '🔴 不买'}",
+            f"原因：{item.get('trade_action_reason') or item.get('decision', '关键证据不足')}",
+            f"社区情况：{item.get('community_activity_status') or '未核验社区实际活动'}",
+            f"社区入口：X={item.get('x_url') or '无'}；TG={item.get('telegram_url') or '无'}；Discord={item.get('discord_url') or '无'}；GitHub={item.get('github_url') or '无'}；官网={item.get('website_url') or '无'}",
             f"X粉丝：{item.get('x_followers_status') or '未查询'}；创建者历史：{item.get('creator_history_status') or '未知'}",
             f"推广标记：Boost={item.get('dexscreener_boosted', False)}；社区接管={item.get('community_takeover', False)}",
             f"周榜观察钱包重合：{item.get('smart_wallet_overlap_count', 0)} 个；钱包：{', '.join(item.get('smart_wallets') or []) or '暂无匹配'}",
             f"风险：{'；'.join(item.get('objections') or item.get('risk_flags') or []) or '仍需独立核查'}",
             "",
         ])
-    lines.append("注意：规则筛选不是上涨概率或买入指令；新币可能快速归零。")
+    lines.append("说明：只有全部严格门槛通过才显示“可考虑买入”；其余一律“不买”。这不是收益保证；社区链接不等于真实活跃。")
     return "\n".join(lines)[:3900]
 
 

@@ -40,6 +40,20 @@ def strong_candidate(security_checked=True):
 
 class StrictGoldenGateTests(unittest.TestCase):
 
+    def test_trade_action_is_plain_language_and_never_buy_without_all_strict_gates(self):
+        candidate = strong_candidate(security_checked=True)
+        result = assess_token(candidate)
+        self.assertEqual(result["trade_action"], "可考虑买入")
+        candidate["rugcheck_lp_locked_pct"] = 50
+        blocked = assess_token(candidate)
+        self.assertEqual(blocked["trade_action"], "不买")
+        self.assertIn("LP 锁仓", blocked["trade_action_reason"])
+
+    def test_missing_security_never_gets_buy_action(self):
+        result = assess_token(strong_candidate(security_checked=False))
+        self.assertEqual(result["trade_action"], "不买")
+        self.assertTrue(result["trade_action_reason"])
+
     def test_unknown_solana_lp_lock_blocks_recommendation(self):
         candidate = strong_candidate(security_checked=True)
         candidate.pop("rugcheck_lp_locked_pct")
