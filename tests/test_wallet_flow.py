@@ -586,6 +586,28 @@ class SwapEventDeduplicationTests(unittest.TestCase):
         self.assertEqual(result["creator_sell_monitoring"]["status"], "creator_wallet_missing")
         self.assertIsNone(result["creator_sell_monitoring"]["first_sell_latency_seconds"])
 
+    def test_malformed_row_conflicts_reject_identity_group_in_either_input_order(self):
+        valid = {
+            "timestamp": 1001, "wallet_address": "BUYER", "side": "buy",
+            "token_delta": 10, "signature": "SIG-MALFORMED-CONFLICT",
+            "event_id": "evt-7",
+        }
+        malformed = {
+            **valid,
+            "wallet_address": "OTHER",
+            "token_delta": -1,
+            "source_row_invalid": True,
+        }
+        for rows in ([valid, malformed], [malformed, valid]):
+            with self.subTest(order=[row["wallet_address"] for row in rows]):
+                result = analyze_early_wallet_flow(list(rows), 1000)
+                coverage = result["observation_coverage"]
+                self.assertEqual(result["windows"]["5m"]["buy_transactions"], 0)
+                self.assertEqual(coverage["unique_swap_rows_counted"], 0)
+                self.assertEqual(coverage["conflicting_swap_event_ids"], 1)
+                self.assertEqual(coverage["conflicting_swap_rows_rejected"], 2)
+
+
 if __name__ == "__main__":
     unittest.main()
 
