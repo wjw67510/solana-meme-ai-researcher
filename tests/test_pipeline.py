@@ -522,6 +522,8 @@ class EarlyTokenDecisionTests(unittest.TestCase):
         candidate["wallet_flow"] = flow
         result = build_decisions([candidate])
         self.assertFalse(candidate["wallet_flow_confirmation"]["passed"])
+        self.assertIn("事件级身份", candidate["wallet_flow_confirmation"]["reason"])
+        self.assertIn("stable_swap_event_ids", flow["missing"])
         self.assertEqual(result["shortlist_count"], 0)
         self.assertEqual(candidate["gem_grade"], "WATCH")
         self.assertEqual(candidate["trade_action"], "不买")
