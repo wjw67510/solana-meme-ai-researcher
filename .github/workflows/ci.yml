@@ -79,6 +79,17 @@ jobs:
           SOLANA_LAUNCH_STREAM_SECONDS: "30"
           SOLANA_LAUNCH_STATE: data/solana_launch_events.json
         run: python -m meme_researcher.solana_launch_stream
+      - name: Refresh latest persisted diagnostic cooldown state
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push')
+        run: |
+          git fetch --no-tags origin main
+          mkdir -p data
+          if git show origin/main:data/no_recommendation_digest_state.json > data/no_recommendation_digest_state.json 2>/dev/null; then
+            echo "Loaded latest diagnostic cooldown state from main"
+          else
+            rm -f data/no_recommendation_digest_state.json
+            echo "No persisted diagnostic cooldown state exists yet"
+          fi
       - name: Collect public multi-chain market snapshot
         env:
           TOKEN_LIMIT: "30"
