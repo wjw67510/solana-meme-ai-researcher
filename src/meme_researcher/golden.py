@@ -135,6 +135,32 @@ def update_golden_tracker(
         tokens = {}
     tokens = {key: value for key, value in tokens.items() if isinstance(key, str) and isinstance(value, dict)}
 
+    # Reconcile persisted pool timing against immutable first_seen_at, including
+    # records absent from the current scan. A later-created pool is not evidence
+    # for the token's first observation and must remain unknown.
+    for saved_row in tokens.values():
+        first_seen_saved = _dt(saved_row.get("first_seen_at"))
+        pool_created_saved = _dt(saved_row.get("pool_created_at"))
+        if first_seen_saved is None or pool_created_saved is None:
+            saved_row["pool_created_at"] = None
+            saved_row["pool_age_hours_at_first_observation"] = None
+            saved_row["discovery_lag_seconds"] = None
+            saved_row["discovery_lag_source"] = "unknown"
+            continue
+        first_seen_lag = (first_seen_saved - pool_created_saved).total_seconds()
+        if first_seen_lag < 0:
+            saved_row["pool_created_at"] = None
+            saved_row["pool_age_hours_at_first_observation"] = None
+            saved_row["discovery_lag_seconds"] = None
+            saved_row["discovery_lag_source"] = "unknown_pool_created_after_first_observation"
+        else:
+            saved_row["pool_age_hours_at_first_observation"] = round(first_seen_lag / 3600, 4)
+            saved_row["discovery_lag_seconds"] = round(first_seen_lag, 1)
+            if saved_row.get("discovery_lag_source") not in {
+                "provider_pool_created_at", "derived_from_provider_pool_age"
+            }:
+                saved_row["discovery_lag_source"] = "unknown_pool_creation_source"
+
     new_count = 0
     processed: set[str] = set()
     for item in results if isinstance(results, list) else []:
@@ -191,11 +217,23 @@ def update_golden_tracker(
             tokens[key] = row
             new_count += 1
 
-        # Enrich old records once when a source later supplies pool timing.
+        # Enrich only when the provider pool existed by first_seen_at.
         if row.get("pool_created_at") is None:
             timing = _pool_timing(item, now)
-            if timing.get("pool_created_at") is not None:
-                row.update(timing)
+            candidate_created = _dt(timing.get("pool_created_at"))
+            first_seen_for_pool = _dt(row.get("first_seen_at"))
+            if candidate_created is not None and first_seen_for_pool is not None:
+                first_seen_lag = (first_seen_for_pool - candidate_created).total_seconds()
+                if first_seen_lag >= 0:
+                    row["pool_created_at"] = candidate_created.isoformat()
+                    row["pool_age_hours_at_first_observation"] = round(first_seen_lag / 3600, 4)
+                    row["discovery_lag_seconds"] = round(first_seen_lag, 1)
+                    row["discovery_lag_source"] = timing.get("discovery_lag_source") or "unknown"
+                else:
+                    row["pool_created_at"] = None
+                    row["pool_age_hours_at_first_observation"] = None
+                    row["discovery_lag_seconds"] = None
+                    row["discovery_lag_source"] = "unknown_pool_created_after_first_observation"
 
         # Never mix market-cap observations with FDV proxies for the same token.
         if row.get("metric") != metric_name:
