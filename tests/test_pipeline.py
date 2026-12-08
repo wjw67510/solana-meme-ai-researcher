@@ -82,13 +82,11 @@ class PipelineTests(unittest.TestCase):
         existing = {
             "chain": "base", "token_address": "0x" + "1" * 40,
             "pair_address": "0x" + "2" * 40, "pool_age_hours": None,
-             "pair_address": "POOL",
             "pool_created_at_unix": None, "sources": ["DexScreener"],
         }
         gecko = {
             "chain": "base", "token_address": "0x" + "1" * 40,
             "pair_address": "0x" + "3" * 40, "pool_age_hours": 0.5,
-             "pair_address": "POOL",
             "pool_created_at_unix": 1790000000, "buyers_5m": 20, "sells_5m": 1,
         }
         merged = merge_gecko_market_fields(existing, gecko)
@@ -104,11 +102,9 @@ class PipelineTests(unittest.TestCase):
         pair = "0x" + "2" * 40
         existing = {"chain": "base", "token_address": "0x" + "1" * 40,
                     "pair_address": pair, "pool_age_hours": None,
-                     "pair_address": "POOL",
             "pool_created_at_unix": None, "sources": ["DexScreener"]}
         gecko = {"chain": "base", "token_address": "0x" + "1" * 40,
                  "pair_address": pair.upper(), "pool_age_hours": 0.5,
-                  "pair_address": "POOL",
             "pool_created_at_unix": 1790000000, "buyers_5m": 8, "sells_5m": 2}
         merged = merge_gecko_market_fields(existing, gecko)
         self.assertEqual(merged["pool_age_hours"], 0.5)
