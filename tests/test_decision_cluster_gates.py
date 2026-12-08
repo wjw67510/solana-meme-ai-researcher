@@ -1,16 +1,17 @@
 import unittest
 
-from meme_researcher.decision import _early_wallet_cluster_blockers, assess_token
+from meme_researcher.decision import _early_wallet_cluster_blockers, assess_token, build_decisions
+from test_strict_golden_gate import strong_candidate
 
 
 class EarlyWalletClusterGateTests(unittest.TestCase):
-    def test_creator_funded_multiple_early_buyers_blocks_buy_recommendation(self):
-        candidate = {
-            "wallet_flow": {
-                "wallet_behavior": {
-                    "creator_funded_early_buyers": ["buyer-a", "buyer-b", "buyer-a"],
-                    "early_buyer_wallets_in_first_5m": 8,
-                }
+    def test_creator_funding_cluster_blocks_an_otherwise_buy_eligible_candidate(self):
+        candidate = strong_candidate()
+        self.assertEqual(assess_token(candidate)["trade_action"], "可考虑买入")
+        candidate["wallet_flow"] = {
+            "wallet_behavior": {
+                "creator_funded_early_buyers": ["buyer-a", "buyer-b", "buyer-a"],
+                "early_buyer_wallets_in_first_5m": 8,
             }
         }
         blockers = _early_wallet_cluster_blockers(candidate)
@@ -19,6 +20,35 @@ class EarlyWalletClusterGateTests(unittest.TestCase):
         result = assess_token(candidate)
         self.assertTrue(any("创建者资金关联拦截" in item for item in result["objections"]))
         self.assertEqual(result["trade_action"], "不买")
+        summary = build_decisions([candidate])
+        self.assertEqual(summary["top_candidates"], [])
+
+    def test_shared_funder_cluster_blocks_an_otherwise_buy_eligible_candidate(self):
+        candidate = strong_candidate()
+        candidate["wallet_flow"] = {
+            "wallet_behavior": {
+                "early_buyer_wallets_in_first_5m": 10,
+                "shared_funder_early_buyer_clusters": {
+                    "unknown-funder": ["buyer-a", "buyer-b", "buyer-c"],
+                },
+            }
+        }
+        result = assess_token(candidate)
+        self.assertEqual(result["trade_action"], "不买")
+        self.assertTrue(any("共同资金来源拦截" in item for item in result["objections"]))
+
+    def test_known_exchange_funder_does_not_block_an_otherwise_buy_eligible_candidate(self):
+        candidate = strong_candidate()
+        candidate["wallet_flow"] = {
+            "known_funder_labels": {"exchange-hot-wallet": "exchange"},
+            "wallet_behavior": {
+                "early_buyer_wallets_in_first_5m": 10,
+                "shared_funder_early_buyer_clusters": {
+                    "exchange-hot-wallet": ["buyer-a", "buyer-b", "buyer-c"],
+                },
+            },
+        }
+        self.assertEqual(assess_token(candidate)["trade_action"], "可考虑买入")
 
     def test_single_creator_funded_wallet_is_observation_only(self):
         candidate = {
@@ -102,6 +132,13 @@ class EarlyWalletClusterGateTests(unittest.TestCase):
         self.assertEqual(len(blockers), 1)
         self.assertIn("首发狙击集中拦截", blockers[0])
         self.assertIn("前5分钟已观察买家60%", blockers[0])
+        candidate = strong_candidate()
+        candidate["wallet_flow"] = {
+            "first_three_slot_basis": "actual_launch_slot",
+            "sniper_wallets_first_3_slots": ["a", "b", "c"],
+            "wallet_behavior": {"early_buyer_wallets_in_first_5m": 5},
+        }
+        self.assertEqual(assess_token(candidate)["trade_action"], "不买")
 
     def test_normal_early_launch_activity_is_not_blocked_by_self_denominator(self):
         candidate = {
