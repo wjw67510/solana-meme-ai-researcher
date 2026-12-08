@@ -215,6 +215,30 @@ def fetch_token_pairs(address: str, chain: str = "solana") -> list[dict[str, Any
     return [p for p in payload if isinstance(p, dict) and str(p.get("chainId", "")).lower() == chain]
 
 
+def select_security_targets(results: list[dict[str, Any]], per_chain_limit: int = 5) -> list[dict[str, Any]]:
+    """Spend the limited security-check budget on verified early pools, not mature high-volume tokens."""
+    selected: list[dict[str, Any]] = []
+    for chain in ("solana", "bsc", "base", "ethereum"):
+        eligible = []
+        for item in results:
+            if str(item.get("chain") or "").lower() != chain or not item.get("token_address"):
+                continue
+            age = _optional_number(item.get("pool_age_hours"))
+            # The early recommendation window is 15 minutes through 2 hours.
+            # Unknown, too-new, and stale pools remain visible in radar but do not
+            # consume scarce contract-security requests for early recommendations.
+            if age is None or not 0.25 <= age <= 2.0:
+                continue
+            eligible.append(item)
+        eligible.sort(key=lambda item: (
+            _optional_number(item.get("pool_age_hours")) or float("inf"),
+            -_number(item.get("liquidity_usd")),
+            -_number(item.get("volume_24h_usd")),
+        ))
+        selected.extend(eligible[:max(0, int(per_chain_limit))])
+    return selected
+
+
 def _provider_bool(value: Any) -> bool:
     """Accept only explicit provider truth values; never use truthiness of strings."""
     if isinstance(value, bool):
@@ -865,14 +889,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
     # when configured. Solana uses RugCheck + GoPlus Solana Beta. No provider's missing
     # fields are inferred from another provider, and only a complete AVE or GoPlus EVM
     # report can satisfy the current strict EVM hard gate.
-    risk_targets = []
-    for chain in ("solana", "bsc", "base", "ethereum"):
-        chain_rows = [x for x in results if x.get("chain") == chain and x.get("token_address")]
-        risk_targets.extend(sorted(
-            chain_rows,
-            key=lambda x: (_number(x.get("volume_24h_usd")), _number(x.get("liquidity_usd"))),
-            reverse=True,
-        )[:5])
+    risk_targets = select_security_targets(results, per_chain_limit=5)
     security_checks_by_provider = {"AVE": 0, "GoPlus": 0, "Honeypot.is": 0, "GoPlusSolanaBeta": 0, "RugCheck": 0, "SolanaRPC": 0}
     security_check_errors = []
     for candidate in risk_targets:

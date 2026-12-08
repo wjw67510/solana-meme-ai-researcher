@@ -4,6 +4,43 @@ from datetime import datetime, timezone, timedelta
 from meme_researcher.pipeline import analyze_pair, render_markdown
 
 class PipelineTests(unittest.TestCase):
+    def test_security_targets_prioritize_only_verified_early_pool_window(self):
+        from meme_researcher.pipeline import select_security_targets
+        rows = [
+            {"chain": "solana", "token_address": "MATURE", "pool_age_hours": 240,
+             "liquidity_usd": 9_000_000, "volume_24h_usd": 90_000_000},
+            {"chain": "solana", "token_address": "UNKNOWN", "pool_age_hours": None,
+             "liquidity_usd": 8_000_000, "volume_24h_usd": 80_000_000},
+            {"chain": "solana", "token_address": "TOO_NEW", "pool_age_hours": 0.1,
+             "liquidity_usd": 7_000_000, "volume_24h_usd": 70_000_000},
+            {"chain": "solana", "token_address": "EARLY_LIQUID", "pool_age_hours": 0.6,
+             "liquidity_usd": 100_000, "volume_24h_usd": 50_000},
+            {"chain": "solana", "token_address": "EARLY_FRESH", "pool_age_hours": 0.3,
+             "liquidity_usd": 20_000, "volume_24h_usd": 10_000},
+            {"chain": "bsc", "token_address": "BSC_EARLY", "pool_age_hours": 1.0,
+             "liquidity_usd": 50_000, "volume_24h_usd": 20_000},
+            {"chain": "base", "token_address": "BASE_STALE", "pool_age_hours": 3.0,
+             "liquidity_usd": 9_000_000, "volume_24h_usd": 90_000_000},
+        ]
+        selected = select_security_targets(rows, per_chain_limit=5)
+        identities = {(row["chain"], row["token_address"]) for row in selected}
+        self.assertEqual(identities, {
+            ("solana", "EARLY_FRESH"),
+            ("solana", "EARLY_LIQUID"),
+            ("bsc", "BSC_EARLY"),
+        })
+
+    def test_security_target_budget_is_applied_per_chain(self):
+        from meme_researcher.pipeline import select_security_targets
+        rows = [
+            {"chain": "ethereum", "token_address": f"T{i}", "pool_age_hours": 0.3 + i / 10,
+             "liquidity_usd": 1000 * i, "volume_24h_usd": 1000 * i}
+            for i in range(8)
+        ]
+        selected = select_security_targets(rows, per_chain_limit=3)
+        self.assertEqual(len(selected), 3)
+        self.assertEqual([row["token_address"] for row in selected], ["T0", "T1", "T2"])
+
     def test_boolean_market_fields_are_not_accepted_as_numeric_evidence(self):
         result = analyze_pair({
             "baseToken": {"address": "MINT", "name": "Bool", "symbol": "BOOL"},
