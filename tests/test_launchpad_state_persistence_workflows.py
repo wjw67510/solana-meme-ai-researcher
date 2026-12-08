@@ -127,15 +127,15 @@ class LaunchpadStatePersistenceWorkflowTests(unittest.TestCase):
                 )
 
     def test_yaml_parser_rejects_duplicate_run_and_with_keys(self):
-        duplicate_run = "jobs:\\n  scan:\\n    steps:\\n      - run: first\\n        run: second\\n"
-        duplicate_with = "jobs:\\n  scan:\\n    steps:\\n      - uses: actions/example@v1\\n        with:\\n          token: first\\n          token: second\\n"
+        duplicate_run = "jobs:\n  scan:\n    steps:\n      - run: first\n        run: second\n"
+        duplicate_with = "jobs:\n  scan:\n    steps:\n      - uses: actions/example@v1\n        with:\n          token: first\n          token: second\n"
         for invalid in (duplicate_run, duplicate_with):
             with self.subTest(invalid=invalid):
                 with self.assertRaises(yaml.constructor.ConstructorError):
                     yaml.load(invalid, Loader=UniqueKeyLoader)
 
     def test_yaml_parser_accepts_literal_run_block(self):
-        valid = "jobs:\\n  scan:\\n    steps:\\n      - run: |\\n          echo first\\n          echo second\\n"
+        valid = "jobs:\n  scan:\n    steps:\n      - run: |\n          echo first\n          echo second\n"
         parsed = yaml.load(valid, Loader=UniqueKeyLoader)
         self.assertIn("echo first", parsed["jobs"]["scan"]["steps"][0]["run"])
 
