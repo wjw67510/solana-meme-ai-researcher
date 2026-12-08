@@ -747,7 +747,7 @@ class RadarWalletFlowFallbackTests(unittest.TestCase):
             "pool_age_hours": 0.08, "token_age_hours": 0.08, "liquidity_usd": 12000,
             "pair_address": "LaunchPool", "pool_created_at_unix": datetime.now(timezone.utc).timestamp() - 0.08 * 3600,
             "wallet_flow": {**_fresh_wallet_flow_observation(), "windows": {
-                "5m": {"independent_buyers": 3, "buy_transactions": 4, "sell_transactions": 1},
+                "5m": {"independent_buyers": 5, "buy_transactions": 6, "sell_transactions": 1},
                 "15m": {"independent_buyers": 5, "buy_transactions": 8, "sell_transactions": 3},
             }},
         }
@@ -798,10 +798,6 @@ class RadarDataQualityGateTests(unittest.TestCase):
         flow = row.setdefault("wallet_flow", {})
         if isinstance(flow, dict):
             flow.setdefault("observation_coverage", _fresh_wallet_flow_observation()["observation_coverage"])
-        row = dict(row)
-        flow = row.setdefault("wallet_flow", {})
-        if isinstance(flow, dict):
-            flow.setdefault("observation_coverage", _fresh_wallet_flow_observation()["observation_coverage"])
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
             with patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as mocked:
                 result = send_radar_activity_alerts([row], Path(folder) / "radar.json")
@@ -817,8 +813,8 @@ class RadarDataQualityGateTests(unittest.TestCase):
         }
 
     def test_radar_rejects_non_finite_pool_age_and_liquidity(self):
-        for field, value in (("pool_age_hours", float("nan")),
-                             ("pool_age_hours", float("inf")),
+        for field, value in (("pool_created_at_unix", float("nan")),
+                             ("pool_created_at_unix", float("inf")),
                              ("liquidity_usd", float("nan")),
                              ("liquidity_usd", float("inf"))):
             with self.subTest(field=field, value=value):
@@ -862,6 +858,10 @@ class RadarIntegratedFlowQualityTests(unittest.TestCase):
         from unittest.mock import patch
         from meme_researcher.telegram import send_radar_activity_alerts
         env = {"TELEGRAM_BOT_TOKEN": "test", "TELEGRAM_CHAT_ID": "chat"}
+        row = dict(row)
+        flow = row.setdefault("wallet_flow", {})
+        if isinstance(flow, dict):
+            flow.setdefault("observation_coverage", _fresh_wallet_flow_observation()["observation_coverage"])
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
             with patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as mocked:
                 result = send_radar_activity_alerts([row], Path(folder) / "radar.json")
