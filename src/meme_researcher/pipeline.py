@@ -4,6 +4,7 @@ import json
 import math
 import os
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -16,7 +17,7 @@ from meme_researcher.security_fallbacks import fetch_goplus_security, fetch_gopl
 from meme_researcher.gmgn import enrich_with_gmgn
 from meme_researcher.gecko import discover_gecko_new_pools, fetch_gecko_pool_trades
 from meme_researcher.wallet_flow import analyze_early_wallet_flow, select_wallet_flow_targets
-from meme_researcher.solana_launch_stream import fetch_direct_funding_edges
+from meme_researcher.solana_launch_stream import fetch_direct_funding_edges, _rpc_http_endpoints
 from meme_researcher.zora_launch_stream import load_recent_zora_launches
 from meme_researcher.genius_launch_stream import load_recent_genius_launches
 from meme_researcher.early_flow import track_early_flow
@@ -965,6 +966,16 @@ def run_research(limit: int = 30) -> dict[str, Any]:
     funding_wallet_lookup_cap = 10
     funding_wallets_checked = 0
     funding_wallet_diagnostics: dict[str, Any] = {}
+    # Share one short deadline and finite request budget across optional on-chain
+    # swap-event verification and creator-funding lookups; never hold the scan open.
+    rpc_http_request_budget: dict[str, Any] = {
+        "remaining": 40,
+        "used": 0,
+        "signatures_attempted": 0,
+        "deadline_monotonic": time.monotonic() + 12.0,
+    }
+    rpc_signature_lookup_cap = 40
+    rpc_signature_lookups_attempted = 0
     for chain in ("solana", "bsc", "base", "ethereum"):
         flow_targets = [
             item for item in results
@@ -989,7 +1000,27 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             wallet_flow_requests += 1
             address = str(target.get("token_address") or "")
             try:
-                trades = fetch_gecko_pool_trades(get_json, chain, str(target.get("pair_address")))
+                remaining_signature_budget = max(
+                    0, rpc_signature_lookup_cap - rpc_signature_lookups_attempted
+                )
+                signatures_for_pool = min(20, remaining_signature_budget)
+                rpc_lookup_enabled = (
+                    chain == "solana"
+                    and signatures_for_pool > 0
+                    and rpc_http_request_budget["remaining"] > 0
+                )
+                trades = fetch_gecko_pool_trades(
+                    get_json,
+                    chain,
+                    str(target.get("pair_address")),
+                    post_json=post_json if rpc_lookup_enabled else None,
+                    rpc_urls=_rpc_http_endpoints() if rpc_lookup_enabled else None,
+                    max_rpc_signatures=max(1, signatures_for_pool),
+                    rpc_request_budget=rpc_http_request_budget if rpc_lookup_enabled else None,
+                )
+                rpc_signature_lookups_attempted = (
+                    rpc_http_request_budget["signatures_attempted"]
+                )
                 funding_lookup_wallets = {}
                 if chain == "solana":
                     first_buys = {}
@@ -1012,6 +1043,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
                             [wallet], first_buy_ts, max_wallets=1,
                             max_signatures_per_wallet=12, lookback_seconds=86400,
                             diagnostics=funding_wallet_diagnostics,
+                            rpc_request_budget=rpc_http_request_budget,
                         ))
                     for wallet, edges in funding_lookup_wallets.items():
                         first_buy_ts = first_buys.get(wallet)
@@ -1168,6 +1200,11 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "funding_wallets_checked": funding_wallets_checked,
         "funding_wallet_lookup_cap": funding_wallet_lookup_cap,
         "funding_wallet_diagnostics": funding_wallet_diagnostics,
+        "rpc_signature_lookups_attempted": rpc_signature_lookups_attempted,
+        "rpc_signature_lookup_budget": rpc_signature_lookup_cap,
+        "rpc_http_requests_attempted": rpc_http_request_budget["used"],
+        "rpc_http_request_budget": 40,
+        "rpc_request_budget_remaining": rpc_http_request_budget["remaining"],
         "coverage_attestation_status": "unattested_recent_trades_sample" if wallet_flow_checked else "not_observed",
         "note": "每条链最多对流动性排名前三且池龄不超过2小时的池读取公开近期成交；GeckoTerminal近期成交接口未提供完整五分钟窗口覆盖证明，因此即使同时观察到买卖，也只标记为样本，不作为完整成交覆盖或放行严格推荐的依据。每轮最多追查10个Solana早期买家钱包的直接SOL转账；首批观察买家不是恶意狙击证明。",
     }
