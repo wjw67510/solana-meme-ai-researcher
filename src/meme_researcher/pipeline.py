@@ -334,12 +334,11 @@ def select_security_targets(
     per_chain_limit: int = 5,
     newborn_limit: int = 2,
 ) -> list[dict[str, Any]]:
-    """Security-check newborn pools immediately while preserving a budget for active early pools.
+    """Precheck confirmed launch events before the trading pool is indexed.
 
-    Pools under 1 minute enter a security precheck but cannot receive a BUY-style
-    decision yet. Up to two newborns per chain reserve early audit capacity; the
-    remaining slots cover 1-minute-to-2-hour candidates. Unknown and stale ages
-    are never guessed or promoted.
+    Pools under one minute and launchpad-confirmed tokens under one minute with
+    no indexed pool both enter the reserved security precheck. Missing pool age
+    is never inferred from token age and can never unlock a BUY-style action.
     """
     selected: list[dict[str, Any]] = []
     budget = max(0, int(per_chain_limit))
@@ -351,23 +350,33 @@ def select_security_targets(
             if str(item.get("chain") or "").lower() != chain or not item.get("token_address"):
                 continue
             age = _optional_number(item.get("pool_age_hours"))
-            if age is None or age < 0 or age > 2.0:
+            if age is None:
+                token_age = _optional_number(item.get("token_age_hours"))
+                if (
+                    item.get("launchpad_discovered") is True
+                    and token_age is not None
+                    and 0 <= token_age < (1 / 60)
+                ):
+                    newborn.append(item)
+                continue
+            if age < 0 or age > 2.0:
                 continue
             if age < (1 / 60):
                 newborn.append(item)
             else:
                 early.append(item)
 
-        # Among brand-new pools, prioritize real initial liquidity and transaction
-        # activity rather than blindly spending the budget on the newest timestamp.
         newborn.sort(key=lambda item: (
             _number(item.get("liquidity_usd")),
             _number(item.get("volume_5m_usd")),
             _number(item.get("buyers_5m")),
             _number(item.get("buys_5m")),
-            -(_optional_number(item.get("pool_age_hours")) or 0.0),
+            -(
+                _optional_number(item.get("pool_age_hours"))
+                if _optional_number(item.get("pool_age_hours")) is not None
+                else (_optional_number(item.get("token_age_hours")) or 0.0)
+            ),
         ), reverse=True)
-        # 1-minute-to-2-hour pools remain ordered by freshness, then observed depth.
         early.sort(key=lambda item: (
             _optional_number(item.get("pool_age_hours"))
             if _optional_number(item.get("pool_age_hours")) is not None else float("inf"),
