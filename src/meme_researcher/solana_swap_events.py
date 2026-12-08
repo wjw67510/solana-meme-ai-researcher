@@ -222,7 +222,7 @@ def _fetch_transaction(
     signature: str,
     post_json: Callable[..., Any],
     rpc_urls: list[str] | None = None,
-    request_budget: dict[str, int] | None = None,
+    request_budget: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     endpoints = rpc_urls or [
         os.getenv("SOLANA_RPC_URL", "").strip(),
