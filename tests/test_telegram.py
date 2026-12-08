@@ -882,3 +882,70 @@ class RadarIntegratedFlowQualityTests(unittest.TestCase):
         self.assertIn("首次观测基准市值", message)
         self.assertIn("不是开盘价、发行价或历史最低价", message)
         self.assertIn("首次观测时池龄：17.00小时", message)
+
+
+    def test_launchpad_discovery_alert_is_observation_only_and_deduplicated(self):
+        from meme_researcher.telegram import send_launchpad_discovery_alerts
+        row = {
+            "chain": "bsc",
+            "token_address": "0x6740a97e4a9e95d20bdb67f96c90dfe69dc9ffff",
+            "token_name": "Asian Lives Matter",
+            "token_symbol": "ALM",
+            "launchpad": "four.meme",
+            "launchpad_discovered": True,
+            "token_age_hours": 0.1,
+            "liquidity_usd": None,
+            "volume_24h_usd": None,
+        }
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"
+        }), patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as mocked:
+            state = Path(folder) / "launchpad.json"
+            first = send_launchpad_discovery_alerts([row], state)
+            second = send_launchpad_discovery_alerts([row], state)
+        self.assertEqual(first["status"], "sent")
+        self.assertEqual(first["tokens_sent"], 1)
+        self.assertEqual(second["status"], "no_new_discoveries")
+        self.assertEqual(mocked.call_count, 1)
+        message = mocked.call_args.args[2]
+        self.assertIn("先观察，不是买入推荐", message)
+        self.assertIn("🟠 早期观察", message)
+        self.assertIn("未知 USD", message)
+        self.assertIn("一律不买", message)
+
+    def test_launchpad_discovery_alert_rejects_unknown_or_old_token_age(self):
+        from meme_researcher.telegram import send_launchpad_discovery_alerts
+        rows = [
+            {"chain": "bsc", "token_address": "0xunknown", "launchpad_discovered": True, "token_age_hours": None},
+            {"chain": "bsc", "token_address": "0xold", "launchpad_discovered": True, "token_age_hours": 3.0},
+        ]
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"
+        }), patch("meme_researcher.telegram._send_text") as mocked:
+            result = send_launchpad_discovery_alerts(rows, Path(folder) / "launchpad.json")
+        self.assertEqual(result["status"], "no_new_discoveries")
+        mocked.assert_not_called()
+
+
+    def test_launchpad_discovery_alert_derives_age_from_launchpad_created_at(self):
+        from datetime import datetime, timezone, timedelta
+        from meme_researcher.telegram import send_launchpad_discovery_alerts
+        created = (datetime.now(timezone.utc) - timedelta(minutes=7)).isoformat()
+        row = {
+            "chain": "bsc",
+            "token_address": "0x6740a97e4a9e95d20bdb67f96c90dfe69dc9ffff",
+            "token_name": "ALM",
+            "token_symbol": "ALM",
+            "launchpad": "four.meme",
+            "launchpad_discovered": True,
+            "launchpad_created_at": created,
+            "liquidity_usd": None,
+            "volume_24h_usd": None,
+        }
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"
+        }), patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as mocked:
+            result = send_launchpad_discovery_alerts([row], Path(folder) / "launchpad.json")
+        self.assertEqual(result["status"], "sent")
+        self.assertEqual(result["tokens_sent"], 1)
+        self.assertIn("发行约7分钟前", mocked.call_args.args[2])

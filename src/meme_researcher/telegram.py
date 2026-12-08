@@ -653,6 +653,123 @@ def send_golden_leaderboard(tracker: dict[str, Any], state_path: Path | None = N
     return {"status": "sent" if completed == min(len(rows), 10) else "partial_or_failed",
             "sent": sent, "tokens_sent": completed, "completed_tokens": completed}
 
+
+def send_launchpad_discovery_alerts(results: list[dict[str, Any]], state_path: Path) -> dict[str, Any]:
+    """Notify on trusted launchpad discoveries before market/security data is complete.
+
+    These are observation-only alerts. They never enter the BUY shortlist and
+    missing market metrics are rendered as unknown rather than zero.
+    """
+    token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+    chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
+    if not token or not chat_id:
+        return {"status": "not_configured", "sent": 0}
+    try:
+        state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
+        if not isinstance(state, dict):
+            state = {}
+    except (OSError, ValueError):
+        state = {}
+
+    now = datetime.now(timezone.utc)
+    cutoff = now - timedelta(days=30)
+    for old_key, raw_time in list(state.items()):
+        try:
+            recorded = datetime.fromisoformat(str(raw_time).replace("Z", "+00:00"))
+            if recorded.tzinfo is not None and recorded.astimezone(timezone.utc) < cutoff:
+                state.pop(old_key, None)
+        except (TypeError, ValueError, OverflowError):
+            # Preserve unrecognized legacy checkpoints rather than risking repeats.
+            continue
+    eligible: list[dict[str, Any]] = []
+    for row in results:
+        if not isinstance(row, dict) or row.get("launchpad_discovered") is not True:
+            continue
+        chain = str(row.get("chain") or "").strip().lower()
+        address = str(row.get("token_address") or "").strip()
+        if not chain or not address:
+            continue
+        # Pipeline rows often carry the provider's launch timestamp rather
+        # than a precomputed token_age_hours. Derive age here so genuine
+        # first-party discoveries are not silently dropped from observation alerts.
+        raw_age = row.get("token_age_hours")
+        try:
+            age = float(raw_age) if raw_age is not None else float("nan")
+        except (TypeError, ValueError, OverflowError):
+            age = float("nan")
+        if not math.isfinite(age):
+            created = row.get("launchpad_created_at")
+            created_at: datetime | None = None
+            try:
+                if isinstance(created, (int, float)) and not isinstance(created, bool):
+                    stamp = float(created)
+                    if stamp > 10_000_000_000:
+                        stamp /= 1000.0
+                    created_at = datetime.fromtimestamp(stamp, tz=timezone.utc)
+                elif isinstance(created, str) and created.strip():
+                    raw_created = created.strip()
+                    try:
+                        stamp = float(raw_created)
+                        if stamp > 10_000_000_000:
+                            stamp /= 1000.0
+                        created_at = datetime.fromtimestamp(stamp, tz=timezone.utc)
+                    except ValueError:
+                        created_at = datetime.fromisoformat(raw_created.replace("Z", "+00:00"))
+                        if created_at.tzinfo is None:
+                            created_at = created_at.replace(tzinfo=timezone.utc)
+            except (TypeError, ValueError, OverflowError, OSError):
+                created_at = None
+            if created_at is None:
+                continue
+            age = (now - created_at.astimezone(timezone.utc)).total_seconds() / 3600.0
+        if not math.isfinite(age) or age < 0 or age > 2:
+            continue
+        key = f"{chain}:{address.lower()}"
+        if key in state:
+            continue
+        eligible.append({**row, "_discovery_key": key, "_token_age": age})
+
+    if not eligible:
+        return {"status": "no_new_discoveries", "sent": 0, "eligible": 0}
+
+    # Bound one scan's notification volume; unreported rows remain eligible
+    # for the next run because they are not checkpointed until delivered.
+    batch = eligible[:8]
+    lines = [
+        "🛰️ 新币早期发现｜先观察，不是买入推荐",
+        f"发现时间：{now.isoformat()}",
+        "以下项目来自发行平台/链上创建事件，市场与安全数据仍需补齐：",
+        "",
+    ]
+    for row in batch:
+        age_minutes = max(0, int(row["_token_age"] * 60))
+        lines.extend([
+            f"【{row.get('chain', 'unknown').upper()}】{row.get('token_name') or '未命名'}（{row.get('token_symbol') or '未知代号'}）",
+            f"发行来源：{row.get('launchpad') or ', '.join(row.get('launchpads') or []) or '已验证发行事件'}｜发行约{age_minutes}分钟前",
+            f"合约：{row.get('token_address')}",
+            f"流动性：{row.get('liquidity_usd') if row.get('liquidity_usd') is not None else '未知'} USD｜成交量：{row.get('volume_24h_usd') if row.get('volume_24h_usd') is not None else '未知'} USD",
+            "当前结论：🟠 早期观察；未完成合约、LP、持仓和真实买卖核验前一律不买",
+            "",
+        ])
+    lines.append("提醒：观察提醒不代表安全或推荐买入；只有通过全部严格门槛才会另行发出买入候选。")
+    result = _send_text(token, chat_id, "\n".join(lines)[:3900])
+    if result.get("status") != "sent":
+        return {"status": "send_failed", "sent": 0, "eligible": len(eligible), "message": result.get("message", "Telegram send failed")}
+
+    sent_at = now.isoformat()
+    for row in batch:
+        state[row["_discovery_key"]] = sent_at
+    try:
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = state_path.with_suffix(state_path.suffix + ".tmp")
+        tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(state_path)
+    except OSError:
+        # A failed checkpoint may cause a duplicate on the next run; never
+        # suppress delivery to other alert channels because of this failure.
+        return {"status": "sent_checkpoint_failed", "sent": 1, "tokens_sent": len(batch), "eligible": len(eligible)}
+    return {"status": "sent", "sent": 1, "tokens_sent": len(batch), "eligible": len(eligible), "deferred": max(0, len(eligible) - len(batch))}
+
 def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) -> dict[str, Any]:
     """Alert once when a genuinely young pool first shows measurable short-window buy activity.
 

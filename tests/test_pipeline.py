@@ -638,3 +638,32 @@ class EarlyRadarTests(unittest.TestCase):
         self.assertIsNone(result["volume_24h_usd"])
         self.assertIsNone(result["buys_1h"])
         self.assertIsNone(result["price_usd"])
+
+
+    def test_research_alert_channels_run_independently_and_keep_observation_separate(self):
+        from pathlib import Path
+        from unittest.mock import patch
+        from meme_researcher.pipeline import send_research_alert_channels
+        report = {"results": [], "golden_tracker": {}}
+        with patch("meme_researcher.pipeline.send_launchpad_discovery_alerts", side_effect=RuntimeError("local checkpoint error")), \
+             patch("meme_researcher.pipeline.send_golden_leaderboard", return_value={"status": "sent", "sent": 1}), \
+             patch("meme_researcher.pipeline.send_growth_alerts", return_value={"status": "no_new_growth", "sent": 0}), \
+             patch("meme_researcher.pipeline.send_radar_activity_alerts", return_value={"status": "no_new_signal", "sent": 0}), \
+             patch("meme_researcher.pipeline.send_no_recommendation_digest", return_value={"status": "sent", "sent": 1}):
+            send_research_alert_channels(report, Path("state"))
+        self.assertEqual(report["launchpad_discovery_alerts"]["status"], "channel_error")
+        self.assertEqual(report["golden_telegram"]["status"], "sent")
+        self.assertEqual(report["no_recommendation_digest"]["status"], "sent")
+
+    def test_research_alert_channels_are_isolated_in_telegram_test_mode(self):
+        from pathlib import Path
+        from unittest.mock import patch
+        from meme_researcher.pipeline import send_research_alert_channels
+        report = {"results": [], "golden_tracker": {}}
+        with patch("meme_researcher.pipeline.send_launchpad_discovery_alerts") as launch_alert, \
+             patch("meme_researcher.pipeline.send_no_recommendation_digest") as digest:
+            send_research_alert_channels(report, Path("state"), test_mode=True)
+        self.assertEqual(report["launchpad_discovery_alerts"]["status"], "test_mode")
+        self.assertEqual(report["no_recommendation_digest"]["status"], "test_mode")
+        launch_alert.assert_not_called()
+        digest.assert_not_called()
