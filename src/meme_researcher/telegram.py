@@ -1303,7 +1303,7 @@ def send_x_public_signal_alerts(results: list[dict[str, Any]], state_path: Path)
     ]
     for item in batch:
         lines.extend([
-            f"【{item['chain'].upper()}】{item['name']}（\${item['symbol']}）",
+            f"【{item['chain'].upper()}】{item['name']}（${item['symbol']}）",
             f"动态类型：{signal_labels[item['signal_kind']]}",
             f"来源：@{item['handle']}｜{item['source_role']}",
             f"关联方式：{'完整合约地址匹配' if item['match_method'] == 'exact_contract_address' else '唯一代号 + 明确措辞匹配（中等可信度）'}",
