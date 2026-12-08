@@ -367,7 +367,7 @@ def select_security_targets(
             _number(item.get("buys_5m")),
             -(_optional_number(item.get("pool_age_hours")) or 0.0),
         ), reverse=True)
-        # 3-minute-to-2-hour pools remain ordered by freshness, then observed depth.
+        # 1-minute-to-2-hour pools remain ordered by freshness, then observed depth.
         early.sort(key=lambda item: (
             _optional_number(item.get("pool_age_hours"))
             if _optional_number(item.get("pool_age_hours")) is not None else float("inf"),
