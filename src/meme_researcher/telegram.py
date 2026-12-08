@@ -827,7 +827,7 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
         name = escape(str(row.get("token_name") or "未知"))
         chart, explorer = _token_links(chain, address)
         message = "\n".join([
-            f"🟠 新币活跃雷达｜{window}首次达到早期观察门槛",
+            (f"🟠 新币活跃雷达｜{window}首次达到早期观察门槛" if token_age_known else f"🟠 新池活跃雷达｜{window}首次达到早期观察门槛"),
             f"${symbol}（{name}）｜{chain.upper()}",
             f"流动性：{_money(liquidity)}",
             (f"代币年龄：{token_age * 60:.1f} 分钟（发行时间已核实）" if token_age_known else "代币发行年龄：未知（仅确认新交易池，不代表新发行代币）"),
