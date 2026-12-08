@@ -507,18 +507,30 @@ def send_research_alert_channels(report: dict[str, Any], state_dir: Path, *, tes
         report["radar_activity_alerts"] = {"status": "test_mode", "sent": 0}
         report["no_recommendation_digest"] = {"status": "test_mode", "sent": 0}
         return
-    report["golden_telegram"] = send_golden_leaderboard(
-        report.get("golden_tracker") or {}, state_dir / "golden_telegram_state.json"
+    channels = (
+        ("golden_telegram", lambda: send_golden_leaderboard(
+            report.get("golden_tracker") or {}, state_dir / "golden_telegram_state.json"
+        )),
+        ("growth_alerts", lambda: send_growth_alerts(
+            report.get("golden_tracker") or {}, state_dir / "growth_alert_state.json"
+        )),
+        ("radar_activity_alerts", lambda: send_radar_activity_alerts(
+            report.get("results") or [], state_dir / "radar_activity_alert_state.json"
+        )),
+        ("no_recommendation_digest", lambda: send_no_recommendation_digest(
+            report, state_dir / "no_recommendation_digest_state.json"
+        )),
     )
-    report["growth_alerts"] = send_growth_alerts(
-        report.get("golden_tracker") or {}, state_dir / "growth_alert_state.json"
-    )
-    report["radar_activity_alerts"] = send_radar_activity_alerts(
-        report.get("results") or [], state_dir / "radar_activity_alert_state.json"
-    )
-    report["no_recommendation_digest"] = send_no_recommendation_digest(
-        report, state_dir / "no_recommendation_digest_state.json"
-    )
+    for name, sender in channels:
+        try:
+            report[name] = sender()
+        except Exception as exc:
+            # A local checkpoint failure must not suppress the other alert channels.
+            report[name] = {
+                "status": "channel_error",
+                "sent": 0,
+                "error": f"{type(exc).__name__}: {str(exc)[:180]}",
+            }
 
 
 def run_research(limit: int = 30) -> dict[str, Any]:
@@ -566,6 +578,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
                 if existing and merge_gecko_market_fields(existing, candidate):
                     continue
                 candidate["gecko_pool_identity_verified"] = bool(pool_address and candidate.get("pool_created_at_unix") is not None)
+                candidate["gecko_pool_address"] = pool_address if candidate["gecko_pool_identity_verified"] else None
                 candidate["gecko_pool_evidence_status"] = "standalone_pool" if candidate["gecko_pool_identity_verified"] else "incomplete_pool_identity"
                 candidate.update(summarize_social_presence())
                 candidate["price_change_24h_pct"] = candidate.get("price_change_24h_pct")
