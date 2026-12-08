@@ -42,6 +42,74 @@ def _items(data: Any) -> list[dict[str, Any]]:
     return []
 
 
+def _token_supply_observations(row: dict[str, Any]) -> dict[str, Any]:
+    """Normalize AVE's human-unit supply fields without inventing missing supply."""
+    appendix: dict[str, Any] = {}
+    raw_appendix = row.get("appendix")
+    if isinstance(raw_appendix, str) and raw_appendix.strip():
+        try:
+            parsed = json.loads(raw_appendix)
+            if isinstance(parsed, dict):
+                appendix = parsed
+        except (TypeError, ValueError):
+            appendix = {}
+
+    total_supply = _strict_num(row.get("total"))
+    if total_supply is None:
+        total_supply = _strict_num(appendix.get("totalSupply"))
+    if total_supply is not None and total_supply <= 0:
+        total_supply = None
+
+    circulating_supply = _strict_num(
+        row.get("circulating_supply") if row.get("circulating_supply") is not None
+        else row.get("circulatingSupply")
+    )
+    circulating_basis = "provider_reported" if circulating_supply is not None else None
+    price = _strict_num(row.get("current_price_usd"))
+    market_cap = _strict_num(row.get("market_cap"))
+    if circulating_supply is None and price is not None and price > 0 and market_cap is not None and market_cap > 0:
+        circulating_supply = market_cap / price
+        circulating_basis = "estimated_from_ave_market_cap_div_price"
+    if circulating_supply is not None and circulating_supply <= 0:
+        circulating_supply = None
+        circulating_basis = None
+
+    circulating_pct = None
+    if total_supply is not None and circulating_supply is not None:
+        # Do not publish an impossible percentage when providers disagree.
+        if circulating_supply <= total_supply * 1.05:
+            circulating_pct = round(min(100.0, circulating_supply / total_supply * 100), 4)
+        else:
+            circulating_supply = None
+            circulating_basis = None
+
+    mintable_raw = row.get("is_mintable")
+    mintable = None
+    if mintable_raw in (0, "0", False):
+        mintable = False
+    elif mintable_raw in (1, "1", True):
+        mintable = True
+
+    scarcity_band = None
+    if total_supply is not None:
+        scarcity_band = (
+            "under_21m_reference" if total_supply <= 21_000_000
+            else "21m_to_100m" if total_supply <= 100_000_000
+            else "100m_to_1b" if total_supply <= 1_000_000_000
+            else "over_1b"
+        )
+    return {
+        "total_supply": total_supply,
+        "circulating_supply": circulating_supply,
+        "circulating_supply_basis": circulating_basis,
+        "circulating_supply_pct": circulating_pct,
+        "supply_decimals": _strict_count(row.get("decimal")),
+        "supply_mintable": mintable,
+        "supply_source": "AVE" if total_supply is not None or circulating_supply is not None else None,
+        "supply_scarcity_band": scarcity_band,
+    }
+
+
 def discover_market_tokens(limit_per_chain: int = 50) -> tuple[list[dict[str, Any]], list[str]]:
     """Sweep AVE's documented discovery/ranking boards; deduplicate by chain + address."""
     errors: list[str] = []
@@ -103,6 +171,7 @@ def discover_market_tokens(limit_per_chain: int = 50) -> tuple[list[dict[str, An
                     "ave_price_change_24h_invalid": change_24h_invalid,
                     "fdv_usd": _strict_num(row.get("fdv")),
                     "market_cap_usd": _strict_num(row.get("market_cap") if row.get("market_cap") is not None else row.get("market_cap_usd")),
+                    **_token_supply_observations(row),
                     "pool_age_hours": None,  # AVE token listing time is not verified pool creation time
                     "ave_listing_age_hours": _age_hours(created),
                     "holders": _strict_count(row.get("holders")),

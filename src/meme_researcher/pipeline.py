@@ -234,6 +234,33 @@ def merge_gecko_market_fields(existing: dict[str, Any], candidate: dict[str, Any
     return existing
 
 
+def build_supply_scarcity_watchlist(results: list[dict[str, Any]], *, limit: int = 30) -> list[dict[str, Any]]:
+    """Surface low nominal token supply as a watch signal, never as a BUY verdict."""
+    watchlist = []
+    for row in results:
+        if not isinstance(row, dict):
+            continue
+        total = _optional_number(row.get("ave_total_supply", row.get("total_supply")))
+        if total is None or total <= 0 or total > 21_000_000:
+            continue
+        watchlist.append({
+            "chain": row.get("chain"),
+            "token_symbol": row.get("token_symbol"),
+            "token_name": row.get("token_name"),
+            "token_address": row.get("token_address"),
+            "total_supply": total,
+            "circulating_supply": row.get("ave_circulating_supply", row.get("circulating_supply")),
+            "circulating_supply_pct": row.get("ave_circulating_supply_pct", row.get("circulating_supply_pct")),
+            "supply_mintable": row.get("ave_supply_mintable", row.get("supply_mintable")),
+            "supply_source": row.get("ave_supply_source", row.get("supply_source")),
+            "market_cap_usd": row.get("ave_market_cap_usd", row.get("market_cap_usd")),
+            "fdv_usd": row.get("ave_fdv_usd", row.get("fdv_usd")),
+            "watch_status": "低供应量观察；仍须通过全部安全与买盘门槛",
+        })
+    watchlist.sort(key=lambda item: (item["total_supply"], str(item.get("chain") or ""), str(item.get("token_address") or "")))
+    return watchlist[:max(0, min(int(limit), 100))]
+
+
 def merge_ave_market_fields(existing: dict[str, Any], candidate: dict[str, Any]) -> dict[str, Any]:
     """Keep AVE token-level observations separate from canonical pool-level metrics."""
     sources = existing.get("sources")
@@ -262,6 +289,14 @@ def merge_ave_market_fields(existing: dict[str, Any], candidate: dict[str, Any])
         ("price_change_24h_pct", "ave_price_change_24h_pct"),
         ("fdv_usd", "ave_fdv_usd"),
         ("market_cap_usd", "ave_market_cap_usd"),
+        ("total_supply", "ave_total_supply"),
+        ("circulating_supply", "ave_circulating_supply"),
+        ("circulating_supply_pct", "ave_circulating_supply_pct"),
+        ("circulating_supply_basis", "ave_circulating_supply_basis"),
+        ("supply_decimals", "ave_supply_decimals"),
+        ("supply_mintable", "ave_supply_mintable"),
+        ("supply_scarcity_band", "ave_supply_scarcity_band"),
+        ("supply_source", "ave_supply_source"),
         ("holders", "ave_holders"),
         ("ave_created_at", "ave_created_at"),
         ("ave_listing_age_hours", "ave_listing_age_hours"),
@@ -288,6 +323,14 @@ def build_ave_only_radar_candidate(candidate: dict[str, Any]) -> dict[str, Any]:
         ("price_change_24h_pct", "ave_price_change_24h_pct"),
         ("fdv_usd", "ave_fdv_usd"),
         ("market_cap_usd", "ave_market_cap_usd"),
+        ("total_supply", "ave_total_supply"),
+        ("circulating_supply", "ave_circulating_supply"),
+        ("circulating_supply_pct", "ave_circulating_supply_pct"),
+        ("circulating_supply_basis", "ave_circulating_supply_basis"),
+        ("supply_decimals", "ave_supply_decimals"),
+        ("supply_mintable", "ave_supply_mintable"),
+        ("supply_scarcity_band", "ave_supply_scarcity_band"),
+        ("supply_source", "ave_supply_source"),
         ("holders", "ave_holders"),
     ):
         item[target_field] = candidate.get(source_field)
@@ -321,6 +364,14 @@ def enrich_ave_only_candidates(
         ("price_change_24h_pct", "ave_price_change_24h_pct"),
         ("fdv_usd", "ave_fdv_usd"),
         ("market_cap_usd", "ave_market_cap_usd"),
+        ("total_supply", "ave_total_supply"),
+        ("circulating_supply", "ave_circulating_supply"),
+        ("circulating_supply_pct", "ave_circulating_supply_pct"),
+        ("circulating_supply_basis", "ave_circulating_supply_basis"),
+        ("supply_decimals", "ave_supply_decimals"),
+        ("supply_mintable", "ave_supply_mintable"),
+        ("supply_scarcity_band", "ave_supply_scarcity_band"),
+        ("supply_source", "ave_supply_source"),
     )
     for chain in ("solana", "bsc", "base", "ethereum"):
         candidates = [
@@ -1728,6 +1779,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "launchpad_market_enrichment": launchpad_market_enrichment,
         "analyzed_tokens": len(results),
         "radar_summary": radar_summary,
+        "supply_scarcity_watchlist": build_supply_scarcity_watchlist(results),
         "scan_audit": {"profiles_discovered": sum(discovered_by_chain.values()) + sum(gecko_discovered_by_chain.values()), "dexscreener_profiles_discovered": sum(discovered_by_chain.values()), "gecko_new_pools_discovered": sum(gecko_discovered_by_chain.values()), "tokens_analyzed": len(results), "provider_errors": len(errors), "provider_error_details": errors[:20], "security_checks_total": total_security_checks, "security_checks_by_provider": security_checks_by_provider, "security_check_errors": security_check_errors[:20], "recommendation_count": sum(int((part or {}).get("shortlist_count") or 0) for part in ({chain: build_decisions([x for x in results if x.get("chain") == chain]) for chain in ("solana", "bsc", "base", "ethereum")}).values())},
         "errors": errors,
         "methodology": "Separate Solana, BNB Chain, Base and Ethereum screening. DexScreener public market data plus optional AVE discovery and contract risk reports. Not an investment recommendation.",
@@ -1754,6 +1806,7 @@ def render_markdown(report: dict[str, Any]) -> str:
         f"- Source: {report['source']}",
         f"- Profiles discovered by chain: {report.get('discovered_profiles_by_chain', {})}",
         f"- Tokens analyzed: {report['analyzed_tokens']}",
+        f"- Low-supply watchlist: {len(report.get('supply_scarcity_watchlist') or [])} (at or below 21 million token units; observation only)",
         f"- BNB launch scanner outcomes: Four.Meme={(report.get('launchpad_scanner_status') or {}).get('Four.Meme', 'not_reported')}; Genius.fun={(report.get('launchpad_scanner_status') or {}).get('Genius.fun', 'not_reported')}",
         f"- X public-feed watch: {(report.get('x_social_watch') or {}).get('status', 'not_configured')} (checked={(report.get('x_social_watch') or {}).get('feeds_checked', 0)}, exact-address matches={(report.get('x_social_watch') or {}).get('matched_mentions', 0)})",
         f"- Collection errors: {len(report['errors'])}",
@@ -1978,6 +2031,18 @@ def render_markdown(report: dict[str, Any]) -> str:
                 f"安全完整={item.get('security_complete')}；未通过原因：{blockers}"
             )
         lines.append("")
+    supply_watchlist = report.get("supply_scarcity_watchlist") or []
+    if supply_watchlist:
+        lines.extend(["", "## 低供应量观察名单（仅观察，不自动买入）"])
+        for item in supply_watchlist:
+            lines.append(
+                f"- [{item.get('chain')}] {item.get('token_symbol') or '未知'}：总量 {item.get('total_supply')}；"
+                f"流通量 {item.get('circulating_supply', '未知')}；流通比例 {item.get('circulating_supply_pct', '未知')}%；"
+                f"增发权限={item.get('supply_mintable', '未知')}；市值={item.get('market_cap_usd', '未知')}；"
+                f"FDV={item.get('fdv_usd', '未知')}；合约={item.get('token_address')}"
+            )
+        lines.append("说明：2,100万枚仅作数量级筛查参考；供应单位不可跨项目直接比较，低供应量本身不构成买入理由。")
+    lines.append("")
     for candidate in decisions.get("top_candidates", []):
         mention_quality = candidate.get("x_mention_quality") if isinstance(candidate.get("x_mention_quality"), dict) else {}
         mention_count = candidate.get("x_mention_count")
@@ -1987,6 +2052,7 @@ def render_markdown(report: dict[str, Any]) -> str:
             f"### [{candidate.get('chain', 'solana')}] {candidate.get('token_symbol')}（{candidate.get('token_name')}）",
             f"- 合约地址：{candidate.get('token_address')}",
             f"- 池龄：{candidate.get('pool_age_hours')} 小时；流动性：{candidate.get('liquidity_usd')} 美元；24小时成交量：{candidate.get('volume_24h_usd')} 美元",
+            f"- 发行量观察：总量={candidate.get('ave_total_supply', candidate.get('total_supply', '未知'))}；流通量={candidate.get('ave_circulating_supply', candidate.get('circulating_supply', '未知'))}；流通比例={candidate.get('ave_circulating_supply_pct', candidate.get('circulating_supply_pct', '未知'))}%；增发标记={candidate.get('ave_supply_mintable', candidate.get('supply_mintable', '未知'))}；稀缺参考={candidate.get('ave_supply_scarcity_band', candidate.get('supply_scarcity_band', '未知'))}（仅观察，不单独触发买入）",
             f"- 结论：{candidate.get('decision')}；研究信号分：{candidate.get('gem_score', '暂无')}/100",
             f"- 流动性变化：总变化 {((candidate.get('wallet_flow') or {}).get('liquidity_change_pct', '数据不足'))}%；最近区间 {((candidate.get('wallet_flow') or {}).get('liquidity_last_interval_change_pct', '数据不足'))}% / {((candidate.get('wallet_flow') or {}).get('liquidity_last_interval_minutes', '未知'))}分钟；快速下降警报={((candidate.get('wallet_flow') or {}).get('rapid_liquidity_drop', False))}",
             f"- 钱包级早期买卖：{(candidate.get('wallet_flow') or {}).get('status', '暂无数据')}；5分钟买家/卖家：{((candidate.get('wallet_flow') or {}).get('windows') or {}).get('5m', {}).get('independent_buyers', '未知')}/{((candidate.get('wallet_flow') or {}).get('windows') or {}).get('5m', {}).get('independent_sellers', '未知')}；净买入代币量：{((candidate.get('wallet_flow') or {}).get('windows') or {}).get('5m', {}).get('net_buy_token_amount', '未知')}",

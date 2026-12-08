@@ -75,6 +75,29 @@ class AveTests(unittest.TestCase):
         self.assertEqual(rows, [])
         self.assertTrue(any("AVE_API_KEY" in x or "未连接" in x for x in errors))
 
+    def test_ave_supply_fields_capture_total_circulating_and_mintability(self):
+        from meme_researcher.ave import _token_supply_observations
+        observed = _token_supply_observations({
+            "total": "21000000", "current_price_usd": "2", "market_cap": "12000000",
+            "decimal": 9, "is_mintable": "0",
+        })
+        self.assertEqual(observed["total_supply"], 21_000_000)
+        self.assertEqual(observed["circulating_supply"], 6_000_000)
+        self.assertEqual(observed["circulating_supply_pct"], round(6_000_000 / 21_000_000 * 100, 4))
+        self.assertEqual(observed["circulating_supply_basis"], "estimated_from_ave_market_cap_div_price")
+        self.assertFalse(observed["supply_mintable"])
+        self.assertEqual(observed["supply_scarcity_band"], "under_21m_reference")
+
+    def test_ave_supply_missing_or_inconsistent_values_remain_unknown(self):
+        from meme_researcher.ave import _token_supply_observations
+        missing = _token_supply_observations({"total": "0", "is_mintable": "unknown"})
+        self.assertIsNone(missing["total_supply"])
+        self.assertIsNone(missing["circulating_supply"])
+        self.assertIsNone(missing["supply_mintable"])
+        inconsistent = _token_supply_observations({"total": "100", "circulating_supply": "200"})
+        self.assertIsNone(inconsistent["circulating_supply"])
+        self.assertIsNone(inconsistent["circulating_supply_pct"])
+
     def test_new_rank_rows_are_kept_separate_by_chain(self):
         payload = [
             {"chain": "solana", "token": "So111", "name": "Sol", "symbol": "SOL", "tvl": "30000", "tx_volume_u_24h": "12000", "created_at": 1700000000},
