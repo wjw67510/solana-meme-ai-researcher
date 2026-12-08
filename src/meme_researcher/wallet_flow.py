@@ -491,8 +491,16 @@ def analyze_early_wallet_flow(
     valid_rows_before_dedup = 0
     duplicate_swap_events_removed = 0
     unkeyed_swap_rows_retained = 0
+    invalid_trade_rows = 0
     seen_swap_events: set[tuple[str, str, str]] = set()
     for tx in transactions:
+        if isinstance(tx, dict) and "_invalid_trade_rows" in tx:
+            marker_count = tx.get("_invalid_trade_rows")
+            if isinstance(marker_count, int) and not isinstance(marker_count, bool) and marker_count > 0:
+                invalid_trade_rows += marker_count
+            else:
+                invalid_trade_rows += 1
+            continue
         if not isinstance(tx, dict) or tx.get("error"):
             continue
         timestamp = _number(tx.get("timestamp"))
@@ -538,6 +546,8 @@ def analyze_early_wallet_flow(
         "unique_swap_rows_counted": len(valid),
         "duplicate_swap_events_removed": duplicate_swap_events_removed,
         "valid_rows_without_stable_event_id_retained": unkeyed_swap_rows_retained,
+        "invalid_trade_rows_rejected": invalid_trade_rows,
+        "evidence_status": "INCOMPLETE" if invalid_trade_rows else "OBSERVED",
         "first_observed_trade_timestamp": min(observed_timestamps) if observed_timestamps else None,
         "last_observed_trade_timestamp": max(observed_timestamps) if observed_timestamps else None,
         "observed_trade_span_seconds": round(max(observed_timestamps) - min(observed_timestamps), 2) if len(observed_timestamps) >= 2 else None,
@@ -948,8 +958,10 @@ def analyze_early_wallet_flow(
     # A recent-trades response containing both sides is not proof that the
     # provider returned every swap in the five-minute window. Only an upstream
     # source that explicitly attests complete coverage may unlock this gate.
-    evidence_complete = bool(feed_coverage_complete and two_sided_observed)
+    evidence_complete = bool(feed_coverage_complete and two_sided_observed and invalid_trade_rows == 0)
     flow_flags = []
+    if invalid_trade_rows:
+        flow_flags.append(f"成交源存在 {invalid_trade_rows} 条畸形/无效记录；买卖样本不完整，不能放行严格推荐")
     if five["sell_transactions"] == 0:
         flow_flags.append("5分钟未观察到可验证卖出：卖压未知，不能视为零风险")
     if five["buy_transactions"] == 0:
@@ -995,7 +1007,12 @@ def analyze_early_wallet_flow(
         "independent_sellers_5m": five["independent_sellers"],
         "evidence_complete": evidence_complete,
         "two_sided_observed": two_sided_observed,
-        "feed_coverage_status": "provider_attested_complete" if feed_coverage_complete else "unknown_recent_feed_may_be_truncated",
+        "feed_coverage_status": (
+            "invalid_source_rows_rejected" if invalid_trade_rows
+            else "provider_attested_complete" if feed_coverage_complete
+            else "unknown_recent_feed_may_be_truncated"
+        ),
+        "invalid_trade_rows_rejected": invalid_trade_rows,
         "flags": flow_flags,
         "note": "只对数据源明确分类的池内买卖成交做判断；无卖出记录代表卖压未知，不代表没有卖压。钱包集中和重复买入均不证明同一控制人或真实持仓。",
     }
