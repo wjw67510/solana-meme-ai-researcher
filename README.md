@@ -106,7 +106,7 @@ Launchpad coverage is broader but not uniformly live-verified: Pump.fun, Raydium
 需要 Python 3.10+：
 
 ```bash
-python -m pip install -e .
+python -m pip install -e ".[test]"
 python -m unittest discover -s tests -v
 python -m meme_researcher.pipeline
 ```

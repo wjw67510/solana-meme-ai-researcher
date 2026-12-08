@@ -9,5 +9,8 @@ description = "Free-first multi-role Solana and BNB meme token research pipeline
 requires-python = ">=3.10"
 dependencies = ["websockets>=12,<16"]
 
+[project.optional-dependencies]
+test = ["PyYAML>=6,<7"]
+
 [tool.setuptools.packages.find]
 where = ["src"]

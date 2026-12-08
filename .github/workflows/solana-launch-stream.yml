@@ -14,13 +14,14 @@ concurrency:
 
 jobs:
   listen:
+    if: github.ref_type == 'branch'
     name: Pump.fun, Raydium LaunchLab and Meteora DBC creation events
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ github.ref }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -35,35 +36,4 @@ jobs:
       - name: Persist launch event ledger
         if: always()
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if [ -f data/solana_launch_events.json ]; then
-            git add data/solana_launch_events.json
-          fi
-          if git diff --cached --quiet; then
-            echo "No workflow state changes to persist"
-            exit 0
-          fi
-          # Commit the working-tree state before fetching/rebasing main.
-          git commit -m "data: persist Solana launchpad creation events"
-          pushed=false
-          for attempt in 1 2 3; do
-            if ! git fetch origin main; then
-              echo "Fetch failed on persistence attempt ${attempt}"
-              continue
-            fi
-            if ! git rebase origin/main; then
-              echo "Rebase failed on persistence attempt ${attempt}"
-              git rebase --abort || true
-              continue
-            fi
-            if git push origin HEAD:main; then
-              pushed=true
-              break
-            fi
-            echo "Push failed on persistence attempt ${attempt}; retrying"
-          done
-          if [ "$pushed" != "true" ]; then
-            echo "Failed to persist workflow state after three attempts"
-            exit 1
-          fi
+          bash .github/scripts/persist-launchpad-state.sh "data/solana_launch_events.json" "data: persist Solana launchpad creation events" "${GITHUB_REF_NAME}"
