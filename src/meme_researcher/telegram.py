@@ -548,7 +548,8 @@ def send_growth_alerts(tracker: dict[str, Any], state_path: Path) -> dict[str, A
             h1 = None
         if h1 is not None and h1 >= 30 and current >= 1.2:
             last_accel = _dt(item_state.get("last_acceleration_at")) if item_state.get("last_acceleration_at") else None
-            now = _dt(tracker.get("updated_at")) or datetime.now(timezone.utc)
+            # Anchor cooldown to this token's actual observation, not a tracker-wide refresh.
+            now = last_seen
             if last_accel is None or now - last_accel >= timedelta(hours=1):
                 alert_lines.append(f"⚡ 短时加速：近1小时涨幅 {h1:.1f}%")
                 updates["last_acceleration_at"] = now.isoformat()
@@ -561,7 +562,7 @@ def send_growth_alerts(tracker: dict[str, Any], state_path: Path) -> dict[str, A
         alert_lines.extend([
             "🟠 短时行情观察｜非新币发现、非安全审查、非买入推荐",
             f"🪙 ${symbol}（{chain.upper()}）",
-            f"时间：{_display_time(tracker.get('updated_at'))}（北京时间）",
+            f"时间：{_display_time(row.get('last_seen_at'))}（该代币最近观测，北京时间）",
             f"首次发现：{_display_time(row.get('first_seen_at'))}",
             f"流动性：{_money(row.get('liquidity_usd'))}｜24h成交量：{_money(row.get('volume_24h_usd'))}",
             "合约地址（点按复制）：",
