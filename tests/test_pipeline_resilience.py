@@ -7,6 +7,8 @@ from meme_researcher.pipeline import _is_http_429, merge_gecko_market_fields
 class ProviderRateLimitTests(unittest.TestCase):
     def test_gecko_missing_metrics_do_not_erase_existing_dex_data(self):
         existing = {
+            "chain": "solana", "token_address": "MintA", "pair_address": "PoolA",
+            "pool_created_at_unix": 1790000000,
             "sources": ["DexScreener"],
             "buyers_5m": 12,
             "sells_5m": 2,
@@ -14,6 +16,8 @@ class ProviderRateLimitTests(unittest.TestCase):
             "price_change_24h_pct": 44.0,
         }
         candidate = {
+            "chain": "solana", "token_address": "MintA", "pair_address": "PoolA",
+            "pool_created_at_unix": 1790000000, "gecko_observed_at_unix": 1790000100,
             "buyers_5m": None,
             "sells_5m": None,
             "price_change_5m_pct": None,
@@ -29,9 +33,49 @@ class ProviderRateLimitTests(unittest.TestCase):
         self.assertEqual(set(merged["sources"]), {"DexScreener", "GeckoTerminal"})
 
     def test_gecko_explicit_metrics_can_update_existing_market_data(self):
-        existing = {"sources": ["DexScreener"], "buyers_5m": 4}
-        merged = merge_gecko_market_fields(existing, {"buyers_5m": 9})
+        existing = {
+            "chain": "base", "token_address": "0xMint", "pair_address": "0xPool",
+            "pool_created_at_unix": 1790000000, "sources": ["DexScreener"], "buyers_5m": 4,
+        }
+        merged = merge_gecko_market_fields(existing, {
+            "chain": "base", "token_address": "0xMint", "pair_address": "0xPool",
+            "pool_created_at_unix": 1790000000, "gecko_observed_at_unix": 1790000100,
+            "buyers_5m": 9,
+        })
         self.assertEqual(merged["buyers_5m"], 9)
+
+    def test_gecko_metrics_from_a_different_pool_are_rejected(self):
+        existing = {
+            "chain": "solana", "token_address": "MintSame",
+            "pair_address": "PoolA", "pool_created_at_unix": 1790000000,
+            "sources": ["DexScreener"], "liquidity_usd": 12000,
+            "pool_age_hours": 0.5, "buyers_5m": 1,
+        }
+        candidate = {
+            "chain": "solana", "token_address": "MintSame",
+            "pair_address": "PoolB", "pool_created_at_unix": 1790001000,
+            "gecko_observed_at_unix": 1790001100, "buyers_5m": 20,
+            "buys_5m": 25, "sells_5m": 2,
+        }
+        self.assertFalse(merge_gecko_market_fields(existing, candidate))
+        self.assertEqual(existing["pair_address"], "PoolA")
+        self.assertEqual(existing["liquidity_usd"], 12000)
+        self.assertEqual(existing["pool_age_hours"], 0.5)
+        self.assertEqual(existing["buyers_5m"], 1)
+        self.assertNotIn("gecko_new_pool", existing)
+
+    def test_same_pool_merge_rejects_conflicting_creation_timestamps(self):
+        existing = {
+            "chain": "base", "token_address": "0xMint", "pair_address": "0xPool",
+            "pool_created_at_unix": 1790000000, "liquidity_usd": 10000,
+        }
+        candidate = {
+            "chain": "base", "token_address": "0xMint", "pair_address": "0xPool",
+            "pool_created_at_unix": 1790000300, "gecko_observed_at_unix": 1790000400,
+            "buyers_5m": 10,
+        }
+        self.assertFalse(merge_gecko_market_fields(existing, candidate))
+        self.assertNotIn("buyers_5m", existing)
 
     def test_only_explicit_http_429_opens_gecko_circuit(self):
         rate_limited = HTTPError("https://api.geckoterminal.com", 429, "Too Many Requests", {}, None)
