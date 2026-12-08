@@ -179,11 +179,18 @@ class XSocialTests(unittest.TestCase):
 
     def test_default_watchlist_has_multiple_public_rss_mirrors(self):
         feeds = load_x_watch_feeds(None)
-        self.assertEqual(len(feeds), 8)
+        self.assertEqual(len(feeds), 15)
         for feed in feeds:
             self.assertIn("hub.slarker.me", feed["feed_url"])
             self.assertEqual(len(feed["fallback_urls"]), 2)
             self.assertTrue(all(url.startswith("https://") for url in feed["fallback_urls"]))
+        self.assertTrue(all(feed["identity_status"] == "watchlist_only_not_verified" for feed in feeds))
+        groups = {feed["source_group"] for feed in feeds}
+        self.assertIn("ecosystem_official", groups)
+        self.assertIn("public_figure", groups)
+        self.assertIn("onchain_research", groups)
+        handles = {feed["handle"] for feed in feeds}
+        self.assertTrue({"base", "bnbchain", "solanafndn", "raydium", "four_meme_", "toly", "a1lon9"}.issubset(handles))
 
     def test_x_feed_falls_back_when_primary_mirror_returns_404(self):
         xml = f"""<rss><channel><item><title>New token {MINT}</title>
@@ -291,6 +298,90 @@ class XSocialTests(unittest.TestCase):
         self.assertEqual(empty_candidate["x_mention_quality"]["source_status"], "active")
         self.assertEqual(empty_candidate["x_mention_count"], 0)
         self.assertNotEqual(failed_candidate["x_mention_quality"]["status"], empty_candidate["x_mention_quality"]["status"])
+
+
+    def test_text_signal_parser_requires_cashtag_and_explicit_intent(self):
+        xml = """<rss><channel>
+        <item><title>$MOON just launched a new token</title><link>https://x.com/example/status/launch</link>
+        <pubDate>Sun, 06 Dec 2026 16:00:00 GMT</pubDate></item>
+        <item><title>$MOON looks interesting</title><link>https://x.com/example/status/vague</link>
+        <pubDate>Sun, 06 Dec 2026 16:01:00 GMT</pubDate></item>
+        </channel></rss>"""
+        default = parse_x_rss_feed(
+            xml, "example",
+            now=datetime(2026, 12, 6, 16, 5, tzinfo=timezone.utc),
+        )
+        expanded = parse_x_rss_feed(
+            xml, "example",
+            now=datetime(2026, 12, 6, 16, 5, tzinfo=timezone.utc),
+            include_text_signals=True,
+        )
+        self.assertEqual(default, [])
+        self.assertEqual(len(expanded), 1)
+        self.assertEqual(expanded[0]["cashtags"], ["MOON"])
+        self.assertEqual(expanded[0]["signal_kind"], "new_launch")
+
+    def test_unique_cashtag_signal_is_separate_from_exact_address_mentions(self):
+        xml = """<rss><channel><item><title>$MOON is a new token launch I am watching</title>
+        <link>https://x.com/founder/status/moon</link>
+        <pubDate>Sun, 06 Dec 2026 16:00:00 GMT</pubDate></item></channel></rss>"""
+        candidate = {
+            "chain": "solana", "token_address": MINT, "token_symbol": "MOON",
+            "research_score": 91,
+        }
+        summary = collect_x_mentions(
+            [candidate],
+            feeds=[{
+                "handle": "founder", "feed_url": "https://rss.example/founder",
+                "source_group": "public_figure", "source_role": "项目创始人",
+            }],
+            fetcher=lambda _: xml,
+            now=datetime(2026, 12, 6, 16, 5, tzinfo=timezone.utc),
+        )
+        self.assertEqual(candidate["x_mention_count"], 0)
+        self.assertEqual(candidate["x_mention_posts"], [])
+        self.assertEqual(candidate["x_public_signal_count"], 1)
+        signal = candidate["x_public_signal_posts"][0]
+        self.assertEqual(signal["match_method"], "unique_cashtag_plus_explicit_language")
+        self.assertEqual(signal["match_confidence"], "medium_cashtag_match")
+        self.assertEqual(signal["source_role"], "项目创始人")
+        self.assertEqual(signal["identity_status"], "watchlist_only_not_verified")
+        self.assertEqual(summary["cashtag_signal_matches"], 1)
+        self.assertEqual(summary["signal_counts"]["new_launch"], 1)
+        self.assertEqual(candidate["research_score"], 91)
+
+    def test_ambiguous_cashtag_across_candidates_is_not_assigned(self):
+        xml = """<rss><channel><item><title>$MOON is bullish and I am buying</title>
+        <link>https://x.com/observer/status/moon</link>
+        <pubDate>Sun, 06 Dec 2026 16:00:00 GMT</pubDate></item></channel></rss>"""
+        candidates = [
+            {"chain": "solana", "token_address": MINT, "token_symbol": "MOON"},
+            {"chain": "base", "token_address": "0x1111111111111111111111111111111111111111", "token_symbol": "MOON"},
+        ]
+        collect_x_mentions(
+            candidates,
+            feeds=[{"handle": "observer", "feed_url": "https://rss.example/observer"}],
+            fetcher=lambda _: xml,
+            now=datetime(2026, 12, 6, 16, 5, tzinfo=timezone.utc),
+        )
+        self.assertEqual(candidates[0]["x_public_signal_count"], 0)
+        self.assertEqual(candidates[1]["x_public_signal_count"], 0)
+
+    def test_exact_contract_launch_post_is_classified_as_a_public_signal(self):
+        xml = f"""<rss><channel><item><title>New token launch {MINT}</title>
+        <link>https://x.com/official/status/exact-launch</link>
+        <pubDate>Sun, 06 Dec 2026 16:00:00 GMT</pubDate></item></channel></rss>"""
+        candidate = {"chain": "solana", "token_address": MINT, "token_symbol": "EXACT"}
+        collect_x_mentions(
+            [candidate],
+            feeds=[{"handle": "official", "feed_url": "https://rss.example/official", "source_group": "ecosystem_official"}],
+            fetcher=lambda _: xml,
+            now=datetime(2026, 12, 6, 16, 5, tzinfo=timezone.utc),
+        )
+        self.assertEqual(candidate["x_mention_count"], 1)
+        self.assertEqual(candidate["x_public_signal_count"], 1)
+        self.assertEqual(candidate["x_public_signal_posts"][0]["match_method"], "exact_contract_address")
+        self.assertEqual(candidate["x_public_signal_posts"][0]["signal_kind"], "new_launch")
 
 
 if __name__ == "__main__":
