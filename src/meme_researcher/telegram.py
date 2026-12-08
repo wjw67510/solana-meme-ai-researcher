@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import unicodedata
 from datetime import datetime, timezone, timedelta
 from html import escape
 from pathlib import Path
@@ -284,6 +285,13 @@ def send_recommendation_followup_alerts(
     return {"status": "sent" if sent else "already_sent", "sent": sent}
 
 
+def _single_line_untrusted(value: Any, limit: int = 180) -> str:
+    """Keep provider-controlled display text on one line and strip Unicode controls."""
+    raw = str(value if value is not None else "")
+    safe = "".join(char for char in raw if not unicodedata.category(char).startswith("C"))
+    return " ".join(safe.split())[:max(1, limit)]
+
+
 def send_no_recommendation_digest(report: dict[str, Any], state_path: Path, cooldown_hours: int = 6) -> dict[str, Any]:
     """Send a rate-limited explanation when strict recommendation gates produce no picks."""
     token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
@@ -356,29 +364,39 @@ def send_no_recommendation_digest(report: dict[str, Any], state_path: Path, cool
     ]
     blockers = diagnostics.get("top_blockers") or []
     if blockers:
-        lines.extend(f"• {item.get('reason', '未知原因')} ×{item.get('count', 0)}" for item in blockers[:5])
+        lines.extend(
+            f"• {_single_line_untrusted(item.get('reason') or '未知原因', 120)} ×{int(item.get('count') or 0)}"
+            for item in blockers[:5] if isinstance(item, dict)
+        )
     else:
         lines.append("• 暂无可用拦截统计")
     if near:
         lines.extend(["", "接近观察门槛（仅雷达，不是推荐）："])
         for item in near[:3]:
             lines.append(
-                f"• {item.get('chain', '?')} ${item.get('token_symbol', 'N/A')}｜分数 {item.get('gem_score', '?')}｜"
-                f"流动性 {_money(item.get('liquidity_usd'))}｜拦截：{'；'.join(item.get('blockers') or [])[:180]}"
+                f"• {_single_line_untrusted(item.get('chain') or '?', 16)} ${_single_line_untrusted(item.get('token_symbol') or 'N/A', 32)}｜"
+                f"分数 {_single_line_untrusted(item.get('gem_score', '?'), 16)}｜"
+                f"流动性 {_money(item.get('liquidity_usd'))}｜拦截："
+                f"{_single_line_untrusted('；'.join(str(x) for x in (item.get('blockers') or [])), 180)}"
             )
             if item.get("token_address"):
-                lines.append(f"  合约：{item['token_address']}")
+                lines.append(f"  合约：{_single_line_untrusted(item['token_address'], 96)}")
     errors = report.get("errors") or []
     if errors:
-        lines.extend(["", "数据源异常："] + [f"• {str(error)[:180]}" for error in errors[:3]])
+        lines.extend(["", "数据源异常："] + [f"• {_single_line_untrusted(error, 180)}" for error in errors[:3]])
     lines.extend(["", "说明：未通过完整安全与买盘验证的币不会冒充金狗推荐；观察名单不代表安全或买入建议。"])
     result = _send_text(token, chat_id, "\n".join(lines)[:3900])
     if result.get("status") != "sent":
         return {"status": "send_failed", "sent": 0, "message": result.get("message", "Telegram send failed")}
     state["last_sent_at"] = now.isoformat()
     state["last_status"] = "no_strict_candidates"
-    state_path.parent.mkdir(parents=True, exist_ok=True)
-    state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    try:
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    except OSError:
+        # The notification was delivered; report the persistence gap so the
+        # workflow can still save its checkout state without masking the scan.
+        return {"status": "sent_state_persist_failed", "sent": 1}
     return {"status": "sent", "sent": 1}
 
 
