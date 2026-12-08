@@ -289,13 +289,22 @@ def _early_wallet_cluster_blockers(x: dict[str, Any]) -> list[str]:
 
     if flow.get("first_three_slot_basis") == "actual_launch_slot":
         sniper_wallets = unique_wallets(flow.get("sniper_wallets_first_3_slots"))
-        early_slot_wallets = unique_wallets(flow.get("early_buyers_first_3_observed_slots"))
-        if len(sniper_wallets) >= 3 and early_slot_wallets:
-            share = len(sniper_wallets) / len(early_slot_wallets)
+        # The producer currently defines this list as the buyers in the first
+        # three launch slots. Comparing it with early_buyers_first_3_observed_slots
+        # compares the same cohort with itself and therefore always yields 100%.
+        # Use the independent first-five-minute buyer cohort as the denominator.
+        first_five_minute_buyers = _finite_number(behavior.get("early_buyer_wallets_in_first_5m"))
+        if (
+            len(sniper_wallets) >= 3
+            and first_five_minute_buyers is not None
+            and first_five_minute_buyers >= len(sniper_wallets)
+            and first_five_minute_buyers > 0
+        ):
+            share = len(sniper_wallets) / first_five_minute_buyers
             if share >= 0.4:
                 blockers.append(
                     f"首发狙击集中拦截：前3个真实区块内买家{len(sniper_wallets)}个"
-                    f"（占同期已观察买家{share:.0%}）；需继续核验钱包关联与卖出行为"
+                    f"（占前5分钟已观察买家{share:.0%}）；需继续核验钱包关联与卖出行为"
                 )
     return blockers
 
