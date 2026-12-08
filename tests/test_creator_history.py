@@ -95,6 +95,8 @@ class CreatorHistoryTests(unittest.TestCase):
             self.assertEqual(rows[0]["creator_history"]["prior_tokens_with_multiple_price_observations"], 0)
             self.assertEqual(summary["conflicting_snapshot_observations"], 1)
             self.assertEqual(summary["deduplicated_snapshot_observations"], 1)
+            self.assertEqual(rows[0]["creator_history_status"], "history_conflicted")
+            self.assertTrue(rows[0]["creator_history"]["history_conflicted"])
 
 
     def test_conflicting_same_snapshot_prices_are_order_independent(self):
@@ -115,9 +117,10 @@ class CreatorHistoryTests(unittest.TestCase):
                     rows[0]["creator_history"]["prior_observed_token_count"],
                     rows[0]["creator_history"]["prior_tokens_with_multiple_price_observations"],
                     summary["conflicting_snapshot_observations"],
+                    rows[0]["creator_history_status"],
                 ))
         self.assertEqual(summaries[0], summaries[1])
-        self.assertEqual(summaries[0], (1, 0, 1))
+        self.assertEqual(summaries[0], (1, 0, 1, "history_conflicted"))
 
     def test_distinct_generated_snapshots_preserve_creator_drawdown_evidence_when_republished(self):
         with tempfile.TemporaryDirectory() as directory:
