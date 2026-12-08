@@ -50,6 +50,31 @@ class XSocialTests(unittest.TestCase):
         self.assertEqual(summary["feeds_succeeded"], 1)
 
 
+    def test_disclosed_and_unmarked_mentions_are_separated_without_claiming_community_activity(self):
+        paid_xml = f"""<rss><channel><item><title>Sponsored coverage of {MINT}</title>
+        <link>https://x.com/paidsource/status/1</link>
+        <pubDate>Sun, 06 Dec 2026 16:00:00 GMT</pubDate></item></channel></rss>"""
+        unmarked_xml = f"""<rss><channel><item><title>Research note mentions {MINT}</title>
+        <link>https://x.com/observer/status/2</link>
+        <pubDate>Sun, 06 Dec 2026 16:01:00 GMT</pubDate></item></channel></rss>"""
+        candidate = {"chain": "solana", "token_address": MINT, "research_score": 88}
+        collect_x_mentions(
+            [candidate],
+            feeds=[
+                {"handle": "paidsource", "feed_url": "https://rss.example/paid"},
+                {"handle": "observer", "feed_url": "https://rss.example/observer"},
+            ],
+            fetcher=lambda url: paid_xml if url.endswith("/paid") else unmarked_xml,
+            now=datetime(2026, 12, 6, 16, 5, tzinfo=timezone.utc),
+        )
+        quality = candidate["x_mention_quality"]
+        self.assertEqual(quality["matched_watchlist_accounts"], 2)
+        self.assertEqual(quality["disclosure_flagged_accounts"], 1)
+        self.assertEqual(quality["accounts_without_detected_disclosure_marker"], 1)
+        self.assertFalse(quality["community_activity_verified"])
+        self.assertIn("不等于自然推荐", quality["note"])
+        self.assertEqual(candidate["research_score"], 88)
+
     def test_default_watchlist_includes_public_market_accounts(self):
         feeds = load_x_watch_feeds(None)
         handles = {item["handle"] for item in feeds}
@@ -223,6 +248,50 @@ class XSocialTests(unittest.TestCase):
         summary = collect_x_mentions([], feeds=[{"handle": "example", "feed_url": "https://rss.example/feed"}], fetcher=lambda _: (_ for _ in ()).throw(RuntimeError("HTTP 404")), now=datetime(2026, 12, 6, 16, 5, tzinfo=timezone.utc))
         self.assertEqual(summary["status"], "unavailable")
         self.assertEqual(summary["feeds_succeeded"], 0)
+
+    def test_disclosure_is_aggregated_across_older_posts_for_same_account(self):
+        xml = f"""<rss><channel>
+        <item><title>Sponsored research about {MINT}</title>
+        <link>https://x.com/example/status/paid</link>
+        <pubDate>Sun, 06 Dec 2026 15:55:00 GMT</pubDate></item>
+        <item><title>Unmarked later post about {MINT}</title>
+        <link>https://x.com/example/status/latest</link>
+        <pubDate>Sun, 06 Dec 2026 16:00:00 GMT</pubDate></item>
+        </channel></rss>"""
+        candidate = {"chain": "solana", "token_address": MINT}
+        collect_x_mentions(
+            [candidate],
+            feeds=[{"handle": "example", "feed_url": "https://rss.example/feed"}],
+            fetcher=lambda _: xml,
+            now=datetime(2026, 12, 6, 16, 5, tzinfo=timezone.utc),
+        )
+        quality = candidate["x_mention_quality"]
+        self.assertEqual(candidate["x_mention_posts"][0]["url"], "https://x.com/example/status/latest")
+        self.assertEqual(quality["disclosure_flagged_handles"], ["example"])
+        self.assertEqual(quality["unmarked_handles"], [])
+        self.assertEqual(quality["latest_post_unmarked_handles"], ["example"])
+        self.assertEqual(quality["disclosure_scope"], "all_matching_posts_in_current_monitoring_window")
+
+
+    def test_all_feed_failures_are_unknown_not_zero_and_differ_from_empty_success(self):
+        feeds = [{"handle": "example", "feed_url": "https://rss.example/feed"}]
+        failed_candidate = {"chain": "solana", "token_address": MINT}
+        failed = collect_x_mentions(
+            [failed_candidate], feeds=feeds,
+            fetcher=lambda _: (_ for _ in ()).throw(RuntimeError("HTTP 503")),
+        )
+        self.assertEqual(failed_candidate["x_mention_quality"]["status"], "source_unavailable")
+        self.assertEqual(failed_candidate["x_mention_quality"]["source_status"], "unavailable")
+        self.assertIsNone(failed_candidate["x_mention_count"])
+        self.assertIsNone(failed_candidate["x_mention_quality"]["matched_watchlist_accounts"])
+
+        empty_candidate = {"chain": "solana", "token_address": MINT}
+        empty = collect_x_mentions([empty_candidate], feeds=feeds, fetcher=lambda _: "<rss><channel /></rss>")
+        self.assertEqual(empty_candidate["x_mention_quality"]["status"], "no_exact_contract_mention")
+        self.assertEqual(empty_candidate["x_mention_quality"]["source_status"], "active")
+        self.assertEqual(empty_candidate["x_mention_count"], 0)
+        self.assertNotEqual(failed_candidate["x_mention_quality"]["status"], empty_candidate["x_mention_quality"]["status"])
+
 
 if __name__ == "__main__":
     unittest.main()

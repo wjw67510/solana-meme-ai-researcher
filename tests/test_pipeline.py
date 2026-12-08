@@ -1,5 +1,8 @@
 import unittest
+import os
 from datetime import datetime, timezone, timedelta
+
+from meme_researcher.telegram import send_candidate_alerts
 
 from meme_researcher.pipeline import analyze_pair, render_markdown, build_launchpad_scanner_status
 
@@ -393,6 +396,35 @@ class PipelineTests(unittest.TestCase):
         self.assertTrue(any("价格波动过大" in item for item in result["objections"]))
 
 
+    def test_candidate_report_keeps_unknown_x_mentions_distinct_from_zero(self):
+        report = {
+            "generated_at": "2026-12-07T00:00:00+00:00",
+            "source": "test",
+            "discovered_profiles_by_chain": {},
+            "analyzed_tokens": 2,
+            "errors": [],
+            "results": [],
+            "decision_summary": {
+                "summary": "test",
+                "near_misses": [],
+                "top_candidates": [
+                    {
+                        "chain": "solana", "token_symbol": "UNK", "token_name": "Unknown feed",
+                        "x_mention_count": None, "x_mention_quality": {"source_status": "unavailable"},
+                    },
+                    {
+                        "chain": "base", "token_symbol": "ZERO", "token_name": "Successful empty feed",
+                        "x_mention_count": 0, "x_mention_quality": {"source_status": "active"},
+                    },
+                ],
+            },
+        }
+        rendered = render_markdown(report)
+        self.assertIn("X 监控提及：未知 个监控账号", rendered)
+        self.assertIn("来源状态=unavailable", rendered)
+        self.assertIn("X 监控提及：0 个监控账号", rendered)
+        self.assertIn("来源状态=active", rendered)
+
     def test_markdown_reports_wallet_flow_attempts_failures_and_skips_separately(self):
         text = render_markdown({
             "generated_at": "2026-01-01T00:00:00+00:00", "source": "test",
@@ -405,6 +437,7 @@ class PipelineTests(unittest.TestCase):
                 "pool_trade_feeds_failed": 1,
                 "pool_trade_feeds_skipped_by_request_budget": 0,
                 "pool_trade_feeds_skipped_after_rate_limit": 4,
+                "coverage_attestation_status": "unattested_recent_trades_sample",
                 "provider_errors": 1,
                 "pools_with_verified_buy_wallets": 2,
                 "funding_wallets_checked": 0,
@@ -416,6 +449,8 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("实际请求/成功/失败：4/3/1 个", text)
         self.assertIn("因429限流跳过：4 个", text)
         self.assertIn("本轮状态：rate_limited", text)
+        self.assertIn("成交覆盖证明：unattested_recent_trades_sample", text)
+        self.assertIn("近期样本不等于完整窗口", text)
 
     def test_markdown_reports_early_buyer_sell_followup_statuses_by_horizon(self):
         text = render_markdown({
@@ -558,7 +593,20 @@ class EarlyTokenDecisionTests(unittest.TestCase):
                 "ave_risk_checked": True, "security_checked_at": datetime.now(timezone.utc).isoformat(), "ave_security_complete": True,
                 "ave_security_missing_fields": [], "ave_security_status": "关键风险字段齐全",
                 "rugcheck_lp_locked_pct": 100,
-                "goplus_lp_holder_analysis": {"lock_coverage_complete": True, "locked_lp_share_pct": 100}}
+                "goplus_lp_holder_analysis": {"lock_coverage_complete": True, "locked_lp_share_pct": 100},
+                "wallet_flow": {
+                    "status": "observed",
+                    "flow_quality": {
+                        "status": "BUY_SIDE_BUILDING", "evidence_complete": True,
+                        "feed_coverage_status": "provider_attested_complete",
+                        "unique_buyers_5m": 5, "buy_sell_amount_ratio_5m": 1.8,
+                        "top_buyer_token_share_5m_pct": 25,
+                    },
+                    "wallet_behavior": {
+                        "creator_wallet": "CREATOR",
+                        "creator_sell_status": "no_creator_sell_in_observed_feed",
+                    },
+                }}
 
     def test_fresh_active_token_can_be_recommended_for_research(self):
         from meme_researcher.decision import assess_token
@@ -569,6 +617,111 @@ class EarlyTokenDecisionTests(unittest.TestCase):
         self.assertEqual(result["gem_grade"], "STRONG_WATCH")
         self.assertGreaterEqual(result["gem_score"], 70)
 
+
+    def test_wallet_gate_numeric_boundaries_and_malformed_values_fail_closed(self):
+        from copy import deepcopy
+        from meme_researcher.decision import assess_token
+
+        boundary_pass = self.candidate(1.0)
+        boundary_pass["wallet_flow"]["flow_quality"].update({
+            "unique_buyers_5m": 3,
+            "buy_sell_amount_ratio_5m": 1.01,
+            "top_buyer_token_share_5m_pct": 49.99,
+        })
+        self.assertEqual(assess_token(boundary_pass)["gem_grade"], "STRONG_WATCH")
+
+        for key, value in (
+            ("unique_buyers_5m", 2),
+            ("buy_sell_amount_ratio_5m", 1),
+            ("top_buyer_token_share_5m_pct", 50),
+        ):
+            candidate = deepcopy(self.candidate(1.0))
+            candidate["wallet_flow"]["flow_quality"][key] = value
+            with self.subTest(key=key, value=value):
+                self.assertEqual(assess_token(candidate)["gem_grade"], "WATCH")
+
+        for key in ("unique_buyers_5m", "buy_sell_amount_ratio_5m", "top_buyer_token_share_5m_pct"):
+            for value in (None, True, float("nan"), float("inf")):
+                candidate = deepcopy(self.candidate(1.0))
+                candidate["wallet_flow"]["flow_quality"][key] = value
+                with self.subTest(key=key, malformed=value):
+                    self.assertEqual(assess_token(candidate)["gem_grade"], "WATCH")
+
+    def test_unattested_recent_trade_sample_cannot_pass_strict_wallet_gate(self):
+        from meme_researcher.decision import assess_token
+        candidate = self.candidate(1.0)
+        candidate["wallet_flow"]["flow_quality"]["feed_coverage_status"] = "unknown_recent_feed_may_be_truncated"
+        result = assess_token(candidate)
+        self.assertEqual(result["gem_grade"], "WATCH")
+        self.assertEqual(result["trade_action"], "不买")
+        self.assertTrue(any("未证明完整覆盖5分钟窗口" in reason for reason in result["wallet_quality_gate"]["blockers"]))
+
+    def test_wallet_gate_failure_reaches_decision_and_telegram_without_false_security_warning(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from datetime import datetime, timezone
+        from meme_researcher.decision import build_decisions
+
+        candidate = self.candidate(1.0)
+        candidate.pop("wallet_flow")
+        summary = build_decisions([candidate])
+        self.assertEqual(summary["top_candidates"], [])
+        self.assertTrue(any("独立钱包成交尚未核验" in row["reason"] for row in summary["diagnostics"]["top_blockers"]))
+        self.assertTrue(any("独立钱包成交尚未核验" in row["blockers"][0] for row in summary["near_misses"]))
+        self.assertFalse(any("合约安全尚未验证" in reason for reason in summary["near_misses"][0]["blockers"]))
+
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "test", "TELEGRAM_CHAT_ID": "chat"
+        }), patch("meme_researcher.telegram._send_text") as mocked:
+            result = send_candidate_alerts({
+                "generated_at": datetime.now(timezone.utc).isoformat(),
+                "decision_summary": summary,
+            }, Path(folder) / "sent.json")
+        self.assertEqual(result["status"], "no_candidates")
+        mocked.assert_not_called()
+
+    def test_missing_independent_wallet_flow_never_reaches_strong_watch(self):
+        from meme_researcher.decision import assess_token
+        x = self.candidate(1.0)
+        x.pop("wallet_flow")
+        result = assess_token(x)
+        self.assertEqual(result["gem_grade"], "WATCH")
+        self.assertEqual(result["trade_action"], "不买")
+        self.assertFalse(result["wallet_quality_gate"]["passed"])
+        self.assertTrue(any("独立钱包成交尚未核验" in item for item in result["wallet_quality_gate"]["blockers"]))
+
+    def test_incomplete_wallet_flow_sell_coverage_never_reaches_strong_watch(self):
+        from meme_researcher.decision import assess_token
+        x = self.candidate(1.0)
+        x["wallet_flow"]["flow_quality"]["evidence_complete"] = False
+        result = assess_token(x)
+        self.assertEqual(result["gem_grade"], "WATCH")
+        self.assertTrue(any("成交覆盖不完整" in item for item in result["wallet_quality_gate"]["blockers"]))
+
+    def test_wallet_flow_sell_pressure_never_reaches_strong_watch(self):
+        from meme_researcher.decision import assess_token
+        x = self.candidate(1.0)
+        x["wallet_flow"]["flow_quality"]["status"] = "SELL_PRESSURE"
+        result = assess_token(x)
+        self.assertEqual(result["gem_grade"], "WATCH")
+        self.assertTrue(any("未形成健康买盘" in item for item in result["wallet_quality_gate"]["blockers"]))
+
+    def test_creator_wallet_unknown_never_reaches_strong_watch(self):
+        from meme_researcher.decision import assess_token
+        x = self.candidate(1.0)
+        x["wallet_flow"]["wallet_behavior"].pop("creator_wallet")
+        result = assess_token(x)
+        self.assertEqual(result["gem_grade"], "WATCH")
+        self.assertTrue(any("创建者钱包地址未知" in item for item in result["wallet_quality_gate"]["blockers"]))
+
+    def test_concentrated_early_buyer_never_reaches_strong_watch(self):
+        from meme_researcher.decision import assess_token
+        x = self.candidate(1.0)
+        x["wallet_flow"]["flow_quality"]["top_buyer_token_share_5m_pct"] = 65
+        result = assess_token(x)
+        self.assertEqual(result["gem_grade"], "WATCH")
+        self.assertTrue(any("买入过度集中" in item for item in result["wallet_quality_gate"]["blockers"]))
 
     def test_short_window_sell_pressure_blocks_recommendation(self):
         from meme_researcher.decision import assess_token
