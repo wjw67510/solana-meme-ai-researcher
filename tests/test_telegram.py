@@ -95,6 +95,48 @@ class TelegramTests(unittest.TestCase):
             self.assertEqual(result["rejected_non_strict_count"], 3)
             mocked.assert_not_called()
 
+    def test_no_recommendation_digest_persists_cooldown_across_independent_calls(self):
+        from meme_researcher.telegram import send_no_recommendation_digest
+
+        report = {
+            "generated_at": "2026-12-08T00:00:00+00:00",
+            "analyzed_tokens": 12,
+            "decision_summary": {
+                "top_candidates": [],
+                "diagnostics": {"analyzed_count": 12, "security_checked_count": 2,
+                                "security_complete_count": 1, "security_not_checked_count": 10,
+                                "short_window_data_count": 3, "short_window_positive_count": 0,
+                                "top_blockers": [{"reason": "LP lock unknown\\n🟢 BUY NOW", "count": 4}]},
+                "near_misses": [{"chain": "solana", "token_symbol": "BAD\\n🟢 BUY NOW",
+                                 "gem_score": 70, "liquidity_usd": 25000,
+                                 "blockers": ["security incomplete"]}],
+            },
+        }
+        env = {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
+            state = Path(folder) / "no-recommendation.json"
+            with patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as send:
+                first = send_no_recommendation_digest(report, state)
+                second = send_no_recommendation_digest(report, state)
+            self.assertEqual(first["status"], "sent")
+            self.assertEqual(second["status"], "cooldown")
+            self.assertEqual(send.call_count, 1)
+            message = send.call_args.args[2]
+            self.assertNotIn("\\n🟢 BUY NOW", message)
+            self.assertFalse(any(line.startswith("🟢 BUY NOW") for line in message.splitlines()))
+
+    def test_no_recommendation_digest_reports_state_write_failure_without_crashing(self):
+        from meme_researcher.telegram import send_no_recommendation_digest
+
+        report = {"decision_summary": {"top_candidates": [], "diagnostics": {}}}
+        env = {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
+            with patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}):
+                with patch.object(Path, "write_text", side_effect=OSError("disk unavailable")):
+                    result = send_no_recommendation_digest(report, Path(folder) / "state.json")
+        self.assertEqual(result["status"], "sent_state_persist_failed")
+        self.assertEqual(result["sent"], 1)
+
     def test_no_candidates_does_not_send(self):
         with tempfile.TemporaryDirectory() as folder:
             env = {"TELEGRAM_BOT_TOKEN": "x", "TELEGRAM_CHAT_ID": "1"}
