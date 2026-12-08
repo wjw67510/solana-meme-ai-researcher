@@ -159,13 +159,13 @@ class CrossTokenWalletTests(unittest.TestCase):
 
     def test_funding_graph_normalizes_evm_wallet_and_funder_addresses(self):
         result = build_cross_token_association_graph([
-            {"chain": "ethereum", "token_address": "0xTOKEN", "wallet_address": "0xAa",
-             "direct_funders": ["0xFf"]},
-            {"chain": "ethereum", "token_address": "0xTOKEN", "wallet_address": "0xBb",
-             "direct_funders": ["0xff"]},
+            {"chain": "ethereum", "token_address": "0x1111111111111111111111111111111111111111", "wallet_address": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+             "direct_funders": ["0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"]},
+            {"chain": "ethereum", "token_address": "0x1111111111111111111111111111111111111111", "wallet_address": "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+             "direct_funders": ["0xffffffffffffffffffffffffffffffffffffffff"]},
         ])
         self.assertEqual(result["cluster_count"], 1)
-        self.assertEqual(result["direct_funder_clusters"][0]["funder_wallet"], "0xff")
+        self.assertEqual(result["direct_funder_clusters"][0]["funder_wallet"], "0xffffffffffffffffffffffffffffffffffffffff")
         self.assertEqual(result["direct_funder_clusters"][0]["recipient_wallet_count"], 2)
 
 
@@ -289,27 +289,27 @@ class CrossTokenWalletTests(unittest.TestCase):
 
     def test_funding_graph_excludes_self_funding_edges(self):
         result = build_cross_token_association_graph([
-            {"chain": "ethereum", "token_address": "0xTOKEN", "wallet_address": "0xAa",
-             "direct_funders": ["0xaa", "0xFf"]},
-            {"chain": "ethereum", "token_address": "0xTOKEN", "wallet_address": "0xBb",
-             "direct_funders": ["0xff"]},
+            {"chain": "ethereum", "token_address": "0x1111111111111111111111111111111111111111", "wallet_address": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+             "direct_funders": ["0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"]},
+            {"chain": "ethereum", "token_address": "0x1111111111111111111111111111111111111111", "wallet_address": "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+             "direct_funders": ["0xffffffffffffffffffffffffffffffffffffffff"]},
         ])
         self.assertEqual(result["cluster_count"], 1)
         self.assertEqual(result["same_token_group_count"], 1)
         group = result["same_token_early_buyer_groups"][0]
         self.assertEqual(group["wallet_count"], 2)
-        self.assertEqual(group["funder_wallet"], "0xff")
-        self.assertEqual(group["wallets"], ["0xaa", "0xbb"])
-        self.assertEqual(result["direct_funder_clusters"][0]["funder_wallet"], "0xff")
+        self.assertEqual(group["funder_wallet"], "0xffffffffffffffffffffffffffffffffffffffff")
+        self.assertEqual(group["wallets"], ["0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "0xbb"])
+        self.assertEqual(result["direct_funder_clusters"][0]["funder_wallet"], "0xffffffffffffffffffffffffffffffffffffffff")
 
     def test_funding_graph_skips_non_object_observations(self):
         result = build_cross_token_association_graph([
             None,
             "not-a-row",
-            {"chain": "ethereum", "token_address": "0xTOKEN", "wallet_address": "0xAa",
-             "direct_funders": ["0xFf"]},
-            {"chain": "ethereum", "token_address": "0xTOKEN", "wallet_address": "0xBb",
-             "direct_funders": ["0xff"]},
+            {"chain": "ethereum", "token_address": "0x1111111111111111111111111111111111111111", "wallet_address": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+             "direct_funders": ["0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"]},
+            {"chain": "ethereum", "token_address": "0x1111111111111111111111111111111111111111", "wallet_address": "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+             "direct_funders": ["0xffffffffffffffffffffffffffffffffffffffff"]},
         ])
         self.assertEqual(result["cluster_count"], 1)
         self.assertEqual(result["invalid_observation_rows"], 2)
