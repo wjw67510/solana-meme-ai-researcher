@@ -939,13 +939,13 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             candidate['community_takeover'] = key in takeover_map
             results.append(candidate)
             by_identity[key] = candidate
-        try:
+    try:
         ave_pair_limit = max(1, min(10, int(os.getenv("AVE_PAIR_ENRICH_LIMIT_PER_CHAIN", "5"))))
     except (TypeError, ValueError):
         ave_pair_limit = 5
     ave_pair_enrichment = enrich_ave_only_candidates(results, per_chain_limit=ave_pair_limit)
     errors.extend(ave_pair_enrichment.get("errors") or [])
-# Inspect up to three genuinely new pools per chain. This expands early-wallet
+    # Inspect up to three genuinely new pools per chain. This expands early-wallet
     # coverage beyond the single highest-liquidity pool while keeping the public
     # GeckoTerminal request budget explicit and bounded (12 calls per scan).
     wallet_flow_errors = []
