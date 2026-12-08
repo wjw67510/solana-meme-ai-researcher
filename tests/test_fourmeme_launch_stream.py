@@ -175,7 +175,7 @@ class FourMemeLaunchStreamTests(unittest.TestCase):
         self.assertEqual(second["timestamp_backfill_pending"], 0)
         self.assertEqual(saved["launch_time"], expected_timestamp)
         self.assertEqual(saved["launch_time_source"], "bsc_block_timestamp")
-        self.assertEqual(log_queries, 1)
+        self.assertEqual(log_queries, 2)
         self.assertEqual(block_lookups, 2)
 
     def test_up_to_date_cursor_still_retries_missing_launch_timestamp(self):
