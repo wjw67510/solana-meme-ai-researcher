@@ -1,6 +1,7 @@
 import unittest
 
 from meme_researcher.decision import _early_wallet_cluster_blockers, assess_token, build_decisions
+from meme_researcher.wallet_flow import analyze_early_wallet_flow
 from test_strict_golden_gate import strong_candidate
 
 
@@ -37,6 +38,68 @@ class EarlyWalletClusterGateTests(unittest.TestCase):
         result = assess_token(candidate)
         self.assertEqual(result["trade_action"], "不买")
         self.assertTrue(any("共同资金来源拦截" in item for item in result["objections"]))
+
+    def test_real_wallet_flow_creator_funding_reaches_buy_decision_gate(self):
+        rows = [
+            {"timestamp": 1001, "slot": 11, "wallet_address": "buyer-a", "side": "buy", "token_delta": 10,
+             "native_transfers": [{"source": "CREATOR", "destination": "buyer-a", "amount": 0.2, "timestamp": 1000, "signature": "creator-a"}]},
+            {"timestamp": 1002, "slot": 12, "wallet_address": "buyer-b", "side": "buy", "token_delta": 10,
+             "native_transfers": [{"source": "CREATOR", "destination": "buyer-b", "amount": 0.2, "timestamp": 1000, "signature": "creator-b"}]},
+            {"timestamp": 1003, "slot": 13, "wallet_address": "buyer-c", "side": "buy", "token_delta": 10},
+        ]
+        flow = analyze_early_wallet_flow(rows, 1000, launch_slot=10, creator_wallet="CREATOR")
+        self.assertEqual(flow["wallet_behavior"]["creator_funded_early_buyers"], ["buyer-a", "buyer-b"])
+        candidate = strong_candidate()
+        candidate["wallet_flow"] = flow
+        result = assess_token(candidate)
+        self.assertEqual(result["trade_action"], "不买")
+        self.assertTrue(any("创建者资金关联拦截" in item for item in result["objections"]))
+        self.assertEqual(build_decisions([candidate])["top_candidates"], [])
+
+    def test_real_wallet_flow_shared_project_funder_reaches_decision_gate(self):
+        rows = []
+        for i, wallet in enumerate(("buyer-a", "buyer-b", "buyer-c"), start=1):
+            rows.append({
+                "timestamp": 1000 + i, "slot": 10 + i, "wallet_address": wallet,
+                "side": "buy", "token_delta": 10,
+                "native_transfers": [{
+                    "source": "PROJECT_FUNDER", "destination": wallet, "amount": 0.1,
+                    "timestamp": 1000, "signature": f"funder-{wallet}",
+                }],
+            })
+        flow = analyze_early_wallet_flow(rows, 1000, launch_slot=10)
+        self.assertEqual(
+            flow["wallet_behavior"]["shared_funder_early_buyer_clusters"],
+            {"PROJECT_FUNDER": ["buyer-a", "buyer-b", "buyer-c"]},
+        )
+        candidate = strong_candidate()
+        candidate["wallet_flow"] = {**flow, "known_funder_labels": {"PROJECT_FUNDER": "project"}}
+        result = assess_token(candidate)
+        self.assertEqual(result["trade_action"], "不买")
+        self.assertTrue(any("共同资金来源拦截" in item for item in result["objections"]))
+
+    def test_real_wallet_flow_sniper_ratio_uses_all_first_five_minute_buyers(self):
+        def make_flow(buyers):
+            rows = [
+                {"timestamp": 1001 + i, "slot": 11 + i, "wallet_address": wallet,
+                 "side": "buy", "token_delta": 1}
+                for i, wallet in enumerate(buyers)
+            ]
+            return analyze_early_wallet_flow(rows, 1000, launch_slot=10)
+
+        concentrated = strong_candidate()
+        concentrated["wallet_flow"] = make_flow(["a", "b", "c", "d", "e"])
+        self.assertEqual(
+            concentrated["wallet_flow"]["sniper_wallets_first_3_slots"], ["a", "b", "c"]
+        )
+        self.assertEqual(assess_token(concentrated)["trade_action"], "不买")
+
+        dispersed = strong_candidate()
+        dispersed["wallet_flow"] = make_flow(["a", "b", "c", "d", "e", "f", "g", "h"])
+        self.assertEqual(
+            dispersed["wallet_flow"]["sniper_wallets_first_3_slots"], ["a", "b", "c"]
+        )
+        self.assertEqual(assess_token(dispersed)["trade_action"], "可考虑买入")
 
     def test_unclassified_shared_funder_does_not_false_block_an_otherwise_buy_eligible_candidate(self):
         candidate = strong_candidate()
