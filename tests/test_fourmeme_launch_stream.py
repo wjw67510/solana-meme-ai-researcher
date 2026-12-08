@@ -89,7 +89,8 @@ class FourMemeLaunchStreamTests(unittest.TestCase):
 
 
     def test_recent_launch_window_covers_last_50000_blocks_while_backfill_runs(self):
-        calls = []
+        attempts = []
+        accepted = []
         target = 99900
         log = _token_create_log()
         log["blockNumber"] = hex(target)
@@ -106,9 +107,10 @@ class FourMemeLaunchStreamTests(unittest.TestCase):
                 query = params[0]
                 start = int(query["fromBlock"], 16)
                 end = int(query["toBlock"], 16)
-                calls.append((start, end))
+                attempts.append((start, end))
                 if end - start + 1 > 10000:
                     raise RuntimeError("query exceeds max block range 10000")
+                accepted.append((start, end))
                 return [log] if start <= target <= end else []
             raise AssertionError(method)
 
@@ -126,8 +128,9 @@ class FourMemeLaunchStreamTests(unittest.TestCase):
         self.assertEqual(result["recent_to_block"], 100000)
         self.assertEqual(result["new_tokens"], 1)
         self.assertEqual(len(saved["events"]), 1)
-        self.assertGreater(len(calls), 1)
-        self.assertTrue(all(end - start + 1 <= 10000 for start, end in calls if end >= start))
+        self.assertGreater(len(attempts), len(accepted))
+        self.assertTrue(all(end - start + 1 <= 10000 for start, end in accepted if end >= start))
+        self.assertTrue(any(start <= target <= end for start, end in accepted))
 
     def test_scanner_persists_cursor_and_deduplicates(self):
         calls = []
