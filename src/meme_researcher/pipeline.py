@@ -1262,9 +1262,6 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             rpc_signature_lookups_attempted = (
                 rpc_http_request_budget["signatures_attempted"]
             )
-            rpc_signature_lookups_attempted = (
-                rpc_http_request_budget["signatures_attempted"]
-            )
             funding_lookup_wallets = {}
             if chain == "solana":
                 first_buys = {}
