@@ -118,6 +118,70 @@ def merge_gecko_market_fields(existing: dict[str, Any], candidate: dict[str, Any
     return existing
 
 
+def merge_ave_market_fields(existing: dict[str, Any], candidate: dict[str, Any]) -> dict[str, Any]:
+    """Keep AVE token-level observations separate from canonical pool-level metrics."""
+    sources = existing.get("sources")
+    if not isinstance(sources, list):
+        sources = [sources] if isinstance(sources, str) and sources else []
+    existing["sources"] = sorted(set(str(value) for value in sources if value) | {"AVE"})
+    topics = existing.get("ave_source_topics")
+    if not isinstance(topics, list):
+        topics = []
+    candidate_topics = candidate.get("ave_source_topics")
+    if isinstance(candidate_topics, list):
+        topics.extend(candidate_topics)
+    existing["ave_source_topics"] = sorted(set(str(value) for value in topics if value))
+
+    for source_field, target_field in (
+        ("price_usd", "ave_price_usd"),
+        ("liquidity_usd", "ave_liquidity_usd"),
+        ("volume_24h_usd", "ave_volume_24h_usd"),
+        ("buys_24h", "ave_buys_24h"),
+        ("sells_24h", "ave_sells_24h"),
+        ("price_change_1h_pct", "ave_price_change_1h_pct"),
+        ("price_change_24h_pct", "ave_price_change_24h_pct"),
+        ("fdv_usd", "ave_fdv_usd"),
+        ("market_cap_usd", "ave_market_cap_usd"),
+        ("holders", "ave_holders"),
+        ("ave_created_at", "ave_created_at"),
+        ("ave_listing_age_hours", "ave_listing_age_hours"),
+        ("url", "ave_url"),
+    ):
+        value = candidate.get(source_field)
+        if value is not None:
+            existing[target_field] = value
+    return existing
+
+
+def build_ave_only_radar_candidate(candidate: dict[str, Any]) -> dict[str, Any]:
+    """Represent an AVE discovery as a radar lead, never as a verified market pool."""
+    item = dict(candidate)
+    item["sources"] = ["AVE"]
+    item["ave_source_topics"] = list(candidate.get("ave_source_topics") or [])
+    for source_field, target_field in (
+        ("price_usd", "ave_price_usd"),
+        ("liquidity_usd", "ave_liquidity_usd"),
+        ("volume_24h_usd", "ave_volume_24h_usd"),
+        ("buys_24h", "ave_buys_24h"),
+        ("sells_24h", "ave_sells_24h"),
+        ("price_change_1h_pct", "ave_price_change_1h_pct"),
+        ("price_change_24h_pct", "ave_price_change_24h_pct"),
+        ("fdv_usd", "ave_fdv_usd"),
+        ("market_cap_usd", "ave_market_cap_usd"),
+        ("holders", "ave_holders"),
+    ):
+        item[target_field] = candidate.get(source_field)
+        item[source_field] = None
+    item["ave_created_at"] = candidate.get("ave_created_at")
+    item["ave_listing_age_hours"] = candidate.get("ave_listing_age_hours")
+    item["pool_age_hours"] = None
+    item["pool_created_at_unix"] = None
+    item["pair_address"] = None
+    item["research_score"] = 0
+    item["risk_flags"] = ["仅由 AVE 发现；没有可核验的 DexScreener/GeckoTerminal 交易池，不得进入严格推荐"]
+    return item
+
+
 def get_json(url: str, timeout: int = 20, headers: dict[str, str] | None = None) -> Any:
     request_headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
     if headers:
@@ -691,25 +755,9 @@ def run_research(limit: int = 30) -> dict[str, Any]:
     for candidate in ave_tokens:
         key = token_identity(candidate['chain'], candidate['token_address'])
         if key in by_identity:
-            existing = by_identity[key]
-            existing['sources'] = sorted(set(existing.get('sources', ['DexScreener']) + ['AVE']))
-            existing['ave_source_topics'] = sorted(set(existing.get('ave_source_topics', []) + candidate.get('ave_source_topics', [])))
-            existing['ave_price_change_24h_pct'] = candidate.get('price_change_24h_pct')
-            existing['holders'] = candidate.get('holders')
-            existing['ave_url'] = candidate.get('url')
-            existing['ave_created_at'] = candidate.get('ave_created_at')
-            for field in ('price_usd', 'liquidity_usd', 'volume_24h_usd', 'buys_24h', 'sells_24h'):
-                if not existing.get(field): existing[field] = candidate.get(field)
+            merge_ave_market_fields(by_identity[key], candidate)
         else:
-            candidate['sources'] = ['AVE']
-            candidate['price_change_24h_pct'] = float(candidate.get('price_change_24h_pct') or 0)
-            candidate['ave_price_change_24h_pct'] = candidate['price_change_24h_pct']
-            candidate['pool_age_hours'] = None
-            liq = float(candidate.get('liquidity_usd') or 0)
-            vol = float(candidate.get('volume_24h_usd') or 0)
-            txs = int(candidate.get('buys_24h') or 0) + int(candidate.get('sells_24h') or 0)
-            candidate['research_score'] = min(60, (20 if liq >= 25000 else 10 if liq >= 10000 else 0) + (20 if vol >= 20000 else 10 if vol >= 5000 else 0) + (20 if txs >= 100 else 10 if txs >= 40 else 0))
-            candidate['risk_flags'] = ['仅由 AVE 新币榜发现；尚无 DexScreener 交易池交叉数据']
+            candidate = build_ave_only_radar_candidate(candidate)
             candidate.update(summarize_social_presence())
             candidate['dexscreener_boosted'] = key in boost_map
             candidate['community_takeover'] = key in takeover_map
