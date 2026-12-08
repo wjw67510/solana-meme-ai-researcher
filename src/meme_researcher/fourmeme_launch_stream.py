@@ -133,40 +133,76 @@ def _get_logs_adaptive(rpc_call, start: int, end: int) -> list[dict[str, Any]]:
         return [row for row in rows if isinstance(row, dict)]
     except RuntimeError as exc:
         message = str(exc).lower()
-        retryable_limit = any(term in message for term in ("limit exceeded", "too many results", "query returned more than", "query exceeds max block range", "maximum block range", "block range limit"))
+        retryable_limit = any(term in message for term in ("limit exceeded", "too many results", "query returned more than", "exceeds max block range", "max block range exceeded")) or ("block range" in message and ("exceed" in message or "maximum" in message))
         if not retryable_limit or start >= end:
             raise
         middle = (start + end) // 2
         return _get_logs_adaptive(rpc_call, start, middle) + _get_logs_adaptive(rpc_call, middle + 1, end)
 
 
-def scan_recent_events(state_path: Path, rpc_call=_rpc, max_block_span: int = 1200) -> dict[str, Any]:
+def scan_recent_events(
+    state_path: Path,
+    rpc_call=_rpc,
+    max_block_span: int = 1200,
+    recent_window_blocks: int = 1200,
+) -> dict[str, Any]:
+    """Scan the recent tip even while an older persisted cursor is catching up."""
     state = _load(state_path)
     latest_hex = rpc_call("eth_blockNumber", [])
     latest = int(latest_hex, 16)
-    # First run starts at a short recent window; later runs continue from the last completed block.
-    from_block = int(state.get("next_block") or max(0, latest - 1200))
-    to_block = min(latest, from_block + max(1, max_block_span) - 1)
 
-    # Do not return early when the block cursor is current: stored TokenCreate
-    # records with a temporarily unavailable block timestamp still need retries.
+    raw_cursor = state.get("next_block")
+    try:
+        cursor = int(raw_cursor) if raw_cursor is not None else None
+    except (TypeError, ValueError, OverflowError):
+        cursor = None
+
+    span = min(max(int(max_block_span), 1), 50000)
+    recent_window = min(max(int(recent_window_blocks), 1), 50000)
+    recent_start = max(0, latest - recent_window + 1)
+    ranges: list[tuple[str, int, int]] = []
+    next_cursor = cursor
+
+    if cursor is None:
+        # Fresh state: start close to the chain tip, not at the factory deployment block.
+        ranges.append(("recent", recent_start, latest))
+        next_cursor = latest + 1
+    elif cursor < recent_start:
+        # Keep old history moving forward, but never let that backlog hide fresh launches.
+        backfill_end = min(latest, cursor + span - 1, recent_start - 1)
+        if cursor <= backfill_end:
+            ranges.append(("backfill", cursor, backfill_end))
+            next_cursor = backfill_end + 1
+        ranges.append(("recent", recent_start, latest))
+    elif cursor <= latest:
+        # A cursor inside the recent window can safely catch up directly to the tip.
+        ranges.append(("incremental", cursor, latest))
+        next_cursor = latest + 1
+
     logs: list[dict[str, Any]] = []
-    scanned_range = from_block <= latest
-    if scanned_range:
-        logs = _get_logs_adaptive(rpc_call, from_block, to_block)
-        rows = [row for log in logs if isinstance(log, dict) and (row := decode_token_create_log(log))]
-    else:
-        rows = []
+    range_summaries: list[dict[str, Any]] = []
+    for kind, start, end in ranges:
+        range_logs = _get_logs_adaptive(rpc_call, start, end)
+        range_logs = [row for row in range_logs if isinstance(row, dict)]
+        logs.extend(range_logs)
+        range_summaries.append({
+            "kind": kind,
+            "from_block": start,
+            "to_block": end,
+            "logs_seen": len(range_logs),
+        })
 
+    rows = [
+        row for log in logs
+        if isinstance(log, dict) and (row := decode_token_create_log(log))
+    ]
     added = record_events(state, rows)
     events = state.get("events")
     if not isinstance(events, dict):
         events = {}
         state["events"] = events
 
-    # Resolve launchTime from its exact BNB block. Retry the newest missing
-    # timestamps on later scans, including runs with no new logs, so a single
-    # temporary RPC failure cannot permanently hide a token's true age.
+    # Resolve launchTime from its exact BNB block. Retry unresolved timestamps on later scans.
     pending = []
     for event in events.values():
         if not isinstance(event, dict):
@@ -218,34 +254,58 @@ def scan_recent_events(state_path: Path, rpc_call=_rpc, max_block_span: int = 12
             remaining_launch_time = 0
         if remaining_launch_time <= 0:
             pending_count += 1
-    if scanned_range:
-        state["next_block"] = to_block + 1
+
+    if next_cursor is not None:
+        state["next_block"] = next_cursor
     state["last_scan_at"] = int(time.time())
     _save(state_path, state)
+
+    primary_range = next((item for item in range_summaries if item["kind"] == "backfill"), None)
+    if primary_range is None and range_summaries:
+        primary_range = range_summaries[0]
+    recent_range = next((item for item in range_summaries if item["kind"] == "recent"), None)
+    backfill_pending = next_cursor is not None and next_cursor < recent_start
+
     return {
         "status": "completed" if not timestamp_lookup_errors and pending_count == 0 else "completed_with_warnings",
-        "from_block": from_block if scanned_range else None,
-        "to_block": to_block if scanned_range else None,
+        "from_block": primary_range["from_block"] if primary_range else None,
+        "to_block": primary_range["to_block"] if primary_range else None,
+        "recent_from_block": recent_range["from_block"] if recent_range else None,
+        "recent_to_block": recent_range["to_block"] if recent_range else None,
+        "scanned_ranges": range_summaries,
+        "backfill_pending": backfill_pending,
         "logs_seen": len(logs),
         "new_tokens": added,
         "timestamps_resolved": timestamps_resolved,
         "timestamp_backfill_pending": pending_count,
         "timestamp_lookup_errors": timestamp_lookup_errors[:10],
         "stored_tokens": len(events),
-        "next_block": state.get("next_block", from_block),
+        "next_block": state.get("next_block", next_cursor),
         "errors": [],
     }
 
 def main() -> int:
     path = Path(os.getenv("FOUR_MEME_STATE_PATH", "data/fourmeme_launch_events.json"))
     try:
-        # A larger bounded window lets the next scheduled run recover several
-        # missed five-minute scans instead of replaying only the last 1,200 blocks.
         max_block_span = int(os.getenv("FOUR_MEME_MAX_BLOCK_SPAN", "30000"))
     except (TypeError, ValueError):
         max_block_span = 30000
-    max_block_span = min(max(max_block_span, 1200), 50000)
-    result = scan_recent_events(path, max_block_span=max_block_span)
+    try:
+        recent_window = int(os.getenv("FOUR_MEME_RECENT_WINDOW_BLOCKS", "20000"))
+    except (TypeError, ValueError):
+        recent_window = 20000
+    try:
+        result = scan_recent_events(
+            path,
+            max_block_span=max_block_span,
+            recent_window_blocks=recent_window,
+        )
+    except Exception as exc:
+        print(json.dumps({
+            "status": "failed",
+            "errors": [f"{type(exc).__name__}: {str(exc)[:180]}"],
+        }, ensure_ascii=False))
+        return 1
     print(json.dumps(result, ensure_ascii=False))
     return 0
 
