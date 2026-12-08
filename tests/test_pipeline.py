@@ -245,6 +245,7 @@ class PipelineTests(unittest.TestCase):
                     "status": "partial", "truncated_signature_pages": 2,
                     "signature_lookup_failures": 1, "transaction_lookup_failures": 1,
                     "inbound_transfer_edges": 3, "transactions_requested": 7,
+                    "invalid_signature_responses": 1, "invalid_signature_rows": 2,
                     "invalid_transaction_responses": 1, "failed_onchain_transactions": 2,
                     "coverage_status": "bounded_recent_sample_not_complete",
                 },
@@ -261,7 +262,9 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("已核实直接转账边：3", text)
         self.assertIn("bounded_recent_sample_not_complete", text)
         self.assertIn("交易查询：7 次", text)
-        self.assertIn("无效响应：1", text)
+        self.assertIn("无效签名行：2", text)
+        self.assertIn("无效签名响应：1", text)
+        self.assertIn("无效交易响应：1", text)
         self.assertIn("链上失败交易：2", text)
 
     def test_markdown_reports_early_buyer_sell_followup_statuses_by_horizon(self):
