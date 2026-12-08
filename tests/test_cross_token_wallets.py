@@ -160,7 +160,7 @@ class CrossTokenWalletTests(unittest.TestCase):
     def test_funding_graph_normalizes_evm_wallet_and_funder_addresses(self):
         result = build_cross_token_association_graph([
             {"chain": "ethereum", "token_address": "0x1111111111111111111111111111111111111111", "wallet_address": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-             "direct_funders": ["0xffffffffffffffffffffffffffffffffffffffff"]},
+             "direct_funders": ["0x" + "Ff" * 20]},
             {"chain": "ethereum", "token_address": "0x1111111111111111111111111111111111111111", "wallet_address": "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
              "direct_funders": ["0xffffffffffffffffffffffffffffffffffffffff"]},
         ])
