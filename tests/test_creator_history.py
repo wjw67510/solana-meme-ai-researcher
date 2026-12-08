@@ -153,6 +153,21 @@ class CreatorHistoryTests(unittest.TestCase):
             self.assertEqual(after["prior_tokens_with_80pct_observed_drawdown"], 2)
             self.assertEqual(summary["deduplicated_snapshot_observations"], 6)
 
+    def test_creator_conflict_count_reports_each_distinct_conflicting_observation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "snapshots.jsonl"
+            append_snapshot(path, {"generated_at": "t1", "results": [
+                {"chain": "solana", "token_address": "OLD1", "creator_address": "CREATOR", "price_usd": 1.0},
+                {"chain": "solana", "token_address": "OLD1", "creator_address": "CREATOR", "price_usd": 2.0},
+                {"chain": "solana", "token_address": "OLD2", "creator_address": "CREATOR", "price_usd": 3.0},
+                {"chain": "solana", "token_address": "OLD2", "creator_address": "CREATOR", "price_usd": 4.0},
+            ]})
+            rows = [{"chain": "solana", "token_address": "NEW", "creator_address": "CREATOR"}]
+            summary = analyze_creator_history(rows, path)
+            self.assertEqual(summary["conflicting_snapshot_observations"], 2)
+            self.assertEqual(rows[0]["creator_history"]["conflicting_snapshot_observations"], 2)
+            self.assertEqual(rows[0]["creator_history_status"], "history_conflicted")
+
     def test_unreadable_snapshot_history_is_reported_as_unavailable(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "not-a-file"
