@@ -82,7 +82,7 @@ class GeniusLaunchStreamTests(unittest.TestCase):
             end = int(query["toBlock"], 16)
             calls.append((start, end))
             if end - start + 1 > 50:
-                raise RuntimeError("{'code': -32005, 'message': 'limit exceeded'}")
+                raise RuntimeError("{'code': -32602, 'message': 'query exceeds max block range 10000'}")
             return []
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "genius.json"
@@ -93,6 +93,48 @@ class GeniusLaunchStreamTests(unittest.TestCase):
         self.assertGreater(len(calls), 4)
         self.assertEqual(result["scanned"][next(iter(GENIUS_FACTORIES))]["to_block"], 130000000)
 
+
+    def test_stale_factory_cursors_still_scan_the_latest_launch_window(self):
+        latest = 130_000_000
+        recent_start = latest - 2_000 + 1
+        old_cursor = recent_start - 10_000
+        calls = []
+
+        def fake_rpc(method, params):
+            if method == "eth_blockNumber":
+                return hex(latest)
+            query = params[0]
+            factory = query["address"][0].lower()
+            start = int(query["fromBlock"], 16)
+            end = int(query["toBlock"], 16)
+            calls.append((factory, start, end))
+            if start == recent_start and end == latest:
+                row = launch_log(factory=factory)
+                row["blockNumber"] = hex(latest)
+                row["transactionHash"] = f"0x{factory[-4:]}"
+                return [row]
+            return []
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "genius.json"
+            original_cursors = {factory: old_cursor for factory in GENIUS_FACTORIES}
+            path.write_text(json.dumps({"events": {}, "next_block_by_factory": original_cursors}), encoding="utf-8")
+            result = scan_genius_launches(
+                path,
+                rpc_call=fake_rpc,
+                max_block_span=1_000,
+                initial_lookback_blocks=2_000,
+            )
+            state = json.loads(path.read_text(encoding="utf-8"))
+
+        self.assertEqual(result["new_tokens"], 2)
+        self.assertEqual(len(state["events"]), 2)
+        for factory in GENIUS_FACTORIES:
+            self.assertIn((factory, old_cursor, old_cursor + 999), calls)
+            self.assertIn((factory, recent_start, latest), calls)
+            self.assertEqual(state["next_block_by_factory"][factory], old_cursor + 1_000)
+            self.assertTrue(result["scanned"][factory]["backfill_pending"])
+            self.assertEqual(result["scanned"][factory]["recent_to_block"], latest)
 
     def test_recent_launches_keep_creator_and_block_provenance(self):
         with tempfile.TemporaryDirectory() as tmp:
