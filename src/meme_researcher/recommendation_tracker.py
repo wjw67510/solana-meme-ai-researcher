@@ -173,6 +173,7 @@ def _security_snapshot(row: dict[str, Any], observed_at: str) -> dict[str, Any] 
             "rugcheck_metadata_mutable", "unknown_token_2022_extension_types",
             "token_2022_extensions", "evm_proxy_detected", "honeypot_is_result",
             "rugcheck_risk_score_normalised", "ave_risk_score_pct",
+            "ave_top10_holder_percent", "ave_top_holders", "ave_holder_distribution_status",
         )
         if row.get(key) is not None
     }
@@ -759,6 +760,53 @@ def update_recommendation_tracker(
                 new_source = current_security.get("contract_source_status")
                 if old_source == "verified_open_source" and new_source in {"unverified_or_closed", "unknown"}:
                     alert_reasons.append("合约源码状态不再维持已验证开源")
+                # Compare address-level AVE holder snapshots only with complete coverage.
+                # A rank change alone is not proof of a sale; require material position drops.
+                old_permissions = (previous_security or {}).get("permissions") or {}
+                new_permissions = current_security.get("permissions") or {}
+                old_holders = old_permissions.get("ave_top_holders")
+                new_holders = new_permissions.get("ave_top_holders")
+                old_status = old_permissions.get("ave_holder_distribution_status")
+                new_status = new_permissions.get("ave_holder_distribution_status")
+                old_top10 = _finite(old_permissions.get("ave_top10_holder_percent"))
+                new_top10 = _finite(new_permissions.get("ave_top10_holder_percent"))
+                if (old_status == "complete" and new_status == "complete"
+                        and isinstance(old_holders, list) and isinstance(new_holders, list)
+                        and len(old_holders) >= 10 and len(new_holders) >= 10):
+                    old_by_address = {
+                        str(holder.get("address") or "").strip().lower(): _finite(holder.get("percent"))
+                        for holder in old_holders if isinstance(holder, dict) and holder.get("address")
+                    }
+                    new_by_address = {
+                        str(holder.get("address") or "").strip().lower(): _finite(holder.get("percent"))
+                        for holder in new_holders if isinstance(holder, dict) and holder.get("address")
+                    }
+                    material_exits = []
+                    for address, old_pct in old_by_address.items():
+                        if old_pct is None or old_pct < 1.0:
+                            continue
+                        new_pct = new_by_address.get(address)
+                        if new_pct is None:
+                            material_exits.append((address, old_pct, 0.0))
+                        elif old_pct - new_pct >= max(1.0, old_pct * 0.50):
+                            material_exits.append((address, old_pct, new_pct))
+                    exit_weight = sum(old_pct - new_pct for _, old_pct, new_pct in material_exits)
+                    if len(material_exits) >= 2 and exit_weight >= 5.0:
+                        alert_reasons.append(
+                            f"⚠️ 疑似多名大户集中减仓/退出前20：{len(material_exits)}个地址，"
+                            f"可见持仓占比合计减少约{exit_weight:.1f}个百分点；需结合链上卖出交易复核"
+                        )
+                    elif len(material_exits) == 1 and exit_weight >= 8.0:
+                        alert_reasons.append(
+                            f"⚠️ 单一大户持仓占比显著下降约{exit_weight:.1f}个百分点；疑似减仓，需链上交易复核"
+                        )
+                    if old_top10 is not None and new_top10 is not None:
+                        concentration_drop = old_top10 - new_top10
+                        if concentration_drop >= 8.0:
+                            alert_reasons.append(
+                                f"⚠️ 前十经济持有人集中度下降{concentration_drop:.1f}个百分点；"
+                                "可能是大户减仓/筹码分散，需核实交易与持有人口径"
+                            )
                 item["security_review"] = current_security
                 item["security_review_status"] = "本轮已取得新安全复核"
                 item["security_new_risk_flags"] = new_flags

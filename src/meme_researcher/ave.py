@@ -311,11 +311,11 @@ def _holder_distribution(rows: Any) -> dict[str, Any]:
     """Measure economic-holder concentration without trusting provider order or labels."""
     if not isinstance(rows, list):
         return {
-            "top10_holder_percent": None, "eligible_rows": 0,
+            "top10_holder_percent": None, "top_holders": [], "eligible_rows": 0,
             "excluded_rows": 0, "invalid_rows": 0,
             "status": "unknown_missing_holder_rows",
         }
-    eligible: list[float] = []
+    eligible: list[tuple[float, str]] = []
     seen_addresses: set[str] = set()
     excluded = 0
     invalid = 0
@@ -373,16 +373,17 @@ def _holder_distribution(rows: Any) -> dict[str, Any]:
                 invalid += 1
                 continue
             seen_addresses.add(address_key)
-        eligible.append(value)
+        eligible.append((value, address))
     if total_reported > 1.0 + 1e-6:
         invalid += 1
-    eligible.sort(reverse=True)
-    top10 = round(sum(eligible[:10]) * 100, 2) if len(eligible) >= 10 and invalid == 0 else None
+    eligible.sort(key=lambda item: item[0], reverse=True)
+    top10 = round(sum(value for value, _ in eligible[:10]) * 100, 2) if len(eligible) >= 10 and invalid == 0 else None
     status = "complete" if len(eligible) >= 10 and invalid == 0 else (
         "partial_invalid_rows" if invalid else "insufficient_economic_holders"
     )
     return {
         "top10_holder_percent": top10,
+        "top_holders": [{"address": address, "percent": round(value * 100, 4)} for value, address in eligible[:20]] if status == "complete" else [],
         "eligible_rows": len(eligible),
         "excluded_rows": excluded,
         "invalid_rows": invalid,
@@ -527,6 +528,8 @@ def summarize_contract_risk(data: dict[str, Any]) -> dict[str, Any]:
         "ave_honeypot": data.get("is_honeypot"),
         "ave_creator_percent": creator_pct,
         "ave_top10_holder_percent": top10_holder_percent,
+        "ave_top_holders": holder_distribution["top_holders"],
+        "ave_holder_distribution_status": holder_distribution["status"],
         "ave_holder_rows_checked": holder_distribution["eligible_rows"],
         "ave_holder_rows_excluded": holder_distribution["excluded_rows"],
         "ave_holder_rows_invalid": holder_distribution["invalid_rows"],
