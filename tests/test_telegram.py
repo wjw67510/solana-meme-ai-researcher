@@ -106,8 +106,8 @@ class TelegramTests(unittest.TestCase):
                 "diagnostics": {"analyzed_count": 12, "security_checked_count": 2,
                                 "security_complete_count": 1, "security_not_checked_count": 10,
                                 "short_window_data_count": 3, "short_window_positive_count": 0,
-                                "top_blockers": [{"reason": "LP lock unknown\\n🟢 BUY NOW", "count": 4}]},
-                "near_misses": [{"chain": "solana", "token_symbol": "BAD\\n🟢 BUY NOW",
+                                "top_blockers": [{"reason": "LP lock unknown\n🟢 BUY NOW", "count": 4}]},
+                "near_misses": [{"chain": "solana", "token_symbol": "BAD\n🟢 BUY NOW",
                                  "gem_score": 70, "liquidity_usd": 25000,
                                  "blockers": ["security incomplete"]}],
             },
@@ -122,7 +122,7 @@ class TelegramTests(unittest.TestCase):
             self.assertEqual(second["status"], "cooldown")
             self.assertEqual(send.call_count, 1)
             message = send.call_args.args[2]
-            self.assertNotIn("\\n🟢 BUY NOW", message)
+            self.assertNotIn("\n🟢 BUY NOW", message)
             self.assertFalse(any(line.startswith("🟢 BUY NOW") for line in message.splitlines()))
 
     def test_no_recommendation_digest_reports_state_write_failure_without_crashing(self):
