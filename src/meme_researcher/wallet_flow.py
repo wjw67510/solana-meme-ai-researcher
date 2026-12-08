@@ -98,6 +98,16 @@ def select_wallet_flow_targets(
     return selected[:limit]
 
 
+def _same_wallet_address(left: Any, right: Any) -> bool:
+    """Compare EVM addresses case-insensitively while preserving Solana base58 case."""
+    a, b = str(left or "").strip(), str(right or "").strip()
+    if not a or not b:
+        return False
+    is_evm_a = len(a) == 42 and a[:2].lower() == "0x" and all(ch in "0123456789abcdefABCDEF" for ch in a[2:])
+    is_evm_b = len(b) == 42 and b[:2].lower() == "0x" and all(ch in "0123456789abcdefABCDEF" for ch in b[2:])
+    return a.lower() == b.lower() if is_evm_a and is_evm_b else a == b
+
+
 def _liquidity_horizon_diagnostics(
     observations: list[dict[str, float]], launch_ts: float
 ) -> dict[str, Any]:
@@ -346,6 +356,7 @@ def analyze_early_wallet_flow(
     creator_wallet: str | None = None,
     liquidity_observations: list[dict[str, Any]] | None = None,
     price_observations: list[dict[str, Any]] | None = None,
+    feed_coverage_complete: bool = False,
 ) -> dict[str, Any]:
     """Analyze normalized, explicitly classified pool swaps; never infer sells from transfers.
 
@@ -513,7 +524,7 @@ def analyze_early_wallet_flow(
             # provider payloads must not create creator/shared-funder links.
             if (
                 not source
-                or destination != row["_wallet"]
+                or not _same_wallet_address(destination, row["_wallet"])
                 or amount is None
                 or amount <= 0
                 or transfer_timestamp is None
@@ -531,9 +542,13 @@ def analyze_early_wallet_flow(
             if edge_key in seen_native_transfer_edges:
                 continue
             seen_native_transfer_edges.add(edge_key)
-            funder_to_buyers[source].add(destination)
-            if creator_wallet and source == creator_wallet:
-                creator_funded.add(destination)
+            # Normalize to the same identity used by the observed swap rows.
+            # EVM address case-insensitivity is only for matching; downstream
+            # cohort joins must use row["_wallet"], not the provider's raw casing.
+            matched_buyer = row["_wallet"]
+            funder_to_buyers[source].add(matched_buyer)
+            if creator_wallet and _same_wallet_address(source, creator_wallet):
+                creator_funded.add(matched_buyer)
 
     shared_funders = {
         funder: sorted(wallets) for funder, wallets in funder_to_buyers.items()
@@ -624,7 +639,7 @@ def analyze_early_wallet_flow(
         })
     creator_sells = [
         row for row in valid
-        if creator_wallet and row["_wallet"] == creator_wallet and row["_side"] == "sell"
+        if creator_wallet and _same_wallet_address(row["_wallet"], creator_wallet) and row["_side"] == "sell"
     ]
 
     creator_sell_monitoring = {
@@ -805,12 +820,16 @@ def analyze_early_wallet_flow(
         buyer_growth = round((five["independent_buyers"] - one["independent_buyers"]) / one["independent_buyers"] * 100, 2)
     buy_sell_ratio = five["buy_sell_amount_ratio"]
     top_buyer_share = five["token_amount_concentration"]["top1_share_pct"]
-    evidence_complete = (
+    two_sided_observed = (
         five["buy_transactions"] > 0
         and five["independent_buyers"] > 0
         and five["sell_transactions"] > 0
         and five["independent_sellers"] > 0
     )
+    # A recent-trades response containing both sides is not proof that the
+    # provider returned every swap in the five-minute window. Only an upstream
+    # source that explicitly attests complete coverage may unlock this gate.
+    evidence_complete = bool(feed_coverage_complete and two_sided_observed)
     flow_flags = []
     if five["sell_transactions"] == 0:
         flow_flags.append("5分钟未观察到可验证卖出：卖压未知，不能视为零风险")
@@ -854,6 +873,8 @@ def analyze_early_wallet_flow(
         "repeat_buyer_rate_5m_pct": five["repeat_buyer_rate_pct"],
         "independent_sellers_5m": five["independent_sellers"],
         "evidence_complete": evidence_complete,
+        "two_sided_observed": two_sided_observed,
+        "feed_coverage_status": "provider_attested_complete" if feed_coverage_complete else "unknown_recent_feed_may_be_truncated",
         "flags": flow_flags,
         "note": "只对数据源明确分类的池内买卖成交做判断；无卖出记录代表卖压未知，不代表没有卖压。钱包集中和重复买入均不证明同一控制人或真实持仓。",
     }
