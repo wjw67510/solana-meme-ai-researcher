@@ -224,7 +224,6 @@ class TelegramTests(unittest.TestCase):
                 result = send_candidate_alerts(report, state)
             self.assertEqual(result["status"], "sent")
             self.assertEqual(retry.call_count, 1)
-            self.assertEqual(parse_qs(retry.call_args.args[0] if False else "text=x")["text"][0], "x")
             self.assertEqual(json.loads(state.read_text())["base:0xretry"], {"detail": True, "address": True})
 
     def test_candidate_alert_does_not_resend_completed_candidate_when_later_candidate_fails(self):
