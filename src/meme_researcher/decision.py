@@ -279,12 +279,17 @@ def _early_wallet_cluster_blockers(x: dict[str, Any]) -> list[str]:
         label = str(labels.get(str(funder)) or "").strip().lower()
         if label in {"exchange", "cex", "bridge", "market_maker", "market-maker", "router", "known_service"}:
             continue
+        # A shared inbound funder can be an exchange hot wallet or another
+        # unrelated service. Do not veto an otherwise eligible token unless
+        # the source itself is positively labelled as project-controlled.
+        if label not in {"creator", "project", "project_wallet", "developer", "team", "launch_wallet", "insider"}:
+            continue
         share = len(wallets) / early_count if early_count and early_count > 0 else None
         if len(wallets) >= 3 or (len(wallets) >= 2 and share is not None and share >= 0.5):
             blockers.append(
-                f"共同资金来源拦截：同一直接资金来源关联{len(wallets)}个早期买家钱包"
+                f"共同资金来源拦截：已标记为项目相关的直接资金来源关联{len(wallets)}个早期买家钱包"
                 + (f"（占已观察早期买家{share:.0%}）" if share is not None else "")
-                + "；资金关联不等于同一控制人，资金来源身份未核实前不作买入推荐"
+                + "；资金关联不等于同一控制人，需人工核验"
             )
 
     if flow.get("first_three_slot_basis") == "actual_launch_slot":
