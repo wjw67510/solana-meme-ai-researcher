@@ -92,6 +92,24 @@ def merge_gecko_market_fields(existing: dict[str, Any], candidate: dict[str, Any
     return existing
 
 
+
+def merge_ave_market_fields(existing: dict[str, Any], candidate: dict[str, Any]) -> dict[str, Any]:
+    """Keep AVE token-level metrics separate from exact-pool market evidence.
+
+    AVE does not identify the exact pool for these metrics. Never use its
+    liquidity or turnover to fill a known pool's missing fields. For
+    unpooled launchpad discoveries, retain the values as provisional context.
+    Explicitly observed zeroes from the existing source are preserved.
+    """
+    fields = ("price_usd", "liquidity_usd", "volume_24h_usd", "buys_24h", "sells_24h")
+    has_exact_pool = bool(str(existing.get("pair_address") or "").strip())
+    for field in fields:
+        value = candidate.get(field)
+        existing[f"ave_{field}"] = value
+        if not has_exact_pool and existing.get(field) is None and value is not None:
+            existing[field] = value
+    return existing
+
 def get_json(url: str, timeout: int = 20, headers: dict[str, str] | None = None) -> Any:
     request_headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
     if headers:
@@ -777,8 +795,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             existing['holders'] = candidate.get('holders')
             existing['ave_url'] = candidate.get('url')
             existing['ave_created_at'] = candidate.get('ave_created_at')
-            for field in ('price_usd', 'liquidity_usd', 'volume_24h_usd', 'buys_24h', 'sells_24h'):
-                if not existing.get(field): existing[field] = candidate.get(field)
+            merge_ave_market_fields(existing, candidate)
         else:
             candidate['sources'] = ['AVE']
             candidate['price_change_24h_pct'] = float(candidate.get('price_change_24h_pct') or 0)
