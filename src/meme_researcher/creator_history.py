@@ -68,23 +68,25 @@ def analyze_creator_history(results: list[dict[str, Any]], snapshot_path: Path) 
                 if observation_key not in seen_snapshot_keys:
                     seen_snapshot_keys.add(observation_key)
                     snapshot_order.append(observation_key)
+                    observation_events.append(("snapshot_ref", observation_key))
                 else:
                     deduplicated_snapshot_observations += 1
 
-        # Apply snapshot observations only after the whole file is read. If the
-        # same token has conflicting prices inside one generated_at snapshot,
-        # discard that ambiguous observation rather than letting row order pick
-        # the price that shapes a later creator drawdown.
-        for observation_key in snapshot_order:
-            prices = snapshot_groups[observation_key]
-            if len(prices) != 1:
-                conflicting_snapshot_observations += 1
-                malformed_snapshot_rows += 1
-                continue
-            snapshot_id, chain, creator, address = observation_key
-            observation_events.append(("snapshot", chain, creator, address, next(iter(prices))))
-
-        for _kind, chain, creator, address, price in observation_events:
+        # Resolve snapshot references only after the whole file is read. If
+        # duplicate rows disagree, discard that ambiguous observation rather
+        # than letting row order choose the price used for later drawdowns.
+        for event in observation_events:
+            if event[0] == "snapshot_ref":
+                observation_key = event[1]
+                prices = snapshot_groups[observation_key]
+                if len(prices) != 1:
+                    conflicting_snapshot_observations += 1
+                    malformed_snapshot_rows += 1
+                    continue
+                _, chain, creator, address = observation_key
+                price = next(iter(prices))
+            else:
+                _, chain, creator, address, price = event
             creator_key = (chain, creator)
             entry = history.setdefault(creator_key, {}).setdefault(address, {
                 "first_price": price,
