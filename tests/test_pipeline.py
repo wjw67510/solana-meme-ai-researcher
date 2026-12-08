@@ -7,6 +7,14 @@ from meme_researcher.telegram import send_candidate_alerts
 from meme_researcher.pipeline import analyze_pair, render_markdown, build_launchpad_scanner_status
 
 class PipelineTests(unittest.TestCase):
+    def test_security_provider_errors_are_scoped_to_one_candidate(self):
+        from meme_researcher.pipeline import format_security_provider_errors
+        first = format_security_provider_errors("BSC", "0x1234567890", ["GoPlus: timeout"])
+        second = format_security_provider_errors("base", "0xabcdef1234", ["Honeypot.is: 404"])
+        self.assertEqual(first, ["bsc:0x123456… GoPlus: timeout"])
+        self.assertEqual(second, ["base:0xabcdef… Honeypot.is: 404"])
+        self.assertEqual(len(first + second), 2)
+
     def test_nonfatal_launch_scanner_failures_are_reported_in_research_status(self):
         statuses, errors = build_launchpad_scanner_status("failure", "success")
         self.assertEqual(statuses, {"Four.Meme": "failure", "Genius.fun": "success"})
