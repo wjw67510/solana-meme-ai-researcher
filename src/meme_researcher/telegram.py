@@ -94,6 +94,69 @@ def _send_text(token: str, chat_id: str, text: str, parse_mode: str | None = Non
         return {"status": "send_failed", "sent": 0, "message": "Telegram network or response error"}
 
 
+def send_supply_scarcity_alerts(
+    report: dict[str, Any], state_path: Path,
+    now_provider: Callable[[], datetime] | None = None,
+) -> dict[str, Any]:
+    """Send a deduplicated low-supply WATCH alert; this is never a BUY signal."""
+    token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+    chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
+    if not token or not chat_id:
+        return {"status": "not_configured", "sent": 0, "message": "Telegram secrets not configured"}
+    fresh, reason = _candidate_report_is_fresh(report, now=(now_provider or (lambda: datetime.now(timezone.utc)))())
+    if not fresh:
+        return {"status": "stale_data", "sent": 0, "message": reason}
+    rows = report.get("supply_scarcity_watchlist") or []
+    try:
+        state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
+        if not isinstance(state, dict):
+            state = {}
+    except (OSError, ValueError):
+        state = {}
+    pending = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        chain = str(row.get("chain") or "").strip().lower()
+        address = str(row.get("token_address") or "").strip()
+        try:
+            supply = float(row.get("total_supply"))
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if not chain or not address or not math.isfinite(supply) or supply <= 0 or supply > 21_000_000:
+            continue
+        if row.get("supply_source") != "AVE":
+            continue
+        key = f"{chain}:{normalize_chain_address(chain, address)}"
+        if key not in state:
+            pending.append((key, row, supply))
+    if not pending:
+        return {"status": "already_sent_or_no_supply_candidates", "sent": 0}
+    lines = [
+        "⚠️ 发现低供应量代币｜优先观察，不是买入指令",
+        f"扫描时间：{report.get('generated_at', '未知')}",
+        "以下代币总供应量不高于2,100万枚参考线：",
+        "",
+    ]
+    for _key, row, supply in pending[:8]:
+        lines.extend([
+            f"[{str(row.get('chain') or '').upper()}] {row.get('token_symbol') or '未知'} 总量={supply:g}",
+            f"流通量={row.get('circulating_supply', '未知')}；流通比例={row.get('circulating_supply_pct', '未知')}%",
+            f"增发权限={row.get('supply_mintable', '未知')}；市值={row.get('market_cap_usd', '未知')}；FDV={row.get('fdv_usd', '未知')}",
+            f"合约：{row.get('token_address')}",
+            "结论：低供应量观察；仍需通过全部安全、流动性和真实买盘门槛。",
+            "",
+        ])
+    lines.append("注意：供应单位不能跨代币直接比较；币量少不代表价格便宜或项目安全。")
+    result = _send_text(token, chat_id, "\\n".join(lines)[:3900])
+    if result.get("status") == "sent":
+        stamp = datetime.now(timezone.utc).isoformat()
+        for key, row, supply in pending[:8]:
+            state[key] = {"first_alerted_at": stamp, "total_supply": supply, "token_address": row.get("token_address")}
+        _atomic_write_json(state_path, state)
+        result["alerted_count"] = min(len(pending), 8)
+    return result
+
 def send_test_message() -> dict[str, Any]:
     token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()

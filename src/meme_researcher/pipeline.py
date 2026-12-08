@@ -24,7 +24,7 @@ from meme_researcher.genius_launch_stream import load_recent_genius_launches
 from meme_researcher.early_flow import track_early_flow
 from meme_researcher.launchpad_sources import discover_launchpad_tokens
 from meme_researcher.decision import build_decisions, classify_radar, build_radar_summary
-from meme_researcher.telegram import send_candidate_alerts, send_test_message, send_no_recommendation_digest, send_recommendation_followup_alerts
+from meme_researcher.telegram import send_candidate_alerts, send_test_message, send_no_recommendation_digest, send_recommendation_followup_alerts, send_supply_scarcity_alerts
 from meme_researcher.socials import summarize_social_presence, annotate_reused_social_links
 from meme_researcher.x_social import collect_x_mentions, update_x_post_performance, load_x_followup_targets
 from meme_researcher.wallets import monitor_smart_wallets, append_wallet_snapshot, compare_wallet_history
@@ -936,6 +936,9 @@ def send_research_alert_channels(report: dict[str, Any], state_dir: Path, *, tes
     channel_senders = (
         ("no_recommendation_digest", lambda: send_no_recommendation_digest(
             report, state_dir / "no_recommendation_digest_state.json"
+        )),
+        ("supply_scarcity_alerts", lambda: send_supply_scarcity_alerts(
+            report, state_dir / "supply_scarcity_alert_state.json"
         )),
     )
     if test_mode:
