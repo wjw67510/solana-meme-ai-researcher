@@ -403,14 +403,26 @@ def attach_wallet_track_records(
     return enriched
 
 
+def _solana_base58_decoded_length(value: str) -> int | None:
+    """Return the decoded byte length for a Base58 string, or None if malformed."""
+    alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+    if not value or any(char not in alphabet for char in value):
+        return None
+    number = 0
+    for char in value:
+        number = number * 58 + alphabet.index(char)
+    leading_zero_bytes = len(value) - len(value.lstrip("1"))
+    significant_bytes = (number.bit_length() + 7) // 8
+    return leading_zero_bytes + significant_bytes
+
+
 def _valid_association_address(chain: str, address: Any) -> bool:
-    """Accept only canonical-looking public wallet/token addresses for supported chains."""
+    """Accept only valid-length public wallet/token addresses for supported chains."""
     value = str(address or "").strip()
     if chain in {"ethereum", "eth", "bsc", "base"}:
         return len(value) == 42 and value[:2].lower() == "0x" and all(ch in "0123456789abcdefABCDEF" for ch in value[2:])
     if chain == "solana":
-        alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
-        return 32 <= len(value) <= 44 and all(ch in alphabet for ch in value)
+        return 32 <= len(value) <= 44 and _solana_base58_decoded_length(value) == 32
     return False
 
 
