@@ -225,6 +225,27 @@ class PendingLaunchSummaryRefreshTests(unittest.TestCase):
         self.assertEqual(result["unrecognized_programs"], [])
 
 
+
+    def test_funding_lookup_stops_when_shared_rpc_budget_is_exhausted(self):
+        diagnostics = {}
+        calls = []
+
+        def rpc(method, params):
+            calls.append((method, params))
+            return []
+
+        edges = fetch_direct_funding_edges(
+            ["BUYER"],
+            before_timestamp=2000,
+            rpc_call=rpc,
+            max_wallets=1,
+            diagnostics=diagnostics,
+            rpc_request_budget={"remaining": 0, "used": 40},
+        )
+        self.assertEqual(edges, {})
+        self.assertEqual(calls, [])
+        self.assertEqual(diagnostics.get("request_budget_exhausted"), 1)
+
 if __name__ == "__main__":
     unittest.main()
 
