@@ -52,6 +52,19 @@ class AveFastTrackTests(unittest.TestCase):
         self.assertNotIn("仅由 AVE 新币榜发现；尚无 DexScreener 交易池交叉数据", candidate["risk_flags"])
 
     @patch("meme_researcher.pipeline.fetch_token_pairs")
+    def test_matching_pool_with_missing_liquidity_does_not_reuse_ave_estimate(self, fetch_pairs):
+        candidate = self.candidate()
+        pair = self.pair(candidate["token_address"])
+        pair["liquidity"] = {}
+        fetch_pairs.return_value = [pair]
+        result = enrich_ave_only_candidates([candidate], per_chain_limit=1)
+        self.assertEqual(result["matched"], 1)
+        self.assertEqual(candidate["ave_market_crosscheck_status"], "matched_exact_token_pool")
+        self.assertEqual(candidate["ave_liquidity_usd"], 12000)
+        self.assertIsNone(candidate["liquidity_usd"])
+        self.assertIsNone(candidate["volume_24h_usd"] if pair.get("volume") is None else candidate["volume_24h_usd"])
+
+    @patch("meme_researcher.pipeline.fetch_token_pairs")
     def test_quote_side_only_match_is_rejected(self, fetch_pairs):
         candidate = self.candidate()
         wrong = self.pair("OtherMint111111111111111111111111111111111")
