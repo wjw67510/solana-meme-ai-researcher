@@ -295,29 +295,10 @@ def _early_wallet_cluster_blockers(x: dict[str, Any]) -> list[str]:
                 + "；资金关联不等于同一控制人，需人工核验"
             )
 
-    if flow.get("first_three_slot_basis") == "actual_launch_slot":
-        sniper_wallets = unique_wallets(flow.get("sniper_wallets_first_3_slots"))
-        # The producer currently defines this list as the buyers in the first
-        # three launch slots. Comparing it with early_buyers_first_3_observed_slots
-        # compares the same cohort with itself and therefore always yields 100%.
-        # Use the independent first-five-minute buyer cohort as the denominator.
-        first_five_minute_buyers = _finite_number(behavior.get("early_buyer_wallets_in_first_5m"))
-        # A partial/very small launch feed cannot establish concentration:
-        # with only the first three observed buyers, the ratio is mechanically 100%.
-        # Require a minimally useful independent five-minute cohort before this
-        # signal can become a hard veto. Smaller samples remain observational only.
-        if (
-            len(sniper_wallets) >= 3
-            and first_five_minute_buyers is not None
-            and first_five_minute_buyers >= 8
-            and first_five_minute_buyers >= len(sniper_wallets)
-        ):
-            share = len(sniper_wallets) / first_five_minute_buyers
-            if share >= 0.4:
-                blockers.append(
-                    f"首发狙击集中拦截：前3个真实区块内买家{len(sniper_wallets)}个"
-                    f"（占前5分钟已观察买家{share:.0%}）；需继续核验钱包关联与卖出行为"
-                )
+    # Launch-slot buyers are currently a subset of the same observed early-buy
+    # cohort. The producer does not yet provide an independently measured,
+    # coverage-qualified denominator, so this signal is observation-only.
+    # Never turn a mechanically inflated ratio into a hard BUY veto.
     return blockers
 
 
