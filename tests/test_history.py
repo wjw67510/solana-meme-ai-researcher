@@ -142,6 +142,27 @@ class HistoryEvidenceValidationTests(unittest.TestCase):
         self.assertEqual(result["sample_count"], 1)
         self.assertEqual(result["average_forward_return_pct"], 100.0)
 
+    def test_performance_review_excludes_extreme_price_discontinuity_from_summary(self):
+        from meme_researcher.history import review_history
+        now = datetime(2026, 12, 7, 13, 0, tzinfo=timezone.utc)
+        rows = [
+            {"generated_at": "2026-12-07T10:00:00+00:00", "results": [
+                {"chain": "solana", "token_address": "Mint", "price_usd": 10}]},
+            {"generated_at": "2026-12-07T11:00:00+00:00", "results": [
+                {"chain": "solana", "token_address": "Mint", "price_usd": 20}]},
+            {"generated_at": "2026-12-07T12:00:00+00:00", "results": [
+                {"chain": "solana", "token_address": "Mint", "price_usd": 4020}]},
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "history.jsonl"
+            path.write_text("".join(json.dumps(row) + "\\n" for row in rows), encoding="utf-8")
+            result = review_history(path, now=now)
+        self.assertEqual(result["raw_sample_count"], 2)
+        self.assertEqual(result["sample_count"], 1)
+        self.assertEqual(result["excluded_extreme_count"], 1)
+        self.assertEqual(result["average_forward_return_pct"], 100.0)
+        self.assertEqual(result["median_forward_return_pct"], 100.0)
+
     def test_performance_review_does_not_create_samples_from_equal_timestamps(self):
         from meme_researcher.history import review_history
         now = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
