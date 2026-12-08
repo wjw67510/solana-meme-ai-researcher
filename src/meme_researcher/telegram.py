@@ -364,18 +364,26 @@ def send_no_recommendation_digest(report: dict[str, Any], state_path: Path, cool
     except (OSError, ValueError):
         state = {}
     now = datetime.now(timezone.utc)
-    last_sent = state.get("last_sent_at")
-    if last_sent:
+    cooldown_values: list[tuple[datetime, Any]] = []
+    for field in ("last_sent_at", "last_attempt_at"):
+        raw_timestamp = state.get(field)
+        if not raw_timestamp:
+            continue
         try:
-            previous = datetime.fromisoformat(str(last_sent).replace("Z", "+00:00"))
+            previous = datetime.fromisoformat(str(raw_timestamp).replace("Z", "+00:00"))
             if previous.tzinfo is None:
-                previous = previous.replace(tzinfo=timezone.utc)
-            elapsed = (now - previous.astimezone(timezone.utc)).total_seconds()
-            cooldown = max(1, _safe_diagnostic_count(cooldown_hours) or 6)
-            if 0 <= elapsed < cooldown * 3600:
-                return {"status": "cooldown", "sent": 0, "last_sent_at": last_sent}
+                return {"status": "invalid_cooldown_state", "sent": 0}
+            previous = previous.astimezone(timezone.utc)
+            if (now - previous).total_seconds() < 0:
+                return {"status": "invalid_cooldown_state", "sent": 0}
+            cooldown_values.append((previous, raw_timestamp))
         except (TypeError, ValueError, OverflowError):
-            pass
+            return {"status": "invalid_cooldown_state", "sent": 0}
+    if cooldown_values:
+        previous, previous_raw = max(cooldown_values, key=lambda item: item[0])
+        cooldown = max(1, _safe_diagnostic_count(cooldown_hours) or 6)
+        if (now - previous).total_seconds() < cooldown * 3600:
+            return {"status": "cooldown", "sent": 0, "last_attempt_or_sent_at": previous_raw}
 
     by_chain = summary.get("by_chain")
     by_chain = by_chain if isinstance(by_chain, dict) else {}
@@ -473,13 +481,26 @@ def send_no_recommendation_digest(report: dict[str, Any], state_path: Path, cool
     if isinstance(errors, list) and errors:
         lines.extend(["", "数据源异常："] + [f"• {_single_line_untrusted(error, 180)}" for error in errors[:3]])
     lines.extend(["", "说明：未通过完整安全与买盘验证的币不会冒充金狗推荐；观察名单不代表安全或买入建议。"])
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    # Reserve the cooldown before contacting Telegram. An ambiguous network result
+    # must not allow the next scan to immediately send the same diagnostic again.
+    state["last_attempt_at"] = now.isoformat()
+    state["last_status"] = "no_recommendation_send_attempted"
+    try:
+        state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    except OSError:
+        return {"status": "attempt_state_persist_failed", "sent": 0}
     result = _send_text(token, chat_id, "\n".join(lines)[:3900])
     if result.get("status") != "sent":
+        state["last_status"] = "no_recommendation_send_failed_or_unknown"
+        try:
+            state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+        except OSError:
+            pass
         return {"status": "send_failed", "sent": 0, "message": result.get("message", "Telegram send failed")}
     state["last_sent_at"] = now.isoformat()
     state["last_status"] = "no_strict_candidates"
     try:
-        state_path.parent.mkdir(parents=True, exist_ok=True)
         state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
     except OSError:
         return {"status": "sent_state_persist_failed", "sent": 1}
