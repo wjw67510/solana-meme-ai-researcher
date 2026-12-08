@@ -87,6 +87,47 @@ class FourMemeLaunchStreamTests(unittest.TestCase):
         self.assertGreater(len(calls), 2)
 
 
+    def test_scanner_splits_bsc_max_block_range_10000_and_covers_all_blocks(self):
+        attempts = []
+        accepted = []
+
+        def fake_rpc(method, params):
+            if method == "eth_blockNumber":
+                return hex(31000)
+            if method == "eth_getLogs":
+                query = params[0]
+                start = int(query["fromBlock"], 16)
+                end = int(query["toBlock"], 16)
+                attempts.append((start, end))
+                if end - start + 1 > 10000:
+                    raise RuntimeError(
+                        "{'code': -32602, 'message': 'query exceeds max block range 10000'}"
+                    )
+                accepted.append((start, end))
+                return []
+            raise AssertionError(method)
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "fourmeme.json"
+            _save(path, {"events": {}, "next_block": 1000})
+            result = scan_recent_events(path, rpc_call=fake_rpc, max_block_span=30000)
+            state = _load(path)
+
+        ordered = sorted(accepted)
+        self.assertGreater(len(attempts), len(accepted))
+        self.assertTrue(all(end - start + 1 <= 10000 for start, end in accepted))
+        self.assertEqual(ordered[0][0], 1000)
+        self.assertEqual(ordered[-1][1], 30999)
+        for previous, following in zip(ordered, ordered[1:]):
+            self.assertEqual(previous[1] + 1, following[0])
+        self.assertEqual(sum(end - start + 1 for start, end in ordered), 30000)
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(result["from_block"], 1000)
+        self.assertEqual(result["to_block"], 30999)
+        self.assertEqual(result["next_block"], 31000)
+        self.assertEqual(state["next_block"], 31000)
+
+
     def test_scanner_persists_cursor_and_deduplicates(self):
         calls = []
         def fake_rpc(method, params):

@@ -133,7 +133,7 @@ def _get_logs_adaptive(rpc_call, start: int, end: int) -> list[dict[str, Any]]:
         return [row for row in rows if isinstance(row, dict)]
     except RuntimeError as exc:
         message = str(exc).lower()
-        retryable_limit = any(term in message for term in ("limit exceeded", "too many results", "query returned more than"))
+        retryable_limit = any(term in message for term in ("limit exceeded", "too many results", "query returned more than", "query exceeds max block range", "maximum block range", "block range limit"))
         if not retryable_limit or start >= end:
             raise
         middle = (start + end) // 2
