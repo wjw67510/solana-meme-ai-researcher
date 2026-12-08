@@ -24,7 +24,7 @@ from meme_researcher.genius_launch_stream import load_recent_genius_launches
 from meme_researcher.early_flow import track_early_flow
 from meme_researcher.launchpad_sources import discover_launchpad_tokens
 from meme_researcher.decision import build_decisions, classify_radar, build_radar_summary
-from meme_researcher.telegram import send_candidate_alerts, send_test_message, send_growth_alerts, send_radar_activity_alerts, send_golden_leaderboard, send_no_recommendation_digest, send_recommendation_followup_alerts, send_launchpad_discovery_alerts
+from meme_researcher.telegram import send_candidate_alerts, send_test_message, send_radar_activity_alerts, send_golden_leaderboard, send_no_recommendation_digest, send_recommendation_followup_alerts, send_launchpad_discovery_alerts
 from meme_researcher.socials import summarize_social_presence, annotate_reused_social_links
 from meme_researcher.x_social import collect_x_mentions, update_x_post_performance, load_x_followup_targets
 from meme_researcher.wallets import monitor_smart_wallets, append_wallet_snapshot, compare_wallet_history
@@ -881,9 +881,6 @@ def send_research_alert_channels(report: dict[str, Any], state_dir: Path, *, tes
         )),
         ("golden_telegram", lambda: send_golden_leaderboard(
             report.get("golden_tracker") or {}, state_dir / "golden_telegram_state.json"
-        )),
-        ("growth_alerts", lambda: send_growth_alerts(
-            report.get("golden_tracker") or {}, state_dir / "growth_alert_state.json"
         )),
         ("radar_activity_alerts", lambda: send_radar_activity_alerts(
             report.get("results") or [], state_dir / "radar_activity_alert_state.json"
@@ -2246,7 +2243,6 @@ def main() -> int:
         "recommendation_followup_alerts": report.get("recommendation_followup_alerts", {"status": "not_run"}),
         "launchpad_discovery_alerts": report.get("launchpad_discovery_alerts", {"status": "not_run"}),
         "golden_leaderboard": report.get("golden_telegram", {"status": "not_run"}),
-        "growth_alerts": report.get("growth_alerts", {"status": "not_run"}),
         "radar_activity_alerts": report.get("radar_activity_alerts", {"status": "not_run"}),
         "no_recommendation_digest": report.get("no_recommendation_digest", {"status": "not_run"}),
         "checked_at": datetime.now(timezone.utc).isoformat(),
@@ -2270,7 +2266,7 @@ def main() -> int:
     print(f"Telegram recommendation follow-up alerts: {(report.get('recommendation_followup_alerts') or {}).get('status', 'not_run')}")
     public_watch = report.get("public_wallet_watch") or {}
     print(f"Public wallet watch: {public_watch.get('status')} (configured={public_watch.get('wallet_count', 0)}, observed={public_watch.get('observed_count', 0)})")
-    for channel in ("launchpad_discovery_alerts", "golden_telegram", "growth_alerts", "radar_activity_alerts", "no_recommendation_digest"):
+    for channel in ("launchpad_discovery_alerts", "golden_telegram", "radar_activity_alerts", "no_recommendation_digest"):
         outcome = report.get(channel) or {}
         print(f"Telegram {channel}: {outcome.get('status', 'not_run')} (sent={outcome.get('sent', 0)})")
     for candidate in (report.get("decision_summary", {}).get("top_candidates") or []):
