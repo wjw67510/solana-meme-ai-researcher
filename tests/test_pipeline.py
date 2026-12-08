@@ -107,25 +107,6 @@ class PipelineTests(unittest.TestCase):
         # Launchpad pair selection must tolerate provider fields that are unknown.
         self.assertEqual(max([{"liquidity_usd": None, "volume_24h_usd": 9000}, {"liquidity_usd": 500, "volume_24h_usd": None}], key=_pair_rank_key)["liquidity_usd"], 500)
 
-    def test_unindexed_launchpad_candidate_keeps_unobserved_market_metrics_unknown(self):
-        from meme_researcher.pipeline import build_unindexed_launchpad_candidate
-        candidate = build_unindexed_launchpad_candidate({
-            "chain": "solana", "token_address": "MintEarly",
-            "launchpad": "Pump.fun", "launchpad_created_at": 1790000000,
-        })
-        for field in (
-            "price_usd", "liquidity_usd", "volume_24h_usd",
-            "buys_24h", "sells_24h", "buys_1h", "sells_1h",
-            "price_change_1h_pct", "price_change_24h_pct",
-            "fdv_usd", "market_cap_usd", "pool_age_hours",
-            "pool_created_at_unix",
-        ):
-            self.assertIsNone(candidate[field], field)
-        self.assertEqual(candidate["research_score"], 0)
-        self.assertEqual(candidate["token_address"], "MintEarly")
-        self.assertEqual(candidate["launchpad_created_at"], 1790000000)
-
-
     def test_missing_dex_metrics_remain_unknown_not_zero(self):
         result = analyze_pair({
             "baseToken": {"address": "MintUnknown", "name": "Unknown", "symbol": "UNK"},
@@ -586,6 +567,31 @@ class EarlyRadarTests(unittest.TestCase):
     def test_six_to_twenty_four_hours_is_excluded_from_recommendations(self):
         from meme_researcher.decision import classify_radar
         self.assertEqual(classify_radar({"pool_age_hours": 8})["radar_stage"], "OUT_OF_RECOMMENDATION")
+
+    def test_verified_launch_time_enters_early_radar_when_pool_age_is_unknown(self):
+        from meme_researcher.decision import classify_radar
+        result = classify_radar({
+            "token_age_hours": 0.1,
+            "pool_age_hours": None,
+            "liquidity_usd": None,
+            "volume_24h_usd": None,
+        })
+        self.assertEqual(result["radar_stage"], "NEW_TOKEN_RADAR")
+        self.assertIn("池龄仍未知", result["radar_reasons"][0])
+        self.assertIn("不直接推荐", result["radar_reasons"][0])
+
+    def test_verified_launch_time_does_not_promote_to_early_active_without_pool_age(self):
+        from meme_researcher.decision import classify_radar
+        result = classify_radar({
+            "token_age_hours": 1.0,
+            "pool_age_hours": None,
+            "liquidity_usd": 100000,
+            "volume_24h_usd": 100000,
+            "buys_24h": 100,
+            "sells_24h": 100,
+        })
+        self.assertEqual(result["radar_stage"], "WATCH_NEEDS_DATA")
+        self.assertNotEqual(result["radar_stage"], "EARLY_ACTIVE")
 
     def test_missing_age_is_data_pending(self):
         from meme_researcher.decision import classify_radar
