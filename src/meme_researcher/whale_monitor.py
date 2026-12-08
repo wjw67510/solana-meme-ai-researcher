@@ -16,7 +16,7 @@ def _finite(value: Any) -> float | None:
 
 def _wallet_key(chain: str, address: Any) -> str:
     value = str(address or "").strip()
-    if chain in {"bsc", "base", "ethereum"} and value.startswith("0x"):
+    if chain in {"bsc", "base", "ethereum"} and value[:2].lower() == "0x":
         return value.lower()
     return value
 
