@@ -160,7 +160,7 @@ class LaunchpadStatePersistenceWorkflowTests(unittest.TestCase):
             self.assertIn("workflow_dispatch", workflow.get("on", {}))
 
     def test_main_state_save_merges_known_concurrent_data_conflicts(self):
-        workflow = yaml.load(CI_WORKFLOW.read_text(encoding="utf-8"), Loader=UniqueKeyLoader)
+        workflow = yaml.load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"), Loader=UniqueKeyLoader)
         steps = workflow["jobs"]["research"]["steps"]
         save_step = next(step for step in steps if step.get("name") == "Save long-term history")
         script = save_step["run"]
