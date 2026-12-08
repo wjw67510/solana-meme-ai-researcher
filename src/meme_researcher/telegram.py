@@ -654,15 +654,38 @@ def send_recommendation_followup_alerts(
     }
 
 
+def _safe_diagnostic_count(value: Any) -> int:
+    """Convert only finite, non-negative integral counters; malformed values stay zero."""
+    if isinstance(value, bool):
+        return 0
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+    if not math.isfinite(number) or number < 0 or not number.is_integer():
+        return 0
+    return int(number)
+
+
+def _single_line_untrusted(value: Any, limit: int = 180) -> str:
+    """Keep provider-controlled values on one line and strip Unicode control characters."""
+    raw = str(value if value is not None else "")
+    safe = "".join(char for char in raw if not unicodedata.category(char).startswith("C"))
+    return " ".join(safe.split())[:max(1, limit)]
+
+
 def send_no_recommendation_digest(report: dict[str, Any], state_path: Path, cooldown_hours: int = 6) -> dict[str, Any]:
-    """Send a rate-limited explanation when strict recommendation gates produce no picks."""
+    """Send a rate-limited, sanitized explanation when strict gates produce no picks."""
     token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
     if not token or not chat_id:
         return {"status": "not_configured", "sent": 0}
-    summary = report.get("decision_summary") or {}
+    report = report if isinstance(report, dict) else {}
+    summary = report.get("decision_summary")
+    summary = summary if isinstance(summary, dict) else {}
     if summary.get("top_candidates"):
         return {"status": "not_needed", "sent": 0}
+
     try:
         state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
         if not isinstance(state, dict):
@@ -670,20 +693,33 @@ def send_no_recommendation_digest(report: dict[str, Any], state_path: Path, cool
     except (OSError, ValueError):
         state = {}
     now = datetime.now(timezone.utc)
-    last_sent = state.get("last_sent_at")
-    if last_sent:
+    cooldown_values: list[tuple[datetime, Any]] = []
+    for field in ("last_sent_at", "last_attempt_at"):
+        raw_timestamp = state.get(field)
+        if not raw_timestamp:
+            continue
         try:
-            previous = datetime.fromisoformat(str(last_sent).replace("Z", "+00:00"))
+            previous = datetime.fromisoformat(str(raw_timestamp).replace("Z", "+00:00"))
             if previous.tzinfo is None:
-                previous = previous.replace(tzinfo=timezone.utc)
-            if (now - previous).total_seconds() < max(1, cooldown_hours) * 3600:
-                return {"status": "cooldown", "sent": 0, "last_sent_at": last_sent}
+                return {"status": "invalid_cooldown_state", "sent": 0}
+            previous = previous.astimezone(timezone.utc)
+            if (now - previous).total_seconds() < 0:
+                return {"status": "invalid_cooldown_state", "sent": 0}
+            cooldown_values.append((previous, raw_timestamp))
         except (TypeError, ValueError, OverflowError):
-            pass
+            return {"status": "invalid_cooldown_state", "sent": 0}
+    if cooldown_values:
+        previous, previous_raw = max(cooldown_values, key=lambda item: item[0])
+        cooldown = max(1, _safe_diagnostic_count(cooldown_hours) or 6)
+        if (now - previous).total_seconds() < cooldown * 3600:
+            return {"status": "cooldown", "sent": 0, "last_attempt_or_sent_at": previous_raw}
 
-    by_chain = summary.get("by_chain") or {}
-    diagnostics = summary.get("diagnostics") or {}
-    near = list(summary.get("near_misses") or [])
+    by_chain = summary.get("by_chain")
+    by_chain = by_chain if isinstance(by_chain, dict) else {}
+    diagnostics = summary.get("diagnostics")
+    diagnostics = diagnostics if isinstance(diagnostics, dict) else {}
+    raw_near = summary.get("near_misses")
+    near = [item for item in raw_near if isinstance(item, dict)] if isinstance(raw_near, list) else []
     if not diagnostics and by_chain:
         totals = {
             "analyzed_count": 0, "security_checked_count": 0,
@@ -694,13 +730,20 @@ def send_no_recommendation_digest(report: dict[str, Any], state_path: Path, cool
         for chain_data in by_chain.values():
             if not isinstance(chain_data, dict):
                 continue
-            chain_diag = chain_data.get("diagnostics") or {}
+            chain_diag = chain_data.get("diagnostics")
+            chain_diag = chain_diag if isinstance(chain_diag, dict) else {}
             for key in totals:
-                totals[key] += int(chain_diag.get(key) or 0)
-            for blocker in chain_diag.get("top_blockers") or []:
-                reason = str(blocker.get("reason") or "未知原因")
-                blocker_totals[reason] = blocker_totals.get(reason, 0) + int(blocker.get("count") or 0)
-            near.extend(chain_data.get("near_misses") or [])
+                totals[key] += _safe_diagnostic_count(chain_diag.get(key))
+            raw_blockers = chain_diag.get("top_blockers")
+            if isinstance(raw_blockers, list):
+                for blocker in raw_blockers:
+                    if not isinstance(blocker, dict):
+                        continue
+                    reason = _single_line_untrusted(blocker.get("reason") or "未知原因", 180)
+                    blocker_totals[reason] = blocker_totals.get(reason, 0) + _safe_diagnostic_count(blocker.get("count"))
+            chain_near = chain_data.get("near_misses")
+            if isinstance(chain_near, list):
+                near.extend(item for item in chain_near if isinstance(item, dict))
         diagnostics = {
             **totals,
             "security_complete_count": max(0, totals["security_checked_count"] - totals["security_incomplete_count"]),
@@ -709,47 +752,89 @@ def send_no_recommendation_digest(report: dict[str, Any], state_path: Path, cool
                 for reason, count in sorted(blocker_totals.items(), key=lambda item: item[1], reverse=True)
             ],
         }
-    if "security_complete_count" not in diagnostics:
-        diagnostics["security_complete_count"] = max(
-            0, int(diagnostics.get("security_checked_count") or 0)
-            - int(diagnostics.get("security_incomplete_count") or 0)
-        )
-    near.sort(key=lambda item: (item.get("gem_score") or 0, item.get("research_score") or 0), reverse=True)
+
+    checked = _safe_diagnostic_count(diagnostics.get("security_checked_count"))
+    incomplete = _safe_diagnostic_count(diagnostics.get("security_incomplete_count"))
+    diagnostics.setdefault("security_complete_count", max(0, checked - incomplete))
+    blockers = diagnostics.get("top_blockers")
+    blockers = [item for item in blockers if isinstance(item, dict)] if isinstance(blockers, list) else []
+    near.sort(
+        key=lambda item: (
+            _safe_diagnostic_count(item.get("gem_score")),
+            _safe_diagnostic_count(item.get("research_score")),
+        ),
+        reverse=True,
+    )
     lines = [
         "🧭 扫描诊断｜本轮暂无严格推荐",
-        f"扫描时间：{report.get('generated_at') or now.isoformat()}",
-        f"本轮分析：{diagnostics.get('analyzed_count', report.get('analyzed_tokens', 0))} 个代币",
-        f"安全检查：已检查 {diagnostics.get('security_checked_count', 0)}｜完整 {diagnostics.get('security_complete_count', 0)}｜未检查 {diagnostics.get('security_not_checked_count', 0)}",
-        f"短线买盘数据：{diagnostics.get('short_window_data_count', 0)} 个有数据，{diagnostics.get('short_window_positive_count', 0)} 个达到观察阈值",
+        f"扫描时间：{_single_line_untrusted(report.get('generated_at') or now.isoformat(), 48)}",
+        f"本轮分析：{_safe_diagnostic_count(diagnostics.get('analyzed_count') if diagnostics.get('analyzed_count') is not None else report.get('analyzed_tokens'))} 个代币",
+        f"安全检查：已检查 {_safe_diagnostic_count(diagnostics.get('security_checked_count'))}｜完整 {_safe_diagnostic_count(diagnostics.get('security_complete_count'))}｜未检查 {_safe_diagnostic_count(diagnostics.get('security_not_checked_count'))}",
+        f"短线买盘数据：{_safe_diagnostic_count(diagnostics.get('short_window_data_count'))} 个有数据，{_safe_diagnostic_count(diagnostics.get('short_window_positive_count'))} 个达到观察阈值",
         "",
         "主要拦截原因：",
     ]
-    blockers = diagnostics.get("top_blockers") or []
     if blockers:
-        lines.extend(f"• {item.get('reason', '未知原因')} ×{item.get('count', 0)}" for item in blockers[:5])
+        lines.extend(
+            f"• {_single_line_untrusted(item.get('reason') or '未知原因', 120)} ×{_safe_diagnostic_count(item.get('count'))}"
+            for item in blockers[:5]
+        )
     else:
         lines.append("• 暂无可用拦截统计")
     if near:
         lines.extend(["", "接近观察门槛（仅雷达，不是推荐）："])
         for item in near[:3]:
+            chain = _single_line_untrusted(item.get("chain") or "?", 16)
+            symbol = _single_line_untrusted(item.get("token_symbol") or "N/A", 32)
+            score = _single_line_untrusted(item.get("gem_score", "?"), 16)
+            liquidity_raw = item.get("liquidity_usd")
+            liquidity = _money(liquidity_raw)
+            if isinstance(liquidity_raw, bool):
+                liquidity = "暂无数据"
+            try:
+                liquidity_number = float(liquidity_raw)
+                if not math.isfinite(liquidity_number) or liquidity_number < 0:
+                    liquidity = "暂无数据"
+            except (TypeError, ValueError, OverflowError):
+                liquidity = "暂无数据"
+            raw_reasons = item.get("blockers")
+            reasons = raw_reasons if isinstance(raw_reasons, list) else []
             lines.append(
-                f"• {item.get('chain', '?')} ${item.get('token_symbol', 'N/A')}｜分数 {item.get('gem_score', '?')}｜"
-                f"流动性 {_money(item.get('liquidity_usd'))}｜拦截：{'；'.join(item.get('blockers') or [])[:180]}"
+                f"• {chain} ${symbol}｜分数 {score}｜流动性 {liquidity}｜拦截："
+                f"{_single_line_untrusted('；'.join(str(value) for value in reasons), 180)}"
             )
-            if item.get("token_address"):
-                lines.append(f"  合约：{item['token_address']}")
-    errors = report.get("errors") or []
-    if errors:
-        lines.extend(["", "数据源异常："] + [f"• {str(error)[:180]}" for error in errors[:3]])
+            address = item.get("token_address")
+            if address:
+                lines.append(f"  合约：{_single_line_untrusted(address, 96)}")
+    errors = report.get("errors")
+    if isinstance(errors, list) and errors:
+        lines.extend(["", "数据源异常："] + [f"• {_single_line_untrusted(error, 180)}" for error in errors[:3]])
     lines.extend(["", "说明：未通过完整安全与买盘验证的币不会冒充金狗推荐；观察名单不代表安全或买入建议。"])
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    # Reserve the cooldown before contacting Telegram. An ambiguous network result
+    # must not allow the next scan to immediately send the same diagnostic again.
+    state["last_attempt_at"] = now.isoformat()
+    state["last_status"] = "no_recommendation_send_attempted"
+    try:
+        state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    except OSError:
+        return {"status": "attempt_state_persist_failed", "sent": 0}
     result = _send_text(token, chat_id, "\n".join(lines)[:3900])
     if result.get("status") != "sent":
+        state["last_status"] = "no_recommendation_send_failed_or_unknown"
+        try:
+            state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+        except OSError:
+            pass
         return {"status": "send_failed", "sent": 0, "message": result.get("message", "Telegram send failed")}
     state["last_sent_at"] = now.isoformat()
     state["last_status"] = "no_strict_candidates"
-    state_path.parent.mkdir(parents=True, exist_ok=True)
-    _atomic_write_json(state_path, state)
+    try:
+        state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    except OSError:
+        return {"status": "sent_state_persist_failed", "sent": 1}
     return {"status": "sent", "sent": 1}
+
 
 
 def _money(value: Any) -> str:
@@ -891,7 +976,7 @@ def send_growth_alerts(tracker: dict[str, Any], state_path: Path) -> dict[str, A
             return {"status": "partial_or_failed", "sent": sent, "message": result.get("message", "Telegram send failed")}
         sent += 1
     state_path.parent.mkdir(parents=True, exist_ok=True)
-    _atomic_write_json(state_path, state)
+    state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
     return {"status": "sent", "sent": sent}
 
 
@@ -952,7 +1037,7 @@ def send_golden_leaderboard(tracker: dict[str, Any], state_path: Path | None = N
         if state_path is None:
             return
         state_path.parent.mkdir(parents=True, exist_ok=True)
-        _atomic_write_json(state_path, state)
+        state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
 
     sent = 0
     completed = 0
@@ -1022,6 +1107,123 @@ def send_golden_leaderboard(tracker: dict[str, Any], state_path: Path | None = N
 
     return {"status": "sent" if completed == min(len(rows), 10) else "partial_or_failed",
             "sent": sent, "tokens_sent": completed, "completed_tokens": completed}
+
+
+def send_launchpad_discovery_alerts(results: list[dict[str, Any]], state_path: Path) -> dict[str, Any]:
+    """Notify on trusted launchpad discoveries before market/security data is complete.
+
+    These are observation-only alerts. They never enter the BUY shortlist and
+    missing market metrics are rendered as unknown rather than zero.
+    """
+    token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+    chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
+    if not token or not chat_id:
+        return {"status": "not_configured", "sent": 0}
+    try:
+        state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
+        if not isinstance(state, dict):
+            state = {}
+    except (OSError, ValueError):
+        state = {}
+
+    now = datetime.now(timezone.utc)
+    cutoff = now - timedelta(days=30)
+    for old_key, raw_time in list(state.items()):
+        try:
+            recorded = datetime.fromisoformat(str(raw_time).replace("Z", "+00:00"))
+            if recorded.tzinfo is not None and recorded.astimezone(timezone.utc) < cutoff:
+                state.pop(old_key, None)
+        except (TypeError, ValueError, OverflowError):
+            # Preserve unrecognized legacy checkpoints rather than risking repeats.
+            continue
+    eligible: list[dict[str, Any]] = []
+    for row in results:
+        if not isinstance(row, dict) or row.get("launchpad_discovered") is not True:
+            continue
+        chain = str(row.get("chain") or "").strip().lower()
+        address = str(row.get("token_address") or "").strip()
+        if not chain or not address:
+            continue
+        # Pipeline rows often carry the provider's launch timestamp rather
+        # than a precomputed token_age_hours. Derive age here so genuine
+        # first-party discoveries are not silently dropped from observation alerts.
+        raw_age = row.get("token_age_hours")
+        try:
+            age = float(raw_age) if raw_age is not None else float("nan")
+        except (TypeError, ValueError, OverflowError):
+            age = float("nan")
+        if not math.isfinite(age):
+            created = row.get("launchpad_created_at")
+            created_at: datetime | None = None
+            try:
+                if isinstance(created, (int, float)) and not isinstance(created, bool):
+                    stamp = float(created)
+                    if stamp > 10_000_000_000:
+                        stamp /= 1000.0
+                    created_at = datetime.fromtimestamp(stamp, tz=timezone.utc)
+                elif isinstance(created, str) and created.strip():
+                    raw_created = created.strip()
+                    try:
+                        stamp = float(raw_created)
+                        if stamp > 10_000_000_000:
+                            stamp /= 1000.0
+                        created_at = datetime.fromtimestamp(stamp, tz=timezone.utc)
+                    except ValueError:
+                        created_at = datetime.fromisoformat(raw_created.replace("Z", "+00:00"))
+                        if created_at.tzinfo is None:
+                            created_at = created_at.replace(tzinfo=timezone.utc)
+            except (TypeError, ValueError, OverflowError, OSError):
+                created_at = None
+            if created_at is None:
+                continue
+            age = (now - created_at.astimezone(timezone.utc)).total_seconds() / 3600.0
+        if not math.isfinite(age) or age < 0 or age > 2:
+            continue
+        key = f"{chain}:{address.lower()}"
+        if key in state:
+            continue
+        eligible.append({**row, "_discovery_key": key, "_token_age": age})
+
+    if not eligible:
+        return {"status": "no_new_discoveries", "sent": 0, "eligible": 0}
+
+    # Bound one scan's notification volume; unreported rows remain eligible
+    # for the next run because they are not checkpointed until delivered.
+    batch = eligible[:8]
+    lines = [
+        "🛰️ 新币早期发现｜先观察，不是买入推荐",
+        f"发现时间：{now.isoformat()}",
+        "以下项目来自发行平台/链上创建事件，市场与安全数据仍需补齐：",
+        "",
+    ]
+    for row in batch:
+        age_minutes = max(0, int(row["_token_age"] * 60))
+        lines.extend([
+            f"【{row.get('chain', 'unknown').upper()}】{row.get('token_name') or '未命名'}（{row.get('token_symbol') or '未知代号'}）",
+            f"发行来源：{row.get('launchpad') or ', '.join(row.get('launchpads') or []) or '已验证发行事件'}｜发行约{age_minutes}分钟前",
+            f"合约：{row.get('token_address')}",
+            f"流动性：{row.get('liquidity_usd') if row.get('liquidity_usd') is not None else '未知'} USD｜成交量：{row.get('volume_24h_usd') if row.get('volume_24h_usd') is not None else '未知'} USD",
+            "当前结论：🟠 早期观察；未完成合约、LP、持仓和真实买卖核验前一律不买",
+            "",
+        ])
+    lines.append("提醒：观察提醒不代表安全或推荐买入；只有通过全部严格门槛才会另行发出买入候选。")
+    result = _send_text(token, chat_id, "\n".join(lines)[:3900])
+    if result.get("status") != "sent":
+        return {"status": "send_failed", "sent": 0, "eligible": len(eligible), "message": result.get("message", "Telegram send failed")}
+
+    sent_at = now.isoformat()
+    for row in batch:
+        state[row["_discovery_key"]] = sent_at
+    try:
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = state_path.with_suffix(state_path.suffix + ".tmp")
+        tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(state_path)
+    except OSError:
+        # A failed checkpoint may cause a duplicate on the next run; never
+        # suppress delivery to other alert channels because of this failure.
+        return {"status": "sent_checkpoint_failed", "sent": 1, "tokens_sent": len(batch), "eligible": len(eligible)}
+    return {"status": "sent", "sent": 1, "tokens_sent": len(batch), "eligible": len(eligible), "deferred": max(0, len(eligible) - len(batch))}
 
 def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) -> dict[str, Any]:
     """Alert once when a genuinely young pool first shows measurable short-window buy activity.
