@@ -238,6 +238,9 @@ def scan_genius_launches(
         state["events"] = dict(ordered[:5000])
     state["last_scan_at"] = int(time.time())
     _save(state_path, state)
+    if added > 0:
+        from meme_researcher.event_dispatch import dispatch_research_signal
+        dispatch_research_signal("genius_factory", f"{added} new token launch event(s)")
 
     return {
         "status": "completed" if not errors else "completed_with_warnings",
