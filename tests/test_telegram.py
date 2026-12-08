@@ -54,12 +54,19 @@ class TelegramTests(unittest.TestCase):
         from datetime import datetime, timezone
         report = {
             "generated_at": datetime.now(timezone.utc).isoformat(),
-            "supply_scarcity_watchlist": [{
-                "chain": "solana", "token_symbol": "SCARCE", "token_address": "MintScarce",
-                "total_supply": 2_100_000, "circulating_supply": 1_000_000,
-                "circulating_supply_pct": 47.619, "supply_mintable": False,
-                "supply_source": "AVE", "market_cap_usd": 100000, "fdv_usd": 210000,
-            }],
+            "supply_scarcity_watchlist": [
+                {
+                    "chain": "base", "token_symbol": "TSLAc",
+                    "token_address": "0xb2000000000000000000001e800a7f5189430cd0",
+                    "total_supply": 6564.29, "supply_source": "AVE",
+                },
+                {
+                    "chain": "solana", "token_symbol": "SCARCE", "token_address": "MintScarce",
+                    "total_supply": 2_100_000, "circulating_supply": 1_000_000,
+                    "circulating_supply_pct": 47.619, "supply_mintable": False,
+                    "supply_source": "AVE", "market_cap_usd": 100000, "fdv_usd": 210000,
+                },
+            ],
         }
         with tempfile.TemporaryDirectory() as folder:
             state = Path(folder) / "supply.json"
@@ -71,7 +78,9 @@ class TelegramTests(unittest.TestCase):
         self.assertEqual(first["alerted_count"], 1)
         self.assertEqual(second["status"], "already_sent_or_no_supply_candidates")
         self.assertEqual(sender.call_count, 1)
-        self.assertIn("不是买入指令", sender.call_args.args[2])
+        self.assertIn("不是买入信号", sender.call_args.args[2])
+        self.assertIn("\\n1. SCARCE", sender.call_args.args[2])
+        self.assertNotIn("TSLAc", sender.call_args.args[2])
 
     def test_missing_secrets_does_not_send(self):
         report = {"decision_summary": {"top_candidates": [{"chain": "solana", "token_address": "abc"}]}}
