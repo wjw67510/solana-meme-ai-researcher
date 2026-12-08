@@ -378,8 +378,8 @@ def select_security_targets(
                 short_signal = True
                 break
         return (
-            float(fresh_pool),
             float(short_signal),
+            float(fresh_pool),
             buyers,
             _number(row.get("liquidity_usd")),
             _number(row.get("volume_24h_usd")),
