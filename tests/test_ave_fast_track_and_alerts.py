@@ -86,9 +86,10 @@ class AveFastTrackTests(unittest.TestCase):
 
 
 class WorkflowStateOwnershipTests(unittest.TestCase):
-    def test_main_research_job_checks_out_latest_main_after_queue_delay(self):
+    def test_main_research_job_is_pinned_to_the_triggering_revision(self):
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-        self.assertIn("ref: ${{ github.ref == 'refs/heads/main' && 'main' || github.sha }}", workflow)
+        self.assertIn("ref: ${{ github.sha }}", workflow)
+        self.assertNotIn("ref: ${{ github.ref == 'refs/heads/main' && 'main' || github.sha }}", workflow)
 
     def test_main_research_job_does_not_commit_flap_stream_owned_state(self):
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text(encoding="utf-8")
