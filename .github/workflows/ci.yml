@@ -92,7 +92,9 @@ jobs:
           TELEGRAM_TEST_MESSAGE: ${{ inputs.telegram_test }}
         run: python -m meme_researcher.pipeline
       - name: Save long-term history
-        if: success() && github.ref == 'refs/heads/main'
+        # Persist cooldown and partial scan state even when the research command exits non-zero.
+        # The job keeps the original failed status; this step only saves already-written state.
+        if: always() && github.ref == 'refs/heads/main'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
