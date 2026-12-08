@@ -24,7 +24,7 @@ def _time_value(value: Any) -> float:
 
 
 def _record_time(record: dict[str, Any]) -> float:
-    for key in ("last_seen_at", "updated_at", "observed_at", "discovered_at", "last_scan_at"):
+    for key in ("last_seen_at", "updated_at", "last_attempt_at", "last_checked_at", "recommended_at", "observed_at", "discovered_at", "last_scan_at"):
         value = _time_value(record.get(key))
         if value != float("-inf"):
             return value
@@ -91,6 +91,13 @@ def _merge_record(left: dict[str, Any], right: dict[str, Any]) -> dict[str, Any]
             if isinstance(other, (int, float)) and not isinstance(other, bool):
                 merged[key] = max(value, other)
 
+    # A hard revocation is permanent across concurrent snapshots.
+    if left.get("recommendation_revoked") is True or right.get("recommendation_revoked") is True:
+        merged["recommendation_revoked"] = True
+        revoked_record = right if right.get("recommendation_revoked") is True else left
+        for key in ("recommendation_revoked_reason", "recommendation_revoked_at"):
+            if revoked_record.get(key) not in (None, ""):
+                merged[key] = deepcopy(revoked_record[key])
     if "observations" in left or "observations" in right:
         counts = [
             int(value) for value in (left.get("observations"), right.get("observations"))
@@ -115,6 +122,26 @@ def _merge_keyed_map(left: dict[str, Any], right: dict[str, Any]) -> dict[str, A
     return merged
 
 
+def _merge_record_list(left: list[Any], right: list[Any]) -> list[Any]:
+    """Merge recommendation history by exact chain/token identity, not full JSON equality."""
+    merged: dict[str, dict[str, Any]] = {}
+    unkeyed: list[Any] = []
+    for item in left + right:
+        if not isinstance(item, dict):
+            unkeyed.append(item)
+            continue
+        chain = str(item.get("chain") or "").strip().lower()
+        address = str(item.get("token_address") or item.get("address") or "").strip()
+        identity = f"{chain}:{address.lower() if address.startswith('0x') else address}" if chain and address else ""
+        if not identity:
+            unkeyed.append(item)
+        elif identity not in merged:
+            merged[identity] = deepcopy(item)
+        else:
+            merged[identity] = _merge_record(merged[identity], item)
+    return [merged[key] for key in sorted(merged)] + _union_lists([], unkeyed)
+
+
 def _merge_dict(left: dict[str, Any], right: dict[str, Any], parent_key: str = "") -> dict[str, Any]:
     merged = deepcopy(left)
     for key, value in right.items():
@@ -136,7 +163,10 @@ def _merge_dict(left: dict[str, Any], right: dict[str, Any], parent_key: str = "
             else:
                 merged[key] = _merge_dict(current, value, key)
         elif isinstance(current, list) and isinstance(value, list):
-            merged[key] = _union_lists(current, value)
+            if key == "recommendations":
+                merged[key] = _merge_record_list(current, value)
+            else:
+                merged[key] = _union_lists(current, value)
         elif key in {"next_block", "last_scan_at", "observations"}:
             try:
                 merged[key] = max(current, value)
