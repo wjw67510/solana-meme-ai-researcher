@@ -34,4 +34,4 @@ jobs:
       - name: Persist Genius.fun launch event ledger
         if: always()
         run: |
-          bash .github/scripts/persist-launchpad-state.sh "data/genius_launch_events.json" "data: persist Genius.fun launch events"
+          bash .github/scripts/persist-launchpad-state.sh "data/genius_launch_events.json" "data: persist Genius.fun launch events" "${GITHUB_REF_NAME}"
