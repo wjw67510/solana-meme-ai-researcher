@@ -1033,12 +1033,12 @@ class AvePoolEvidenceIsolationTests(unittest.TestCase):
         report = {"results": [], "golden_tracker": {}}
         with patch("meme_researcher.pipeline.send_launchpad_discovery_alerts", side_effect=RuntimeError("local checkpoint error")), \
              patch("meme_researcher.pipeline.send_golden_leaderboard", return_value={"status": "sent", "sent": 1}), \
-             patch("meme_researcher.pipeline.send_growth_alerts", return_value={"status": "no_new_growth", "sent": 0}), \
              patch("meme_researcher.pipeline.send_radar_activity_alerts", return_value={"status": "no_new_signal", "sent": 0}), \
              patch("meme_researcher.pipeline.send_no_recommendation_digest", return_value={"status": "sent", "sent": 1}):
             send_research_alert_channels(report, Path("state"))
         self.assertEqual(report["launchpad_discovery_alerts"]["status"], "channel_error")
         self.assertEqual(report["golden_telegram"]["status"], "sent")
+        self.assertNotIn("growth_alerts", report)
         self.assertEqual(report["no_recommendation_digest"]["status"], "sent")
 
     def test_research_alert_channels_are_isolated_in_telegram_test_mode(self):
