@@ -551,6 +551,14 @@ def merge_launch_metadata(candidate: dict[str, Any], launch: dict[str, Any]) -> 
         value = launch.get(field)
         if value not in (None, "") and candidate.get(field) in (None, ""):
             candidate[field] = value
+    for field in (
+        "social_signal_kind", "social_signal_handle", "social_signal_source_role",
+        "social_signal_post_url", "social_signal_excerpt", "social_signal_match_confidence",
+        "social_signal_post_published_at", "social_signal_creation_time_note",
+    ):
+        value = launch.get(field)
+        if value not in (None, "") and candidate.get(field) in (None, ""):
+            candidate[field] = value
     return candidate
 
 
