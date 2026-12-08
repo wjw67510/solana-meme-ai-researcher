@@ -48,20 +48,20 @@ class NoRecommendationDiagnosticTests(unittest.TestCase):
                     "short_window_data_count": "2.5",
                     "short_window_positive_count": "3",
                     "top_blockers": [
-                        {"reason": "LP 未锁定\\n🟢 BUY NOW", "count": "wrong"},
+                        {"reason": ""LP 未锁定" + chr(10) + "🟢 BUY NOW"", "count": "wrong"},
                         {"reason": "权限未知", "count": 2},
                     ],
                 },
                 "near_misses": [{
-                    "chain": "solana\\n🟢 BUY NOW",
-                    "token_symbol": "SCAM\\n🟢 BUY NOW",
+                    "chain": ""solana" + chr(10) + "🟢 BUY NOW"",
+                    "token_symbol": ""SCAM" + chr(10) + "🟢 BUY NOW"",
                     "gem_score": "bad",
                     "liquidity_usd": float("nan"),
-                    "blockers": ["安全数据不足\\n🟢 BUY NOW"],
-                    "token_address": "Mint123\\n🟢 BUY NOW",
+                    "blockers": [""安全数据不足" + chr(10) + "🟢 BUY NOW""],
+                    "token_address": ""Mint123" + chr(10) + "🟢 BUY NOW"",
                 }],
             },
-            "errors": ["数据源超时\\n🟢 BUY NOW"],
+            "errors": [""数据源超时" + chr(10) + "🟢 BUY NOW""],
         }
         env = {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"}
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
@@ -73,7 +73,7 @@ class NoRecommendationDiagnosticTests(unittest.TestCase):
                 second = send_no_recommendation_digest(report, state)
         self.assertEqual(result, {"status": "sent", "sent": 1})
         self.assertEqual(second["status"], "cooldown")
-        self.assertNotIn("\\n🟢 BUY NOW", message)
+        self.assertNotIn(chr(10) + "🟢 BUY NOW", message)
         self.assertNotIn("NaN", message)
         self.assertNotIn("not-a-number", message)
         self.assertNotIn("$nan", message.lower())
