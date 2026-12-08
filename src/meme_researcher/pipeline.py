@@ -329,27 +329,57 @@ def fetch_token_pairs(address: str, chain: str = "solana") -> list[dict[str, Any
     return [p for p in payload if isinstance(p, dict) and str(p.get("chainId", "")).lower() == chain]
 
 
-def select_security_targets(results: list[dict[str, Any]], per_chain_limit: int = 5) -> list[dict[str, Any]]:
-    """Spend the limited security-check budget on verified early pools, not mature high-volume tokens."""
+def select_security_targets(
+    results: list[dict[str, Any]],
+    per_chain_limit: int = 5,
+    newborn_limit: int = 2,
+) -> list[dict[str, Any]]:
+    """Security-check newborn pools immediately while preserving a budget for active early pools.
+
+    Pools under 3 minutes enter a security precheck but cannot receive a BUY-style
+    decision yet. Up to two newborns per chain reserve early audit capacity; the
+    remaining slots cover 3-minute-to-2-hour candidates. Unknown and stale ages
+    are never guessed or promoted.
+    """
     selected: list[dict[str, Any]] = []
+    budget = max(0, int(per_chain_limit))
+    newborn_budget = min(budget, max(0, int(newborn_limit)))
     for chain in ("solana", "bsc", "base", "ethereum"):
-        eligible = []
+        newborn = []
+        early = []
         for item in results:
             if str(item.get("chain") or "").lower() != chain or not item.get("token_address"):
                 continue
             age = _optional_number(item.get("pool_age_hours"))
-            # The early recommendation window is 15 minutes through 2 hours.
-            # Unknown, too-new, and stale pools remain visible in radar but do not
-            # consume scarce contract-security requests for early recommendations.
-            if age is None or not 0.25 <= age <= 2.0:
+            if age is None or age < 0 or age > 2.0:
                 continue
-            eligible.append(item)
-        eligible.sort(key=lambda item: (
-            _optional_number(item.get("pool_age_hours")) or float("inf"),
-            -_number(item.get("liquidity_usd")),
-            -_number(item.get("volume_24h_usd")),
-        ))
-        selected.extend(eligible[:max(0, int(per_chain_limit))])
+            if age < 0.05:
+                newborn.append(item)
+            else:
+                early.append(item)
+
+        # Among brand-new pools, prioritize real initial liquidity and transaction
+        # activity rather than blindly spending the budget on the newest timestamp.
+        newborn.sort(key=lambda item: (
+            _number(item.get("liquidity_usd")),
+            _number(item.get("volume_5m_usd")),
+            _number(item.get("buyers_5m")),
+            _number(item.get("buys_5m")),
+            -(_optional_number(item.get("pool_age_hours")) or 0.0),
+        ), reverse=True)
+        # 3-minute-to-2-hour pools remain ordered by freshness, then observed depth.
+        early.sort(key=lambda item: (
+            -(_optional_number(item.get("pool_age_hours")) or float("inf")),
+            _number(item.get("liquidity_usd")),
+            _number(item.get("volume_5m_usd")),
+            _number(item.get("buyers_5m")),
+            _number(item.get("volume_24h_usd")),
+        ), reverse=True)
+
+        picked_newborn = newborn[:newborn_budget]
+        remaining = max(0, budget - len(picked_newborn))
+        selected.extend(picked_newborn)
+        selected.extend(early[:remaining])
     return selected
 
 
