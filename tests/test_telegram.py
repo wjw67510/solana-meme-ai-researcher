@@ -676,7 +676,9 @@ class RadarActivityAlertTests(unittest.TestCase):
 
         base = {
             "chain": "base", "token_address": "0xrecover-observation", "token_symbol": "REC",
-            "pool_age_hours": 0.8, "token_age_hours": 0.8, "liquidity_usd": 12000,
+            "pool_age_hours": 0.08, "token_age_hours": 0.08, "liquidity_usd": 12000,
+            "pair_address": "RecoveryPool", "pool_created_at_unix": datetime.now(timezone.utc).timestamp() - 0.08 * 3600,
+            "wallet_flow": _fresh_wallet_flow_observation(),
             "buyers_5m": 8, "buys_5m": 9, "sells_5m": 3,
             "price_change_5m_pct": -99.99,
         }
@@ -940,3 +942,197 @@ class RadarIntegratedFlowQualityTests(unittest.TestCase):
         self.assertIn("首次观测基准市值", message)
         self.assertIn("不是开盘价、发行价或历史最低价", message)
         self.assertIn("首次观测时池龄：17.00小时", message)
+
+
+class NotificationCheckpointRegressionTests(unittest.TestCase):
+    def test_empty_leaderboard_is_rate_limited_and_later_nonempty_board_still_sends(self):
+        from meme_researcher.telegram import send_golden_leaderboard
+        env = {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"}
+        calls = []
+        def fake_send(token, chat_id, message, parse_mode=None):
+            calls.append(message)
+            return {"status": "sent", "sent": 1}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
+            state = Path(folder) / "golden-state.json"
+            with patch("meme_researcher.telegram._send_text", side_effect=fake_send):
+                first = send_golden_leaderboard({"updated_at": datetime.now(timezone.utc).isoformat()}, state)
+                second = send_golden_leaderboard({"updated_at": datetime.now(timezone.utc).isoformat()}, state)
+                nonempty = send_golden_leaderboard({
+                    "updated_at": datetime.now(timezone.utc).isoformat(),
+                    "top_10_24h": [{
+                        "chain": "solana", "symbol": "AAA", "address": "MintAAA",
+                        "first_seen_at": datetime.now(timezone.utc).isoformat(),
+                        "initial_market_cap_usd": 100, "peak_market_cap_usd": 160,
+                        "current_market_cap_usd": 150, "peak_multiple": 1.6,
+                        "current_multiple": 1.5, "drawdown_from_peak_pct": -6.25,
+                    }],
+                }, state)
+        self.assertEqual(first["status"], "sent")
+        self.assertEqual(second["status"], "cooldown")
+        self.assertEqual(nonempty["status"], "sent")
+        self.assertEqual(len(calls), 3)
+
+    def test_failed_empty_leaderboard_send_is_retryable(self):
+        from meme_researcher.telegram import send_golden_leaderboard
+        env = {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
+            state = Path(folder) / "golden-state.json"
+            with patch("meme_researcher.telegram._send_text", side_effect=[
+                {"status": "failed", "message": "temporary"},
+                {"status": "sent", "sent": 1},
+            ]) as mocked:
+                first = send_golden_leaderboard({"updated_at": datetime.now(timezone.utc).isoformat()}, state)
+                second = send_golden_leaderboard({"updated_at": datetime.now(timezone.utc).isoformat()}, state)
+        self.assertEqual(first["status"], "failed")
+        self.assertEqual(second["status"], "sent")
+        self.assertEqual(mocked.call_count, 2)
+
+    def test_growth_progress_is_checkpointed_after_each_successful_token(self):
+        from meme_researcher.telegram import send_growth_alerts
+        now = datetime.now(timezone.utc)
+        tracker = {"updated_at": now.isoformat(), "tokens": {
+            "solana:first": {"chain": "solana", "symbol": "AAA", "address": "MintA",
+                "current_multiple": 1.6, "peak_multiple": 1.6, "drawdown_from_peak_pct": 0,
+                "first_seen_at": now.isoformat(), "peak_at": now.isoformat(), "price_change_1h_pct": 0},
+            "solana:second": {"chain": "solana", "symbol": "BBB", "address": "MintB",
+                "current_multiple": 1.6, "peak_multiple": 1.6, "drawdown_from_peak_pct": 0,
+                "first_seen_at": now.isoformat(), "peak_at": now.isoformat(), "price_change_1h_pct": 0},
+        }}
+        calls = []
+        def flaky_send(token, chat_id, message, parse_mode=None):
+            calls.append(message)
+            if len(calls) == 2:
+                return {"status": "failed", "message": "temporary"}
+            return {"status": "sent", "sent": 1}
+        env = {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
+            state = Path(folder) / "growth.json"
+            with patch("meme_researcher.telegram._send_text", side_effect=flaky_send):
+                first = send_growth_alerts(tracker, state)
+            self.assertEqual(first["status"], "partial_or_failed")
+            saved = __import__("json").loads(state.read_text(encoding="utf-8"))
+            self.assertEqual(saved["solana:first"]["last_milestone"], 1.5)
+            self.assertNotIn("solana:second", saved)
+            with patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as retry:
+                second = send_growth_alerts(tracker, state)
+            self.assertEqual(second["status"], "sent")
+            self.assertEqual(retry.call_count, 1)
+            self.assertIn("BBB", retry.call_args.args[2])
+
+    def test_real_golden_tracker_timestamp_enables_growth_milestone_alert(self):
+        from meme_researcher.golden import update_golden_tracker
+        from meme_researcher.telegram import send_growth_alerts
+        now = datetime.now(timezone.utc)
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"
+        }):
+            history = Path(folder) / "golden.json"
+            first = update_golden_tracker(history, [{
+                "chain": "solana", "token_address": "MintReal", "token_symbol": "REAL",
+                "market_cap_usd": 100, "pool_age_hours": 0.1,
+            }], now.isoformat())
+            tracker = update_golden_tracker(history, [{
+                "chain": "solana", "token_address": "MintReal", "token_symbol": "REAL",
+                "market_cap_usd": 160, "pool_age_hours": 0.12,
+            }], (now + timedelta(minutes=1)).isoformat())
+            self.assertEqual(tracker["updated_at"], (now + timedelta(minutes=1)).isoformat())
+            with patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as mocked:
+                result = send_growth_alerts(tracker, Path(folder) / "growth.json")
+        self.assertEqual(result["status"], "sent")
+        self.assertEqual(mocked.call_count, 1)
+        self.assertIn("达到 1.5 倍", mocked.call_args.args[2])
+
+    def test_radar_retries_only_address_after_detail_was_delivered(self):
+        from meme_researcher.telegram import send_radar_activity_alerts
+        row = {
+            "gecko_new_pool": True, **_fresh_gecko_pool_fields(0.5),
+            "chain": "solana", "token_address": "MintRetryRadar",
+            "token_symbol": "RETRY", "token_name": "Retry radar",
+            "pool_age_hours": 0.5, "token_age_hours": None, "liquidity_usd": 12000,
+            "buyers_5m": 5, "buys_5m": 7, "sells_5m": 2,
+        }
+        calls = []
+        def flaky_send(token, chat_id, message, parse_mode=None):
+            calls.append(message)
+            if len(calls) == 2:
+                return {"status": "failed", "message": "address temporary failure"}
+            return {"status": "sent", "sent": 1}
+        env = {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
+            state = Path(folder) / "radar.json"
+            with patch("meme_researcher.telegram._send_text", side_effect=flaky_send):
+                first = send_radar_activity_alerts([row], state)
+            self.assertEqual(first["status"], "partial_or_failed")
+            saved = __import__("json").loads(state.read_text(encoding="utf-8"))
+            progress = next(iter(saved.values()))
+            self.assertTrue(progress["detail"])
+            self.assertFalse(progress["address"])
+            with patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as retry:
+                second = send_radar_activity_alerts([row], state)
+            self.assertEqual(second["status"], "sent")
+            self.assertEqual(retry.call_count, 1)
+            self.assertEqual(retry.call_args.args[2], "MintRetryRadar")
+
+    def test_radar_recomputes_pool_age_at_send_time(self):
+        from meme_researcher.telegram import send_radar_activity_alerts
+        base_now = datetime.now(timezone.utc)
+        row = {
+            "gecko_new_pool": True, **_fresh_gecko_pool_fields(1.99),
+            "chain": "solana", "token_address": "MintExpiredPool",
+            "token_symbol": "EXPIRED", "token_name": "Expired pool",
+            "token_age_hours": None, "liquidity_usd": 12000,
+            "buyers_5m": 5, "buys_5m": 7, "sells_5m": 2,
+        }
+        future_now = base_now + timedelta(minutes=2)
+        class FrozenDateTime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return future_now if tz else future_now.replace(tzinfo=None)
+        env = {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
+            with patch("meme_researcher.telegram.datetime", FrozenDateTime):
+                with patch("meme_researcher.telegram._send_text") as mocked:
+                    result = send_radar_activity_alerts([row], Path(folder) / "radar.json")
+        self.assertEqual(result["status"], "no_new_signal")
+        mocked.assert_not_called()
+
+    def test_radar_rejects_stale_gecko_short_window_snapshot(self):
+        from meme_researcher.telegram import send_radar_activity_alerts
+        row = {
+            "gecko_new_pool": True, **_fresh_gecko_pool_fields(0.5),
+            "gecko_observed_at_unix": datetime.now(timezone.utc).timestamp() - 600,
+            "chain": "solana", "token_address": "MintStaleSnapshot",
+            "token_symbol": "STALE", "token_name": "Stale pool",
+            "token_age_hours": None, "liquidity_usd": 12000,
+            "buyers_5m": 5, "buys_5m": 7, "sells_5m": 2,
+        }
+        env = {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
+            with patch("meme_researcher.telegram._send_text") as mocked:
+                result = send_radar_activity_alerts([row], Path(folder) / "radar.json")
+        self.assertEqual(result["status"], "no_new_signal")
+        mocked.assert_not_called()
+
+    def test_two_different_pools_cannot_combine_to_create_a_radar_alert(self):
+        from meme_researcher.telegram import send_radar_activity_alerts
+        now = datetime.now(timezone.utc).timestamp()
+        dex_pool_a = {
+            "chain": "solana", "token_address": "MintTwoPools",
+            "pair_address": "PoolA", "pool_created_at_unix": now - 0.5 * 3600,
+            "pool_age_hours": 0.5, "liquidity_usd": 12000,
+            "buyers_5m": None, "buys_5m": None, "sells_5m": None,
+        }
+        gecko_pool_b = {
+            "gecko_new_pool": True, **_fresh_gecko_pool_fields(0.01),
+            "chain": "solana", "token_address": "MintTwoPools",
+            "pair_address": "PoolB", "gecko_pool_address": "PoolB",
+            "pool_created_at_unix": now - 0.01 * 3600,
+            "token_age_hours": None, "liquidity_usd": 100,
+            "buyers_5m": 2, "buys_5m": 2, "sells_5m": 1,
+        }
+        env = {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
+            with patch("meme_researcher.telegram._send_text") as mocked:
+                result = send_radar_activity_alerts([dex_pool_a, gecko_pool_b], Path(folder) / "radar.json")
+        self.assertEqual(result["status"], "no_new_signal")
+        mocked.assert_not_called()
