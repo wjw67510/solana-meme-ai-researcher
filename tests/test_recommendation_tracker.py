@@ -9,6 +9,28 @@ from meme_researcher.recommendation_tracker import (
 
 
 class RecommendationTrackerTests(unittest.TestCase):
+    def test_frozen_evidence_preserves_creator_history_unavailable_status(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            result = update_recommendation_tracker(path, [], [{
+                "chain": "solana", "token_address": "MintHistoryUnavailable",
+                "price_usd": 0.01, "creator_history_status": "history_unavailable",
+            }], observed_at="2026-12-08T00:00:00+00:00")
+            evidence = result["records"][0]["recommendation_evidence"]
+            self.assertEqual(evidence["creator_history_status"], "history_unavailable")
+            self.assertEqual(evidence["creator_history_group"], "history_unavailable")
+
+    def test_frozen_evidence_preserves_creator_history_conflicted_status(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            result = update_recommendation_tracker(path, [], [{
+                "chain": "solana", "token_address": "MintHistoryConflicted",
+                "price_usd": 0.01, "creator_history_status": "history_conflicted",
+            }], observed_at="2026-12-08T00:00:00+00:00")
+            evidence = result["records"][0]["recommendation_evidence"]
+            self.assertEqual(evidence["creator_history_status"], "history_conflicted")
+            self.assertEqual(evidence["creator_history_group"], "history_conflicted")
+
     def test_registers_recommendation_and_tracks_multiples_and_drawdown(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "recommendations.json"
