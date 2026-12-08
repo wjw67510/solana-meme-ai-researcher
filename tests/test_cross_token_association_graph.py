@@ -70,6 +70,7 @@ class CrossTokenAssociationGraphTests(unittest.TestCase):
         self.assertEqual(result["cluster_count"], 0)
         self.assertEqual(result["same_token_group_count"], 0)
         self.assertEqual(result["invalid_observation_rows"], 2)
+        self.assertEqual(result["invalid_funder_addresses"], 1)
 
     def test_evm_addresses_require_42_character_hex_format(self):
         rows = [
