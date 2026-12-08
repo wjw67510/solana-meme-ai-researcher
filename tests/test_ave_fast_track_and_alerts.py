@@ -62,7 +62,7 @@ class AveFastTrackTests(unittest.TestCase):
         self.assertEqual(candidate["ave_market_crosscheck_status"], "matched_exact_token_pool")
         self.assertEqual(candidate["ave_liquidity_usd"], 12000)
         self.assertIsNone(candidate["liquidity_usd"])
-        self.assertIsNone(candidate["volume_24h_usd"] if pair.get("volume") is None else candidate["volume_24h_usd"])
+        self.assertEqual(candidate["volume_24h_usd"], 45000)
 
     @patch("meme_researcher.pipeline.fetch_token_pairs")
     def test_quote_side_only_match_is_rejected(self, fetch_pairs):
