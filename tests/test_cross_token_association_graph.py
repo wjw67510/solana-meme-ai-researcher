@@ -3,14 +3,18 @@ import unittest
 from meme_researcher.cross_token_wallets import build_cross_token_association_graph
 
 
+def key(char):
+    return char * 32
+
+
 class CrossTokenAssociationGraphTests(unittest.TestCase):
     def test_only_explicit_shared_funder_creates_cluster(self):
         rows = [
-            {"chain": "solana", "token_address": "MINT-A", "wallet_address": "BUYER-1",
-             "direct_funders": ["FUNDER-1"]},
-            {"chain": "solana", "token_address": "MINT-B", "wallet_address": "BUYER-2",
-             "direct_funders": ["FUNDER-1"]},
-            {"chain": "solana", "token_address": "MINT-C", "wallet_address": "BUYER-3",
+            {"chain": "solana", "token_address": key("2"), "wallet_address": key("3"),
+             "direct_funders": [key("4")]},
+            {"chain": "solana", "token_address": key("5"), "wallet_address": key("6"),
+             "direct_funders": [key("4")]},
+            {"chain": "solana", "token_address": key("7"), "wallet_address": key("8"),
              "direct_funders": []},
         ]
         result = build_cross_token_association_graph(rows)
@@ -21,12 +25,12 @@ class CrossTokenAssociationGraphTests(unittest.TestCase):
 
     def test_same_token_co_buy_group_requires_same_explicit_funder(self):
         rows = [
-            {"chain": "solana", "token_address": "MINT", "wallet_address": "A",
-             "direct_funders": ["FUNDER"]},
-            {"chain": "solana", "token_address": "MINT", "wallet_address": "B",
-             "direct_funders": ["FUNDER"]},
-            {"chain": "solana", "token_address": "MINT", "wallet_address": "C",
-             "direct_funders": ["OTHER"]},
+            {"chain": "solana", "token_address": key("2"), "wallet_address": key("3"),
+             "direct_funders": [key("4")]},
+            {"chain": "solana", "token_address": key("2"), "wallet_address": key("5"),
+             "direct_funders": [key("4")]},
+            {"chain": "solana", "token_address": key("2"), "wallet_address": key("6"),
+             "direct_funders": [key("7")]},
         ]
         result = build_cross_token_association_graph(rows)
         self.assertEqual(result["same_token_group_count"], 1)
@@ -34,24 +38,49 @@ class CrossTokenAssociationGraphTests(unittest.TestCase):
 
     def test_chain_isolation_prevents_cross_chain_funder_link(self):
         rows = [
-            {"chain": "solana", "token_address": "A", "wallet_address": "W1",
-             "direct_funders": ["FUNDER"]},
-            {"chain": "bsc", "token_address": "B", "wallet_address": "W2",
-             "direct_funders": ["FUNDER"]},
+            {"chain": "solana", "token_address": key("2"), "wallet_address": key("3"),
+             "direct_funders": [key("4")]},
+            {"chain": "bsc", "token_address": "0x" + "1" * 40,
+             "wallet_address": "0x" + "2" * 40, "direct_funders": ["0x" + "3" * 40]},
         ]
         result = build_cross_token_association_graph(rows)
         self.assertEqual(result["cluster_count"], 0)
 
     def test_no_timing_or_amount_similarity_inferred_as_link(self):
         rows = [
-            {"chain": "solana", "token_address": "A", "wallet_address": "W1",
+            {"chain": "solana", "token_address": key("2"), "wallet_address": key("3"),
              "first_buy_timestamp": 100, "buy_amount": 10, "direct_funders": []},
-            {"chain": "solana", "token_address": "B", "wallet_address": "W2",
+            {"chain": "solana", "token_address": key("4"), "wallet_address": key("5"),
              "first_buy_timestamp": 101, "buy_amount": 10, "direct_funders": []},
         ]
         result = build_cross_token_association_graph(rows)
         self.assertEqual(result["cluster_count"], 0)
         self.assertEqual(result["same_token_group_count"], 0)
+
+    def test_malformed_wallet_token_and_funder_addresses_are_ignored(self):
+        rows = [
+            {"chain": "solana", "token_address": "MINT-A", "wallet_address": key("3"),
+             "direct_funders": [key("4")]},
+            {"chain": "solana", "token_address": key("2"), "wallet_address": "BUYER-2",
+             "direct_funders": [key("4")]},
+            {"chain": "solana", "token_address": key("5"), "wallet_address": key("6"),
+             "direct_funders": ["not-a-public-key"]},
+        ]
+        result = build_cross_token_association_graph(rows)
+        self.assertEqual(result["cluster_count"], 0)
+        self.assertEqual(result["same_token_group_count"], 0)
+        self.assertEqual(result["invalid_observation_rows"], 2)
+
+    def test_evm_addresses_require_42_character_hex_format(self):
+        rows = [
+            {"chain": "base", "token_address": "0x" + "1" * 40,
+             "wallet_address": "0x" + "2" * 40, "direct_funders": ["0x" + "3" * 40]},
+            {"chain": "base", "token_address": "0x" + "4" * 40,
+             "wallet_address": "0xBAD", "direct_funders": ["0x" + "3" * 40]},
+        ]
+        result = build_cross_token_association_graph(rows)
+        self.assertEqual(result["cluster_count"], 0)
+        self.assertEqual(result["invalid_observation_rows"], 1)
 
 
 if __name__ == "__main__":
