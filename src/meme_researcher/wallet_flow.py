@@ -468,6 +468,44 @@ def assess_turnover_quality(window: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def select_wallet_flow_scan_targets(
+    candidates_by_chain: dict[str, list[dict[str, Any]]],
+    request_limit: int = 3,
+    scan_slot: int = 0,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Interleave and rotate chain/token samples under one shared provider budget.
+
+    This is collection scheduling only. It does not change wallet-flow scoring or
+    recommendation eligibility. Deferred candidates remain available next scan.
+    """
+    if isinstance(request_limit, bool) or not isinstance(request_limit, int) or not 1 <= request_limit <= 12:
+        raise ValueError("request_limit must be an integer between 1 and 12")
+    if isinstance(scan_slot, bool) or not isinstance(scan_slot, int) or scan_slot < 0:
+        raise ValueError("scan_slot must be a non-negative integer")
+
+    chains = ("solana", "bsc", "base", "ethereum")
+    start = scan_slot % len(chains)
+    chain_order = chains[start:] + chains[:start]
+    rotated: dict[str, list[dict[str, Any]]] = {}
+    for chain in chain_order:
+        rows = candidates_by_chain.get(chain)
+        rows = [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+        if rows:
+            offset = scan_slot % len(rows)
+            rotated[chain] = rows[offset:] + rows[:offset]
+        else:
+            rotated[chain] = []
+
+    queue: list[dict[str, Any]] = []
+    max_depth = max((len(rows) for rows in rotated.values()), default=0)
+    for depth in range(max_depth):
+        for chain in chain_order:
+            rows = rotated[chain]
+            if depth < len(rows):
+                queue.append(rows[depth])
+    return queue[:request_limit], queue[request_limit:]
+
+
 def analyze_early_wallet_flow(
     transactions: list[dict[str, Any]],
     launch_timestamp: int | float,
