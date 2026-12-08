@@ -181,9 +181,11 @@ class FlapRunStreamDeliveryTests(unittest.TestCase):
         from meme_researcher.flap_stream import run_stream
 
         socket = self._socket(events)
-        with patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "test", "TELEGRAM_CHAT_ID": "chat"}), \\
-             patch("meme_researcher.flap_stream.websockets.connect", return_value=socket), \\
-             patch("meme_researcher.flap_stream._send_text", side_effect=send_results) as sender:
+        with (
+            patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "test", "TELEGRAM_CHAT_ID": "chat"}),
+            patch("meme_researcher.flap_stream.websockets.connect", return_value=socket),
+            patch("meme_researcher.flap_stream._send_text", side_effect=send_results) as sender,
+        ):
             result = asyncio.run(run_stream(
                 state_path, duration_seconds=15,
                 monotonic_provider=self._monotonic(),
