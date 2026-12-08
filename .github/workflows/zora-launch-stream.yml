@@ -19,7 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ github.ref }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -32,4 +32,5 @@ jobs:
         run: python -m meme_researcher.zora_launch_stream
       - name: Persist Zora event ledger
         if: always()
-        run: bash .github/scripts/persist-launchpad-state.sh "data/zora_launch_events.json" "data: persist Zora Base launch events"
+        run: |
+          bash .github/scripts/persist-launchpad-state.sh "data/zora_launch_events.json" "data: persist Zora Base launch events"
