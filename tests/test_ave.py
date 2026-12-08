@@ -137,6 +137,39 @@ class AveTests(unittest.TestCase):
         self.assertEqual(result["ave_holder_distribution_status"], "insufficient_economic_holders")
         self.assertFalse(result["ave_security_complete"])
 
+    def test_holder_total_above_supply_is_incomplete_before_top_ten_truncation(self):
+        rows = [{"percent": 0.03, "address": f"wallet-{i}"} for i in range(40)]
+        result = summarize_contract_risk({"token_holders_rank": rows, "err_code": "0"})
+        self.assertEqual(result["ave_holder_rows_checked"], 40)
+        self.assertEqual(result["ave_holder_rows_invalid"], 1)
+        self.assertEqual(result["ave_holder_distribution_status"], "partial_invalid_rows")
+        self.assertIsNone(result["ave_top10_holder_percent"])
+        self.assertFalse(result["ave_security_complete"])
+
+    def test_holder_total_exactly_one_hundred_percent_remains_valid(self):
+        rows = [{"percent": 0.1, "address": f"wallet-{i}"} for i in range(10)]
+        result = summarize_contract_risk({
+            "is_honeypot": False, "cannot_buy": False, "cannot_sell_all": False,
+            "has_black_method": False, "has_mint_method": False,
+            "hidden_owner": False, "can_take_back_ownership": False,
+            "creator_percent": 1.2, "token_holders_rank": rows, "err_code": "0",
+        })
+        self.assertEqual(result["ave_holder_rows_invalid"], 0)
+        self.assertEqual(result["ave_top10_holder_percent"], 100.0)
+        self.assertTrue(result["ave_security_complete"])
+
+    def test_small_holder_total_excess_is_not_hidden_by_rounding(self):
+        rows = [{"percent": 0.100001, "address": f"wallet-{i}"} for i in range(10)]
+        result = summarize_contract_risk({
+            "is_honeypot": False, "cannot_buy": False, "cannot_sell_all": False,
+            "has_black_method": False, "has_mint_method": False,
+            "hidden_owner": False, "can_take_back_ownership": False,
+            "creator_percent": 1.2, "token_holders_rank": rows, "err_code": "0",
+        })
+        self.assertEqual(result["ave_holder_rows_invalid"], 1)
+        self.assertIsNone(result["ave_top10_holder_percent"])
+        self.assertFalse(result["ave_security_complete"])
+
     def test_invalid_holder_percentages_do_not_become_zero_or_safe(self):
         rows = [{"percent": 0.01, "address": f"wallet-{i}"} for i in range(10)]
         rows[3] = {"percent": "not-a-number", "address": "wallet-3"}
