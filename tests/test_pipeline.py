@@ -101,6 +101,26 @@ class PipelineTests(unittest.TestCase):
             ("bsc", "BSC_EARLY"),
         })
 
+    def test_verified_launch_event_is_security_checked_before_pool_is_indexed(self):
+        from meme_researcher.pipeline import select_security_targets
+        rows = [
+            {"chain": "bsc", "token_address": "LAUNCH_PENDING_POOL",
+             "launchpad_discovered": True, "token_age_hours": 0.004,
+             "pool_age_hours": None},
+            {"chain": "bsc", "token_address": "UNVERIFIED_NO_POOL",
+             "launchpad_discovered": False, "token_age_hours": 0.004,
+             "pool_age_hours": None},
+            {"chain": "bsc", "token_address": "OLD_LAUNCH_NO_POOL",
+             "launchpad_discovered": True, "token_age_hours": 0.10,
+             "pool_age_hours": None},
+            {"chain": "bsc", "token_address": "NEW_POOL",
+             "launchpad_discovered": True, "token_age_hours": 0.002,
+             "pool_age_hours": 0.005},
+        ]
+        selected = select_security_targets(rows, per_chain_limit=2, newborn_limit=2)
+        self.assertEqual({row["token_address"] for row in selected},
+                         {"LAUNCH_PENDING_POOL", "NEW_POOL"})
+
     def test_newborn_precheck_budget_is_reserved_without_starving_active_early_pool_slots(self):
         from meme_researcher.pipeline import select_security_targets
         rows = [
@@ -709,17 +729,33 @@ class EarlyRadarTests(unittest.TestCase):
         from meme_researcher.decision import classify_radar
         self.assertEqual(classify_radar({"pool_age_hours": 8})["radar_stage"], "OUT_OF_RECOMMENDATION")
 
-    def test_verified_launch_time_enters_early_radar_when_pool_age_is_unknown(self):
-        from meme_researcher.decision import classify_radar
+    def test_verified_launch_time_waits_for_pool_identity_before_buy_path(self):
+        from meme_researcher.decision import classify_radar, assess_token
         result = classify_radar({
             "token_age_hours": 0.1,
             "pool_age_hours": None,
             "liquidity_usd": None,
             "volume_24h_usd": None,
         })
-        self.assertEqual(result["radar_stage"], "NEW_TOKEN_RADAR")
-        self.assertIn("交易池年龄仍未知", result["radar_reasons"][0])
-        self.assertIn("不直接推荐", result["radar_reasons"][0])
+        self.assertEqual(result["radar_stage"], "LAUNCH_PENDING_POOL")
+        self.assertIn("交易池", result["radar_reasons"][0])
+        decision = assess_token({
+            "token_age_hours": 0.1, "pool_age_hours": None,
+            "liquidity_usd": 100000, "volume_24h_usd": 500000,
+            "buys_5m": 50, "sells_5m": 5, "buyers_5m": 40, "sellers_5m": 3,
+            "sources": ["DexScreener", "GeckoTerminal"],
+            "ave_risk_checked": True, "ave_security_complete": True,
+            "security_checked_at": datetime.now(timezone.utc).isoformat(),
+        })
+        self.assertEqual(decision["trade_action"], "不买")
+        self.assertNotEqual(decision["decision"], "SHORTLIST")
+
+    def test_under_one_minute_verified_launch_with_unknown_pool_is_precheck_stage(self):
+        from meme_researcher.decision import classify_radar
+        result = classify_radar({"token_age_hours": 0.004, "pool_age_hours": None,
+                                 "launchpad_discovered": True})
+        self.assertEqual(result["radar_stage"], "ULTRA_NEW_PRECHECK")
+        self.assertIn("真实交易池年龄尚未确认", result["radar_reasons"][0])
 
     def test_verified_launch_time_does_not_promote_to_early_active_without_pool_age(self):
         from meme_researcher.decision import classify_radar
