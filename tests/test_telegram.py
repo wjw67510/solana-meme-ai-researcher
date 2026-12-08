@@ -529,6 +529,31 @@ class RadarActivityAlertTests(unittest.TestCase):
         self.assertIn("交易池年龄：4.8 分钟", calls[0])
         self.assertEqual(calls[1], "0xearly")
 
+    def test_gecko_new_pool_can_alert_without_claiming_token_issue_age(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from meme_researcher.telegram import send_radar_activity_alerts
+
+        row = {
+            "gecko_new_pool": True, "chain": "solana", "token_address": "MintAgeUnknown",
+            "token_symbol": "AGEUNK", "token_name": "Pool age known",
+            "pool_age_hours": 0.5, "token_age_hours": None, "liquidity_usd": 12000,
+            "buyers_5m": 5, "buys_5m": 7, "sells_5m": 2,
+            "price_change_5m_pct": 6, "price_change_15m_pct": 9,
+        }
+        calls = []
+        def fake_send(token, chat_id, message, parse_mode=None):
+            calls.append(message)
+            return {"status": "sent", "sent": 1}
+        env = {"TELEGRAM_BOT_TOKEN": "test", "TELEGRAM_CHAT_ID": "chat"}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
+            with patch("meme_researcher.telegram._send_text", side_effect=fake_send):
+                result = send_radar_activity_alerts([row], Path(folder) / "radar.json")
+        self.assertEqual(result["status"], "sent")
+        self.assertIn("代币发行年龄：未知", calls[0])
+        self.assertIn("交易池年龄：30.0 分钟", calls[0])
+
     def test_first_minutes_radar_rejects_weak_buy_side(self):
         import tempfile
         from pathlib import Path
