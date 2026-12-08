@@ -4,7 +4,7 @@ from datetime import datetime, timezone, timedelta
 
 from meme_researcher.telegram import send_candidate_alerts
 
-from meme_researcher.pipeline import analyze_pair, render_markdown, build_launchpad_scanner_status
+from meme_researcher.pipeline import analyze_pair, render_markdown, build_launchpad_scanner_status, merge_launch_metadata
 
 class PipelineTests(unittest.TestCase):
     def test_security_provider_errors_are_scoped_to_one_candidate(self):
@@ -1172,3 +1172,25 @@ class AvePoolEvidenceIsolationTests(unittest.TestCase):
         self.assertEqual(selected, [])
         self.assertEqual(stats["eligible_unindexed"], 0)
         self.assertEqual(stats["expired_or_invalid_timestamp"], 3)
+
+    def test_social_launch_post_provenance_does_not_become_token_creation_time(self):
+        candidate = {
+            "chain": "solana", "token_address": "MintA",
+            "token_created_at_unix": None, "token_age_hours": None,
+        }
+        launch = {
+            "launchpad": "X public-account launch post",
+            "launchpad_created_at": None,
+            "launchpad_discovered_at": "2026-12-08T09:00:00+00:00",
+            "social_signal_kind": "new_launch",
+            "social_signal_handle": "founder",
+            "social_signal_post_url": "https://x.com/founder/status/1",
+            "social_signal_creation_time_note": "帖子发布时间不是代币创建时间",
+        }
+        merged = merge_launch_metadata(candidate, launch)
+        self.assertEqual(merged["social_signal_handle"], "founder")
+        self.assertEqual(merged["social_signal_post_url"], launch["social_signal_post_url"])
+        self.assertIsNone(merged["token_created_at_unix"])
+        self.assertIsNone(merged["token_age_hours"])
+        self.assertEqual(merged["token_creation_time_status"], "unknown")
+
