@@ -7181,7 +7181,7 @@
       "block_number": 138123554,
       "transaction_hash": "0xa8064b2735d4467169cdd46b9d95e0904d0f21651e652c735454fd0b4148bafe",
       "log_index": 457,
-      "discovered_at": 1796722666,
+      "discovered_at": 1796722827,
       "verification_status": "awaiting_market_and_security_checks",
       "sources": [
         "four.meme TokenCreate event"
@@ -7202,7 +7202,7 @@
       "block_number": 138123669,
       "transaction_hash": "0x233f03cce3a2f2ac66c50dbc798bc9d29c1d71ad333407f4adc9e3a22d1f82f6",
       "log_index": 290,
-      "discovered_at": 1796722666,
+      "discovered_at": 1796722827,
       "verification_status": "awaiting_market_and_security_checks",
       "sources": [
         "four.meme TokenCreate event"
@@ -7223,7 +7223,7 @@
       "block_number": 138123674,
       "transaction_hash": "0xb2e67256bcc27b765b0d11fea5e8522af4e4d10975f37acf7ba80670c193ba70",
       "log_index": 440,
-      "discovered_at": 1796722666,
+      "discovered_at": 1796722827,
       "verification_status": "awaiting_market_and_security_checks",
       "sources": [
         "four.meme TokenCreate event"
@@ -7244,7 +7244,7 @@
       "block_number": 138123683,
       "transaction_hash": "0x7c40ed846ffd4889b5650ecc7b747f58638d61a7dff766b216b94f567c0c7b64",
       "log_index": 406,
-      "discovered_at": 1796722666,
+      "discovered_at": 1796722827,
       "verification_status": "awaiting_market_and_security_checks",
       "sources": [
         "four.meme TokenCreate event"
@@ -7265,7 +7265,7 @@
       "block_number": 138123690,
       "transaction_hash": "0xb6fe14b2728899ed03488afd6a31c5d7caef3ce6fb8005d8f44cc2b39fb1df44",
       "log_index": 265,
-      "discovered_at": 1796722666,
+      "discovered_at": 1796722827,
       "verification_status": "awaiting_market_and_security_checks",
       "sources": [
         "four.meme TokenCreate event"
@@ -7286,7 +7286,7 @@
       "block_number": 138123839,
       "transaction_hash": "0x889849c786d127b1dfe09e375fe71600127ee6e423da255706af5c51447f252c",
       "log_index": 447,
-      "discovered_at": 1796722666,
+      "discovered_at": 1796722827,
       "verification_status": "awaiting_market_and_security_checks",
       "sources": [
         "four.meme TokenCreate event"
@@ -7307,7 +7307,7 @@
       "block_number": 138123968,
       "transaction_hash": "0xf20442f44bb5a081f522c32d2f43490ac1ecc60ca45f43bb9eb7e26082debfe5",
       "log_index": 232,
-      "discovered_at": 1796722666,
+      "discovered_at": 1796722827,
       "verification_status": "awaiting_market_and_security_checks",
       "sources": [
         "four.meme TokenCreate event"
@@ -7328,7 +7328,49 @@
       "block_number": 138123971,
       "transaction_hash": "0xb3703ea35df7e97b7ce2aa5afc1e7ef4ec80ae4f317a8b949bc28e143b5c181f",
       "log_index": 68,
-      "discovered_at": 1796722666,
+      "discovered_at": 1796722827,
+      "verification_status": "awaiting_market_and_security_checks",
+      "sources": [
+        "four.meme TokenCreate event"
+      ],
+      "launch_time_source": "bsc_block_timestamp"
+    },
+    "0x8f50a9c9236e1f847fd65bd4cc6f72cbe8bdffff:0x2dd8068d539458d4a491d283924a916ea8b674aecd07f49d3a1e49119dbcc8b0:641": {
+      "chain": "bsc",
+      "launchpad": "four.meme",
+      "token_address": "0x8f50a9c9236e1f847fd65bd4cc6f72cbe8bdffff",
+      "token_name": "The Robot",
+      "token_symbol": "BRIAN",
+      "creator_address": "0x30754d3aba2866ead31ed3643c1e9232a8e61352",
+      "request_id": "103439191",
+      "total_supply_raw": "1000000000000000000000000000",
+      "launch_time": 1796722752,
+      "launch_fee_raw": "0",
+      "block_number": 138124225,
+      "transaction_hash": "0x2dd8068d539458d4a491d283924a916ea8b674aecd07f49d3a1e49119dbcc8b0",
+      "log_index": 641,
+      "discovered_at": 1796722827,
+      "verification_status": "awaiting_market_and_security_checks",
+      "sources": [
+        "four.meme TokenCreate event"
+      ],
+      "launch_time_source": "bsc_block_timestamp"
+    },
+    "0xdcdf3b4de9d5954b48d466bb8ef0a5c677d5ffff:0x4c0269b56eab466603cbc0ec79e6167c143c76c2cf9a6aeeb91f62181ac9b57f:296": {
+      "chain": "bsc",
+      "launchpad": "four.meme",
+      "token_address": "0xdcdf3b4de9d5954b48d466bb8ef0a5c677d5ffff",
+      "token_name": "DacityCoin",
+      "token_symbol": "DCTY",
+      "creator_address": "0x85088b1b12a8fe3fe9c3ffe0bfa745c57c46e4ac",
+      "request_id": "103439192",
+      "total_supply_raw": "1000000000000000000000000000",
+      "launch_time": 1796722755,
+      "launch_fee_raw": "0",
+      "block_number": 138124232,
+      "transaction_hash": "0x4c0269b56eab466603cbc0ec79e6167c143c76c2cf9a6aeeb91f62181ac9b57f",
+      "log_index": 296,
+      "discovered_at": 1796722827,
       "verification_status": "awaiting_market_and_security_checks",
       "sources": [
         "four.meme TokenCreate event"
@@ -7337,5 +7379,5 @@
     }
   },
   "next_block": 137934077,
-  "last_scan_at": 1796722667
+  "last_scan_at": 1796722828
 }
