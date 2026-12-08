@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import os
 import time
 from pathlib import Path
@@ -99,40 +100,96 @@ def fetch_direct_funding_edges(
     max_wallets: int = 5,
     max_signatures_per_wallet: int = 12,
     lookback_seconds: int = 86400,
+    diagnostics: dict[str, Any] | None = None,
 ) -> dict[str, list[dict[str, Any]]]:
-    """Find explicit inbound SOL transfers shortly before launch; bounded public-RPC lookups."""
+    """Find explicit inbound SOL transfers; report bounded-sample gaps, never infer absence."""
+    stats = diagnostics if diagnostics is not None else {}
+    for key in (
+        "wallets_requested", "wallets_checked", "signature_lookup_failures",
+        "invalid_signature_responses", "invalid_signature_rows", "failed_signature_rows",
+        "signatures_returned", "signature_rows_examined", "truncated_signature_pages",
+        "transactions_requested", "transaction_lookup_failures",
+        "invalid_transaction_responses", "failed_onchain_transactions",
+        "inbound_transfer_edges", "errors",
+    ):
+        stats.setdefault(key, 0 if key != "errors" else [])
+    stats["coverage_status"] = "bounded_recent_sample_not_complete"
     try:
         cutoff = float(before_timestamp)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
+        stats["invalid_cutoff_count"] = stats.get("invalid_cutoff_count", 0) + 1
         return {}
     if not (cutoff > 0):
+        stats["invalid_cutoff_count"] = stats.get("invalid_cutoff_count", 0) + 1
         return {}
+    try:
+        wallet_cap = max(0, int(max_wallets))
+        signature_cap = max(1, min(int(max_signatures_per_wallet), 1000))
+        lookback = max(0, int(lookback_seconds))
+    except (TypeError, ValueError, OverflowError):
+        stats["invalid_lookup_limits"] = stats.get("invalid_lookup_limits", 0) + 1
+        return {}
+    wallets = list(dict.fromkeys(str(x).strip() for x in wallet_addresses if str(x).strip()))[:wallet_cap]
+    stats["wallets_requested"] += len(wallets)
     result: dict[str, list[dict[str, Any]]] = {}
-    for wallet in list(dict.fromkeys(str(x).strip() for x in wallet_addresses if str(x).strip()))[:max_wallets]:
+    for wallet in wallets:
         try:
             signatures = rpc_call("getSignaturesForAddress", [
-                wallet, {"limit": max_signatures_per_wallet, "before": None, "until": None, "commitment": "confirmed"},
-            ]) or []
-        except Exception:
+                wallet, {"limit": signature_cap, "before": None, "until": None, "commitment": "confirmed"},
+            ])
+        except Exception as exc:
+            stats["signature_lookup_failures"] += 1
+            stats["errors"].append(f"getSignaturesForAddress:{type(exc).__name__}")
             continue
+        if not isinstance(signatures, list):
+            stats["invalid_signature_responses"] += 1
+            continue
+        stats["wallets_checked"] += 1
+        stats["signatures_returned"] += len(signatures)
+        if len(signatures) >= signature_cap:
+            stats["truncated_signature_pages"] += 1
         edges = []
         for signature_row in signatures:
-            if not isinstance(signature_row, dict) or signature_row.get("err") is not None:
+            stats["signature_rows_examined"] += 1
+            if not isinstance(signature_row, dict):
+                stats["invalid_signature_rows"] += 1
+                continue
+            if signature_row.get("err") is not None:
+                stats["failed_signature_rows"] += 1
                 continue
             block_time = signature_row.get("blockTime")
-            if not isinstance(block_time, (int, float)) or not (cutoff - lookback_seconds <= block_time < cutoff):
-                continue
             signature = signature_row.get("signature")
-            if not signature:
+            if (
+                isinstance(block_time, bool) or not isinstance(block_time, (int, float))
+                or (isinstance(block_time, int) and block_time.bit_length() > 1024)
+                or (isinstance(block_time, float) and not math.isfinite(block_time))
+                or not isinstance(signature, str) or not signature.strip()
+            ):
+                stats["invalid_signature_rows"] += 1
                 continue
+            if not (cutoff - lookback <= block_time < cutoff):
+                continue
+            stats["transactions_requested"] += 1
             try:
                 tx = rpc_call("getTransaction", [
                     signature,
                     {"encoding": "jsonParsed", "commitment": "confirmed", "maxSupportedTransactionVersion": 1},
                 ])
-            except Exception:
+            except Exception as exc:
+                stats["transaction_lookup_failures"] += 1
+                stats["errors"].append(f"getTransaction:{type(exc).__name__}")
                 continue
-            if not isinstance(tx, dict) or (tx.get("meta") or {}).get("err") is not None:
+            if not isinstance(tx, dict) or not isinstance(tx.get("meta"), dict):
+                stats["invalid_transaction_responses"] += 1
+                continue
+            if tx["meta"].get("err") is not None:
+                stats["failed_onchain_transactions"] += 1
+                continue
+            transaction = tx.get("transaction")
+            message = transaction.get("message") if isinstance(transaction, dict) else None
+            instructions = message.get("instructions") if isinstance(message, dict) else None
+            if not isinstance(instructions, list):
+                stats["invalid_transaction_responses"] += 1
                 continue
             for transfer in extract_native_transfers(tx):
                 if transfer["destination"] == wallet:
@@ -141,8 +198,22 @@ def fetch_direct_funding_edges(
                         "timestamp": block_time,
                         "signature": signature,
                     })
+                    stats["inbound_transfer_edges"] += 1
         if edges:
             result[wallet] = edges
+    stats["status"] = (
+        "partial" if stats["signature_lookup_failures"] or stats["invalid_signature_responses"]
+        or stats["transaction_lookup_failures"] or stats["invalid_transaction_responses"]
+        or stats["invalid_signature_rows"] or stats["failed_signature_rows"]
+        or stats["failed_onchain_transactions"] or stats["truncated_signature_pages"]
+        else "sampled_with_edges" if stats["inbound_transfer_edges"]
+        else "sampled_no_transfer_observed" if stats["wallets_checked"]
+        else "unavailable"
+    )
+    stats["note"] = (
+        "仅检查每个钱包最近一页签名和限定时间窗；没有观察到转账不等于没有资金来源，"
+        "页数触顶或 RPC 失败均不能解释为无关联。"
+    )
     return result
 
 
