@@ -1053,3 +1053,89 @@ class AvePoolEvidenceIsolationTests(unittest.TestCase):
         self.assertEqual(report["no_recommendation_digest"]["status"], "test_mode")
         launch_alert.assert_not_called()
         digest.assert_not_called()
+
+
+    def test_launchpad_market_enrichment_is_bounded_and_newest_first(self):
+        from meme_researcher.pipeline import prioritize_launchpad_enrichment
+
+        now = datetime.now(timezone.utc).timestamp()
+
+        def launch(address, chain="bsc", age_seconds=60, source="Four.Meme"):
+            row = {
+                "chain": chain,
+                "token_address": address,
+                "launchpad": source,
+                "launchpad_created_at": now - age_seconds,
+                "sources": [source],
+            }
+            return row
+
+        existing = {
+            "chain": "bsc",
+            "token_address": "ALREADY_INDEXED",
+            "sources": ["DexScreener"],
+        }
+        rows = [
+            launch("BSC_OLD", age_seconds=90 * 60),
+            launch("BSC_MID", age_seconds=30 * 60),
+            launch("BSC_NEW", age_seconds=60),
+            launch("BSC_STALE", age_seconds=3 * 3600),
+            {"chain": "bsc", "token_address": "BSC_NO_TIMESTAMP", "launchpad": "four.meme"},
+            launch("BSC_NEW", age_seconds=60, source="Bags"),
+            launch("ALREADY_INDEXED", age_seconds=20, source="Four.Meme"),
+            launch("SOL_NEW", chain="solana", age_seconds=10, source="Pump.fun"),
+        ]
+
+        selected, stats = prioritize_launchpad_enrichment(
+            rows, [existing], per_chain_limit=2, now_unix=now
+        )
+
+        bsc_selected = {
+            row["token_address"] for row in selected if row["chain"] == "bsc"
+        }
+        self.assertEqual(bsc_selected, {"BSC_NEW", "BSC_MID"})
+        self.assertEqual(
+            {row["token_address"] for row in selected if row["chain"] == "solana"},
+            {"SOL_NEW"},
+        )
+        self.assertEqual(stats["by_chain"]["bsc"]["eligible_unindexed"], 3)
+        self.assertEqual(stats["by_chain"]["bsc"]["selected_for_market_lookup"], 2)
+        self.assertEqual(stats["by_chain"]["bsc"]["deferred_by_budget"], 1)
+        self.assertEqual(stats["already_indexed_merged"], 1)
+        self.assertEqual(stats["duplicate_sources_merged"], 1)
+        self.assertEqual(
+            set(existing["launchpads"]), {"Four.Meme"}
+        )
+        newest = next(row for row in selected if row["token_address"] == "BSC_NEW")
+        self.assertEqual(set(newest["launchpads"]), {"Bags", "Four.Meme"})
+
+    def test_launchpad_enrichment_rejects_old_and_undated_ledger_rows(self):
+        from meme_researcher.pipeline import prioritize_launchpad_enrichment
+
+        now = datetime.now(timezone.utc).timestamp()
+        rows = [
+            {
+                "chain": "bsc",
+                "token_address": "OLD_WITH_DISCOVERY_TIME",
+                "launchpad_created_at": now - 6 * 3600,
+                "launchpad_discovered_at": now - 60,
+                "launchpad": "four.meme",
+            },
+            {
+                "chain": "bsc",
+                "token_address": "OLD_DISCOVERED",
+                "launchpad_discovered_at": now - 3 * 3600,
+                "launchpad": "four.meme",
+            },
+            {
+                "chain": "bsc",
+                "token_address": "NO_TIME",
+                "launchpad": "four.meme",
+            },
+        ]
+        selected, stats = prioritize_launchpad_enrichment(
+            rows, [], per_chain_limit=10, now_unix=now
+        )
+        self.assertEqual(selected, [])
+        self.assertEqual(stats["eligible_unindexed"], 0)
+        self.assertEqual(stats["expired_or_invalid_timestamp"], 3)
