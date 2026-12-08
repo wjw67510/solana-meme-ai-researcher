@@ -5,6 +5,8 @@ import subprocess
 import tempfile
 import unittest
 
+import yaml
+
 
 ROOT = Path(__file__).resolve().parents[1]
 HELPER = ROOT / ".github/scripts/persist-launchpad-state.sh"
@@ -80,6 +82,13 @@ class LaunchpadStatePersistenceWorkflowTests(unittest.TestCase):
         for relative_path, (state_file, message) in WORKFLOWS.items():
             with self.subTest(workflow=relative_path):
                 content = (ROOT / relative_path).read_text(encoding="utf-8")
+                workflow = yaml.load(content, Loader=yaml.BaseLoader)
+                job_name = "listen" if relative_path.endswith("solana-launch-stream.yml") else "scan"
+                job = workflow["jobs"][job_name]
+                self.assertEqual(job["if"], "github.ref_type == 'branch'")
+                persistence_steps = [step for step in job["steps"] if "Persist" in step.get("name", "")]
+                self.assertEqual(len(persistence_steps), 1)
+                self.assertIn(".github/scripts/persist-launchpad-state.sh", persistence_steps[0]["run"])
                 self.assertIn("if: github.ref_type == 'branch'", content)
                 self.assertIn("if: always()", content)
                 self.assertIn('"${GITHUB_REF_NAME}"', content)
@@ -98,6 +107,7 @@ class LaunchpadStatePersistenceWorkflowTests(unittest.TestCase):
         result, calls = self._run_helper({"push_failures": 1})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(sum(call[0] == "push" for call in calls), 2)
+        self.assertEqual([call[0] for call in calls], ["add", "diff", "commit", "ls-remote", "fetch", "rev-parse", "rebase", "push", "ls-remote", "fetch", "rev-parse", "rebase", "push"])
         self.assertIn(["push", "--force-with-lease=refs/heads/feature/dispatch-check:abc123", "origin", "HEAD:refs/heads/feature/dispatch-check"], calls)
         self.assertEqual(sum(call[:2] == ["fetch", "refs/heads/feature/dispatch-check:refs/remotes/origin/feature/dispatch-check"] for call in calls), 2)
         self.assertEqual(sum(call[:2] == ["rebase", "refs/remotes/origin/feature/dispatch-check"] for call in calls), 2)
@@ -108,6 +118,7 @@ class LaunchpadStatePersistenceWorkflowTests(unittest.TestCase):
         abort_index = calls.index(["rebase", "--abort"])
         next_fetch = next(i for i, call in enumerate(calls) if i > abort_index and call[:2] == ["fetch", "refs/heads/feature/dispatch-check:refs/remotes/origin/feature/dispatch-check"])
         self.assertGreater(next_fetch, abort_index)
+        self.assertEqual([call[0] for call in calls], ["add", "diff", "commit", "ls-remote", "fetch", "rev-parse", "rebase", "rebase", "ls-remote", "fetch", "rev-parse", "rebase", "push"])
         self.assertEqual(sum(call[0] == "push" for call in calls), 1)
         self.assertIn(["push", "--force-with-lease=refs/heads/feature/dispatch-check:abc123", "origin", "HEAD:refs/heads/feature/dispatch-check"], calls)
 
