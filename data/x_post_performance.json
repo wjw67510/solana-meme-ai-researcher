@@ -33,9 +33,20 @@
         {
           "observed_at": "2026-12-08T13:44:58.602895+00:00",
           "price_usd": 668.78
+        },
+        {
+          "observed_at": "2026-12-08T13:57:01.193849+00:00",
+          "price_usd": 665.087
         }
       ],
-      "forward_returns": {}
+      "forward_returns": {
+        "5m": {
+          "observed_at": "2026-12-08T13:57:01.193849+00:00",
+          "observed_after_baseline_minutes": 12.04,
+          "price_usd": 665.087,
+          "return_pct": -0.5522
+        }
+      }
     },
     "base|0xb2000000000000000000001e800a7f5189430cd0|base|https://x.com/base/status/2129952368762433970": {
       "chain": "base",
