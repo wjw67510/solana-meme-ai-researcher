@@ -8,6 +8,32 @@ from unittest.mock import patch
 from meme_researcher.telegram import send_candidate_alerts, send_test_message, _money, _token_links, send_golden_leaderboard, send_growth_alerts
 
 
+def _complete_wallet_evidence_candidate(**overrides):
+    candidate = {
+        "wallet_quality_gate": {
+            "passed": True, "evidence_complete": True,
+            "creator_wallet_known": True,
+            "creator_sell_status": "no_creator_sell_in_observed_feed",
+        },
+        "wallet_flow": {
+            "status": "observed",
+            "flow_quality": {
+                "evidence_complete": True,
+                "feed_coverage_status": "provider_attested_complete",
+                "status": "BUY_SIDE_BUILDING",
+                "unique_buyers_5m": 6,
+                "buy_sell_amount_ratio_5m": 1.8,
+                "top_buyer_token_share_5m_pct": 25,
+            },
+            "wallet_behavior": {
+                "creator_sell_status": "no_creator_sell_in_observed_feed",
+            },
+        },
+    }
+    candidate.update(overrides)
+    return candidate
+
+
 class TelegramTests(unittest.TestCase):
     def test_candidate_message_uses_plain_buy_or_no_buy_and_lists_community_links(self):
         from meme_researcher.telegram import _message
@@ -77,6 +103,48 @@ class TelegramTests(unittest.TestCase):
                 result = send_candidate_alerts(report, Path(folder) / "sent.json")
         self.assertEqual(result["status"], "not_configured")
 
+    def test_wallet_evidence_gate_rejects_concentration_sell_pressure_and_unknown_creator(self):
+        from copy import deepcopy
+        from meme_researcher.telegram import _candidate_has_complete_wallet_evidence
+
+        base = {
+            "wallet_quality_gate": {
+                "passed": True, "evidence_complete": True,
+                "creator_wallet_known": True,
+                "creator_sell_status": "no_creator_sell_in_observed_feed",
+            },
+            "wallet_flow": {
+                "status": "observed",
+                "flow_quality": {
+                    "evidence_complete": True,
+                    "feed_coverage_status": "provider_attested_complete",
+                    "status": "BUY_SIDE_BUILDING",
+                    "unique_buyers_5m": 5,
+                    "buy_sell_amount_ratio_5m": 1.5,
+                    "top_buyer_token_share_5m_pct": 25,
+                },
+                "wallet_behavior": {
+                    "creator_sell_status": "no_creator_sell_in_observed_feed",
+                },
+            },
+        }
+        self.assertTrue(_candidate_has_complete_wallet_evidence(base))
+        mutations = (
+            ("top_buyer_token_share_5m_pct", 50),
+            ("unique_buyers_5m", 2),
+            ("buy_sell_amount_ratio_5m", 0.99),
+            ("top_buyer_token_share_5m_pct", float("nan")),
+        )
+        for key, value in mutations:
+            candidate = deepcopy(base)
+            candidate["wallet_flow"]["flow_quality"][key] = value
+            with self.subTest(key=key, value=value):
+                self.assertFalse(_candidate_has_complete_wallet_evidence(candidate))
+
+        creator_sell = deepcopy(base)
+        creator_sell["wallet_flow"]["wallet_behavior"]["creator_sell_status"] = "observed"
+        self.assertFalse(_candidate_has_complete_wallet_evidence(creator_sell))
+
     def test_candidate_alert_rejects_non_strict_or_missing_security_evidence(self):
         rejected = [
             {"chain": "bsc", "token_address": "0x111", "gem_grade": "WATCH",
@@ -86,13 +154,51 @@ class TelegramTests(unittest.TestCase):
             {"chain": "bsc", "token_address": "0x333", "gem_grade": "STRONG_WATCH",
              "trade_action": "可考虑买入", "security_checked": True, "security_complete": True, "security_fresh": False},
         ]
+        wallet_gate_passed_but_coverage_unattested = {
+            "chain": "solana", "token_address": "MintUnattested",
+            "gem_grade": "STRONG_WATCH", "trade_action": "可考虑买入",
+            "security_checked": True, "security_complete": True, "security_fresh": True,
+            "wallet_quality_gate": {
+                "passed": True, "evidence_complete": True,
+                "creator_wallet_known": True,
+                "creator_sell_status": "no_creator_sell_in_observed_feed",
+            },
+            "wallet_flow": {
+                "status": "observed",
+                "flow_quality": {
+                    "evidence_complete": True,
+                    "feed_coverage_status": "unknown_recent_feed_may_be_truncated",
+                    "status": "BUY_SIDE_BUILDING", "unique_buyers_5m": 8,
+                    "buy_sell_amount_ratio_5m": 2.0,
+                    "top_buyer_token_share_5m_pct": 20,
+                },
+                "wallet_behavior": {"creator_sell_status": "no_creator_sell_in_observed_feed"},
+            },
+        }
+        wallet_gate_missing = {
+            "chain": "solana", "token_address": "MintMissingGate",
+            "gem_grade": "STRONG_WATCH", "trade_action": "可考虑买入",
+            "security_checked": True, "security_complete": True, "security_fresh": True,
+            "wallet_flow": {
+                "status": "observed",
+                "flow_quality": {
+                    "evidence_complete": True,
+                    "feed_coverage_status": "provider_attested_complete",
+                    "status": "BUY_SIDE_BUILDING", "unique_buyers_5m": 8,
+                    "buy_sell_amount_ratio_5m": 2.0,
+                    "top_buyer_token_share_5m_pct": 20,
+                },
+                "wallet_behavior": {"creator_sell_status": "no_creator_sell_in_observed_feed"},
+            },
+        }
+        rejected.extend([wallet_gate_passed_but_coverage_unattested, wallet_gate_missing])
         with tempfile.TemporaryDirectory() as folder:
             env = {"TELEGRAM_BOT_TOKEN": "x", "TELEGRAM_CHAT_ID": "1"}
             with patch.dict(os.environ, env):
                 with patch("meme_researcher.telegram.urlopen") as mocked:
                     result = send_candidate_alerts({"decision_summary": {"top_candidates": rejected}}, Path(folder) / "sent.json")
             self.assertEqual(result["status"], "no_strict_golden_candidates")
-            self.assertEqual(result["rejected_non_strict_count"], 3)
+            self.assertEqual(result["rejected_non_strict_count"], 5)
             mocked.assert_not_called()
 
     def test_no_candidates_does_not_send(self):
@@ -129,6 +235,25 @@ class TelegramTests(unittest.TestCase):
                 "gem_score": 82, "gem_grade": "STRONG_WATCH",
                 "trade_action": "可考虑买入", "security_checked": True,
                 "security_complete": True, "security_fresh": True,
+                "wallet_quality_gate": {
+                    "passed": True, "evidence_complete": True,
+                    "creator_wallet_known": True,
+                    "creator_sell_status": "no_creator_sell_in_observed_feed",
+                },
+                "wallet_flow": {
+                    "status": "observed",
+                    "flow_quality": {
+                        "evidence_complete": True,
+                        "feed_coverage_status": "provider_attested_complete",
+                        "status": "BUY_SIDE_BUILDING",
+                        "unique_buyers_5m": 6,
+                        "buy_sell_amount_ratio_5m": 1.8,
+                        "top_buyer_token_share_5m_pct": 25,
+                    },
+                    "wallet_behavior": {
+                        "creator_sell_status": "no_creator_sell_in_observed_feed",
+                    },
+                },
                 "short_window_signal": {"window": "5分钟", "buys": 8, "sells": 2, "buyers": 6, "buy_pressure_pct": 80},
                 "source_count": 2, "sources": ["DexScreener", "GeckoTerminal"],
                 "reasons": ["5分钟买盘较强"], "objections": ["合约安全尚未验证"],
@@ -384,11 +509,11 @@ class NoRecommendationDigestTests(unittest.TestCase):
 
 
     def test_candidate_alert_rejects_missing_or_malformed_scan_timestamp(self):
-        candidate = {
-            "chain": "solana", "token_address": "MintFresh", "gem_grade": "STRONG_WATCH",
-            "trade_action": "可考虑买入", "security_checked": True,
-            "security_complete": True, "security_fresh": True,
-        }
+        candidate = _complete_wallet_evidence_candidate(
+            chain="solana", token_address="MintFresh", gem_grade="STRONG_WATCH",
+            trade_action="可考虑买入", security_checked=True,
+            security_complete=True, security_fresh=True,
+        )
         env = {"TELEGRAM_BOT_TOKEN": "x", "TELEGRAM_CHAT_ID": "1"}
         for report in (
             {"decision_summary": {"top_candidates": [candidate]}},
@@ -404,11 +529,11 @@ class NoRecommendationDigestTests(unittest.TestCase):
 
     def test_candidate_alert_rejects_old_and_future_scan_timestamps(self):
         from datetime import datetime, timezone, timedelta
-        candidate = {
-            "chain": "solana", "token_address": "MintFresh", "gem_grade": "STRONG_WATCH",
-            "trade_action": "可考虑买入", "security_checked": True,
-            "security_complete": True, "security_fresh": True,
-        }
+        candidate = _complete_wallet_evidence_candidate(
+            chain="solana", token_address="MintFresh", gem_grade="STRONG_WATCH",
+            trade_action="可考虑买入", security_checked=True,
+            security_complete=True, security_fresh=True,
+        )
         now = datetime.now(timezone.utc)
         env = {"TELEGRAM_BOT_TOKEN": "x", "TELEGRAM_CHAT_ID": "1"}
         for generated in (now - timedelta(minutes=16), now + timedelta(minutes=3)):
@@ -443,11 +568,11 @@ class NoRecommendationDigestTests(unittest.TestCase):
         from meme_researcher.telegram import send_candidate_alerts
 
         generated = datetime(2026, 12, 7, 12, 0, 0, tzinfo=timezone.utc)
-        candidate = {
-            "chain": "solana", "gem_grade": "STRONG_WATCH",
-            "trade_action": "可考虑买入", "security_checked": True,
-            "security_complete": True, "security_fresh": True,
-        }
+        candidate = _complete_wallet_evidence_candidate(
+            chain="solana", gem_grade="STRONG_WATCH",
+            trade_action="可考虑买入", security_checked=True,
+            security_complete=True, security_fresh=True,
+        )
         report = {
             "generated_at": generated.isoformat(),
             "decision_summary": {"top_candidates": [
