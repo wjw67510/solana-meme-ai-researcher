@@ -190,6 +190,9 @@ def _holder_distribution(rows: Any) -> dict[str, Any]:
             excluded += 1
             continue
         raw = row.get("percent")
+        if isinstance(raw, bool):
+            invalid += 1
+            continue
         try:
             value = float(raw)
         except (TypeError, ValueError, OverflowError):
@@ -201,6 +204,9 @@ def _holder_distribution(rows: Any) -> dict[str, Any]:
         eligible.append(value)
     eligible.sort(reverse=True)
     top10 = round(sum(eligible[:10]) * 100, 2) if len(eligible) >= 10 else None
+    if top10 is not None and top10 > 100:
+        invalid += 1
+        top10 = None
     status = "complete" if len(eligible) >= 10 and invalid == 0 else (
         "partial_invalid_rows" if invalid else "insufficient_economic_holders"
     )
