@@ -689,10 +689,39 @@ def send_launchpad_discovery_alerts(results: list[dict[str, Any]], state_path: P
         address = str(row.get("token_address") or "").strip()
         if not chain or not address:
             continue
+        # Pipeline rows often carry the provider's launch timestamp rather
+        # than a precomputed token_age_hours. Derive age here so genuine
+        # first-party discoveries are not silently dropped from observation alerts.
+        raw_age = row.get("token_age_hours")
         try:
-            age = float(row.get("token_age_hours"))
+            age = float(raw_age) if raw_age is not None else float("nan")
         except (TypeError, ValueError, OverflowError):
-            continue
+            age = float("nan")
+        if not math.isfinite(age):
+            created = row.get("launchpad_created_at")
+            created_at: datetime | None = None
+            try:
+                if isinstance(created, (int, float)) and not isinstance(created, bool):
+                    stamp = float(created)
+                    if stamp > 10_000_000_000:
+                        stamp /= 1000.0
+                    created_at = datetime.fromtimestamp(stamp, tz=timezone.utc)
+                elif isinstance(created, str) and created.strip():
+                    raw_created = created.strip()
+                    try:
+                        stamp = float(raw_created)
+                        if stamp > 10_000_000_000:
+                            stamp /= 1000.0
+                        created_at = datetime.fromtimestamp(stamp, tz=timezone.utc)
+                    except ValueError:
+                        created_at = datetime.fromisoformat(raw_created.replace("Z", "+00:00"))
+                        if created_at.tzinfo is None:
+                            created_at = created_at.replace(tzinfo=timezone.utc)
+            except (TypeError, ValueError, OverflowError, OSError):
+                created_at = None
+            if created_at is None:
+                continue
+            age = (now - created_at.astimezone(timezone.utc)).total_seconds() / 3600.0
         if not math.isfinite(age) or age < 0 or age > 2:
             continue
         key = f"{chain}:{address.lower()}"
