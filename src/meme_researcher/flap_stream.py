@@ -170,23 +170,30 @@ def _save_state(path: Path, state: dict[str, Any]) -> None:
     path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-async def run_stream(state_path: Path, duration_seconds: int = 480) -> dict[str, Any]:
+async def run_stream(
+    state_path: Path,
+    duration_seconds: int = 480,
+    monotonic_provider: Callable[[], float] | None = None,
+    now_provider: Callable[[], float] | None = None,
+) -> dict[str, Any]:
+    monotonic = monotonic_provider or time.monotonic
+    wall_clock = now_provider or time.time
     token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
     if not token or not chat_id:
         return {"status": "not_configured", "events": 0, "alerts": 0}
     state = _load_state(state_path)
-    deadline = time.monotonic() + max(15, duration_seconds)
+    deadline = monotonic() + max(15, duration_seconds)
     events = alerts = 0
     last_error = None
-    while time.monotonic() < deadline:
+    while monotonic() < deadline:
         try:
             async with websockets.connect(
                 STREAM_URL, open_timeout=12, close_timeout=4,
                 ping_interval=20, ping_timeout=20, max_size=2**20,
             ) as socket:
-                while time.monotonic() < deadline:
-                    remaining = max(1, deadline - time.monotonic())
+                while monotonic() < deadline:
+                    remaining = max(1, deadline - monotonic())
                     try:
                         raw = await asyncio.wait_for(socket.recv(), timeout=remaining)
                     except asyncio.TimeoutError:
@@ -207,14 +214,14 @@ async def run_stream(state_path: Path, duration_seconds: int = 480) -> dict[str,
                         if key in state:
                             continue
                     else:
-                        formatted = record_trade_event(state, event)
-                        prune_state(state)
+                        formatted = record_trade_event(state, event, now=wall_clock())
+                        prune_state(state, now=wall_clock())
                         _save_state(state_path, state)
                         if not formatted:
                             continue
                         detail, address = formatted
                         protocol = str(event.get("launchpad") or event.get("protocol") or "").upper()
-                        key = f"activity:{protocol}:{address.lower()}:{int(time.time() // 1800)}"
+                        key = f"activity:{protocol}:{address.lower()}:{int(wall_clock() // 1800)}"
                         if key in state:
                             continue
                     first = _send_text(token, chat_id, detail)
@@ -235,9 +242,9 @@ async def run_stream(state_path: Path, duration_seconds: int = 480) -> dict[str,
                         "protocol": protocol,
                         "type": event.get("type", "activity"),
                         "timestamp": event.get("timestamp"),
-                        "recorded_at": time.time(),
+                        "recorded_at": wall_clock(),
                     }
-                    prune_state(state)
+                    prune_state(state, now=wall_clock())
                     _save_state(state_path, state)
                     alerts += 2
         except asyncio.CancelledError:
@@ -245,7 +252,7 @@ async def run_stream(state_path: Path, duration_seconds: int = 480) -> dict[str,
         except Exception as exc:
             last_error = f"{type(exc).__name__}: {str(exc)[:180]}"
             await asyncio.sleep(min(8, max(1, deadline - time.monotonic())))
-    prune_state(state)
+    prune_state(state, now=wall_clock())
     _save_state(state_path, state)
     return {"status": "completed" if not last_error else "completed_with_warnings", "events": events, "alerts": alerts, "error": last_error}
 
