@@ -5,7 +5,7 @@ from pathlib import Path
 from urllib.parse import parse_qs
 from unittest.mock import patch
 
-from meme_researcher.telegram import send_candidate_alerts, send_test_message, _money, _token_links, send_golden_leaderboard
+from meme_researcher.telegram import send_candidate_alerts, send_test_message, _money, _token_links, send_golden_leaderboard, send_supply_scarcity_alerts
 
 
 def _complete_wallet_evidence_candidate(**overrides):
@@ -49,6 +49,29 @@ class TelegramTests(unittest.TestCase):
         self.assertIn("LP锁仓比例未知", message)
         self.assertIn("社区活跃度尚未核验", message)
         self.assertIn("https://github.com/example/project", message)
+
+    def test_low_supply_alert_sends_once_per_exact_contract(self):
+        from datetime import datetime, timezone
+        report = {
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "supply_scarcity_watchlist": [{
+                "chain": "solana", "token_symbol": "SCARCE", "token_address": "MintScarce",
+                "total_supply": 2_100_000, "circulating_supply": 1_000_000,
+                "circulating_supply_pct": 47.619, "supply_mintable": False,
+                "supply_source": "AVE", "market_cap_usd": 100000, "fdv_usd": 210000,
+            }],
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder) / "supply.json"
+            with patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "token", "TELEGRAM_CHAT_ID": "chat"}):
+                with patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as sender:
+                    first = send_supply_scarcity_alerts(report, state)
+                    second = send_supply_scarcity_alerts(report, state)
+        self.assertEqual(first["status"], "sent")
+        self.assertEqual(first["alerted_count"], 1)
+        self.assertEqual(second["status"], "already_sent_or_no_supply_candidates")
+        self.assertEqual(sender.call_count, 1)
+        self.assertIn("不是买入指令", sender.call_args.args[2])
 
     def test_missing_secrets_does_not_send(self):
         report = {"decision_summary": {"top_candidates": [{"chain": "solana", "token_address": "abc"}]}}
