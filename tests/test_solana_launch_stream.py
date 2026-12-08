@@ -374,6 +374,31 @@ class PendingLaunchSignatureRetryTests(unittest.TestCase):
         self.assertEqual(result["remaining"], 1)
         self.assertEqual(state["pending_launch_signatures"][PUMP_PROGRAM], ["s3"])
 
+    def test_pending_retry_summary_counts_unrecognized_persisted_queue_entries(self):
+        from meme_researcher.solana_launch_stream import replay_pending_launch_signatures
+        state = {"pending_launch_signatures": {
+            PUMP_PROGRAM: ["known-1"],
+            "retired-program-id": ["legacy-1", "legacy-2"],
+        }}
+        attempted = []
+        def extractor(signature, program):
+            attempted.append((signature, program))
+            return []
+        result = replay_pending_launch_signatures(
+            state, (PUMP_PROGRAM,), extractor=extractor
+        )
+        self.assertEqual(attempted, [("known-1", PUMP_PROGRAM)])
+        self.assertEqual(result["queued_before"], 3)
+        self.assertEqual(result["attempted"], 1)
+        self.assertEqual(result["remaining"], 2)
+        self.assertEqual(result["remaining_by_program"], {
+            "retired-program-id": 2,
+        })
+        self.assertEqual(result["unrecognized_programs"], ["retired-program-id"])
+        self.assertEqual(state["pending_launch_signatures"]["retired-program-id"],
+                         ["legacy-1", "legacy-2"])
+
+
     def test_pending_launch_queue_rejects_empty_and_caps_duplicates(self):
         from meme_researcher.solana_launch_stream import queue_pending_launch_signature
         state = {}
