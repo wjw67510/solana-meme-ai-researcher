@@ -79,6 +79,13 @@ def discover_market_tokens(limit_per_chain: int = 50) -> tuple[list[dict[str, An
                 continue
             key = (chain, normalize_chain_address(chain, address))
             created = row.get("created_at") or row.get("launch_at")
+            raw_change_24h = (
+                row.get("token_price_change_24h")
+                if row.get("token_price_change_24h") is not None
+                else row.get("price_change_24h")
+            )
+            change_24h_value = _strict_num(raw_change_24h)
+            change_24h_invalid = raw_change_24h not in (None, "") and change_24h_value is None
             item = merged.get(key)
             if item is None:
                 item = {
@@ -86,18 +93,19 @@ def discover_market_tokens(limit_per_chain: int = 50) -> tuple[list[dict[str, An
                     "token_address": address,
                     "token_name": row.get("name") or row.get("token_name") or "Unknown",
                     "token_symbol": row.get("symbol") or "N/A",
-                    "price_usd": row.get("current_price_usd") or row.get("price"),
-                    "liquidity_usd": _num(row.get("main_pair_tvl") or row.get("tvl")),
-                    "volume_24h_usd": _num(row.get("token_tx_volume_usd_24h") or row.get("tx_volume_u_24h")),
-                    "buys_24h": int(_num(row.get("token_buy_tx_count_24h") or row.get("buy_tx_count_24h"))),
-                    "sells_24h": int(_num(row.get("token_sell_tx_count_24h") or row.get("sell_tx_count_24h"))),
-                    "price_change_1h_pct": _num(row.get("token_price_change_1h") or row.get("price_change_1h")),
-                    "price_change_24h_pct": _num(row.get("token_price_change_24h") or row.get("price_change_24h")),
-                    "fdv_usd": _num(row.get("fdv")),
-                    "market_cap_usd": _num(row.get("market_cap") or row.get("market_cap_usd")),
+                    "price_usd": _strict_num(row.get("current_price_usd") if row.get("current_price_usd") is not None else row.get("price")),
+                    "liquidity_usd": _strict_num(row.get("main_pair_tvl") if row.get("main_pair_tvl") is not None else row.get("tvl")),
+                    "volume_24h_usd": _strict_num(row.get("token_tx_volume_usd_24h") if row.get("token_tx_volume_usd_24h") is not None else row.get("tx_volume_u_24h")),
+                    "buys_24h": _strict_count(row.get("token_buy_tx_count_24h") if row.get("token_buy_tx_count_24h") is not None else row.get("buy_tx_count_24h")),
+                    "sells_24h": _strict_count(row.get("token_sell_tx_count_24h") if row.get("token_sell_tx_count_24h") is not None else row.get("sell_tx_count_24h")),
+                    "price_change_1h_pct": _strict_num(row.get("token_price_change_1h") if row.get("token_price_change_1h") is not None else row.get("price_change_1h")),
+                    "price_change_24h_pct": change_24h_value,
+                    "ave_price_change_24h_invalid": change_24h_invalid,
+                    "fdv_usd": _strict_num(row.get("fdv")),
+                    "market_cap_usd": _strict_num(row.get("market_cap") if row.get("market_cap") is not None else row.get("market_cap_usd")),
                     "pool_age_hours": None,  # AVE token listing time is not verified pool creation time
                     "ave_listing_age_hours": _age_hours(created),
-                    "holders": int(_num(row.get("holders"))),
+                    "holders": _strict_count(row.get("holders")),
                     "ave_created_at": created,
                     "ave_source_topics": [],
                     "research_score": 0,
@@ -109,14 +117,18 @@ def discover_market_tokens(limit_per_chain: int = 50) -> tuple[list[dict[str, An
             item["ave_source_topics"].append(topic)
             # Keep the freshest non-empty board values without erasing known values.
             for field, value in (
-                ("price_usd", row.get("current_price_usd") or row.get("price")),
-                ("liquidity_usd", _num(row.get("main_pair_tvl") or row.get("tvl"))),
-                ("volume_24h_usd", _num(row.get("token_tx_volume_usd_24h") or row.get("tx_volume_u_24h"))),
-                ("price_change_24h_pct", _num(row.get("token_price_change_24h") or row.get("price_change_24h"))),
-                ("market_cap_usd", _num(row.get("market_cap") or row.get("market_cap_usd"))),
+                ("price_usd", _strict_num(row.get("current_price_usd") if row.get("current_price_usd") is not None else row.get("price"))),
+                ("liquidity_usd", _strict_num(row.get("main_pair_tvl") if row.get("main_pair_tvl") is not None else row.get("tvl"))),
+                ("volume_24h_usd", _strict_num(row.get("token_tx_volume_usd_24h") if row.get("token_tx_volume_usd_24h") is not None else row.get("tx_volume_u_24h"))),
+                ("price_change_24h_pct", change_24h_value),
+                ("market_cap_usd", _strict_num(row.get("market_cap") if row.get("market_cap") is not None else row.get("market_cap_usd"))),
             ):
-                if value not in (None, "", 0, 0.0):
+                if value is not None:
                     item[field] = value
+            if change_24h_invalid:
+                item["ave_price_change_24h_invalid"] = True
+            else:
+                item.setdefault("ave_price_change_24h_invalid", False)
             counts[chain] += 1
     return list(merged.values()), errors
 
@@ -131,11 +143,48 @@ def fetch_contract_risk(token_address: str, chain: str) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
-def _num(value: Any) -> float:
+def _strict_num(value: Any) -> float | None:
+    """Parse provider numbers without converting missing, booleans or invalid data to zero."""
+    if value is None or value == "" or isinstance(value, bool):
+        return None
     try:
-        return float(value or 0)
-    except (TypeError, ValueError):
-        return 0.0
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _strict_count(value: Any) -> int | None:
+    """Accept exact, finite, non-negative provider counts within a defensive upper bound."""
+    from decimal import Decimal, InvalidOperation
+
+    maximum = 1_000_000_000_000_000
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        if isinstance(value, int):
+            return value if 0 <= value <= maximum else None
+        if isinstance(value, float):
+            if not math.isfinite(value) or not value.is_integer() or value < 0 or value > maximum:
+                return None
+            return int(value)
+        parsed = Decimal(str(value).strip())
+        if (
+            not parsed.is_finite()
+            or parsed < 0
+            or parsed > Decimal(maximum)
+            or parsed != parsed.to_integral_value()
+        ):
+            return None
+        return int(parsed)
+    except (InvalidOperation, TypeError, ValueError, OverflowError):
+        return None
+
+
+def _num(value: Any) -> float:
+    """Legacy zero-default parser for display-only summaries."""
+    parsed = _strict_num(value)
+    return parsed if parsed is not None else 0.0
 
 
 def _age_hours(timestamp: Any) -> float | None:

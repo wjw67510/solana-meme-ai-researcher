@@ -25,6 +25,18 @@ def _first(mapping: dict[str, Any], *keys: str) -> Any:
     return None
 
 
+def _strict_finite_number(value: Any) -> float | None:
+    """Reject boolean, malformed and non-finite provider numbers."""
+    import math
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) else None
+
+
 def fetch_goplus_security(chain: str, address: str, get_json) -> dict[str, Any]:
     """Read-only, keyless GoPlus token-security lookup for EVM chains."""
     chain_id = EVM_CHAIN_IDS.get(str(chain).lower())
@@ -70,11 +82,8 @@ def fetch_goplus_security(chain: str, address: str, get_json) -> dict[str, Any]:
         for lp in lp_rows:
             if not isinstance(lp, dict):
                 continue
-            raw_pct = _first(lp, "percent", "percentage")
-            try:
-                pct = float(raw_pct) * 100 if raw_pct is not None else None
-            except (TypeError, ValueError):
-                pct = None
+            raw_pct = _strict_finite_number(_first(lp, "percent", "percentage"))
+            pct = raw_pct * 100 if raw_pct is not None and raw_pct >= 0 else None
             if pct is not None and pct >= 0:
                 lp_total += pct
             lock_value = _first(lp, "is_locked", "locked")
@@ -82,12 +91,9 @@ def fetch_goplus_security(chain: str, address: str, get_json) -> dict[str, Any]:
                 known_lock_rows += 1
                 if _truthy(lock_value) and pct is not None:
                     locked_total += pct
-            burn_value = _first(lp, "burn_ratio", "burn_percent")
-            try:
-                if burn_value is not None:
-                    burned_total += float(burn_value) * (100 if float(burn_value) <= 1 else 1)
-            except (TypeError, ValueError):
-                pass
+            burn_value = _strict_finite_number(_first(lp, "burn_ratio", "burn_percent"))
+            if burn_value is not None and burn_value >= 0:
+                burned_total += burn_value * (100 if burn_value <= 1 else 1)
         lp_analysis = {
             "rows": len(lp_rows),
             "lp_share_pct": round(lp_total, 4) if lp_total else None,
@@ -99,24 +105,16 @@ def fetch_goplus_security(chain: str, address: str, get_json) -> dict[str, Any]:
             "note": "按 GoPlus 返回的 LP holder 行统计；不代表锁仓合约已独立审计，也不证明流动性永久不可撤回。",
         }
 
-    creator_percent = _first(row, "creator_percent", "creator_percentage")
+    creator_percent = _strict_finite_number(_first(row, "creator_percent", "creator_percentage"))
     if creator_percent is not None:
-        try:
-            creator_percent = float(creator_percent)
-            # GoPlus EVM percentages are ratios (0..1); AVE's normalized field
-            # is expressed in percentage points (0..100).
-            if 0 <= creator_percent <= 1:
-                creator_percent *= 100
-        except (TypeError, ValueError):
-            pass
+        # GoPlus EVM percentages are ratios (0..1); AVE's normalized field
+        # is expressed in percentage points (0..100).
+        if 0 <= creator_percent <= 1:
+            creator_percent *= 100
 
-    def percentage_points(value: Any) -> Any:
-        if value in (None, ""):
-            return None
-        try:
-            return float(value) * 100
-        except (TypeError, ValueError):
-            return value
+    def percentage_points(value: Any) -> float | None:
+        parsed = _strict_finite_number(value)
+        return parsed * 100 if parsed is not None else None
 
     normalized = {
         "is_honeypot": _first(row, "is_honeypot", "honeypot"),
@@ -145,8 +143,13 @@ def fetch_goplus_security(chain: str, address: str, get_json) -> dict[str, Any]:
     missing = [key for key in required if normalized.get(key) is None]
     if not isinstance(normalized_holders, list) or len(normalized_holders) < 10:
         missing.append("token_holders_rank（不足10条持有人记录）")
-    elif any(not isinstance(item, dict) or item.get("percent") is None for item in normalized_holders[:10]):
-        missing.append("token_holders_rank.percent（前10持有人比例不完整）")
+    elif any(
+        not isinstance(item, dict)
+        or _strict_finite_number(item.get("percent")) is None
+        or _strict_finite_number(item.get("percent")) < 0
+        for item in normalized_holders[:10]
+    ):
+        missing.append("token_holders_rank.percent（前10持有人比例不完整或格式无效）")
     return {
         "provider": "GoPlus",
         "status": "complete" if not missing else "partial",

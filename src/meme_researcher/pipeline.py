@@ -163,6 +163,10 @@ def merge_ave_market_fields(existing: dict[str, Any], candidate: dict[str, Any])
     if isinstance(candidate_topics, list):
         topics.extend(candidate_topics)
     existing["ave_source_topics"] = sorted(set(str(value) for value in topics if value))
+    if candidate.get("ave_price_change_24h_invalid") is True:
+        existing["ave_price_change_24h_invalid"] = True
+    else:
+        existing.setdefault("ave_price_change_24h_invalid", False)
 
     for source_field, target_field in (
         ("price_usd", "ave_price_usd"),
@@ -1209,18 +1213,35 @@ def run_research(limit: int = 30) -> dict[str, Any]:
                        "missing_fields": value.get("missing_fields") or value.get("ave_security_missing_fields") or []}
                 for name, value in provider_results
             }
+            # A GoPlus adapter-level "complete" flag is insufficient unless the
+            # normalized permission and holder fields also pass our shared audit.
+            gp_complete = (
+                _provider_bool(gp.get("complete"))
+                and _provider_bool(gp_summary.get("ave_security_complete"))
+            )
+            if gp:
+                gp_missing = sorted(set(
+                    (gp.get("missing_fields") or [])
+                    + (gp_summary.get("ave_security_missing_fields") or [])
+                ))
+                candidate["security_provider_results"]["GoPlus"] = {
+                    "status": "complete" if gp_complete else "partial",
+                    "complete": gp_complete,
+                    "missing_fields": gp_missing,
+                }
             candidate["ave_risk_checked"] = any(
                 _provider_bool(value.get("checked")) or _provider_bool(value.get("ave_risk_checked"))
                 for _, value in provider_results
             )
             candidate["ave_security_complete"] = (
-                _provider_bool(ave.get("ave_security_complete")) or _provider_bool(gp.get("complete"))
+                _provider_bool(ave.get("ave_security_complete")) or gp_complete
             )
             missing_sets = []
             if ave:
                 missing_sets.append(ave.get("ave_security_missing_fields") or [])
             if gp:
                 missing_sets.append(gp.get("missing_fields") or [])
+                missing_sets.append(gp_summary.get("ave_security_missing_fields") or [])
             if not ave and not gp:
                 missing_sets.append(["AVE/GoPlus 均未取得完整合约权限与持有人报告"])
             candidate["ave_security_missing_fields"] = sorted(set(
