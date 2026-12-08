@@ -842,6 +842,12 @@ def classify_radar(x: dict[str, Any]) -> dict[str, Any]:
         if token_age is None:
             stage, label = "DATA_PENDING", "发行时间与池龄待核实"
             reasons = ["没有可验证的发行时间或交易池创建时间；保留数据待核，不进入买入推荐"]
+        elif token_age < (1 / 60):
+            stage, label = "ULTRA_NEW_PRECHECK", "已确认新发行（0–1分钟，交易池待核）"
+            reasons = ["发行事件已核实，立即检查合约与创建者；真实交易池年龄尚未确认，不发买入指令"]
+        elif token_age < 0.25:
+            stage, label = "LAUNCH_PENDING_POOL", "新发行待交易池核验（1–15分钟）"
+            reasons = ["发行事件已核实，优先完成合约安全预检并等待真实交易池；池龄未知时不得进入买入推荐"]
         elif token_age < 0.5:
             stage, label = "NEW_TOKEN_RADAR", "新币早期发现（发行源时间）"
             reasons = ["发行源时间显示项目刚出现；交易池年龄仍未知，只进入观察，不直接推荐"]
@@ -890,9 +896,9 @@ def classify_radar(x: dict[str, Any]) -> dict[str, Any]:
 
 def build_radar_summary(results: list[dict[str, Any]]) -> dict[str, Any]:
     stages = (
-        "ULTRA_NEW_PRECHECK", "FAST_EARLY", "NEW_TOKEN_RADAR", "EARLY_ACTIVE",
-        "WATCH_NEEDS_DATA", "WATCH_ONLY", "DATA_PENDING",
-        "OUT_OF_RECOMMENDATION", "OUT_OF_WINDOW",
+        "ULTRA_NEW_PRECHECK", "LAUNCH_PENDING_POOL", "FAST_EARLY",
+        "NEW_TOKEN_RADAR", "EARLY_ACTIVE", "WATCH_NEEDS_DATA",
+        "WATCH_ONLY", "DATA_PENDING", "OUT_OF_RECOMMENDATION", "OUT_OF_WINDOW",
     )
     by_chain: dict[str, dict[str, int]] = {}
     totals = {stage: 0 for stage in stages}
