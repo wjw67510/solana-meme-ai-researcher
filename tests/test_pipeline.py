@@ -76,8 +76,12 @@ class PipelineTests(unittest.TestCase):
              "liquidity_usd": 9_000_000, "volume_24h_usd": 90_000_000},
             {"chain": "solana", "token_address": "UNKNOWN", "pool_age_hours": None,
              "liquidity_usd": 8_000_000, "volume_24h_usd": 80_000_000},
-            {"chain": "solana", "token_address": "TOO_NEW", "pool_age_hours": 0.1,
-             "liquidity_usd": 7_000_000, "volume_24h_usd": 70_000_000},
+            {"chain": "solana", "token_address": "NEWBORN", "pool_age_hours": 0.02,
+             "liquidity_usd": 7_000_000, "volume_5m_usd": 20_000, "buyers_5m": 20,
+             "buys_5m": 40, "volume_24h_usd": 70_000_000},
+            {"chain": "solana", "token_address": "FAST_EARLY", "pool_age_hours": 0.1,
+             "liquidity_usd": 80_000, "volume_5m_usd": 8_000, "buyers_5m": 15,
+             "buys_5m": 20, "volume_24h_usd": 35_000},
             {"chain": "solana", "token_address": "EARLY_LIQUID", "pool_age_hours": 0.6,
              "liquidity_usd": 100_000, "volume_24h_usd": 50_000},
             {"chain": "solana", "token_address": "EARLY_FRESH", "pool_age_hours": 0.3,
@@ -90,6 +94,8 @@ class PipelineTests(unittest.TestCase):
         selected = select_security_targets(rows, per_chain_limit=5)
         identities = {(row["chain"], row["token_address"]) for row in selected}
         self.assertEqual(identities, {
+            ("solana", "NEWBORN"),
+            ("solana", "FAST_EARLY"),
             ("solana", "EARLY_FRESH"),
             ("solana", "EARLY_LIQUID"),
             ("bsc", "BSC_EARLY"),
