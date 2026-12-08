@@ -284,6 +284,7 @@ def update_golden_tracker(
 
     return {
         "status": "ok",
+        "updated_at": now.isoformat(),
         "tracked_tokens": len(tokens),
         "new_tokens": new_count,
         "cohort_count_24h": len(cohort),
