@@ -529,11 +529,11 @@ class NoRecommendationDigestTests(unittest.TestCase):
 
     def test_candidate_alert_rejects_old_and_future_scan_timestamps(self):
         from datetime import datetime, timezone, timedelta
-        candidate = {
-            "chain": "solana", "token_address": "MintFresh", "gem_grade": "STRONG_WATCH",
-            "trade_action": "可考虑买入", "security_checked": True,
-            "security_complete": True, "security_fresh": True,
-        }
+        candidate = _complete_wallet_evidence_candidate(
+            chain="solana", token_address="MintFresh", gem_grade="STRONG_WATCH",
+            trade_action="可考虑买入", security_checked=True,
+            security_complete=True, security_fresh=True,
+        )
         now = datetime.now(timezone.utc)
         env = {"TELEGRAM_BOT_TOKEN": "x", "TELEGRAM_CHAT_ID": "1"}
         for generated in (now - timedelta(minutes=16), now + timedelta(minutes=3)):
