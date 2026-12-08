@@ -135,9 +135,8 @@ class DurableFollowupTelegramTests(unittest.TestCase):
 
 class DurableGitHubCheckpointTests(unittest.TestCase):
     def test_checkpoint_uses_main_contents_api_and_stores_exact_state(self):
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "recommendation_tracker.json"
-            state = {"recommendations": [{"token_address": "MintA", "pending": True}]}
+        path = Path.cwd() / "data" / "recommendation_tracker.json"
+        state = {"recommendations": [{"token_address": "MintA", "pending": True}]}
             get_body = json.dumps({"sha": "existing-file-sha"}).encode("utf-8")
             with patch.dict(os.environ, {
                 "GITHUB_REPOSITORY": "wjw67510/solana-meme-ai-researcher",
@@ -163,9 +162,8 @@ class DurableGitHubCheckpointTests(unittest.TestCase):
             self.assertEqual(restored, state)
 
     def test_checkpoint_retries_content_conflict_with_fresh_sha(self):
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "recommendation_tracker.json"
-            state = {"pending": ["risk-a"]}
+        path = Path.cwd() / "data" / "recommendation_tracker.json"
+        state = {"pending": ["risk-a"]}
             conflict = HTTPError("https://api.github.com", 409, "conflict", {}, None)
             get_old = _FakeResponse(json.dumps({"sha": "old-sha"}).encode("utf-8"))
             get_new = _FakeResponse(json.dumps({"sha": "new-sha"}).encode("utf-8"))
@@ -185,9 +183,8 @@ class DurableGitHubCheckpointTests(unittest.TestCase):
             self.assertEqual(json.loads(second_put.data.decode("utf-8"))["sha"], "new-sha")
 
     def test_checkpoint_refuses_non_main_or_missing_credentials(self):
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "state.json"
-            with patch.dict(os.environ, {
+        path = Path.cwd() / "data" / "state.json"
+        with patch.dict(os.environ, {
                 "GITHUB_REPOSITORY": "wjw67510/solana-meme-ai-researcher",
                 "GITHUB_TOKEN": "test-token",
                 "GITHUB_REF": "refs/heads/feature/test",
