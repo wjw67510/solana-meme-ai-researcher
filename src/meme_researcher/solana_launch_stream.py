@@ -202,6 +202,7 @@ def fetch_direct_funding_edges(
     stats["status"] = (
         "partial" if stats["signature_lookup_failures"] or stats["invalid_signature_responses"]
         or stats["transaction_lookup_failures"] or stats["invalid_transaction_responses"]
+        or stats["invalid_signature_rows"] or stats["failed_signature_rows"]
         or stats["failed_onchain_transactions"] or stats["truncated_signature_pages"]
         else "sampled_with_edges" if stats["inbound_transfer_edges"]
         else "sampled_no_transfer_observed" if stats["wallets_checked"]
