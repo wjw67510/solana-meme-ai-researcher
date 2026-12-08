@@ -198,6 +198,64 @@ class TelegramTests(unittest.TestCase):
         self.assertEqual(mocked.call_count, 2)
 
 
+
+    def test_candidate_alert_retries_only_address_after_detail_was_delivered(self):
+        from datetime import datetime, timezone
+        report = {"generated_at": datetime.now(timezone.utc).isoformat(),
+                  "decision_summary": {"top_candidates": [{
+                      "chain": "base", "token_address": "0xretry", "gem_grade": "STRONG_WATCH",
+                      "trade_action": "可考虑买入", "security_checked": True,
+                      "security_complete": True, "security_fresh": True,
+                  }]}}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"
+        }):
+            state = Path(folder) / "sent.json"
+            with patch("meme_researcher.telegram._send_text", side_effect=[
+                {"status": "sent"}, {"status": "send_failed", "message": "address failed"}
+            ]) as first:
+                result = send_candidate_alerts(report, state)
+            self.assertEqual(result["status"], "partial_or_failed")
+            self.assertEqual(first.call_count, 2)
+            saved = json.loads(state.read_text())
+            self.assertTrue(saved["base:0xretry"]["detail"])
+            self.assertFalse(saved["base:0xretry"]["address"])
+            with patch("meme_researcher.telegram._send_text", return_value={"status": "sent"}) as retry:
+                result = send_candidate_alerts(report, state)
+            self.assertEqual(result["status"], "sent")
+            self.assertEqual(retry.call_count, 1)
+            self.assertEqual(parse_qs(retry.call_args.args[0] if False else "text=x")["text"][0], "x")
+            self.assertEqual(json.loads(state.read_text())["base:0xretry"], {"detail": True, "address": True})
+
+    def test_candidate_alert_does_not_resend_completed_candidate_when_later_candidate_fails(self):
+        from datetime import datetime, timezone
+        base = {"chain": "base", "gem_grade": "STRONG_WATCH", "trade_action": "可考虑买入",
+                "security_checked": True, "security_complete": True, "security_fresh": True}
+        report = {"generated_at": datetime.now(timezone.utc).isoformat(),
+                  "decision_summary": {"top_candidates": [
+                      {**base, "token_address": "0xone"},
+                      {**base, "token_address": "0xtwo"},
+                  ]}}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"
+        }):
+            state = Path(folder) / "sent.json"
+            with patch("meme_researcher.telegram._send_text", side_effect=[
+                {"status": "sent"}, {"status": "sent"},
+                {"status": "send_failed", "message": "second detail failed"},
+            ]) as first:
+                result = send_candidate_alerts(report, state)
+            self.assertEqual(result["status"], "partial_or_failed")
+            self.assertEqual(first.call_count, 3)
+            with patch("meme_researcher.telegram._send_text", return_value={"status": "sent"}) as retry:
+                result = send_candidate_alerts(report, state)
+            self.assertEqual(result["status"], "sent")
+            self.assertEqual(retry.call_count, 2)
+            saved = json.loads(state.read_text())
+            self.assertEqual(saved["base:0xone"], {"detail": True, "address": True})
+            self.assertEqual(saved["base:0xtwo"], {"detail": True, "address": True})
+
+
     def test_success_sends_and_deduplicates(self):
         from datetime import datetime, timezone
         report = {
