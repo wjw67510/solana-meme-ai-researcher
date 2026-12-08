@@ -451,7 +451,7 @@ def replay_pending_launch_signatures(
     added = 0
     attempted = 0
     failed = 0
-    remaining_total = 0
+    queued_before = sum(len(rows) for rows in pending.values() if isinstance(rows, list))
     for program in programs:
         rows = pending.get(program, [])
         if not isinstance(rows, list):
@@ -469,12 +469,23 @@ def replay_pending_launch_signatures(
                 keep.append(signature)
         if keep:
             pending[program] = list(dict.fromkeys(keep))[-5000:]
-            remaining_total += len(pending[program])
         else:
             pending.pop(program, None)
+    remaining_by_program = {
+        program: len(rows)
+        for program, rows in pending.items()
+        if isinstance(rows, list) and rows
+    }
+    remaining_total = sum(remaining_by_program.values())
+    unrecognized_programs = sorted(set(remaining_by_program) - set(programs))
     state["pending_launch_retry"] = {
-        "attempted": attempted, "failed": failed,
-        "remaining": remaining_total, "new_launch_tokens": added,
+        "queued_before": queued_before,
+        "attempted": attempted,
+        "failed": failed,
+        "remaining": remaining_total,
+        "remaining_by_program": remaining_by_program,
+        "unrecognized_programs": unrecognized_programs,
+        "new_launch_tokens": added,
     }
     return state["pending_launch_retry"]
 
