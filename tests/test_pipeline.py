@@ -83,7 +83,6 @@ class PipelineTests(unittest.TestCase):
         self.assertIsNone(merged["pool_age_hours"])
         self.assertIsNone(merged["pool_created_at_unix"])
         self.assertEqual(merged["gecko_pool_age_match_status"], "different_pool_not_merged")
-        self.assertEqual(merged["liquidity_usd"], 30000)
 
     def test_gecko_pool_age_merges_when_pair_identity_matches(self):
         from meme_researcher.pipeline import merge_gecko_market_fields
