@@ -152,15 +152,33 @@ def send_candidate_alerts(
         state = {}
 
     pending = []
+    invalid_identity_count = 0
+    supported_chains = {"solana", "base", "bsc", "ethereum", "eth"}
     for item in candidates:
         address = str(item.get("token_address") or "").strip()
-        chain = str(item.get("chain") or "").lower()
-        if address and chain:
-            key = f"{chain}:{normalize_chain_address(chain, address)}"
-            if key not in state:
-                pending.append((key, item))
+        chain = str(item.get("chain") or "").strip().lower()
+        # Never label an unidentifiable/unsupported contract as already sent:
+        # that hides upstream identity defects and can create misleading audit state.
+        if not address or chain not in supported_chains:
+            invalid_identity_count += 1
+            continue
+        key = f"{chain}:{normalize_chain_address(chain, address)}"
+        if key not in state:
+            pending.append((key, item))
     if not pending:
-        return {"status": "already_sent", "sent": 0, "message": "All shortlisted token contracts were already alerted"}
+        if invalid_identity_count == len(candidates):
+            return {
+                "status": "invalid_candidate_identity",
+                "sent": 0,
+                "message": "Strict candidates are missing a supported chain or contract address",
+                "invalid_identity_count": invalid_identity_count,
+            }
+        return {
+            "status": "already_sent",
+            "sent": 0,
+            "message": "All identifiable shortlisted token contracts were already alerted",
+            "invalid_identity_count": invalid_identity_count,
+        }
 
     sent_tokens = 0
     sent_messages = 0
@@ -217,6 +235,7 @@ def send_candidate_alerts(
         state = dict(list(state.items())[-1500:])
         state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
     return {"status": "sent", "sent": sent_tokens, "messages_sent": sent_messages,
+            "invalid_identity_count": invalid_identity_count,
             "message": "Telegram candidate detail and copyable address delivered"}
 
 
