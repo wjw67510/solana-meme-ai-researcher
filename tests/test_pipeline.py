@@ -614,9 +614,19 @@ class EarlyTokenDecisionTests(unittest.TestCase):
         x["pool_age_hours"] = None
         self.assertNotEqual(assess_token(x)["decision"], "SHORTLIST")
 
-    def test_too_new_is_observed_but_not_recommended(self):
+    def test_three_to_fifteen_minute_pool_can_be_strictly_recommended(self):
         from meme_researcher.decision import assess_token
-        self.assertNotEqual(assess_token(self.candidate(0.1))["decision"], "SHORTLIST")
+        result = assess_token(self.candidate(0.1))
+        self.assertEqual(result["decision"], "SHORTLIST")
+        self.assertEqual(result["trade_action"], "可考虑买入")
+        self.assertTrue(any("3至15分钟极速早期筛选" in item for item in result["reasons"]))
+
+    def test_under_three_minute_pool_stays_in_precheck_only(self):
+        from meme_researcher.decision import assess_token
+        result = assess_token(self.candidate(0.04))
+        self.assertNotEqual(result["decision"], "SHORTLIST")
+        self.assertEqual(result["trade_action"], "不买")
+        self.assertTrue(any("不足3分钟" in item for item in result["objections"]))
 
     def test_old_or_risky_token_is_rejected(self):
         from meme_researcher.decision import assess_token
@@ -676,11 +686,11 @@ class EarlyTokenDecisionTests(unittest.TestCase):
 
 
 class EarlyRadarTests(unittest.TestCase):
-    def test_very_new_token_is_kept_on_radar_not_recommended(self):
+    def test_three_to_fifteen_minute_token_is_in_fast_early_radar(self):
         from meme_researcher.decision import classify_radar
         result = classify_radar({"pool_age_hours": 0.2, "liquidity_usd": 900, "volume_24h_usd": 100})
-        self.assertEqual(result["radar_stage"], "NEW_TOKEN_RADAR")
-        self.assertIn("不直接推荐", result["radar_reasons"][0])
+        self.assertEqual(result["radar_stage"], "FAST_EARLY")
+        self.assertIn("严格门槛", result["radar_reasons"][0])
 
     def test_active_token_between_half_and_two_hours_is_early_active(self):
         from meme_researcher.decision import classify_radar
