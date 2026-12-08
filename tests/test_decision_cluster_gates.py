@@ -236,23 +236,25 @@ class EarlyWalletClusterGateTests(unittest.TestCase):
         self.assertEqual(_early_wallet_cluster_blockers(candidate), [])
 
     def test_actual_launch_slot_concentration_uses_independent_five_minute_cohort(self):
+        # A 3-wallet observation is too small to prove concentration; 4 of 8
+        # distinct first-five-minute buyers in the first three actual slots is 50%.
         candidate = {
             "wallet_flow": {
                 "first_three_slot_basis": "actual_launch_slot",
-                "sniper_wallets_first_3_slots": ["a", "b", "c"],
-                "early_buyers_first_3_observed_slots": ["a", "b", "c"],
-                "wallet_behavior": {"early_buyer_wallets_in_first_5m": 5},
+                "sniper_wallets_first_3_slots": ["a", "b", "c", "d"],
+                "early_buyers_first_3_observed_slots": ["a", "b", "c", "d"],
+                "wallet_behavior": {"early_buyer_wallets_in_first_5m": 8},
             }
         }
         blockers = _early_wallet_cluster_blockers(candidate)
         self.assertEqual(len(blockers), 1)
         self.assertIn("首发狙击集中拦截", blockers[0])
-        self.assertIn("前5分钟已观察买家60%", blockers[0])
+        self.assertIn("前5分钟已观察买家50%", blockers[0])
         candidate = strong_candidate()
         candidate["wallet_flow"] = {
             "first_three_slot_basis": "actual_launch_slot",
-            "sniper_wallets_first_3_slots": ["a", "b", "c"],
-            "wallet_behavior": {"early_buyer_wallets_in_first_5m": 5},
+            "sniper_wallets_first_3_slots": ["a", "b", "c", "d"],
+            "wallet_behavior": {"early_buyer_wallets_in_first_5m": 8},
         }
         self.assertEqual(assess_token(candidate)["trade_action"], "不买")
 
