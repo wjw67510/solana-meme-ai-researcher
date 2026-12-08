@@ -34,7 +34,7 @@ DEFAULT_X_WATCH_ACCOUNTS = (
     {"handle": "four_meme_", "source_group": "ecosystem_official", "source_role": "BNB Chain 发射平台"},
 )
 DEFAULT_X_WATCH_HANDLES = tuple(item["handle"] for item in DEFAULT_X_WATCH_ACCOUNTS)
-_SOLANA_ADDRESS = re.compile(r"(?<![1-9A-HJ-NP-Za-km-z])[1-9A-HJ-NP-Za-km-z]{32,44}(?![1-9A-HJ-NP-Za-km-z])")
+_SOLANA_ADDRESS = re.compile(r"(?<![0-9A-Za-z])[1-9A-HJ-NP-Za-km-z]{32,44}(?![0-9A-Za-z])")
 _EVM_ADDRESS = re.compile(r"(?i)(?<![0-9a-f])0x[0-9a-f]{40}(?![0-9a-f])")
 _CASHTAG = re.compile(r"(?<![A-Za-z0-9_])\$([A-Za-z][A-Za-z0-9_]{1,14})\b")
 _SIGNAL_PATTERNS = (
