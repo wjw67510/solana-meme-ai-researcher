@@ -159,14 +159,15 @@ class CrossTokenWalletTests(unittest.TestCase):
 
     def test_funding_graph_normalizes_evm_wallet_and_funder_addresses(self):
         result = build_cross_token_association_graph([
-            {"chain": "ethereum", "token_address": "0x1111111111111111111111111111111111111111", "wallet_address": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            {"chain": "ethereum", "token_address": "0x1111111111111111111111111111111111111111", "wallet_address": "0x" + "Aa" * 20,
              "direct_funders": ["0x" + "Ff" * 20]},
-            {"chain": "ethereum", "token_address": "0x1111111111111111111111111111111111111111", "wallet_address": "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-             "direct_funders": ["0xffffffffffffffffffffffffffffffffffffffff"]},
+            {"chain": "ethereum", "token_address": "0x1111111111111111111111111111111111111111", "wallet_address": "0x" + "Bb" * 20,
+             "direct_funders": ["0x" + "ff" * 20]},
         ])
         self.assertEqual(result["cluster_count"], 1)
         self.assertEqual(result["direct_funder_clusters"][0]["funder_wallet"], "0xffffffffffffffffffffffffffffffffffffffff")
         self.assertEqual(result["direct_funder_clusters"][0]["recipient_wallet_count"], 2)
+        self.assertEqual(result["direct_funder_clusters"][0]["wallets"], ["0x" + "aa" * 20, "0x" + "bb" * 20])
 
 
     def test_wallet_history_loader_skips_bad_rows_without_losing_valid_rows(self):
