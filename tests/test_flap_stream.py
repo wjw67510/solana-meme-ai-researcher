@@ -133,5 +133,108 @@ class FlapWorkflowPersistenceTests(unittest.TestCase):
         self.assertIn("git rebase --abort || true", persist)
         self.assertIn("Failed to push workflow state after three rebase attempts", persist)
 
+class FlapRunStreamDeliveryTests(unittest.TestCase):
+    @staticmethod
+    def _events(now, prefix):
+        base = {
+            "type": "buy", "protocol": "FLAP", "launchpad": "FLAP",
+            "token": "0xabc", "symbol": "EARLY", "name": "Early Token",
+            "timestamp": now,
+        }
+        return [
+            {**base, "trader": "0xwallet-a", "txHash": f"{prefix}-1"},
+            {**base, "trader": "0xwallet-a", "txHash": f"{prefix}-2"},
+            {**base, "trader": "0xwallet-b", "txHash": f"{prefix}-3"},
+        ]
+
+    @staticmethod
+    def _socket(events):
+        import asyncio
+        import json
+
+        class FakeSocket:
+            def __init__(self, rows):
+                self.rows = list(rows)
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def recv(self):
+                if self.rows:
+                    return json.dumps(self.rows.pop(0))
+                raise asyncio.TimeoutError()
+
+        return FakeSocket(events)
+
+    @staticmethod
+    def _monotonic():
+        values = iter([0, 0, 0, 0, 0, 0, 0, 0, 20, 20])
+        return lambda: next(values, 20)
+
+    def _run(self, state_path, events, now, send_results):
+        import asyncio
+        from unittest.mock import patch
+        from meme_researcher.flap_stream import run_stream
+
+        socket = self._socket(events)
+        with patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "test", "TELEGRAM_CHAT_ID": "chat"}), \\
+             patch("meme_researcher.flap_stream.websockets.connect", return_value=socket), \\
+             patch("meme_researcher.flap_stream._send_text", side_effect=send_results) as sender:
+            result = asyncio.run(run_stream(
+                state_path, duration_seconds=15,
+                monotonic_provider=self._monotonic(),
+                now_provider=lambda: now,
+            ))
+        return result, sender.call_count
+
+    def test_successful_delivery_does_not_repeat_across_half_hour_bucket_boundary(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import call
+
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder) / "state.json"
+            sent = {"status": "sent", "sent": 1}
+            first, first_calls = self._run(state, self._events(1799, "first"), 1799, [sent, sent])
+            second, second_calls = self._run(state, self._events(1801, "second"), 1801, [])
+        self.assertEqual(first["alerts"], 2)
+        self.assertEqual(first_calls, 2)
+        self.assertEqual(second["alerts"], 0)
+        self.assertEqual(second_calls, 0)
+
+    def test_first_message_failure_leaves_alert_retryable_on_next_stream_run(self):
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder) / "state.json"
+            failed = {"status": "send_failed", "sent": 0, "message": "first failed"}
+            sent = {"status": "sent", "sent": 1}
+            first, first_calls = self._run(state, self._events(1000, "first"), 1000, [failed])
+            second, second_calls = self._run(state, self._events(1001, "retry"), 1001, [sent, sent])
+        self.assertEqual(first["alerts"], 0)
+        self.assertEqual(first_calls, 1)
+        self.assertEqual(second["alerts"], 2)
+        self.assertEqual(second_calls, 2)
+
+    def test_second_message_failure_leaves_alert_retryable_on_next_stream_run(self):
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder) / "state.json"
+            sent = {"status": "sent", "sent": 1}
+            failed = {"status": "send_failed", "sent": 0, "message": "address failed"}
+            first, first_calls = self._run(state, self._events(2000, "first"), 2000, [sent, failed])
+            second, second_calls = self._run(state, self._events(2001, "retry"), 2001, [sent, sent])
+        self.assertEqual(first["alerts"], 0)
+        self.assertEqual(first_calls, 2)
+        self.assertEqual(second["alerts"], 2)
+        self.assertEqual(second_calls, 2)
+
+
 if __name__ == "__main__":
     unittest.main()
