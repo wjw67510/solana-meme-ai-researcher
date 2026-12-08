@@ -32,6 +32,24 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(statuses["Four.Meme"], "cancelled")
         self.assertTrue(any("cancelled" in error for error in errors))
 
+    def test_ave_supply_observations_stay_separate_from_pool_metrics(self):
+        from meme_researcher.pipeline import merge_ave_market_fields, build_ave_only_radar_candidate
+        merged = merge_ave_market_fields({"sources": ["DexScreener"]}, {
+            "total_supply": 21_000_000, "circulating_supply": 6_000_000,
+            "circulating_supply_pct": 28.5714, "supply_mintable": False,
+            "supply_scarcity_band": "under_21m_reference", "supply_source": "AVE",
+        })
+        self.assertEqual(merged["ave_total_supply"], 21_000_000)
+        self.assertNotIn("total_supply", merged)
+        radar = build_ave_only_radar_candidate({
+            "chain": "solana", "token_address": "MintSupply", "total_supply": 21_000_000,
+            "circulating_supply": 6_000_000, "supply_mintable": False,
+            "supply_scarcity_band": "under_21m_reference",
+        })
+        self.assertEqual(radar["ave_total_supply"], 21_000_000)
+        self.assertIsNone(radar["total_supply"])
+        self.assertIn("仅由 AVE 发现", radar["risk_flags"][0])
+
     def test_ave_metrics_never_fill_canonical_pool_metrics(self):
         from meme_researcher.pipeline import merge_ave_market_fields
         existing = {
