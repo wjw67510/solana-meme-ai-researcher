@@ -135,6 +135,79 @@ class FourMemeLaunchStreamTests(unittest.TestCase):
         self.assertEqual(saved["launch_time"], expected_timestamp)
         self.assertEqual(saved["launch_time_source"], "bsc_block_timestamp")
 
+    def test_missing_launch_timestamp_is_retried_after_initial_rpc_failure(self):
+        log = _token_create_log()
+        raw = bytearray(bytes.fromhex(log["data"].removeprefix("0x")))
+        raw[6 * 32:7 * 32] = _abi_word(0)
+        log["data"] = "0x" + raw.hex()
+        expected_timestamp = int("0x6a2c0000", 16)
+        block_lookups = 0
+        log_queries = 0
+
+        def fake_rpc(method, params):
+            nonlocal block_lookups, log_queries
+            if method == "eth_blockNumber":
+                return hex(2000)
+            if method == "eth_getLogs":
+                log_queries += 1
+                return [log] if log_queries == 1 else []
+            if method == "eth_getBlockByNumber":
+                block_lookups += 1
+                if block_lookups == 1:
+                    raise RuntimeError("temporary BSC RPC timeout")
+                return {"timestamp": hex(expected_timestamp)}
+            raise AssertionError(method)
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "fourmeme.json"
+            first = scan_recent_events(path, rpc_call=fake_rpc, max_block_span=1200)
+            after_first = _load(path)
+            self.assertEqual(first["new_tokens"], 1)
+            self.assertEqual(first["timestamp_backfill_pending"], 1)
+            self.assertEqual(next(iter(after_first["events"].values()))["launch_time"], 0)
+
+            second = scan_recent_events(path, rpc_call=fake_rpc, max_block_span=1200)
+            after_second = _load(path)
+
+        saved = next(iter(after_second["events"].values()))
+        self.assertEqual(second["new_tokens"], 0)
+        self.assertEqual(second["timestamps_resolved"], 1)
+        self.assertEqual(second["timestamp_backfill_pending"], 0)
+        self.assertEqual(saved["launch_time"], expected_timestamp)
+        self.assertEqual(saved["launch_time_source"], "bsc_block_timestamp")
+        self.assertEqual(log_queries, 1)
+        self.assertEqual(block_lookups, 2)
+
+    def test_up_to_date_cursor_still_retries_missing_launch_timestamp(self):
+        expected_timestamp = int("0x6a2c0000", 16)
+        event = {
+            "token_address": "0x2222222222222222222222222222222222222222",
+            "launch_time": 0,
+            "block_number": 0x1234,
+            "discovered_at": 1_790_000_000,
+        }
+        calls = []
+
+        def fake_rpc(method, params):
+            calls.append(method)
+            if method == "eth_blockNumber":
+                return hex(2000)
+            if method == "eth_getBlockByNumber":
+                return {"timestamp": hex(expected_timestamp)}
+            raise AssertionError(method)
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "fourmeme.json"
+            _save(path, {"events": {"event-1": event}, "next_block": 2001})
+            result = scan_recent_events(path, rpc_call=fake_rpc, max_block_span=1200)
+            state = _load(path)
+
+        self.assertEqual(result["from_block"], None)
+        self.assertEqual(result["logs_seen"], 0)
+        self.assertEqual(result["timestamps_resolved"], 1)
+        self.assertEqual(state["events"]["event-1"]["launch_time"], expected_timestamp)
+        self.assertEqual(calls, ["eth_blockNumber", "eth_getBlockByNumber"])
+
     def test_scanner_can_catch_up_with_a_larger_bounded_window(self):
         calls = []
 
