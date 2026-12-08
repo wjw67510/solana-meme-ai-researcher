@@ -38,7 +38,14 @@ if command == "ls-remote":
 elif command == "rev-parse":
     print(state.get("run_base_sha", "base123") if args[-1:] == ["HEAD^"] else state.get("remote_sha", "abc123"))
 elif command == "merge-base":
-    if state.get("remote_not_descendant"):
+    expected = [
+        "merge-base", "--is-ancestor",
+        state.get("run_base_sha", "base123"),
+        "refs/remotes/origin/feature/dispatch-check",
+    ]
+    if args != expected:
+        code = 64
+    elif state.get("remote_not_descendant"):
         code = 1
 elif command == "diff":
     code = 0 if state.get("no_changes") else 1
@@ -58,6 +65,22 @@ with open(path, "w", encoding="utf-8") as stream:
     json.dump(state, stream)
 raise SystemExit(code)
 """
+
+
+class UniqueKeyLoader(yaml.BaseLoader):
+    def construct_mapping(self, node, deep=False):
+        mapping = {}
+        for key_node, value_node in node.value:
+            key = self.construct_object(key_node, deep=deep)
+            if key in mapping:
+                raise yaml.constructor.ConstructorError(
+                    "while constructing a mapping",
+                    node.start_mark,
+                    f"found duplicate key {key!r}",
+                    key_node.start_mark,
+                )
+            mapping[key] = self.construct_object(value_node, deep=deep)
+        return mapping
 
 
 class LaunchpadStatePersistenceWorkflowTests(unittest.TestCase):
@@ -88,7 +111,7 @@ class LaunchpadStatePersistenceWorkflowTests(unittest.TestCase):
         for relative_path, (state_file, message) in WORKFLOWS.items():
             with self.subTest(workflow=relative_path):
                 content = (ROOT / relative_path).read_text(encoding="utf-8")
-                workflow = yaml.load(content, Loader=yaml.BaseLoader)
+                workflow = yaml.load(content, Loader=UniqueKeyLoader)
                 job_name = "listen" if relative_path.endswith("solana-launch-stream.yml") else "scan"
                 job = workflow["jobs"][job_name]
                 self.assertEqual(job["if"], "github.ref_type == 'branch'")
@@ -102,6 +125,27 @@ class LaunchpadStatePersistenceWorkflowTests(unittest.TestCase):
                     f'bash .github/scripts/persist-launchpad-state.sh "{state_file}" "{message}"',
                     content,
                 )
+
+    def test_yaml_parser_rejects_duplicate_run_and_with_keys(self):
+        duplicate_run = "jobs:\\n  scan:\\n    steps:\\n      - run: first\\n        run: second\\n"
+        duplicate_with = "jobs:\\n  scan:\\n    steps:\\n      - uses: actions/example@v1\\n        with:\\n          token: first\\n          token: second\\n"
+        for invalid in (duplicate_run, duplicate_with):
+            with self.subTest(invalid=invalid):
+                with self.assertRaises(yaml.constructor.ConstructorError):
+                    yaml.load(invalid, Loader=UniqueKeyLoader)
+
+    def test_yaml_parser_accepts_literal_run_block(self):
+        valid = "jobs:\\n  scan:\\n    steps:\\n      - run: |\\n          echo first\\n          echo second\\n"
+        parsed = yaml.load(valid, Loader=UniqueKeyLoader)
+        self.assertIn("echo first", parsed["jobs"]["scan"]["steps"][0]["run"])
+
+    def test_merge_base_checks_workflow_base_as_ancestor_of_remote_branch(self):
+        result, calls = self._run_helper({"run_base_sha": "base123", "remote_sha": "advanced456"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(
+            ["merge-base", "--is-ancestor", "base123", "refs/remotes/origin/feature/dispatch-check"],
+            calls,
+        )
 
     def test_no_changes_exits_success_without_fetch_or_push(self):
         result, calls = self._run_helper({"no_changes": True})
