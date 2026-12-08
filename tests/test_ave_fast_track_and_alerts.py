@@ -180,5 +180,24 @@ class ResearchAlertChannelTests(unittest.TestCase):
         self.assertEqual(report["no_recommendation_digest"]["status"], "test_mode")
 
 
+    @patch("meme_researcher.pipeline.send_no_recommendation_digest")
+    @patch("meme_researcher.pipeline.send_radar_activity_alerts", side_effect=OSError("radar checkpoint failed"))
+    @patch("meme_researcher.pipeline.send_growth_alerts")
+    @patch("meme_researcher.pipeline.send_golden_leaderboard", side_effect=OSError("leaderboard checkpoint failed"))
+    def test_one_channel_checkpoint_failure_does_not_suppress_later_channels(
+        self, golden, growth, radar, digest
+    ):
+        report = {"golden_tracker": {}, "results": []}
+        send_research_alert_channels(report, Path("data"), test_mode=False)
+        self.assertEqual(report["golden_telegram"]["status"], "channel_error")
+        self.assertIs(report["growth_alerts"], growth.return_value)
+        self.assertEqual(report["radar_activity_alerts"]["status"], "channel_error")
+        self.assertIs(report["no_recommendation_digest"], digest.return_value)
+        golden.assert_called_once()
+        growth.assert_called_once()
+        radar.assert_called_once()
+        digest.assert_called_once()
+
+
 if __name__ == "__main__":
     unittest.main()
