@@ -94,20 +94,15 @@ def merge_gecko_market_fields(existing: dict[str, Any], candidate: dict[str, Any
 
 
 def merge_ave_market_fields(existing: dict[str, Any], candidate: dict[str, Any]) -> dict[str, Any]:
-    """Keep AVE token-level metrics separate from exact-pool market evidence.
+    """Store AVE token-level metrics separately from pool-level market evidence.
 
-    AVE does not identify the exact pool for these metrics. Never use its
-    liquidity or turnover to fill a known pool's missing fields. For
-    unpooled launchpad discoveries, retain the values as provisional context.
-    Explicitly observed zeroes from the existing source are preserved.
+    AVE does not identify the exact pool for these metrics. They must never
+    populate canonical price, liquidity, volume or trade-count fields, even
+    while a token is waiting for an exact live-pool cross-check.
     """
     fields = ("price_usd", "liquidity_usd", "volume_24h_usd", "buys_24h", "sells_24h")
-    has_exact_pool = bool(str(existing.get("pair_address") or "").strip())
     for field in fields:
-        value = candidate.get(field)
-        existing[f"ave_{field}"] = value
-        if not has_exact_pool and existing.get(field) is None and value is not None:
-            existing[field] = value
+        existing[f"ave_{field}"] = candidate.get(field)
     return existing
 
 def get_json(url: str, timeout: int = 20, headers: dict[str, str] | None = None) -> Any:
@@ -467,8 +462,8 @@ def enrich_ave_only_candidates(
         candidates.sort(
             key=lambda row: (
                 "new" in (row.get("ave_source_topics") or []),
-                _number(row.get("volume_24h_usd")),
-                _number(row.get("liquidity_usd")),
+                _number(row.get("ave_volume_24h_usd")),
+                _number(row.get("ave_liquidity_usd")),
             ),
             reverse=True,
         )
@@ -487,6 +482,11 @@ def enrich_ave_only_candidates(
                     if token_identity(analyzed.get("chain"), analyzed.get("token_address")) == identity:
                         matching.append(analyzed)
                 if not matching:
+                    # Keep AVE-only figures as token-level context; do not let
+                    # them satisfy any pool-level market or recommendation gate.
+                    for field in ("price_usd", "liquidity_usd", "volume_24h_usd", "buys_24h", "sells_24h", "price_change_24h_pct"):
+                        candidate[f"ave_{field}"] = candidate.get(field)
+                        candidate[field] = None
                     candidate["ave_market_crosscheck_status"] = "no_matching_live_pool"
                     candidate["ave_market_crosscheck_checked_at"] = datetime.now(timezone.utc).isoformat()
                     summary["unmatched"] += 1
@@ -799,11 +799,14 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         else:
             candidate['sources'] = ['AVE']
             candidate['price_change_24h_pct'] = float(candidate.get('price_change_24h_pct') or 0)
-            candidate['ave_price_change_24h_pct'] = candidate['price_change_24h_pct']
+            candidate['ave_price_change_24h_pct'] = candidate.get('price_change_24h_pct')
             candidate['pool_age_hours'] = None
-            liq = float(candidate.get('liquidity_usd') or 0)
-            vol = float(candidate.get('volume_24h_usd') or 0)
-            txs = int(candidate.get('buys_24h') or 0) + int(candidate.get('sells_24h') or 0)
+            for field in ("price_usd", "liquidity_usd", "volume_24h_usd", "buys_24h", "sells_24h", "price_change_24h_pct"):
+                candidate[f"ave_{field}"] = candidate.get(field)
+                candidate[field] = None
+            liq = float(candidate.get('ave_liquidity_usd') or 0)
+            vol = float(candidate.get('ave_volume_24h_usd') or 0)
+            txs = int(candidate.get('ave_buys_24h') or 0) + int(candidate.get('ave_sells_24h') or 0)
             candidate['research_score'] = min(60, (20 if liq >= 25000 else 10 if liq >= 10000 else 0) + (20 if vol >= 20000 else 10 if vol >= 5000 else 0) + (20 if txs >= 100 else 10 if txs >= 40 else 0))
             candidate['risk_flags'] = ['仅由 AVE 新币榜发现；尚无 DexScreener 交易池交叉数据']
             candidate.update(summarize_social_presence())
