@@ -387,7 +387,7 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         # Require more than the normal 5m signal minimum before allowing a strict
         # fast-track candidate to pass.
         raw_fast_counts = [x.get(key) for key in ("buys_5m", "sells_5m", "buyers_5m", "sellers_5m")]
-        fast_counts = [_optional_number(value) for value in raw_fast_counts]
+        fast_counts = [_finite_number(value) for value in raw_fast_counts]
         fast_sample_valid = all(
             value is not None and value >= 0 and float(value).is_integer()
             for value in fast_counts
