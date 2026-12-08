@@ -120,7 +120,14 @@ python -m meme_researcher.pipeline
 - AVE 已知榜单返回的 Base/Ethereum 代币不再因链名不在白名单而被静默丢弃；只调用已验证的榜单 topic，避免猜测接口参数。
 - 雷达阶段与重点候选继续分开：新币先进入观察，不因尚无完整 24 小时数据而直接消失；风险门槛不会为了追涨而取消。
 - 外部 flap.sh/第三方“聪明钱共振”消息目前尚未接入为实时数据源；报告不会伪称已监控该服务。要接入需有其公开 API/Webhook 规范或合法可用的数据接口。
-\n\n## 独立新池雷达（免费公开数据）\n\n- 新增 GeckoTerminal 公共 API 的 Solana、BNB Chain、Base、Ethereum 最新新池入口，与 DexScreener token profile 并行发现。\n- 记录 5 分钟、15 分钟、30 分钟、1 小时价格变化，以及买卖笔数和独立买家/卖家字段（上游提供时）。\n- 新池即使没有 DexScreener profile，也会先进入观察数据集；缺少流动性或交易数据时标为待验证，不会伪装成已完成安全审查。\n- 这不是 Flap.sh 接口集成；Flap 的私有/未公开信号仍不在监控范围内。\n
+\n\n## 事件触发式即时复核（新增）
+
+- Solana Pump.fun / Raydium LaunchLab / Meteora DBC、BNB Four.Meme / Genius.fun、Base Zora 的发行事件扫描器在记录到新发行后，会通过 GitHub repository dispatch 请求主研究工作流立即复核。
+- 即时复核仍执行同一套严格安全、流动性、交易流和独立买家门槛；“发现新币”只触发复核，不等于买入推荐。
+- 定时扫描保留为漏报恢复机制。GitHub Actions 的启动排队、公共 RPC/WebSocket 覆盖和限流仍可能造成延迟；这不是全天候常驻监听服务，也不能保证每个新币都即时捕获。
+- 如果需要真正不间断的事件监听，仍需部署常驻服务并配置可靠 RPC/WebSocket 与告警出口；不能把 GitHub 的定时任务描述成 24/7 实时监控。
+
+## 独立新池雷达（免费公开数据）\n\n- 新增 GeckoTerminal 公共 API 的 Solana、BNB Chain、Base、Ethereum 最新新池入口，与 DexScreener token profile 并行发现。\n- 记录 5 分钟、15 分钟、30 分钟、1 小时价格变化，以及买卖笔数和独立买家/卖家字段（上游提供时）。\n- 新池即使没有 DexScreener profile，也会先进入观察数据集；缺少流动性或交易数据时标为待验证，不会伪装成已完成安全审查。\n- 这不是 Flap.sh 接口集成；Flap 的私有/未公开信号仍不在监控范围内。\n
 
 ## Flap / four.meme live launch and buy-flow radar
 
