@@ -113,7 +113,7 @@ class LaunchpadStatePersistenceWorkflowTests(unittest.TestCase):
         result, calls = self._run_helper({"push_failures": 1})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(sum(call[0] == "push" for call in calls), 2)
-        self.assertEqual([call[0] for call in calls if call[0] in {"add", "diff", "commit", "ls-remote", "fetch", "rev-parse", "rebase", "push"}], ["add", "diff", "commit", "ls-remote", "fetch", "rev-parse", "rebase", "push", "ls-remote", "fetch", "rev-parse", "rebase", "push"])
+        self.assertEqual([call[0] for call in calls if call[0] in {"add", "diff", "commit", "ls-remote", "fetch", "rev-parse", "rebase", "push"}], ["add", "diff", "commit", "rev-parse", "ls-remote", "fetch", "rev-parse", "rebase", "push", "ls-remote", "fetch", "rev-parse", "rebase", "push"])
         self.assertIn(["push", "--force-with-lease=refs/heads/feature/dispatch-check:abc123", "origin", "HEAD:refs/heads/feature/dispatch-check"], calls)
         self.assertEqual(sum(call[:3] == ["fetch", "origin", "refs/heads/feature/dispatch-check:refs/remotes/origin/feature/dispatch-check"] for call in calls), 2)
         self.assertEqual(sum(call[:2] == ["rebase", "refs/remotes/origin/feature/dispatch-check"] for call in calls), 2)
@@ -124,7 +124,7 @@ class LaunchpadStatePersistenceWorkflowTests(unittest.TestCase):
         abort_index = calls.index(["rebase", "--abort"])
         next_fetch = next(i for i, call in enumerate(calls) if i > abort_index and call[:3] == ["fetch", "origin", "refs/heads/feature/dispatch-check:refs/remotes/origin/feature/dispatch-check"])
         self.assertGreater(next_fetch, abort_index)
-        self.assertEqual([call[0] for call in calls if call[0] in {"add", "diff", "commit", "ls-remote", "fetch", "rev-parse", "rebase", "push"}], ["add", "diff", "commit", "ls-remote", "fetch", "rev-parse", "rebase", "rebase", "ls-remote", "fetch", "rev-parse", "rebase", "push"])
+        self.assertEqual([call[0] for call in calls if call[0] in {"add", "diff", "commit", "ls-remote", "fetch", "rev-parse", "rebase", "push"}], ["add", "diff", "commit", "rev-parse", "ls-remote", "fetch", "rev-parse", "rebase", "rebase", "ls-remote", "fetch", "rev-parse", "rebase", "push"])
         self.assertEqual(sum(call[0] == "push" for call in calls), 1)
         self.assertIn(["push", "--force-with-lease=refs/heads/feature/dispatch-check:abc123", "origin", "HEAD:refs/heads/feature/dispatch-check"], calls)
 
