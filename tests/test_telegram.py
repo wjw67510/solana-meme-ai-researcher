@@ -328,10 +328,13 @@ class NoRecommendationDigestTests(unittest.TestCase):
             "analyzed_tokens": 12,
             "decision_summary": {
                 "top_candidates": [],
+                "eligible_before_strict_gate_count": 2,
+                "watch_only_count": 2,
                 "diagnostics": {
                     "analyzed_count": 12, "security_checked_count": 0,
                     "security_complete_count": 0, "security_not_checked_count": 12,
                     "short_window_data_count": 8, "short_window_positive_count": 2,
+                    "watch_count": 2, "no_recommendation_count": 10,
                     "top_blockers": [{"reason": "未完成独立合约风险检查", "count": 12}],
                 },
                 "near_misses": [{
@@ -354,6 +357,9 @@ class NoRecommendationDigestTests(unittest.TestCase):
                 second = send_no_recommendation_digest(report, state)
             self.assertEqual(first["status"], "sent")
             self.assertEqual(second["status"], "cooldown")
+            self.assertIn("市场门槛：2 个进入基础观察", calls[0])
+            self.assertIn("仅观察 2 个", calls[0])
+            self.assertIn("结论：不买", calls[0])
             saved = json.loads(state.read_text(encoding="utf-8"))
             self.assertIn("last_sent_at", saved)
         self.assertEqual(len(calls), 1)
