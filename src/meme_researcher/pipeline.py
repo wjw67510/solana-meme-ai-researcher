@@ -162,6 +162,32 @@ def merge_launch_metadata(candidate: dict[str, Any], launch: dict[str, Any]) -> 
     return candidate
 
 
+def build_unindexed_launchpad_candidate(launch: dict[str, Any]) -> dict[str, Any]:
+    """Keep a source-discovered token visible without inventing unobserved market metrics."""
+    return {
+        **launch,
+        "dex": "unindexed_launchpad",
+        "pair_address": "",
+        "url": "",
+        "price_usd": None,
+        "liquidity_usd": None,
+        "volume_24h_usd": None,
+        "buys_24h": None,
+        "sells_24h": None,
+        "buys_1h": None,
+        "sells_1h": None,
+        "price_change_1h_pct": None,
+        "price_change_24h_pct": None,
+        "fdv_usd": None,
+        "market_cap_usd": None,
+        "pool_age_hours": None,
+        "pool_created_at_unix": None,
+        "research_score": 0,
+        "risk_flags": ["发射平台已发现，但尚无可验证的公开交易池数据"],
+        "score_explanation": "发射平台源头发现；等待市场与合约数据验证",
+    }
+
+
 def discover_tokens(chain: str, limit: int = 30) -> list[dict[str, Any]]:
     """Discover recently surfaced token profiles for one supported chain; public endpoint, no key."""
     payload = get_json(f"{DEX_BASE}/token-profiles/latest/v1")
@@ -516,27 +542,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
                 candidate = max(analyzed, key=_pair_rank_key)
                 candidate["sources"] = sorted(set(candidate.get("sources", []) + [launch["launchpad"]]))
             else:
-                candidate = {
-                    **launch,
-                    "dex": "unindexed_launchpad",
-                    "pair_address": "",
-                    "url": "",
-                    "price_usd": None,
-                    "liquidity_usd": 0.0,
-                    "volume_24h_usd": 0.0,
-                    "buys_24h": 0,
-                    "sells_24h": 0,
-                    "buys_1h": 0,
-                    "sells_1h": 0,
-                    "price_change_1h_pct": 0.0,
-                    "price_change_24h_pct": 0.0,
-                    "fdv_usd": 0.0,
-                    "market_cap_usd": 0.0,
-                    "pool_age_hours": None,
-                    "research_score": 0,
-                    "risk_flags": ["发射平台已发现，但尚无可验证的公开交易池数据"],
-                    "score_explanation": "发射平台源头发现；等待市场与合约数据验证",
-                }
+                candidate = build_unindexed_launchpad_candidate(launch)
             merge_launch_metadata(candidate, launch)
             candidate.update(summarize_social_presence())
             candidate["dexscreener_boosted"] = False
