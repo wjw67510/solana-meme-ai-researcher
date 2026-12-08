@@ -237,7 +237,7 @@ async def run_stream(
                             _save_state(state_path, state)
                         continue
                     if key.startswith("activity:"):
-                        mark_trade_alert_delivered(state, address)
+                        mark_trade_alert_delivered(state, address, now=wall_clock())
                     state[key] = {
                         "protocol": protocol,
                         "type": event.get("type", "activity"),
@@ -251,7 +251,7 @@ async def run_stream(
             raise
         except Exception as exc:
             last_error = f"{type(exc).__name__}: {str(exc)[:180]}"
-            await asyncio.sleep(min(8, max(1, deadline - time.monotonic())))
+            await asyncio.sleep(min(8, max(1, deadline - monotonic())))
     prune_state(state, now=wall_clock())
     _save_state(state_path, state)
     return {"status": "completed" if not last_error else "completed_with_warnings", "events": events, "alerts": alerts, "error": last_error}
