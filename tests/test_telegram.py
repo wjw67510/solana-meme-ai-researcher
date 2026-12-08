@@ -1010,3 +1010,65 @@ class RadarIntegratedFlowQualityTests(unittest.TestCase):
         self.assertEqual(result["tokens_sent"], 1)
         self.assertIn("发行约7分钟前", mocked.call_args.args[2])
 
+
+
+
+class XPublicSignalAlertTests(unittest.TestCase):
+    def test_public_signal_alert_is_plain_language_deduplicated_and_observation_only(self):
+        from datetime import datetime, timezone, timedelta
+        from meme_researcher.telegram import send_x_public_signal_alerts
+
+        row = {
+            "chain": "base",
+            "token_address": "0x1111111111111111111111111111111111111111",
+            "token_name": "Moon Launch",
+            "token_symbol": "MOON",
+            "x_public_signal_posts": [{
+                "handle": "base",
+                "source_group": "ecosystem_official",
+                "source_role": "Base 生态官方账号",
+                "signal_kind": "new_launch",
+                "match_method": "unique_cashtag_plus_explicit_language",
+                "match_confidence": "medium_cashtag_match",
+                "published_at": (datetime.now(timezone.utc) - timedelta(minutes=2)).isoformat(),
+                "url": "https://x.com/base/status/123",
+                "text_excerpt": "$MOON is a new token launch",
+            }],
+        }
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"
+        }), patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as sender:
+            state = Path(folder) / "x-public-alerts.json"
+            first = send_x_public_signal_alerts([row], state)
+            second = send_x_public_signal_alerts([row], state)
+
+        self.assertEqual(first["status"], "sent")
+        self.assertEqual(first["signals_sent"], 1)
+        self.assertEqual(second["status"], "no_new_signals")
+        self.assertEqual(sender.call_count, 1)
+        message = sender.call_args.args[2]
+        self.assertIn("官方/公众人物动态雷达", message)
+        self.assertIn("$MOON", message)
+        self.assertIn("仅观察，不是买入推荐", message)
+        self.assertIn("中等可信度", message)
+        self.assertIn("不等于 X 实时认证", message)
+        self.assertIn("仍须通过原有合约安全、流动性和真实买盘门槛", message)
+
+    def test_public_signal_alert_ignores_plain_contract_mentions(self):
+        from datetime import datetime, timezone
+        from meme_researcher.telegram import send_x_public_signal_alerts
+
+        row = {
+            "chain": "solana", "token_address": "MintPlainMention",
+            "x_public_signal_posts": [{
+                "handle": "observer", "signal_kind": "contract_mention",
+                "published_at": datetime.now(timezone.utc).isoformat(),
+                "url": "https://x.com/observer/status/mention",
+            }],
+        }
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"
+        }), patch("meme_researcher.telegram._send_text") as sender:
+            result = send_x_public_signal_alerts([row], Path(folder) / "state.json")
+        self.assertEqual(result["status"], "no_new_signals")
+        sender.assert_not_called()

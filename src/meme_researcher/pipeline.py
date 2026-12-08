@@ -24,7 +24,7 @@ from meme_researcher.genius_launch_stream import load_recent_genius_launches
 from meme_researcher.early_flow import track_early_flow
 from meme_researcher.launchpad_sources import discover_launchpad_tokens
 from meme_researcher.decision import build_decisions, classify_radar, build_radar_summary
-from meme_researcher.telegram import send_candidate_alerts, send_test_message, send_no_recommendation_digest, send_recommendation_followup_alerts, send_supply_scarcity_alerts
+from meme_researcher.telegram import send_candidate_alerts, send_test_message, send_no_recommendation_digest, send_recommendation_followup_alerts, send_supply_scarcity_alerts, send_x_public_signal_alerts
 from meme_researcher.socials import summarize_social_presence, annotate_reused_social_links
 from meme_researcher.x_social import collect_x_mentions, update_x_post_performance, load_x_followup_targets
 from meme_researcher.wallets import monitor_smart_wallets, append_wallet_snapshot, compare_wallet_history
@@ -955,6 +955,9 @@ def send_research_alert_channels(report: dict[str, Any], state_dir: Path, *, tes
         ("supply_scarcity_alerts", lambda: send_supply_scarcity_alerts(
             report, state_dir / "supply_scarcity_alert_state.json"
         )),
+        ("x_public_signal_alerts", lambda: send_x_public_signal_alerts(
+            report.get("results") or [], state_dir / "x_public_signal_alert_state.json"
+        )),
     )
     if test_mode:
         for name, _sender in channel_senders:
@@ -1838,7 +1841,9 @@ def render_markdown(report: dict[str, Any]) -> str:
     x_perf = report.get("x_post_performance") or {}
     lines.extend(["", "## X / KOL 公开推文观察", "",
                   f"- 监控状态：{x_watch.get('status', 'unknown')}；已检查账号源：{x_watch.get('feeds_checked', 0)}；精确合约匹配：{x_watch.get('matched_mentions', 0)}",
-                  f"- 后续表现记录：{x_perf.get('tracked_posts_total', 0)} 条；本轮新增价格观察：{x_perf.get('new_price_observations', 0)}",
+                  f"- 新币发行/看好/风险动态：匹配 {x_watch.get('public_signal_matches', 0)} 条；其中代号匹配 {x_watch.get('cashtag_signal_matches', 0)} 条；分类={x_watch.get('signal_counts', {})}；仅观察，不加推荐分",
+                  f"- 账号名单：官方生态 {((x_watch.get('watchlist_groups') or {}).get('ecosystem_official', 0))} 个；公众人物 {((x_watch.get('watchlist_groups') or {}).get('public_figure', 0))} 个；链上研究 {((x_watch.get('watchlist_groups') or {}).get('onchain_research', 0))} 个；名单分类不等于 X 实时认证",
+                  f"- 后续表现记录：{x_perf.get('tracked_posts_total', 0)} 条；本轮新增价格观察：{x_perf.get('new_price_observations', 0)} 条",
                   f"- 历史推文代币补查：本轮检查 {x_watch.get('followup_tokens_checked', 0)} 个已离开新币列表的代币；补到价格 {x_perf.get('followup_price_updates_applied', 0)} 个",
                   f"- 口径：{x_perf.get('baseline_note', '以首次观察价格为基准，不冒充发帖时价格。')}"])
     for account in (x_perf.get("account_performance") or [])[:10]:
@@ -2090,6 +2095,7 @@ def render_markdown(report: dict[str, Any]) -> str:
             f"- LP锁仓证据（GoPlus）：{(candidate.get('goplus_lp_holder_analysis') or {}).get('locked_lp_share_pct', '未知')}%；可识别LP持有人 {(candidate.get('goplus_lp_holder_analysis') or {}).get('lock_coverage_rows', 0)}/{(candidate.get('goplus_lp_holder_analysis') or {}).get('rows', 0)} 条；说明：{(candidate.get('goplus_lp_holder_analysis') or {}).get('note', '未提供LP持有人明细')}",
             f"- 社交资料：{candidate.get('social_status')}；X：{candidate.get('x_url') or '未提供'}；Telegram：{candidate.get('telegram_url') or '未提供'}；官网：{candidate.get('website_url') or '未提供'}",
             f"- X 监控提及：{mention_count_label} 个监控账号按完整合约地址提及；来源状态={mention_source_status}；账号={', '.join(candidate.get('x_mention_accounts') or []) or '暂无'}；状态={candidate.get('x_mention_status', '未查询')}；仅观察，不加推荐分",
+            f"- 官方/公众人物动态：{candidate.get('x_public_signal_count', '未知')} 条；账号={', '.join(candidate.get('x_public_signal_accounts') or []) or '暂无'}；状态={candidate.get('x_public_signal_status', '未查询')}；必须核验原帖与账号身份，不改变买入门槛",
             f"- X粉丝数：{candidate.get('x_followers_status')}；创建者历史：{candidate.get('creator_history_status')}；历史摘要：{candidate.get('creator_history') or '未知'}",
             f"- 推广/社区：Boost={candidate.get('dexscreener_boosted', False)}；社区接管={candidate.get('community_takeover', False)}；备注：{'；'.join(candidate.get('research_notes') or []) or '暂无'}",
             f"- GMGN 5分钟热度：上榜={candidate.get('gmgn_trending', False)}；排名={candidate.get('gmgn_rank', '未知')}；Smart Degen={candidate.get('gmgn_smart_degen_count', '未知')}；KOL={candidate.get('gmgn_renowned_count', '未知')}",
@@ -2398,6 +2404,7 @@ def main() -> int:
         "golden_leaderboard": report.get("golden_telegram", {"status": "not_run"}),
         "radar_activity_alerts": report.get("radar_activity_alerts", {"status": "not_run"}),
         "no_recommendation_digest": report.get("no_recommendation_digest", {"status": "not_run"}),
+        "x_public_signal_alerts": report.get("x_public_signal_alerts", {"status": "not_run"}),
         "checked_at": datetime.now(timezone.utc).isoformat(),
     }
     (output / "latest.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
