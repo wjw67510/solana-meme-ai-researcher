@@ -124,7 +124,8 @@ def discover_new_tokens(limit_per_chain: int = 50) -> tuple[list[dict[str, Any]]
     """Backward-compatible alias; discovery now sweeps all supported AVE boards."""
     return discover_market_tokens(limit_per_chain)
 def fetch_contract_risk(token_address: str, chain: str) -> dict[str, Any]:
-    token_id = f"{token_address}-{chain}"
+    ave_chain = {"ethereum": "eth", "eth": "eth", "bnb": "bsc", "bnb chain": "bsc"}.get(str(chain).lower(), str(chain).lower())
+    token_id = f"{token_address}-{ave_chain}"
     data = _request(f"/contracts/{token_id}")
     return data if isinstance(data, dict) else {}
 
