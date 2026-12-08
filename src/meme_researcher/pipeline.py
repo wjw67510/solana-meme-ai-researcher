@@ -234,6 +234,33 @@ def merge_gecko_market_fields(existing: dict[str, Any], candidate: dict[str, Any
     return existing
 
 
+def build_supply_scarcity_watchlist(results: list[dict[str, Any]], *, limit: int = 30) -> list[dict[str, Any]]:
+    """Surface low nominal token supply as a watch signal, never as a BUY verdict."""
+    watchlist = []
+    for row in results:
+        if not isinstance(row, dict):
+            continue
+        total = _optional_number(row.get("ave_total_supply", row.get("total_supply")))
+        if total is None or total <= 0 or total > 21_000_000:
+            continue
+        watchlist.append({
+            "chain": row.get("chain"),
+            "token_symbol": row.get("token_symbol"),
+            "token_name": row.get("token_name"),
+            "token_address": row.get("token_address"),
+            "total_supply": total,
+            "circulating_supply": row.get("ave_circulating_supply", row.get("circulating_supply")),
+            "circulating_supply_pct": row.get("ave_circulating_supply_pct", row.get("circulating_supply_pct")),
+            "supply_mintable": row.get("ave_supply_mintable", row.get("supply_mintable")),
+            "supply_source": row.get("ave_supply_source", row.get("supply_source")),
+            "market_cap_usd": row.get("ave_market_cap_usd", row.get("market_cap_usd")),
+            "fdv_usd": row.get("ave_fdv_usd", row.get("fdv_usd")),
+            "watch_status": "低供应量观察；仍须通过全部安全与买盘门槛",
+        })
+    watchlist.sort(key=lambda item: (item["total_supply"], str(item.get("chain") or ""), str(item.get("token_address") or "")))
+    return watchlist[:max(0, min(int(limit), 100))]
+
+
 def merge_ave_market_fields(existing: dict[str, Any], candidate: dict[str, Any]) -> dict[str, Any]:
     """Keep AVE token-level observations separate from canonical pool-level metrics."""
     sources = existing.get("sources")
@@ -1752,6 +1779,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "launchpad_market_enrichment": launchpad_market_enrichment,
         "analyzed_tokens": len(results),
         "radar_summary": radar_summary,
+        "supply_scarcity_watchlist": build_supply_scarcity_watchlist(results),
         "scan_audit": {"profiles_discovered": sum(discovered_by_chain.values()) + sum(gecko_discovered_by_chain.values()), "dexscreener_profiles_discovered": sum(discovered_by_chain.values()), "gecko_new_pools_discovered": sum(gecko_discovered_by_chain.values()), "tokens_analyzed": len(results), "provider_errors": len(errors), "provider_error_details": errors[:20], "security_checks_total": total_security_checks, "security_checks_by_provider": security_checks_by_provider, "security_check_errors": security_check_errors[:20], "recommendation_count": sum(int((part or {}).get("shortlist_count") or 0) for part in ({chain: build_decisions([x for x in results if x.get("chain") == chain]) for chain in ("solana", "bsc", "base", "ethereum")}).values())},
         "errors": errors,
         "methodology": "Separate Solana, BNB Chain, Base and Ethereum screening. DexScreener public market data plus optional AVE discovery and contract risk reports. Not an investment recommendation.",
