@@ -987,6 +987,45 @@ class EarlyRadarTests(unittest.TestCase):
         self.assertIsNone(result["price_usd"])
 
 
+class AvePoolEvidenceIsolationTests(unittest.TestCase):
+    def test_ave_token_metrics_never_fill_missing_exact_pool_metrics(self):
+        from meme_researcher.pipeline import merge_ave_market_fields
+        pooled = {
+            "chain": "bsc", "token_address": "0xabc", "pair_address": "pool-a",
+            "liquidity_usd": None, "volume_24h_usd": None, "buys_24h": None,
+            "sells_24h": None, "price_usd": None,
+        }
+        ave = {
+            "liquidity_usd": 50000, "volume_24h_usd": 90000,
+            "buys_24h": 700, "sells_24h": 100, "price_usd": 0.01,
+        }
+        result = merge_ave_market_fields(pooled, ave)
+        for field in ("liquidity_usd", "volume_24h_usd", "buys_24h", "sells_24h", "price_usd"):
+            self.assertIsNone(result[field], field)
+            self.assertEqual(result[f"ave_{field}"], ave[field], field)
+
+    def test_ave_metrics_never_become_pool_evidence_without_pool_identity(self):
+        from meme_researcher.pipeline import merge_ave_market_fields
+        unpooled = {"pair_address": "", "liquidity_usd": 0, "volume_24h_usd": None}
+        result = merge_ave_market_fields(unpooled, {"liquidity_usd": 50000, "volume_24h_usd": 90000})
+        self.assertEqual(result["liquidity_usd"], 0)  # Preserve an explicitly observed zero.
+        self.assertIsNone(result["volume_24h_usd"])
+        self.assertEqual(result["ave_liquidity_usd"], 50000)
+        self.assertEqual(result["ave_volume_24h_usd"], 90000)
+
+    def test_ave_only_candidate_keeps_market_metrics_out_of_pool_fields(self):
+        from meme_researcher.pipeline import merge_ave_market_fields
+        candidate = {"pair_address": None, "price_usd": None, "liquidity_usd": None,
+                     "volume_24h_usd": None, "buys_24h": None, "sells_24h": None}
+        result = merge_ave_market_fields(candidate, {
+            "price_usd": 0.01, "liquidity_usd": 50000, "volume_24h_usd": 90000,
+            "buys_24h": 700, "sells_24h": 100,
+        })
+        for field in ("price_usd", "liquidity_usd", "volume_24h_usd", "buys_24h", "sells_24h"):
+            self.assertIsNone(result[field], field)
+            self.assertIsNotNone(result[f"ave_{field}"], field)
+
+
     def test_research_alert_channels_run_independently_and_keep_observation_separate(self):
         from pathlib import Path
         from unittest.mock import patch

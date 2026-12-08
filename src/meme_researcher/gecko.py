@@ -71,6 +71,7 @@ def discover_gecko_new_pools(
         if isinstance(item, dict) and item.get("type") == "token"
     }
     rows: dict[str, dict[str, Any]] = {}
+    observed_at_unix = datetime.now(timezone.utc).timestamp()
     for pool in payload.get("data") or []:
         if not isinstance(pool, dict):
             continue
@@ -140,6 +141,7 @@ def discover_gecko_new_pools(
             "market_cap_usd": _rounded_optional(attrs.get("market_cap_usd")),
             "pool_age_hours": round(age_hours, 3) if age_hours is not None else None,
             "pool_created_at_unix": created_unix,
+            "gecko_observed_at_unix": observed_at_unix,
             "pair_address": str(attrs.get("address") or ""),
             "url": f"https://www.geckoterminal.com/{network}/pools/{attrs.get('address') or ''}",
             "sources": ["GeckoTerminal"],

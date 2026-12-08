@@ -125,7 +125,8 @@ def discover_new_tokens(limit_per_chain: int = 50) -> tuple[list[dict[str, Any]]
     """Backward-compatible alias; discovery now sweeps all supported AVE boards."""
     return discover_market_tokens(limit_per_chain)
 def fetch_contract_risk(token_address: str, chain: str) -> dict[str, Any]:
-    token_id = f"{token_address}-{chain}"
+    ave_chain = {"ethereum": "eth", "eth": "eth", "bnb": "bsc", "bnb chain": "bsc"}.get(str(chain).strip().lower(), str(chain).strip().lower())
+    token_id = f"{token_address}-{ave_chain}"
     data = _request(f"/contracts/{token_id}")
     return data if isinstance(data, dict) else {}
 
@@ -146,6 +147,90 @@ def _age_hours(timestamp: Any) -> float | None:
         return max(0.0, (time.time() - value) / 3600)
     except (TypeError, ValueError):
         return None
+
+
+def _holder_distribution(rows: Any) -> dict[str, Any]:
+    """Measure economic-holder concentration without trusting provider order or labels."""
+    if not isinstance(rows, list):
+        return {
+            "top10_holder_percent": None, "eligible_rows": 0,
+            "excluded_rows": 0, "invalid_rows": 0,
+            "status": "unknown_missing_holder_rows",
+        }
+    eligible: list[float] = []
+    seen_addresses: set[str] = set()
+    excluded = 0
+    invalid = 0
+    total_reported = 0.0
+    excluded_types = {
+        "lp", "liquidity_pool", "pool", "burn", "dead", "locker",
+        "lock", "vault", "staking_vault", "exchange", "cex",
+    }
+    burn_addresses = {
+        "11111111111111111111111111111111",
+        "1111111111111111111111111111111111111111111",
+        "0x0000000000000000000000000000000000000000",
+        "0x000000000000000000000000000000000000dead",
+    }
+    classification_keys = ("is_lp", "is_pool", "is_burn", "is_dead", "is_locker", "is_vault", "is_exchange")
+    for row in rows:
+        if not isinstance(row, dict):
+            invalid += 1
+            continue
+        row_type = str(row.get("holder_type") or row.get("type") or "").strip().lower().replace("-", "_").replace(" ", "_")
+        address = str(row.get("owner") or row.get("address") or row.get("holder") or "").strip()
+        address_key = address.lower() if address[:2].lower() == "0x" else address
+        malformed_classification = any(
+            isinstance(row.get(key), str)
+            and row.get(key).strip().lower() not in {"1", "true", "yes", "y"}
+            for key in classification_keys if key in row and row.get(key) is not None
+        )
+        if malformed_classification:
+            invalid += 1
+            continue
+        explicit_exclusion = any(
+            value is True or (type(value) in (int, float) and value == 1) or (
+                isinstance(value, str) and value.strip().lower() in {"1", "true", "yes", "y"}
+            )
+            for key in classification_keys for value in (row.get(key),)
+        )
+        raw = row.get("percent")
+        if isinstance(raw, bool):
+            invalid += 1
+            continue
+        try:
+            value = float(raw)
+        except (TypeError, ValueError, OverflowError):
+            invalid += 1
+            continue
+        if not math.isfinite(value) or not 0 <= value <= 1:
+            invalid += 1
+            continue
+        total_reported += value
+        if explicit_exclusion or row_type in excluded_types or address_key in burn_addresses:
+            excluded += 1
+            continue
+        if address_key:
+            if address_key in seen_addresses:
+                invalid += 1
+                continue
+            seen_addresses.add(address_key)
+        eligible.append(value)
+    if total_reported > 1.0 + 1e-6:
+        invalid += 1
+    eligible.sort(reverse=True)
+    top10 = round(sum(eligible[:10]) * 100, 2) if len(eligible) >= 10 and invalid == 0 else None
+    status = "complete" if len(eligible) >= 10 and invalid == 0 else (
+        "partial_invalid_rows" if invalid else "insufficient_economic_holders"
+    )
+    return {
+        "top10_holder_percent": top10,
+        "eligible_rows": len(eligible),
+        "excluded_rows": excluded,
+        "invalid_rows": invalid,
+        "status": status,
+    }
+
 
 
 def summarize_contract_risk(data: dict[str, Any]) -> dict[str, Any]:
@@ -195,16 +280,6 @@ def summarize_contract_risk(data: dict[str, Any]) -> dict[str, Any]:
     creator_pct = finite_percent(data.get("creator_percent"))
     if creator_pct is not None and creator_pct > 5:
         flags.append(f"创建者持仓比例偏高：{creator_pct:g}%")
-    holders = data.get("token_holders_rank") or []
-    if isinstance(holders, list):
-        valid_holder_rows = [
-            (row, finite_percent(row.get("percent"), fraction=True))
-            for row in holders[:10] if isinstance(row, dict)
-        ]
-        top10 = sum(percent * 100 for row, percent in valid_holder_rows
-                    if percent is not None and not row.get("is_lp"))
-        if top10 > 40:
-            flags.append(f"前十持有人集中度偏高：约{top10:.1f}%")
     # AVE can use -1 (and other non-binary sentinels) for "not checked".
     # Presence alone must never turn an unknown security result into a clean pass.
     required_binary_fields = (
@@ -266,20 +341,14 @@ def summarize_contract_risk(data: dict[str, Any]) -> dict[str, Any]:
     if any(term in risk_text for term in ("高风险", "极高风险", "critical", "danger", "high risk")):
         flags.append("AVE 风险说明包含明确高风险标签")
     holder_rows = data.get("token_holders_rank")
-    if not isinstance(holder_rows, list) or len(holder_rows) < 10:
-        missing_fields.append("token_holders_rank（不足10条持有人记录）")
-    elif any(
-        not isinstance(row, dict) or finite_percent(row.get("percent"), fraction=True) is None
-        for row in holder_rows[:10]
-    ):
-        missing_fields.append("token_holders_rank.percent（前10持有人比例缺失、无效或超出0-1范围）")
-    top10_holder_percent = None
-    if isinstance(holder_rows, list):
-        top10_holder_percent = round(sum(
-            _num(row.get("percent")) * 100
-            for row in holder_rows[:10]
-            if isinstance(row, dict) and not row.get("is_lp")
-        ), 2)
+    holder_distribution = _holder_distribution(holder_rows)
+    top10_holder_percent = holder_distribution["top10_holder_percent"]
+    if top10_holder_percent is not None and top10_holder_percent > 40:
+        flags.append(f"前十经济持有人集中度偏高：约{top10_holder_percent:.1f}%")
+    if holder_distribution["status"] != "complete":
+        missing_fields.append(
+            "token_holders_rank.percent（排除池/销毁/锁仓等非经济持有人后，前10有效持有人覆盖不足或数据无效）"
+        )
     if data.get("err_code") not in (None, 0, "0"):
         status = "AVE 风险接口返回异常，未完成检查"
     elif not data:
@@ -300,7 +369,10 @@ def summarize_contract_risk(data: dict[str, Any]) -> dict[str, Any]:
         "ave_honeypot": data.get("is_honeypot"),
         "ave_creator_percent": creator_pct,
         "ave_top10_holder_percent": top10_holder_percent,
-        "ave_holder_rows_checked": len(holder_rows) if isinstance(holder_rows, list) else 0,
+        "ave_holder_rows_checked": holder_distribution["eligible_rows"],
+        "ave_holder_rows_excluded": holder_distribution["excluded_rows"],
+        "ave_holder_rows_invalid": holder_distribution["invalid_rows"],
+        "ave_holder_distribution_status": holder_distribution["status"],
         "ave_permissions": {key: data.get(key) for key in (
             "cannot_buy", "cannot_sell_all", "has_black_method", "has_mint_method",
             "hidden_owner", "can_take_back_ownership", "external_call", "selfdestruct",

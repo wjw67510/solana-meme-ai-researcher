@@ -16,6 +16,7 @@ class GoldenTrackerTests(unittest.TestCase):
                 "2026-12-06T00:00:00+00:00",
             )
             self.assertEqual(first["new_tokens"], 1)
+            self.assertEqual(first["updated_at"], "2026-12-06T00:00:00+00:00")
             self.assertEqual(first["top_10_24h"], [])
             self.assertEqual(first["awaiting_followup_count_24h"], 1)
 
