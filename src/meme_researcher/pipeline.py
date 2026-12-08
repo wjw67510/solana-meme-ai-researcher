@@ -26,7 +26,7 @@ from meme_researcher.launchpad_sources import discover_launchpad_tokens
 from meme_researcher.decision import build_decisions, classify_radar, build_radar_summary
 from meme_researcher.telegram import send_candidate_alerts, send_test_message, send_no_recommendation_digest, send_recommendation_followup_alerts, send_supply_scarcity_alerts, send_x_public_signal_alerts
 from meme_researcher.socials import summarize_social_presence, annotate_reused_social_links
-from meme_researcher.x_social import collect_x_mentions, update_x_post_performance, load_x_followup_targets
+from meme_researcher.x_social import collect_x_mentions, update_x_post_performance, load_x_followup_targets, load_recent_x_launch_leads
 from meme_researcher.wallets import monitor_smart_wallets, append_wallet_snapshot, compare_wallet_history
 from meme_researcher.team import run_team_review
 from meme_researcher.public_wallets import monitor_public_wallets, append_public_wallet_snapshot
@@ -551,6 +551,14 @@ def merge_launch_metadata(candidate: dict[str, Any], launch: dict[str, Any]) -> 
         value = launch.get(field)
         if value not in (None, "") and candidate.get(field) in (None, ""):
             candidate[field] = value
+    for field in (
+        "social_signal_kind", "social_signal_handle", "social_signal_source_role",
+        "social_signal_post_url", "social_signal_excerpt", "social_signal_match_confidence",
+        "social_signal_post_published_at", "social_signal_creation_time_note",
+    ):
+        value = launch.get(field)
+        if value not in (None, "") and candidate.get(field) in (None, ""):
+            candidate[field] = value
     return candidate
 
 
@@ -1037,6 +1045,13 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         if isinstance(launch, dict):
             launch.setdefault("launchpad_discovered_at", started.isoformat())
     errors.extend(launchpad_errors)
+    # Replay recent exact-contract public-post launch leads into market enrichment.
+    # Post time is discovery evidence only, never treated as token creation time.
+    x_launch_lead_path = Path("data/x_public_launch_leads.json")
+    x_launch_leads = load_recent_x_launch_leads(
+        x_launch_lead_path, now=started, max_age_hours=2, limit=50
+    )
+    launchpad_rows.extend(x_launch_leads)
     # Merge the independently persisted Solana on-chain launch ledger (Pump.fun + LaunchLab).
     # Only recent events are replayed into the radar; security and market gates remain unchanged.
     solana_launch_state_path = Path("data/solana_launch_events.json")
@@ -1733,7 +1748,9 @@ def run_research(limit: int = 30) -> dict[str, Any]:
     total_security_checks = sum(security_checks_by_provider.values())
     gmgn_summary = enrich_with_gmgn(results)
     errors.extend(gmgn_summary.get('errors', []))
-    x_social_summary = collect_x_mentions(results)
+    x_social_summary = collect_x_mentions(
+        results, launch_leads_path=Path("data/x_public_launch_leads.json")
+    )
     community_link_audit = annotate_reused_social_links(results, Path("data/community_link_history.jsonl"))
     x_performance_path = Path("data/x_post_performance.json")
     current_token_ids = {
@@ -1782,6 +1799,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "source": "First-party launchpad discovery + DexScreener + GeckoTerminal + independent security checks (GoPlus, Honeypot.is, RugCheck, GoPlus Solana Beta) + optional AVE/GMGN",
         "gmgn": gmgn_summary,
         "x_social_watch": x_social_summary,
+        "x_launch_lead_replay": {"loaded": len(x_launch_leads), "max_age_hours": 2},
         "x_post_performance": x_post_performance_summary,
         "ave_connected": bool(os.getenv("AVE_API_KEY", "").strip()),
         "ave_discovered_tokens": len(ave_tokens),
@@ -1842,6 +1860,7 @@ def render_markdown(report: dict[str, Any]) -> str:
     lines.extend(["", "## X / KOL 公开推文观察", "",
                   f"- 监控状态：{x_watch.get('status', 'unknown')}；已检查账号源：{x_watch.get('feeds_checked', 0)}；精确合约匹配：{x_watch.get('matched_mentions', 0)}",
                   f"- 新币发行/看好/风险动态：匹配 {x_watch.get('public_signal_matches', 0)} 条；其中代号匹配 {x_watch.get('cashtag_signal_matches', 0)} 条；分类={x_watch.get('signal_counts', {})}；仅观察，不加推荐分",
+                  f"- 明确发行帖合约线索：本轮新增入队 {((x_watch.get('launch_lead_queue') or {}).get('new_post_leads', 0))} 条；已追踪 {((x_watch.get('launch_lead_queue') or {}).get('tracked_tokens', 0))} 个；下轮最多回查 {((report.get('x_launch_lead_replay') or {}).get('loaded', 0))} 个；不把发帖时间当成代币创建时间",
                   f"- 账号名单：官方生态 {((x_watch.get('watchlist_groups') or {}).get('ecosystem_official', 0))} 个；公众人物 {((x_watch.get('watchlist_groups') or {}).get('public_figure', 0))} 个；链上研究 {((x_watch.get('watchlist_groups') or {}).get('onchain_research', 0))} 个；名单分类不等于 X 实时认证",
                   f"- 后续表现记录：{x_perf.get('tracked_posts_total', 0)} 条；本轮新增价格观察：{x_perf.get('new_price_observations', 0)} 条",
                   f"- 历史推文代币补查：本轮检查 {x_watch.get('followup_tokens_checked', 0)} 个已离开新币列表的代币；补到价格 {x_perf.get('followup_price_updates_applied', 0)} 个",
@@ -2096,6 +2115,7 @@ def render_markdown(report: dict[str, Any]) -> str:
             f"- 社交资料：{candidate.get('social_status')}；X：{candidate.get('x_url') or '未提供'}；Telegram：{candidate.get('telegram_url') or '未提供'}；官网：{candidate.get('website_url') or '未提供'}",
             f"- X 监控提及：{mention_count_label} 个监控账号按完整合约地址提及；来源状态={mention_source_status}；账号={', '.join(candidate.get('x_mention_accounts') or []) or '暂无'}；状态={candidate.get('x_mention_status', '未查询')}；仅观察，不加推荐分",
             f"- 官方/公众人物动态：{candidate.get('x_public_signal_count', '未知')} 条；账号={', '.join(candidate.get('x_public_signal_accounts') or []) or '暂无'}；状态={candidate.get('x_public_signal_status', '未查询')}；必须核验原帖与账号身份，不改变买入门槛",
+            f"- 发行帖早期线索：{('@' + str(candidate.get('social_signal_handle')) + '｜' + str(candidate.get('social_signal_source_role') or '观察名单账号')) if candidate.get('social_signal_handle') else '暂无'}；原帖={candidate.get('social_signal_post_url') or '暂无'}；匹配={candidate.get('social_signal_match_confidence') or '暂无'}；{candidate.get('social_signal_creation_time_note') or '未发现可回查的明确发行帖合约线索'}",
             f"- X粉丝数：{candidate.get('x_followers_status')}；创建者历史：{candidate.get('creator_history_status')}；历史摘要：{candidate.get('creator_history') or '未知'}",
             f"- 推广/社区：Boost={candidate.get('dexscreener_boosted', False)}；社区接管={candidate.get('community_takeover', False)}；备注：{'；'.join(candidate.get('research_notes') or []) or '暂无'}",
             f"- GMGN 5分钟热度：上榜={candidate.get('gmgn_trending', False)}；排名={candidate.get('gmgn_rank', '未知')}；Smart Degen={candidate.get('gmgn_smart_degen_count', '未知')}；KOL={candidate.get('gmgn_renowned_count', '未知')}",

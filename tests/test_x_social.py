@@ -2,9 +2,10 @@ import unittest
 import json
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 from datetime import datetime, timezone
 
-from meme_researcher.x_social import collect_x_mentions, load_x_watch_feeds, parse_x_rss_feed, update_x_post_performance, summarize_x_account_performance, load_x_followup_targets
+from meme_researcher.x_social import collect_x_mentions, load_x_watch_feeds, parse_x_rss_feed, update_x_post_performance, summarize_x_account_performance, load_x_followup_targets, extract_post_token_refs, load_recent_x_launch_leads
 
 
 MINT = "So11111111111111111111111111111111111111112"
@@ -386,6 +387,93 @@ class XSocialTests(unittest.TestCase):
         self.assertEqual(candidate["x_public_signal_count"], 1)
         self.assertEqual(candidate["x_public_signal_posts"][0]["match_method"], "exact_contract_address")
         self.assertEqual(candidate["x_public_signal_posts"][0]["signal_kind"], "new_launch")
+
+
+    def test_extracts_solana_launch_mint_from_post_link(self):
+        refs = extract_post_token_refs(
+            "New token launch just went live",
+            f"https://pump.fun/coin/{MINT}",
+        )
+        self.assertEqual(refs, [{"chain": "solana", "token_address": MINT}])
+
+    def test_evm_public_post_requires_one_unambiguous_chain(self):
+        address = "0x1111111111111111111111111111111111111111"
+        base = extract_post_token_refs("New token launch on Base chain", f"https://example.com/token/{address}")
+        unknown = extract_post_token_refs("New token launch now live", f"https://example.com/token/{address}")
+        ambiguous = extract_post_token_refs("New token on Base and BNB Chain", f"https://example.com/token/{address}")
+        self.assertEqual(base, [{"chain": "base", "token_address": address}])
+        self.assertEqual(unknown, [])
+        self.assertEqual(ambiguous, [])
+
+    def test_public_launch_post_is_queued_for_next_market_enrichment_cycle(self):
+        xml = f"""<rss><channel><item>
+        <title>New token launch on Solana {MINT}</title>
+        <link>https://x.com/founder/status/new-token</link>
+        <pubDate>Sun, 06 Dec 2026 16:00:00 GMT</pubDate>
+        </item></channel></rss>"""
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "x_public_launch_leads.json"
+            candidate = {"chain": "solana", "token_address": MINT, "token_symbol": "MOON"}
+            summary = collect_x_mentions(
+                [candidate],
+                feeds=[{
+                    "handle": "founder", "feed_url": "https://rss.example/founder",
+                    "source_group": "public_figure", "source_role": "项目创始人",
+                }],
+                fetcher=lambda _: xml,
+                now=datetime(2026, 12, 6, 16, 5, tzinfo=timezone.utc),
+                launch_leads_path=path,
+            )
+            leads = load_recent_x_launch_leads(
+                path, now=datetime(2026, 12, 6, 16, 6, tzinfo=timezone.utc),
+                max_age_hours=2,
+            )
+        self.assertEqual(summary["launch_lead_queue"]["new_post_leads"], 1)
+        self.assertEqual(len(leads), 1)
+        self.assertEqual(leads[0]["chain"], "solana")
+        self.assertEqual(leads[0]["token_address"], MINT)
+        self.assertEqual(leads[0]["social_signal_handle"], "founder")
+        self.assertEqual(leads[0]["social_signal_kind"], "new_launch")
+        self.assertIsNone(leads[0]["launchpad_created_at"])
+        self.assertIn("不是代币创建时间", leads[0]["social_signal_creation_time_note"])
+
+    def test_old_or_non_launch_social_posts_do_not_enter_early_launch_queue(self):
+        xml = f"""<rss><channel>
+        <item><title>We are bullish on {MINT}</title>
+        <link>https://x.com/founder/status/bullish</link>
+        <pubDate>Sun, 06 Dec 2026 16:00:00 GMT</pubDate></item>
+        </channel></rss>"""
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "x_public_launch_leads.json"
+            candidate = {"chain": "solana", "token_address": MINT}
+            collect_x_mentions(
+                [candidate],
+                feeds=[{"handle": "founder", "feed_url": "https://rss.example/founder"}],
+                fetcher=lambda _: xml,
+                now=datetime(2026, 12, 6, 16, 5, tzinfo=timezone.utc),
+                launch_leads_path=path,
+            )
+            leads = load_recent_x_launch_leads(
+                path, now=datetime(2026, 12, 6, 19, 0, tzinfo=timezone.utc),
+                max_age_hours=2,
+            )
+        self.assertEqual(leads, [])
+
+
+    def test_environment_watchlist_extends_defaults_instead_of_replacing_them(self):
+        custom = json.dumps([{
+            "handle": "customfounder",
+            "feed_url": "https://rss.example/customfounder",
+            "source_group": "public_figure",
+            "source_role": "自定义项目创始人",
+        }])
+        with patch.dict("os.environ", {"X_WATCH_FEEDS_JSON": custom}):
+            feeds = load_x_watch_feeds(None)
+        handles = {row["handle"] for row in feeds}
+        self.assertIn("elonmusk", handles)
+        self.assertIn("solana", handles)
+        self.assertIn("customfounder", handles)
+        self.assertLessEqual(len(feeds), 30)
 
 
 if __name__ == "__main__":

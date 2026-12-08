@@ -34,7 +34,7 @@ DEFAULT_X_WATCH_ACCOUNTS = (
     {"handle": "four_meme_", "source_group": "ecosystem_official", "source_role": "BNB Chain 发射平台"},
 )
 DEFAULT_X_WATCH_HANDLES = tuple(item["handle"] for item in DEFAULT_X_WATCH_ACCOUNTS)
-_SOLANA_ADDRESS = re.compile(r"(?<![1-9A-HJ-NP-Za-km-z])[1-9A-HJ-NP-Za-km-z]{32,44}(?![1-9A-HJ-NP-Za-km-z])")
+_SOLANA_ADDRESS = re.compile(r"(?<![0-9A-Za-z])[1-9A-HJ-NP-Za-km-z]{32,44}(?![0-9A-Za-z])")
 _EVM_ADDRESS = re.compile(r"(?i)(?<![0-9a-f])0x[0-9a-f]{40}(?![0-9a-f])")
 _CASHTAG = re.compile(r"(?<![A-Za-z0-9_])\$([A-Za-z][A-Za-z0-9_]{1,14})\b")
 _SIGNAL_PATTERNS = (
@@ -50,6 +50,181 @@ def _classify_post_signal(text: str) -> str | None:
         if pattern.search(str(text or "")):
             return signal_kind
     return None
+
+
+_CHAIN_HINTS = {
+    "solana": re.compile(r"(?i)\b(?:solana|sol)\b|索拉纳"),
+    "bsc": re.compile(r"(?i)\b(?:bsc|bnb\s*chain|binance\s*smart\s*chain)\b|币安链"),
+    "base": re.compile(r"(?i)\b(?:on\s+base|base\s+(?:chain|network|mainnet))\b"),
+    "ethereum": re.compile(r"(?i)\b(?:ethereum|eth(?:ereum)?\s+mainnet)\b|以太坊"),
+}
+
+
+def extract_post_token_refs(body: str, link: str = "") -> list[dict[str, str]]:
+    """Extract chain-scoped token references only when the chain is explicit.
+
+    Solana base58 mints are chain-scoped by format. EVM addresses require one
+    unambiguous chain hint in the post text or URL path; never guess among EVMs.
+    """
+    combined = f"{body or ''} {link or ''}"
+    refs: dict[tuple[str, str], dict[str, str]] = {}
+    for address in _SOLANA_ADDRESS.findall(combined):
+        refs[("solana", address)] = {"chain": "solana", "token_address": address}
+    evm_addresses = set(_EVM_ADDRESS.findall(combined))
+    chain_hints = [chain for chain, pattern in _CHAIN_HINTS.items() if pattern.search(combined)]
+    # URL path can provide a precise chain label even when post text is terse.
+    path_hints = set()
+    for match in re.finditer(r"(?i)(?:dexscreener\.com|birdeye\.so|gmgn\.ai|ave\.ai)/([a-z0-9_-]+)/", combined):
+        slug = match.group(1).lower()
+        mapped = {"sol": "solana", "solana": "solana", "bsc": "bsc", "bnb": "bsc",
+                  "base": "base", "ethereum": "ethereum", "eth": "ethereum"}.get(slug)
+        if mapped:
+            path_hints.add(mapped)
+    explicit_hints = sorted(set(chain_hints) | path_hints)
+    if len(explicit_hints) == 1:
+        chain = explicit_hints[0]
+        for address in evm_addresses:
+            refs[(chain, address.lower())] = {"chain": chain, "token_address": address}
+    return list(refs.values())
+
+
+def record_x_launch_leads(posts: list[dict[str, Any]], path: Path, now: datetime | None = None) -> dict[str, int]:
+    """Persist fresh public-post token launch leads for the next market-enrichment cycle."""
+    now = now or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    now = now.astimezone(timezone.utc)
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        state = raw if isinstance(raw, dict) else {}
+    except (OSError, ValueError, TypeError):
+        state = {}
+    leads = state.get("leads")
+    if not isinstance(leads, dict):
+        leads = {}
+    added = 0
+    skipped_ambiguous = 0
+    for post in posts:
+        if not isinstance(post, dict) or post.get("signal_kind") != "new_launch":
+            continue
+        token_refs = post.get("token_refs") or []
+        if not token_refs:
+            if post.get("contract_addresses"):
+                skipped_ambiguous += 1
+            continue
+        published = _parse_published(str(post.get("published_at") or ""))
+        if published is None or published > now + timedelta(minutes=10) or published < now - timedelta(hours=48):
+            continue
+        for ref in token_refs:
+            chain = str(ref.get("chain") or "").lower()
+            address = str(ref.get("token_address") or "").strip()
+            if chain not in {"solana", "bsc", "base", "ethereum"} or not address:
+                continue
+            identity = token_identity(chain, address)
+            key = f"{identity[0]}:{identity[1]}"
+            previous = leads.get(key) if isinstance(leads.get(key), dict) else {}
+            post_record = {
+                "handle": str(post.get("handle") or ""),
+                "source_group": str(post.get("source_group") or "custom_watchlist"),
+                "source_role": str(post.get("source_role") or "观察名单账号"),
+                "post_url": str(post.get("url") or ""),
+                "published_at": published.isoformat(),
+                "text_excerpt": str(post.get("text_excerpt") or "")[:240],
+                "match_confidence": "exact_address_in_public_post",
+            }
+            post_records = previous.get("posts") if isinstance(previous.get("posts"), list) else []
+            if not any(
+                isinstance(item, dict) and item.get("post_url") == post_record["post_url"]
+                and item.get("handle") == post_record["handle"]
+                for item in post_records
+            ):
+                post_records.append(post_record)
+                added += 1
+            previous_latest = _parse_published(str(previous.get("last_seen_post_at") or ""))
+            latest_published = max(
+                (value for value in (previous_latest, published) if value is not None),
+                default=published,
+            )
+            leads[key] = {
+                "chain": chain,
+                "token_address": address,
+                "first_seen_post_at": previous.get("first_seen_post_at") or published.isoformat(),
+                "last_seen_post_at": latest_published.isoformat(),
+                "posts": post_records[-10:],
+            }
+    cutoff = now - timedelta(hours=48)
+    for key, lead in list(leads.items()):
+        if not isinstance(lead, dict):
+            leads.pop(key, None)
+            continue
+        published = _parse_published(str(lead.get("last_seen_post_at") or ""))
+        if published is None or published < cutoff:
+            leads.pop(key, None)
+    if len(leads) > 500:
+        ordered = sorted(leads.items(), key=lambda item: str((item[1] or {}).get("last_seen_post_at") or ""))
+        leads = dict(ordered[-500:])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(json.dumps({"schema_version": 1, "leads": leads}, ensure_ascii=False, indent=2), encoding="utf-8")
+    temporary.replace(path)
+    return {"new_post_leads": added, "tracked_tokens": len(leads), "ambiguous_chain_skipped": skipped_ambiguous}
+
+
+def load_recent_x_launch_leads(
+    path: Path, now: datetime | None = None, max_age_hours: int = 2, limit: int = 50
+) -> list[dict[str, Any]]:
+    """Load only recent public-post launch leads; post time is not token creation time."""
+    now = now or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    now = now.astimezone(timezone.utc)
+    try:
+        state = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except (OSError, ValueError, TypeError):
+        return []
+    leads = state.get("leads") if isinstance(state, dict) else {}
+    if not isinstance(leads, dict):
+        return []
+    max_age = max(1, min(48, int(max_age_hours)))
+    rows = []
+    for lead in leads.values():
+        if not isinstance(lead, dict):
+            continue
+        chain = str(lead.get("chain") or "").lower()
+        address = str(lead.get("token_address") or "").strip()
+        published = _parse_published(str(lead.get("last_seen_post_at") or ""))
+        if chain not in {"solana", "bsc", "base", "ethereum"} or not address or published is None:
+            continue
+        age_seconds = (now - published).total_seconds()
+        if age_seconds < -300 or age_seconds > max_age * 3600:
+            continue
+        posts = lead.get("posts") if isinstance(lead.get("posts"), list) else []
+        latest = max(
+            (item for item in posts if isinstance(item, dict)),
+            key=lambda item: str(item.get("published_at") or ""),
+            default={},
+        )
+        rows.append({
+            "chain": chain,
+            "token_address": address,
+            "token_name": "Unknown",
+            "token_symbol": "N/A",
+            "launchpad": "X public-account launch post",
+            "launchpad_created_at": None,
+            "launchpad_discovered_at": published.isoformat(),
+            "launchpad_discovered": True,
+            "sources": ["X public-account launch post"],
+            "social_signal_kind": "new_launch",
+            "social_signal_handle": latest.get("handle"),
+            "social_signal_source_role": latest.get("source_role"),
+            "social_signal_post_url": latest.get("post_url"),
+            "social_signal_excerpt": latest.get("text_excerpt"),
+            "social_signal_match_confidence": latest.get("match_confidence"),
+            "social_signal_post_published_at": published.isoformat(),
+            "social_signal_creation_time_note": "帖子发布时间不是代币创建时间；必须以链上/发射平台创建时间或交易池年龄为准。",
+        })
+    rows.sort(key=lambda item: item.get("launchpad_discovered_at") or "", reverse=True)
+    return rows[:max(0, min(int(limit), 100))]
 
 
 def _safe_feed_url(value: Any) -> str | None:
@@ -75,25 +250,28 @@ def _safe_feed_url(value: Any) -> str | None:
 
 def load_x_watch_feeds(raw: str | None = None) -> list[dict[str, Any]]:
     """Load an explicit public-feed allowlist with account roles; no X credentials."""
-    if raw is None or not str(raw).strip():
-        raw = os.getenv("X_WATCH_FEEDS_JSON")
-        if not raw:
-            rows = [
-                {
-                    **account,
-                    "feed_url": f"https://hub.slarker.me/twitter/user/{account['handle']}",
-                    "fallback_urls": [
-                        f"https://rsshub.stsecurity.moe/twitter/user/{account['handle']}",
-                        f"https://rsshub.rssforever.com/twitter/user/{account['handle']}",
-                    ],
-                }
-                for account in DEFAULT_X_WATCH_ACCOUNTS
-            ]
-        else:
+    if raw is None:
+        rows = [
+            {
+                **account,
+                "feed_url": f"https://hub.slarker.me/twitter/user/{account['handle']}",
+                "fallback_urls": [
+                    f"https://rsshub.stsecurity.moe/twitter/user/{account['handle']}",
+                    f"https://rsshub.rssforever.com/twitter/user/{account['handle']}",
+                ],
+            }
+            for account in DEFAULT_X_WATCH_ACCOUNTS
+        ]
+        # Repository-configured accounts extend the curated defaults instead of
+        # silently replacing all ecosystem and public-figure coverage.
+        custom_raw = os.getenv("X_WATCH_FEEDS_JSON")
+        if custom_raw:
             try:
-                rows = json.loads(raw)
+                custom_rows = json.loads(custom_raw)
             except (TypeError, ValueError):
-                return []
+                custom_rows = []
+            if isinstance(custom_rows, list):
+                rows.extend(custom_rows)
     else:
         try:
             rows = json.loads(raw or "[]")
@@ -195,7 +373,9 @@ def parse_x_rss_feed(
         if identity in seen:
             continue
         seen.add(identity)
-        addresses = sorted(set(_SOLANA_ADDRESS.findall(body)) | set(_EVM_ADDRESS.findall(body)))
+        searchable_text = f"{body} {link}"
+        addresses = sorted(set(_SOLANA_ADDRESS.findall(searchable_text)) | set(_EVM_ADDRESS.findall(searchable_text)))
+        token_refs = extract_post_token_refs(body, link)
         cashtags = sorted({item.upper() for item in _CASHTAG.findall(body)})
         signal_kind = _classify_post_signal(body)
         if not addresses and not (include_text_signals and cashtags and signal_kind):
@@ -205,6 +385,7 @@ def parse_x_rss_feed(
             "url": link,
             "published_at": published.isoformat(),
             "contract_addresses": addresses,
+            "token_refs": token_refs,
             "cashtags": cashtags,
             "signal_kind": signal_kind or "contract_mention",
             "text_excerpt": re.sub(r"\s+", " ", body)[:500],
@@ -227,6 +408,7 @@ def collect_x_mentions(
     feeds: list[dict[str, Any]] | None = None,
     fetcher: Callable[[str], str] | None = None,
     now: datetime | None = None,
+    launch_leads_path: Path | None = None,
 ) -> dict[str, Any]:
     """Attach exact-address mentions and isolated public-post signals without changing scores."""
     feeds = load_x_watch_feeds() if feeds is None else feeds
@@ -296,6 +478,15 @@ def collect_x_mentions(
                 feed_errors.append(f"{url}: {type(exc).__name__}: {str(exc)[:100]}")
         if not feed_success:
             errors.append(f"{handle}: all RSS mirrors failed: {' | '.join(feed_errors[:3])[:240]}")
+    launch_lead_summary = (
+        record_x_launch_leads(
+            [post for posts in by_address.values() for post in posts],
+            launch_leads_path,
+            now=now,
+        )
+        if launch_leads_path is not None else
+        {"new_post_leads": 0, "tracked_tokens": 0, "ambiguous_chain_skipped": 0}
+    )
     feed_quality_status = (
         "not_configured" if not feeds else
         "unavailable" if checked and feeds_successful == 0 else
@@ -402,6 +593,7 @@ def collect_x_mentions(
         "public_signal_matches": public_signal_matches,
         "cashtag_signal_matches": cashtag_signal_matches,
         "signal_counts": intent_counts,
+        "launch_lead_queue": launch_lead_summary,
         "watchlist_groups": {
             group: sum(1 for feed in feeds if feed.get("source_group") == group)
             for group in ("ecosystem_official", "public_figure", "onchain_research", "custom_watchlist")

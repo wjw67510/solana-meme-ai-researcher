@@ -24,7 +24,7 @@ def _time_value(value: Any) -> float:
 
 
 def _record_time(record: dict[str, Any]) -> float:
-    for key in ("last_seen_at", "updated_at", "last_attempt_at", "last_checked_at", "recommended_at", "observed_at", "discovered_at", "last_scan_at"):
+    for key in ("last_seen_at", "updated_at", "last_attempt_at", "last_checked_at", "recommended_at", "observed_at", "discovered_at", "last_scan_at", "last_seen_post_at"):
         value = _time_value(record.get(key))
         if value != float("-inf"):
             return value
@@ -61,7 +61,7 @@ def _merge_record(left: dict[str, Any], right: dict[str, Any]) -> dict[str, Any]
             merged[key] = deepcopy(value)
 
     # Preserve the earliest observation and initial baseline.
-    for key in ("first_seen_at", "created_at", "launch_time"):
+    for key in ("first_seen_at", "first_seen_post_at", "created_at", "launch_time"):
         if left.get(key) not in (None, "", 0) and right.get(key) not in (None, "", 0):
             merged[key] = min((left[key], right[key]), key=_time_value) if key.endswith("_at") else (
                 left[key] if _time_value(left[key]) <= _time_value(right[key]) else right[key]
@@ -150,7 +150,7 @@ def _merge_dict(left: dict[str, Any], right: dict[str, Any], parent_key: str = "
             continue
         current = merged[key]
         if isinstance(current, dict) and isinstance(value, dict):
-            if key in {"tokens", "events", "recommendations_by_identity"}:
+            if key in {"tokens", "events", "recommendations_by_identity", "leads"}:
                 merged[key] = _merge_keyed_map(current, value)
             elif key == "next_block_by_factory":
                 merged[key] = {
