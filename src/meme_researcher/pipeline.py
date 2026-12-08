@@ -689,7 +689,14 @@ def run_research(limit: int = 30) -> dict[str, Any]:
                     "token_name": str(event.get("token_name") or "Unknown"),
                     "token_symbol": str(event.get("token_symbol") or "N/A"),
                     "launchpad": "four.meme",
-                    "launchpad_created_at": event.get("launch_time"),
+                    "launchpad_created_at": (
+                        event.get("launch_time")
+                        if _optional_number(event.get("launch_time")) is not None
+                        and _optional_number(event.get("launch_time")) > 0
+                        else None
+                    ),
+                    "launchpad_block_number": event.get("block_number"),
+                    "launchpad_created_at_source": event.get("launch_time_source") or "four.meme TokenCreate event",
                     "launchpad_discovered": True,
                     "creator_address": event.get("creator_address"),
                     "sources": ["four.meme TokenCreate event"],
