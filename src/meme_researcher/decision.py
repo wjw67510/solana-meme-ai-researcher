@@ -299,10 +299,14 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         elif source_verified is not True:
             objections.append("安全硬拦截：EVM 合约源码验证状态未知，不能进入推荐")
 
+    fast_early_track = age is not None and 0.05 <= age < 0.25
     if age is None:
         objections.append("缺少真实交易池创建时间，不能确认是否为早期新币")
+    elif age < 0.05:
+        objections.append("交易池创建不足3分钟：已进入极速安全预检，等待首批真实成交，不提前给买入指令")
     elif age < 0.25:
-        objections.append("交易池创建不足15分钟，先观察，不作重点推荐")
+        reasons.append(f"真实交易池年龄约{age * 60:.1f}分钟，进入3至15分钟极速早期筛选")
+        points += 22
     elif age > 2:
         objections.append(f"交易池已创建{age:.1f}小时，超过2小时早期推荐窗口")
     else:
@@ -349,10 +353,15 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
 
     if x.get("price_change_24h_pct") is None and x.get("ave_price_change_24h_pct") is None:
         objections.append("24小时价格变化数据未知，无法完成波动风险评估")
-    if change > 80:
-        objections.append(f"24小时价格波动过大（{change:.1f}%）")
-    if change_1h > 40:
-        objections.append(f"1小时价格波动过大（{change_1h:.1f}%）")
+    # For a pool younger than 15 minutes, provider "1h/24h" changes are
+    # effectively since-launch returns, not full-hour/day returns. Do not reject
+    # an early breakout solely because its first minutes produced a large gain.
+    # Short-window blow-off and independent-seller checks below remain active.
+    if not fast_early_track:
+        if change > 80:
+            objections.append(f"24小时价格波动过大（{change:.1f}%）")
+        if change_1h > 40:
+            objections.append(f"1小时价格波动过大（{change_1h:.1f}%）")
 
     # Check every observed horizon independently; a positive short burst cannot hide a collapse.
     for label, key, crash_limit in (
@@ -375,9 +384,11 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     short = _short_window_signal(x)
     if short["available"]:
         short_change = short.get("price_change_pct")
+        short_5m_limit = 80 if fast_early_track else 35
+        short_15m_limit = 150 if fast_early_track else 80
         if short_change is not None and (
-            (short["window"] == "5分钟" and abs(float(short_change)) > 35)
-            or (short["window"] == "15分钟" and abs(float(short_change)) > 80)
+            (short["window"] == "5分钟" and abs(float(short_change)) > short_5m_limit)
+            or (short["window"] == "15分钟" and abs(float(short_change)) > short_15m_limit)
         ):
             objections.append(f"{short['window']}价格波动过热（{float(short_change):.1f}%），避免追逐瞬时拉升")
         if short["sellers"] is not None and short["buyers"] is not None and short["sellers"] > short["buyers"]:
@@ -805,9 +816,15 @@ def classify_radar(x: dict[str, Any]) -> dict[str, Any]:
             reasons = ["发行源时间显示已超过24小时；保留历史记录，不进入早期推荐"]
         return {"radar_stage": stage, "radar_label": label, "radar_reasons": reasons}
     age = pool_age
-    if age < 0.5:
-        stage, label = "NEW_TOKEN_RADAR", "优先新币雷达（0–30分钟）"
-        reasons = ["新池刚出现，先快速观察流动性与真实买卖，不直接推荐"]
+    if age < 0.05:
+        stage, label = "ULTRA_NEW_PRECHECK", "刚发射极速预检（0–3分钟）"
+        reasons = ["立即检查合约、初始流动性与创建者；成交样本不足3分钟时不发买入指令"]
+    elif age < 0.25:
+        stage, label = "FAST_EARLY", "极速早期候选（3–15分钟）"
+        reasons = ["进入快速安全与5分钟买盘筛选；所有严格门槛通过才可出现买入提示"]
+    elif age < 0.5:
+        stage, label = "NEW_TOKEN_RADAR", "早期活跃观察（15–30分钟）"
+        reasons = ["继续跟踪独立买家、买卖方向与流动性；不以涨幅代替安全验证"]
     elif age <= 2:
         active = liq >= 25000 and vol >= 10000 and buys + sells >= 80 and buys > 0 and sells > 0
         if active:
@@ -830,8 +847,9 @@ def classify_radar(x: dict[str, Any]) -> dict[str, Any]:
 
 def build_radar_summary(results: list[dict[str, Any]]) -> dict[str, Any]:
     stages = (
-        "NEW_TOKEN_RADAR", "EARLY_ACTIVE", "WATCH_NEEDS_DATA", "WATCH_ONLY",
-        "DATA_PENDING", "OUT_OF_RECOMMENDATION", "OUT_OF_WINDOW",
+        "ULTRA_NEW_PRECHECK", "FAST_EARLY", "NEW_TOKEN_RADAR", "EARLY_ACTIVE",
+        "WATCH_NEEDS_DATA", "WATCH_ONLY", "DATA_PENDING",
+        "OUT_OF_RECOMMENDATION", "OUT_OF_WINDOW",
     )
     by_chain: dict[str, dict[str, int]] = {}
     totals = {stage: 0 for stage in stages}
@@ -846,5 +864,5 @@ def build_radar_summary(results: list[dict[str, Any]]) -> dict[str, Any]:
         "discovered_total": len(results),
         "by_stage": totals,
         "by_chain": by_chain,
-        "note": "只有真实池龄15分钟至2小时且通过独立筛选的项目才进入早期推荐；雷达收录不等于推荐。",
+        "note": "池龄0–3分钟只做极速预检；3分钟至2小时进入分层安全与买盘筛选，所有硬门槛通过才进入严格推荐。雷达收录不等于推荐。",
     }
