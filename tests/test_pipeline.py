@@ -1026,32 +1026,28 @@ class AvePoolEvidenceIsolationTests(unittest.TestCase):
             self.assertIsNotNone(result[f"ave_{field}"], field)
 
 
-    def test_research_alert_channels_run_independently_and_keep_observation_separate(self):
+    def test_research_notifications_only_send_no_buy_status_not_token_radar_noise(self):
         from pathlib import Path
         from unittest.mock import patch
         from meme_researcher.pipeline import send_research_alert_channels
         report = {"results": [], "golden_tracker": {}}
-        with patch("meme_researcher.pipeline.send_launchpad_discovery_alerts", side_effect=RuntimeError("local checkpoint error")), \
-             patch("meme_researcher.pipeline.send_golden_leaderboard", return_value={"status": "sent", "sent": 1}), \
-             patch("meme_researcher.pipeline.send_radar_activity_alerts", return_value={"status": "no_new_signal", "sent": 0}), \
-             patch("meme_researcher.pipeline.send_no_recommendation_digest", return_value={"status": "sent", "sent": 1}):
+        with patch("meme_researcher.pipeline.send_no_recommendation_digest", return_value={"status": "sent", "sent": 1}) as digest:
             send_research_alert_channels(report, Path("state"))
-        self.assertEqual(report["launchpad_discovery_alerts"]["status"], "channel_error")
-        self.assertEqual(report["golden_telegram"]["status"], "sent")
-        self.assertNotIn("growth_alerts", report)
+        digest.assert_called_once()
         self.assertEqual(report["no_recommendation_digest"]["status"], "sent")
+        self.assertNotIn("launchpad_discovery_alerts", report)
+        self.assertNotIn("golden_telegram", report)
+        self.assertNotIn("radar_activity_alerts", report)
+        self.assertNotIn("growth_alerts", report)
 
-    def test_research_alert_channels_are_isolated_in_telegram_test_mode(self):
+    def test_research_notifications_test_mode_does_not_send_any_message(self):
         from pathlib import Path
         from unittest.mock import patch
         from meme_researcher.pipeline import send_research_alert_channels
         report = {"results": [], "golden_tracker": {}}
-        with patch("meme_researcher.pipeline.send_launchpad_discovery_alerts") as launch_alert, \
-             patch("meme_researcher.pipeline.send_no_recommendation_digest") as digest:
+        with patch("meme_researcher.pipeline.send_no_recommendation_digest") as digest:
             send_research_alert_channels(report, Path("state"), test_mode=True)
-        self.assertEqual(report["launchpad_discovery_alerts"]["status"], "test_mode")
         self.assertEqual(report["no_recommendation_digest"]["status"], "test_mode")
-        launch_alert.assert_not_called()
         digest.assert_not_called()
 
 
