@@ -35,4 +35,4 @@ jobs:
       - name: Persist launch event ledger
         if: always()
         run: |
-          bash .github/scripts/persist-launchpad-state.sh "data/solana_launch_events.json" "data: persist Solana launchpad creation events"
+          bash .github/scripts/persist-launchpad-state.sh "data/solana_launch_events.json" "data: persist Solana launchpad creation events" "${GITHUB_REF_NAME}"
