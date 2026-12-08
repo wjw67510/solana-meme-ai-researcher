@@ -753,14 +753,33 @@ def build_decisions(results: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def classify_radar(x: dict[str, Any]) -> dict[str, Any]:
-    """Discovery stages are separate from recommendation eligibility."""
-    age = x.get("pool_age_hours")
+    """Discovery stages are separate from BUY eligibility and never confuse token age with pool age."""
+    pool_age = _finite_number(x.get("pool_age_hours"))
+    token_age = _finite_number(x.get("token_age_hours"))
     liq, vol = _num(x.get("liquidity_usd")), _num(x.get("volume_24h_usd"))
     buys, sells = _num(x.get("buys_24h")), _num(x.get("sells_24h"))
-    if age is None:
-        stage, label = "DATA_PENDING", "池龄未核实"
-        reasons = ["没有真实交易池创建时间；不进入早期推荐"]
-    elif age < 0.5:
+    if pool_age is None:
+        if token_age is None:
+            stage, label = "DATA_PENDING", "发行时间与池龄待核实"
+            reasons = ["没有可验证的发行时间或交易池创建时间；保留数据待核，不进入买入推荐"]
+        elif token_age < 0.5:
+            stage, label = "NEW_TOKEN_RADAR", "新币早期发现（发行源时间）"
+            reasons = ["发行源时间显示项目刚出现；交易池年龄仍未知，只进入观察，不直接推荐"]
+        elif token_age <= 2:
+            stage, label = "WATCH_NEEDS_DATA", "早期观察（交易池数据待补）"
+            reasons = ["发行源时间处于早期窗口，但真实交易池年龄未知；等待市场与安全数据"]
+        elif token_age <= 6:
+            stage, label = "WATCH_ONLY", "观察区（发行后2–6小时）"
+            reasons = ["发行源时间显示已超过最早观察窗口；池龄仍未知，不作买入推荐"]
+        elif token_age <= 24:
+            stage, label = "OUT_OF_RECOMMENDATION", "已过早期发现时段"
+            reasons = ["发行源时间显示已超过早期推荐时段；池龄未知，不进入新币推荐榜"]
+        else:
+            stage, label = "OUT_OF_WINDOW", "超出新币观察范围"
+            reasons = ["发行源时间显示已超过24小时；保留历史记录，不进入早期推荐"]
+        return {"radar_stage": stage, "radar_label": label, "radar_reasons": reasons}
+    age = pool_age
+    if age < 0.5:
         stage, label = "NEW_TOKEN_RADAR", "优先新币雷达（0–30分钟）"
         reasons = ["新池刚出现，先快速观察流动性与真实买卖，不直接推荐"]
     elif age <= 2:

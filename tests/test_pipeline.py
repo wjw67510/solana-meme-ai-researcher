@@ -568,6 +568,31 @@ class EarlyRadarTests(unittest.TestCase):
         from meme_researcher.decision import classify_radar
         self.assertEqual(classify_radar({"pool_age_hours": 8})["radar_stage"], "OUT_OF_RECOMMENDATION")
 
+    def test_verified_launch_time_enters_early_radar_when_pool_age_is_unknown(self):
+        from meme_researcher.decision import classify_radar
+        result = classify_radar({
+            "token_age_hours": 0.1,
+            "pool_age_hours": None,
+            "liquidity_usd": None,
+            "volume_24h_usd": None,
+        })
+        self.assertEqual(result["radar_stage"], "NEW_TOKEN_RADAR")
+        self.assertIn("交易池年龄仍未知", result["radar_reasons"][0])
+        self.assertIn("不直接推荐", result["radar_reasons"][0])
+
+    def test_verified_launch_time_does_not_promote_to_early_active_without_pool_age(self):
+        from meme_researcher.decision import classify_radar
+        result = classify_radar({
+            "token_age_hours": 1.0,
+            "pool_age_hours": None,
+            "liquidity_usd": 100000,
+            "volume_24h_usd": 100000,
+            "buys_24h": 100,
+            "sells_24h": 100,
+        })
+        self.assertEqual(result["radar_stage"], "WATCH_NEEDS_DATA")
+        self.assertNotEqual(result["radar_stage"], "EARLY_ACTIVE")
+
     def test_missing_age_is_data_pending(self):
         from meme_researcher.decision import classify_radar
         self.assertEqual(classify_radar({})["radar_stage"], "DATA_PENDING")

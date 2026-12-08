@@ -451,7 +451,7 @@ def replay_pending_launch_signatures(
     added = 0
     attempted = 0
     failed = 0
-    remaining_total = 0
+    queued_before = sum(len(rows) for rows in pending.values() if isinstance(rows, list))
     for program in programs:
         rows = pending.get(program, [])
         if not isinstance(rows, list):
@@ -469,14 +469,48 @@ def replay_pending_launch_signatures(
                 keep.append(signature)
         if keep:
             pending[program] = list(dict.fromkeys(keep))[-5000:]
-            remaining_total += len(pending[program])
         else:
             pending.pop(program, None)
+    remaining_by_program = {
+        program: len(rows)
+        for program, rows in pending.items()
+        if isinstance(rows, list) and rows
+    }
+    remaining_total = sum(remaining_by_program.values())
+    unrecognized_programs = sorted(set(remaining_by_program) - set(programs))
     state["pending_launch_retry"] = {
-        "attempted": attempted, "failed": failed,
-        "remaining": remaining_total, "new_launch_tokens": added,
+        "queued_before": queued_before,
+        "attempted": attempted,
+        "failed": failed,
+        "remaining": remaining_total,
+        "remaining_by_program": remaining_by_program,
+        "unrecognized_programs": unrecognized_programs,
+        "new_launch_tokens": added,
     }
     return state["pending_launch_retry"]
+
+
+def refresh_pending_launch_retry_summary(state: dict[str, Any]) -> dict[str, Any]:
+    """Refresh queue totals after the listener has had a chance to append failures."""
+    pending = state.get("pending_launch_signatures")
+    if not isinstance(pending, dict):
+        pending = {}
+    remaining_by_program = {
+        str(program): len(rows)
+        for program, rows in pending.items()
+        if isinstance(rows, list) and rows
+    }
+    summary = state.get("pending_launch_retry")
+    summary = dict(summary) if isinstance(summary, dict) else {}
+    summary["remaining"] = sum(remaining_by_program.values())
+    summary["remaining_by_program"] = remaining_by_program
+    summary["unrecognized_programs"] = sorted(
+        set(remaining_by_program) - set(
+            (PUMP_PROGRAM, RAYDIUM_LAUNCHLAB_PROGRAM, METEORA_DBC_PROGRAM, HEAVEN_PROGRAM)
+        )
+    )
+    state["pending_launch_retry"] = summary
+    return summary
 
 
 async def run_listener(state_path: Path, seconds: int = 210) -> dict[str, Any]:
@@ -559,6 +593,7 @@ async def run_listener(state_path: Path, seconds: int = 210) -> dict[str, Any]:
             ws_endpoint_index = (ws_endpoint_index + 1) % len(ws_endpoints)
             await asyncio.sleep(min(5, max(1, deadline - time.monotonic())))
 
+    pending_retry = refresh_pending_launch_retry_summary(state)
     _save(state_path, state)
     return {
         "status": "completed_with_warnings" if errors else "completed",
@@ -568,7 +603,7 @@ async def run_listener(state_path: Path, seconds: int = 210) -> dict[str, Any]:
         "stored_launch_tokens": len(state.get("events") or {}),
         "gap_replay": gap_replay.get("programs", {}),
         "gap_replay_new_launch_tokens": gap_replay.get("new_launch_tokens", 0),
-        "pending_launch_retry": state.get("pending_launch_retry", {}),
+        "pending_launch_retry": pending_retry,
         "errors": errors[:20],
     }
 
