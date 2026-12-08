@@ -674,7 +674,11 @@ async def run_listener(state_path: Path, seconds: int = 210) -> dict[str, Any]:
                         launches = await asyncio.to_thread(extract_launches, signature, program_id)
                         for item in launches:
                             item["launchpad"] = "Meteora DBC（具体发行品牌未确认）" if launchpad == "Meteora DBC" else launchpad
-                        added += record_launches(state, launches)
+                        newly_recorded = record_launches(state, launches)
+                        added += newly_recorded
+                        if newly_recorded > 0:
+                            from meme_researcher.event_dispatch import dispatch_research_signal
+                            dispatch_research_signal("solana_launch_stream", f"{newly_recorded} new launch event(s)")
                         # Advance only after transaction lookup and ledger write complete.
                         state.setdefault("program_cursors", {})[program_id] = signature
                         _save(state_path, state)
@@ -694,9 +698,6 @@ async def run_listener(state_path: Path, seconds: int = 210) -> dict[str, Any]:
 
     pending_retry = refresh_pending_launch_retry_summary(state)
     _save(state_path, state)
-    if added > 0:
-        from meme_researcher.event_dispatch import dispatch_research_signal
-        dispatch_research_signal("solana_launch_stream", f"{added} new launch event(s)")
     return {
         "status": "completed_with_warnings" if errors else "completed",
         "subscriptions": len(subscriptions),

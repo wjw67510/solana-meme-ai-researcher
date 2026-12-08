@@ -246,6 +246,8 @@ async def run_stream(
                     }
                     prune_state(state, now=wall_clock())
                     _save_state(state_path, state)
+                    from meme_researcher.event_dispatch import dispatch_research_signal
+                    dispatch_research_signal("flap_fourmeme_live_stream", "new launch or qualifying buy-flow event")
                     alerts += 2
         except asyncio.CancelledError:
             raise

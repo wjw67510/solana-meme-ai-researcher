@@ -16,6 +16,8 @@ jobs:
   stream:
     name: Five-minute public launch and buy-flow listener
     runs-on: ubuntu-latest
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
