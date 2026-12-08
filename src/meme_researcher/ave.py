@@ -347,7 +347,7 @@ def summarize_contract_risk(data: dict[str, Any]) -> dict[str, Any]:
         flags.append(f"前十经济持有人集中度偏高：约{top10_holder_percent:.1f}%")
     if holder_distribution["status"] != "complete":
         missing_fields.append(
-            "token_holders_rank（排除池/销毁/锁仓等非经济持有人后，前10有效持有人覆盖不足或数据无效）"
+            "token_holders_rank.percent（排除池/销毁/锁仓等非经济持有人后，前10有效持有人覆盖不足或数据无效）"
         )
     if data.get("err_code") not in (None, 0, "0"):
         status = "AVE 风险接口返回异常，未完成检查"
