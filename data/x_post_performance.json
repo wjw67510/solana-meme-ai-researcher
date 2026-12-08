@@ -1,4 +1,54 @@
 {
   "schema_version": 1,
-  "posts": {}
+  "posts": {
+    "base|0xb2000000000000000000002d0ba3164cc74f58b7|base|https://x.com/base/status/2129952368762433970": {
+      "chain": "base",
+      "token_address": "0xb2000000000000000000002d0ba3164cc74f58b7",
+      "handle": "base",
+      "post_url": "https://x.com/base/status/2129952368762433970",
+      "post_published_at": "2026-12-07T14:53:11+00:00",
+      "first_observed_at": "2026-12-08T13:44:58.602895+00:00",
+      "first_observed_price_usd": 290.41,
+      "observation_delay_minutes": 1371.79,
+      "baseline_semantics": "first scanner observation after post; not the price at post time",
+      "observations": [
+        {
+          "observed_at": "2026-12-08T13:44:58.602895+00:00",
+          "price_usd": 290.41
+        }
+      ],
+      "forward_returns": {}
+    },
+    "base|0xb2000000000000000000008bc8786b856e61707c|base|https://x.com/base/status/2129952368762433970": {
+      "chain": "base",
+      "token_address": "0xb2000000000000000000008bc8786b856e61707c",
+      "handle": "base",
+      "post_url": "https://x.com/base/status/2129952368762433970",
+      "post_published_at": "2026-12-07T14:53:11+00:00",
+      "first_observed_at": "2026-12-08T13:44:58.602895+00:00",
+      "first_observed_price_usd": 668.78,
+      "observation_delay_minutes": 1371.79,
+      "baseline_semantics": "first scanner observation after post; not the price at post time",
+      "observations": [
+        {
+          "observed_at": "2026-12-08T13:44:58.602895+00:00",
+          "price_usd": 668.78
+        }
+      ],
+      "forward_returns": {}
+    },
+    "base|0xb2000000000000000000001e800a7f5189430cd0|base|https://x.com/base/status/2129952368762433970": {
+      "chain": "base",
+      "token_address": "0xb2000000000000000000001e800a7f5189430cd0",
+      "handle": "base",
+      "post_url": "https://x.com/base/status/2129952368762433970",
+      "post_published_at": "2026-12-07T14:53:11+00:00",
+      "first_observed_at": "2026-12-08T13:44:58.602895+00:00",
+      "first_observed_price_usd": null,
+      "observation_delay_minutes": 1371.79,
+      "baseline_semantics": "first scanner observation after post; not the price at post time",
+      "observations": [],
+      "forward_returns": {}
+    }
+  }
 }
