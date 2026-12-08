@@ -37,11 +37,12 @@ class CrossTokenAssociationGraphTests(unittest.TestCase):
         self.assertEqual(result["same_token_early_buyer_groups"][0]["wallet_count"], 2)
 
     def test_chain_isolation_prevents_cross_chain_funder_link(self):
+        shared_funder = "0x" + "a1" * 20
         rows = [
-            {"chain": "solana", "token_address": key("2"), "wallet_address": key("3"),
-             "direct_funders": [key("4")]},
-            {"chain": "bsc", "token_address": "0x" + "1" * 40,
-             "wallet_address": "0x" + "2" * 40, "direct_funders": ["0x" + "3" * 40]},
+            {"chain": "ethereum", "token_address": "0x" + "1" * 40,
+             "wallet_address": "0x" + "2" * 40, "direct_funders": [shared_funder]},
+            {"chain": "base", "token_address": "0x" + "4" * 40,
+             "wallet_address": "0x" + "5" * 40, "direct_funders": [shared_funder]},
         ]
         result = build_cross_token_association_graph(rows)
         self.assertEqual(result["cluster_count"], 0)
