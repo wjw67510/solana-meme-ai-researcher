@@ -1422,7 +1422,10 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         }
     wallet_flow_status = (
         "no_eligible_recent_pools" if wallet_flow_eligible == 0 else
-        "rate_limited" if gecko_trade_rate_limited else
+        "fallback_used" if gecko_trade_rate_limited and wallet_flow_ave_fallback_requests > 0
+            and wallet_flow_ave_fallback_successes == wallet_flow_ave_fallback_requests
+            and wallet_flow_failed == 0 else
+        "rate_limited" if gecko_trade_rate_limited and wallet_flow_ave_fallback_successes < wallet_flow_ave_fallback_requests else
         "unavailable" if wallet_flow_requests and wallet_flow_checked == 0 else
         "partial" if wallet_flow_failed or gecko_trade_skipped_after_limit or wallet_flow_budget_skipped else
         "checked" if wallet_flow_checked else "unavailable"
@@ -1443,7 +1446,6 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "ave_fallback_requests": wallet_flow_ave_fallback_requests,
         "ave_fallback_complete_feeds": wallet_flow_ave_fallback_successes,
         "gecko_terminal_rate_limited": gecko_trade_rate_limited,
-        "gecko_terminal_rate_limited": gecko_trade_rate_limited,
         "pool_trade_feeds_skipped_after_rate_limit": gecko_trade_skipped_after_limit,
         "max_pools_per_chain": 3,
         "funding_wallets_checked": funding_wallets_checked,
@@ -1454,8 +1456,12 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "rpc_http_requests_attempted": rpc_http_request_budget["used"],
         "rpc_http_request_budget": 40,
         "rpc_request_budget_remaining": rpc_http_request_budget["remaining"],
-        "coverage_attestation_status": "unattested_recent_trades_sample" if wallet_flow_checked else "not_observed",
-        "note": "每条链先选流动性、池龄和买盘活跃度三个维度的候选，再按五分钟轮转槽交错检查全链候选，单轮共享请求上限默认3；未检查候选明确标记为预算暂缓。GeckoTerminal近期成交接口未提供完整五分钟窗口覆盖证明，因此即使同时观察到买卖，也只标记为样本，不作为完整成交覆盖或放行严格推荐的依据。每轮最多追查10个Solana早期买家钱包的直接SOL转账；首批观察买家不是恶意狙击证明。",
+        "coverage_attestation_status": (
+            "provider_attested_complete" if wallet_flow_checked > 0 and wallet_flow_ave_fallback_successes == wallet_flow_checked
+            else "partially_provider_attested" if wallet_flow_ave_fallback_successes > 0
+            else "unattested_recent_trades_sample" if wallet_flow_checked else "not_observed"
+        ),
+        "note": "每条链先按五分钟轮转槽交错检查候选，单轮共享请求上限默认3。GeckoTerminal触发429时切换AVE Cloud池内成交接口；只有AVE返回总记录数与有效记录逐条吻合时才标记该池覆盖完整。未检查候选仍明确标记为预算暂缓。每轮最多追查10个Solana早期买家钱包的直接SOL转账；首批观察买家不是恶意狙击证明。",
     }
 
     # Multi-provider security pass: AVE is optional enrichment, never a single point of failure.
