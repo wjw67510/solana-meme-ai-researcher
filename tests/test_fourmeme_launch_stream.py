@@ -108,5 +108,56 @@ class FourMemeLaunchStreamTests(unittest.TestCase):
             self.assertEqual(len(state["events"]), 1)
 
 
+    def test_scanner_uses_block_timestamp_when_token_create_time_is_zero(self):
+        log = _token_create_log()
+        raw = bytearray(bytes.fromhex(log["data"].removeprefix("0x")))
+        raw[6 * 32:7 * 32] = _abi_word(0)
+        log["data"] = "0x" + raw.hex()
+        expected_timestamp = int("0x6a2c0000", 16)
+
+        def fake_rpc(method, params):
+            if method == "eth_blockNumber":
+                return hex(2000)
+            if method == "eth_getLogs":
+                return [log]
+            if method == "eth_getBlockByNumber":
+                self.assertEqual(params, [hex(0x1234), False])
+                return {"timestamp": hex(expected_timestamp)}
+            raise AssertionError(method)
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "fourmeme.json"
+            result = scan_recent_events(path, rpc_call=fake_rpc, max_block_span=1200)
+            state = _load(path)
+
+        saved = next(iter(state["events"].values()))
+        self.assertEqual(result["new_tokens"], 1)
+        self.assertEqual(saved["launch_time"], expected_timestamp)
+        self.assertEqual(saved["launch_time_source"], "bsc_block_timestamp")
+
+    def test_scanner_can_catch_up_with_a_larger_bounded_window(self):
+        calls = []
+
+        def fake_rpc(method, params):
+            if method == "eth_blockNumber":
+                return hex(20000)
+            if method == "eth_getLogs":
+                query = params[0]
+                calls.append((int(query["fromBlock"], 16), int(query["toBlock"], 16)))
+                return []
+            raise AssertionError(method)
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "fourmeme.json"
+            _save(path, {"events": {}, "next_block": 1000})
+            result = scan_recent_events(path, rpc_call=fake_rpc, max_block_span=12000)
+
+        self.assertEqual(calls, [(1000, 12999)])
+        self.assertEqual(result["from_block"], 1000)
+        self.assertEqual(result["to_block"], 12999)
+        self.assertEqual(result["next_block"], 13000)
+
+
+
 if __name__ == "__main__":
     unittest.main()

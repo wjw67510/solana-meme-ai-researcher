@@ -2,7 +2,7 @@ name: Four.Meme direct BNB launch radar
 
 on:
   schedule:
-    - cron: "*/5 * * * *"
+    - cron: "1-56/5 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -30,6 +30,7 @@ jobs:
         env:
           FOUR_MEME_STATE_PATH: data/fourmeme_launch_events.json
           BSC_RPC_HTTP: https://bsc-rpc.publicnode.com
+          FOUR_MEME_MAX_BLOCK_SPAN: "30000"
         run: python -m meme_researcher.fourmeme_launch_stream
       - name: Persist Four.Meme event ledger
         if: always()
