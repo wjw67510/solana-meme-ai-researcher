@@ -15,10 +15,10 @@ from meme_researcher.recommendation_tracker import (
 
 class DurableSecurityAlertStateTests(unittest.TestCase):
     @staticmethod
-    def _market(flags, checked_at, invalid_fields=None):
+    def _market(flags, checked_at, invalid_fields=None, address="MintSecurityAlert"):
         return {
             "chain": "solana",
-            "token_address": "MintSecurityAlert",
+            "token_address": address,
             "price_usd": 1,
             "liquidity_usd": 10000,
             "security_checked_at": checked_at,
@@ -98,7 +98,7 @@ class DurableSecurityAlertStateTests(unittest.TestCase):
                 "security_complete": True, "ave_risk_flags": [],
             }], observed_at="2026-12-08T11:00:00+00:00")
             first = update_recommendation_tracker(
-                path, [self._market(["Mint authority active"], "2026-12-08T11:05:00+00:00")], [],
+                path, [self._market(["Mint authority active"], "2026-12-08T11:05:00+00:00", address="MintRecurring")], [],
                 observed_at="2026-12-08T11:05:00+00:00",
             )["records"][0]
             first_event = {
@@ -109,11 +109,11 @@ class DurableSecurityAlertStateTests(unittest.TestCase):
             }
             acknowledge_security_alerts(path, [first_event])
             update_recommendation_tracker(
-                path, [self._market([], "2026-12-08T11:10:00+00:00")], [],
+                path, [self._market([], "2026-12-08T11:10:00+00:00", address="MintRecurring")], [],
                 observed_at="2026-12-08T11:10:00+00:00",
             )
             recurring = update_recommendation_tracker(
-                path, [self._market(["Mint authority active"], "2026-12-08T11:15:00+00:00")], [],
+                path, [self._market(["Mint authority active"], "2026-12-08T11:15:00+00:00", address="MintRecurring")], [],
                 observed_at="2026-12-08T11:15:00+00:00",
             )["records"][0]
             self.assertTrue(recurring["security_alert_pending"])
