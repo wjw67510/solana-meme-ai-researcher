@@ -471,9 +471,6 @@ class StrictGoldenGateTests(unittest.TestCase):
         self.assertTrue(any("GMGN Rug风险比例超出有效范围" in item for item in result["objections"]))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 class RadarPoolAgeValidationTests(unittest.TestCase):
     def test_malformed_pool_age_stays_data_pending_without_crashing(self):
         for value in ("unknown", "NaN", float("nan"), float("inf"), True, False, -0.1):
@@ -495,3 +492,6 @@ class RadarPoolAgeValidationTests(unittest.TestCase):
         self.assertEqual(result["by_stage"]["DATA_PENDING"], 2)
         self.assertEqual(result["by_stage"]["NEW_TOKEN_RADAR"], 1)
 
+
+if __name__ == "__main__":
+    unittest.main()
