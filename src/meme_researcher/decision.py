@@ -262,6 +262,9 @@ def _early_wallet_cluster_blockers(x: dict[str, Any]) -> list[str]:
             return []
         return sorted({str(value).strip() for value in values if str(value or "").strip()})
 
+    # analyze_early_wallet_flow emits these cohort-filtered fields under
+    # wallet_behavior. The top-level creator_funded_wallets/shared_funder_clusters
+    # are broader diagnostics and must not replace the first-five-minute cohort.
     creator_funded = unique_wallets(behavior.get("creator_funded_early_buyers"))
     if len(creator_funded) >= 2:
         blockers.append(
