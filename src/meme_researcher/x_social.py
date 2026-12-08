@@ -250,25 +250,28 @@ def _safe_feed_url(value: Any) -> str | None:
 
 def load_x_watch_feeds(raw: str | None = None) -> list[dict[str, Any]]:
     """Load an explicit public-feed allowlist with account roles; no X credentials."""
-    if raw is None or not str(raw).strip():
-        raw = os.getenv("X_WATCH_FEEDS_JSON")
-        if not raw:
-            rows = [
-                {
-                    **account,
-                    "feed_url": f"https://hub.slarker.me/twitter/user/{account['handle']}",
-                    "fallback_urls": [
-                        f"https://rsshub.stsecurity.moe/twitter/user/{account['handle']}",
-                        f"https://rsshub.rssforever.com/twitter/user/{account['handle']}",
-                    ],
-                }
-                for account in DEFAULT_X_WATCH_ACCOUNTS
-            ]
-        else:
+    if raw is None:
+        rows = [
+            {
+                **account,
+                "feed_url": f"https://hub.slarker.me/twitter/user/{account['handle']}",
+                "fallback_urls": [
+                    f"https://rsshub.stsecurity.moe/twitter/user/{account['handle']}",
+                    f"https://rsshub.rssforever.com/twitter/user/{account['handle']}",
+                ],
+            }
+            for account in DEFAULT_X_WATCH_ACCOUNTS
+        ]
+        # Repository-configured accounts extend the curated defaults instead of
+        # silently replacing all ecosystem and public-figure coverage.
+        custom_raw = os.getenv("X_WATCH_FEEDS_JSON")
+        if custom_raw:
             try:
-                rows = json.loads(raw)
+                custom_rows = json.loads(custom_raw)
             except (TypeError, ValueError):
-                return []
+                custom_rows = []
+            if isinstance(custom_rows, list):
+                rows.extend(custom_rows)
     else:
         try:
             rows = json.loads(raw or "[]")
