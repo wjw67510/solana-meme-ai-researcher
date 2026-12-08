@@ -195,6 +195,50 @@ class SolanaLaunchStreamTests(unittest.TestCase):
         self.assertEqual(diagnostics["status"], "sampled_no_transfer_observed")
         self.assertEqual(diagnostics["coverage_status"], "bounded_recent_sample_not_complete")
 
+    def test_funding_lookup_marks_malformed_signature_rows_partial_but_keeps_empty_list_valid(self):
+        malformed = [
+            None,
+            {"signature": " ", "blockTime": 1500, "err": None},
+            {"signature": 123, "blockTime": 1500, "err": None},
+            {"signature": "missing-time", "err": None},
+        ]
+        diagnostics = {}
+        def fake_rpc(method, params):
+            return malformed if method == "getSignaturesForAddress" else {}
+        fetch_direct_funding_edges(["BUYER"], 2000, rpc_call=fake_rpc, diagnostics=diagnostics)
+        self.assertEqual(diagnostics["invalid_signature_rows"], 4)
+        self.assertEqual(diagnostics["status"], "partial")
+
+        empty_diagnostics = {}
+        fetch_direct_funding_edges(
+            ["BUYER"], 2000,
+            rpc_call=lambda method, params: [] if method == "getSignaturesForAddress" else {},
+            diagnostics=empty_diagnostics,
+        )
+        self.assertEqual(empty_diagnostics["invalid_signature_rows"], 0)
+        self.assertEqual(empty_diagnostics["status"], "sampled_no_transfer_observed")
+
+    def test_funding_lookup_rejects_transaction_without_message_instructions(self):
+        diagnostics = {}
+        def fake_rpc(method, params):
+            if method == "getSignaturesForAddress":
+                return [{"signature": "sig", "blockTime": 1500, "err": None}]
+            return {"meta": {"err": None}}
+        fetch_direct_funding_edges(["BUYER"], 2000, rpc_call=fake_rpc, diagnostics=diagnostics)
+        self.assertEqual(diagnostics["invalid_transaction_responses"], 1)
+        self.assertEqual(diagnostics["status"], "partial")
+
+    def test_funding_lookup_accepts_well_formed_transaction_with_no_instructions(self):
+        diagnostics = {}
+        def fake_rpc(method, params):
+            if method == "getSignaturesForAddress":
+                return [{"signature": "sig", "blockTime": 1500, "err": None}]
+            return {"meta": {"err": None}, "transaction": {"message": {"instructions": []}}}
+        edges = fetch_direct_funding_edges(["BUYER"], 2000, rpc_call=fake_rpc, diagnostics=diagnostics)
+        self.assertEqual(edges, {})
+        self.assertEqual(diagnostics["invalid_transaction_responses"], 0)
+        self.assertEqual(diagnostics["status"], "sampled_no_transfer_observed")
+
     def test_funding_lookup_reports_rpc_failures_instead_of_silent_empty_history(self):
         diagnostics = {}
         def fake_rpc(method, params):
