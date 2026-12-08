@@ -215,7 +215,7 @@ def scan_recent_events(
         if launch_time <= 0 and block_number > 0:
             pending.append((int(event.get("discovered_at") or 0), event, block_number))
 
-    pending.sort(key=lambda item: item[0], reverse=True)
+    pending.sort(key=lambda item: (item[2], item[0]), reverse=True)
     timestamps_resolved = 0
     timestamp_lookup_errors: list[str] = []
     block_timestamps: dict[int, int | None] = {}
