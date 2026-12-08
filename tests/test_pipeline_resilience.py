@@ -58,6 +58,7 @@ class ProviderRateLimitTests(unittest.TestCase):
         self.assertIs(merged, existing)
         self.assertTrue(existing["gecko_pool_identity_verified"])
         self.assertEqual(existing["gecko_pool_address"], "PoolExact")
+        self.assertEqual(existing["gecko_observed_at_unix"], 1790000100)
         self.assertEqual(existing["buyers_5m"], 7)
 
     def test_gecko_metrics_from_a_different_pool_are_rejected(self):
