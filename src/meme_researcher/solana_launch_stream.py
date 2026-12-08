@@ -161,6 +161,7 @@ def fetch_direct_funding_edges(
             signature = signature_row.get("signature")
             if (
                 isinstance(block_time, bool) or not isinstance(block_time, (int, float))
+                or (isinstance(block_time, int) and block_time.bit_length() > 1024)
                 or (isinstance(block_time, float) and not math.isfinite(block_time))
                 or not isinstance(signature, str) or not signature.strip()
             ):
