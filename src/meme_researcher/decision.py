@@ -263,6 +263,8 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         objections.append(reason)
     if x.get("creator_history_status") == "history_unavailable":
         objections.append("创建者历史不可读，历史状态未知，不能进入严格推荐")
+    elif x.get("creator_history_status") == "history_conflicted":
+        objections.append("创建者历史存在同快照价格冲突，证据不可靠，不能进入严格推荐")
     points = 0
 
     # EVM source verification is a mandatory gate, not a soft score.
