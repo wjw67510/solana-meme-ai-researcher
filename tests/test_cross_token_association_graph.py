@@ -4,7 +4,15 @@ from meme_researcher.cross_token_wallets import build_cross_token_association_gr
 
 
 def key(char):
-    return char * 32
+    alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+    raw = bytes([ord(char)]) * 32
+    number = int.from_bytes(raw, "big")
+    encoded = ""
+    while number:
+        number, remainder = divmod(number, 58)
+        encoded = alphabet[remainder] + encoded
+    leading = len(raw) - len(raw.lstrip(b"\\x00"))
+    return "1" * leading + encoded
 
 
 class CrossTokenAssociationGraphTests(unittest.TestCase):
@@ -72,6 +80,29 @@ class CrossTokenAssociationGraphTests(unittest.TestCase):
         self.assertEqual(result["same_token_group_count"], 0)
         self.assertEqual(result["invalid_observation_rows"], 2)
         self.assertEqual(result["invalid_funder_addresses"], 1)
+
+
+    def test_solana_addresses_must_decode_to_exactly_32_bytes_for_each_field(self):
+        valid_token = key("2")
+        valid_wallet = key("3")
+        valid_funder = key("4")
+        short_address = "2" * 32
+        long_address = "z" * 44
+        rows = [
+            {"chain": "solana", "token_address": short_address, "wallet_address": valid_wallet,
+             "direct_funders": [valid_funder]},
+            {"chain": "solana", "token_address": valid_token, "wallet_address": long_address,
+             "direct_funders": [valid_funder]},
+            {"chain": "solana", "token_address": valid_token, "wallet_address": valid_wallet,
+             "direct_funders": [short_address, long_address]},
+            {"chain": "solana", "token_address": valid_token, "wallet_address": valid_wallet,
+             "direct_funders": [valid_funder]},
+        ]
+        result = build_cross_token_association_graph(rows)
+        self.assertEqual(result["invalid_observation_rows"], 2)
+        self.assertEqual(result["invalid_funder_addresses"], 2)
+        self.assertEqual(result["cluster_count"], 0)
+        self.assertEqual(result["same_token_group_count"], 0)
 
     def test_evm_addresses_require_42_character_hex_format(self):
         rows = [
