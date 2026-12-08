@@ -1,4 +1,5 @@
 import unittest
+import os
 from pathlib import Path
 
 from meme_researcher.flap_stream import (
@@ -193,7 +194,6 @@ class FlapRunStreamDeliveryTests(unittest.TestCase):
     def test_successful_delivery_does_not_repeat_across_half_hour_bucket_boundary(self):
         import tempfile
         from pathlib import Path
-        from unittest.mock import call
 
         with tempfile.TemporaryDirectory() as folder:
             state = Path(folder) / "state.json"
