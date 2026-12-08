@@ -299,13 +299,13 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         elif source_verified is not True:
             objections.append("安全硬拦截：EVM 合约源码验证状态未知，不能进入推荐")
 
-    fast_early_track = age is not None and 0.05 <= age < 0.25
+    fast_early_track = age is not None and (1 / 60) <= age < 0.25
     if age is None:
         objections.append("缺少真实交易池创建时间，不能确认是否为早期新币")
-    elif age < 0.05:
-        objections.append("交易池创建不足3分钟：已进入极速安全预检，等待首批真实成交，不提前给买入指令")
+    elif age < (1 / 60):
+        objections.append("交易池创建不足1分钟：已进入极速安全预检，等待最初成交样本，不提前给买入指令")
     elif age < 0.25:
-        reasons.append(f"真实交易池年龄约{age * 60:.1f}分钟，进入3至15分钟极速早期筛选")
+        reasons.append(f"真实交易池年龄约{age * 60:.1f}分钟，进入1至15分钟极速早期筛选")
         points += 22
     elif age > 2:
         objections.append(f"交易池已创建{age:.1f}小时，超过2小时早期推荐窗口")
@@ -382,6 +382,30 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         objections.append(f"24小时成交量约为流动性的{turnover_ratio:.1f}倍，异常换手需排查刷量")
 
     short = _short_window_signal(x)
+    if fast_early_track:
+        # The 5m feed is a partial window during a newborn pool's first minutes.
+        # Require more than the normal 5m signal minimum before allowing a strict
+        # fast-track candidate to pass.
+        raw_fast_counts = [x.get(key) for key in ("buys_5m", "sells_5m", "buyers_5m", "sellers_5m")]
+        fast_counts = [_optional_number(value) for value in raw_fast_counts]
+        fast_sample_valid = all(
+            value is not None and value >= 0 and float(value).is_integer()
+            for value in fast_counts
+        )
+        fast_buys, fast_sells, fast_buyers, fast_sellers = (
+            fast_counts if fast_sample_valid else (None, None, None, None)
+        )
+        fast_total = fast_buys + fast_sells if fast_sample_valid else 0
+        fast_buy_share = fast_buys / fast_total if fast_total > 0 else 0
+        fast_early_signal_ready = (
+            fast_sample_valid and fast_total >= 8 and fast_buyers >= 5
+            and fast_buy_share >= 0.65 and fast_sellers <= fast_buyers
+        )
+        if not fast_early_signal_ready:
+            objections.append(
+                "极速早期买盘未达强确认：前5分钟至少8笔成交、5个独立买家、"
+                "买入占比至少65%，且独立卖家不得多于买家"
+            )
     if short["available"]:
         short_change = short.get("price_change_pct")
         short_5m_limit = 80 if fast_early_track else 35
@@ -821,7 +845,7 @@ def classify_radar(x: dict[str, Any]) -> dict[str, Any]:
         reasons = ["立即检查合约、初始流动性与创建者；成交样本不足3分钟时不发买入指令"]
     elif age < 0.25:
         stage, label = "FAST_EARLY", "极速早期候选（3–15分钟）"
-        reasons = ["进入快速安全与5分钟买盘筛选；所有严格门槛通过才可出现买入提示"]
+        reasons = ["进入快速安全与强化5分钟买盘筛选：至少8笔成交、5个独立买家、买入占比65%；所有严格门槛通过才可出现买入提示"]
     elif age < 0.5:
         stage, label = "NEW_TOKEN_RADAR", "早期活跃观察（15–30分钟）"
         reasons = ["继续跟踪独立买家、买卖方向与流动性；不以涨幅代替安全验证"]
