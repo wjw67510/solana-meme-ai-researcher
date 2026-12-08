@@ -1,3 +1,4 @@
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -108,20 +109,22 @@ class GeckoPoolIdentityAlertTests(unittest.TestCase):
         self.assertIsNone(merge_gecko_market_fields(dict(dex_pool), gecko_other_pool))
 
         env = {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"}
-        with patch.dict("os.environ", env), patch("meme_researcher.telegram._send_text") as mocked:
-            blocked = send_radar_activity_alerts([dict(dex_pool), dict(gecko_other_pool)], Path("unused-cross-pool.json"))
-        self.assertEqual(blocked["status"], "no_new_signal")
-        mocked.assert_not_called()
-
         same_pool_gecko = dict(gecko_other_pool, pair_address="PoolA")
         merged = merge_gecko_market_fields(dict(dex_pool), same_pool_gecko)
         self.assertIsNotNone(merged)
-        with patch.dict("os.environ", env), patch(
-            "meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}
-        ) as mocked:
-            allowed = send_radar_activity_alerts([merged], Path("unused-same-pool.json"))
-        self.assertEqual(allowed["status"], "sent")
-        self.assertEqual(mocked.call_count, 2)
+        with tempfile.TemporaryDirectory() as folder:
+            with patch.dict("os.environ", env), patch("meme_researcher.telegram._send_text") as mocked:
+                blocked = send_radar_activity_alerts(
+                    [dict(dex_pool), dict(gecko_other_pool)], Path(folder) / "cross-pool.json"
+                )
+            self.assertEqual(blocked["status"], "no_new_signal")
+            mocked.assert_not_called()
+            with patch.dict("os.environ", env), patch(
+                "meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}
+            ) as mocked:
+                allowed = send_radar_activity_alerts([merged], Path(folder) / "same-pool.json")
+            self.assertEqual(allowed["status"], "sent")
+            self.assertEqual(mocked.call_count, 2)
 
 
 class WorkflowStateOwnershipTests(unittest.TestCase):
