@@ -207,6 +207,23 @@ class FlapRunStreamDeliveryTests(unittest.TestCase):
         self.assertEqual(second["alerts"], 0)
         self.assertEqual(second_calls, 0)
 
+
+    def test_cooldown_blocks_until_exact_thirty_minute_expiry(self):
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder) / "state.json"
+            sent = {"status": "sent", "sent": 1}
+            first, first_calls = self._run(state, self._events(1799, "first"), 1799, [sent, sent])
+            before, before_calls = self._run(state, self._events(3598, "before-expiry"), 3598, [])
+            expiry, expiry_calls = self._run(state, self._events(3599, "at-expiry"), 3599, [sent, sent])
+        self.assertEqual(first_calls, 2)
+        self.assertEqual(before["alerts"], 0)
+        self.assertEqual(before_calls, 0)
+        self.assertEqual(expiry["alerts"], 2)
+        self.assertEqual(expiry_calls, 2)
+
     def test_first_message_failure_leaves_alert_retryable_on_next_stream_run(self):
         import tempfile
         from pathlib import Path
