@@ -107,6 +107,22 @@ class SecurityTargetPriorityTests(unittest.TestCase):
         selected = select_security_targets([old, fresh_active], per_chain_limit=1)
         self.assertEqual([row["token_address"] for row in selected], ["FreshMint"])
 
+    def test_confirmed_short_window_buying_beats_fresh_but_inactive_pool(self):
+        inactive_fresh = {
+            "chain": "base", "token_address": "0x" + "1" * 40,
+            "pool_age_hours": 0.2, "liquidity_usd": 500000,
+            "volume_24h_usd": 5000000,
+        }
+        active_pool = {
+            "chain": "base", "token_address": "0x" + "2" * 40,
+            "pool_age_hours": 4, "liquidity_usd": 30000,
+            "volume_24h_usd": 50000,
+            "buys_5m": 10, "sells_5m": 2, "buyers_5m": 8,
+        }
+        selected = select_security_targets([inactive_fresh, active_pool], per_chain_limit=1)
+        self.assertEqual([row["token_address"] for row in selected], [active_pool["token_address"]])
+
+
     def test_security_target_selection_deduplicates_token_pools_by_chain_identity(self):
         older_pool = {
             "chain": "base", "token_address": "0x" + "a" * 40,
