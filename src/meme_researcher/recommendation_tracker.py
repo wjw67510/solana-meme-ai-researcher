@@ -267,7 +267,12 @@ def _recommendation_evidence(
     creator = candidate.get("creator_history")
     creator = creator if isinstance(creator, dict) else {}
     prior_count = _finite(creator.get("prior_observed_token_count"))
-    if candidate.get("creator_history_hard_block") is True or creator.get("creator_rug_pattern_hard_block") is True:
+    creator_status = candidate.get("creator_history_status") or creator.get("status") or "unknown"
+    if creator_status == "history_unavailable":
+        creator_group = "history_unavailable"
+    elif creator_status == "history_conflicted":
+        creator_group = "history_conflicted"
+    elif candidate.get("creator_history_hard_block") is True or creator.get("creator_rug_pattern_hard_block") is True:
         creator_group = "prior_rug_pattern"
     elif prior_count is not None and prior_count > 0:
         creator_group = "prior_history_no_hard_block"
@@ -287,6 +292,7 @@ def _recommendation_evidence(
     risk_flags = (security or {}).get("risk_flags")
     return {
         "creator_history_group": creator_group,
+        "creator_history_status": str(creator_status),
         "contract_source_group": source,
         "security_audit_group": audit_group,
         "security_risk_flag_count": len(risk_flags) if isinstance(risk_flags, list) else None,
