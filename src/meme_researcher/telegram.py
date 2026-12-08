@@ -453,11 +453,16 @@ def send_growth_alerts(tracker: dict[str, Any], state_path: Path) -> dict[str, A
     stale_rows = 0
     for key, row in (tracker.get("tokens") or {}).items():
         first_seen = _dt(row.get("first_seen_at")) if isinstance(row, dict) else None
-        if first_seen is None:
+        last_seen = _dt(row.get("last_seen_at")) if isinstance(row, dict) else None
+        if first_seen is None or last_seen is None:
             stale_rows += 1
             continue
         first_seen_age = (now - first_seen).total_seconds()
-        if first_seen_age < -300 or first_seen_age > 6 * 3600:
+        last_seen_age = (now - last_seen).total_seconds()
+        if (
+            first_seen_age < -300 or first_seen_age > 6 * 3600
+            or last_seen_age < -300 or last_seen_age > 30 * 60
+        ):
             stale_rows += 1
             continue
         current = float(row.get("current_multiple") or 0)
@@ -596,11 +601,16 @@ def send_golden_leaderboard(tracker: dict[str, Any], state_path: Path | None = N
     if state_path is not None and state_path.exists():
         try:
             loaded = json.loads(state_path.read_text(encoding="utf-8"))
-            if isinstance(loaded, dict) and isinstance(loaded.get("sent"), dict):
+            if isinstance(loaded, dict):
+                # Preserve outer cooldown keys even when this is an older
+                # empty-board-only state file without a "sent" map.
                 state = loaded
         except (OSError, ValueError):
             pass
-    sent_state = state.setdefault("sent", {})
+    sent_state = state.get("sent")
+    if not isinstance(sent_state, dict):
+        sent_state = {}
+        state["sent"] = sent_state
 
     def checkpoint() -> None:
         if state_path is None:
@@ -747,7 +757,9 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
             # Wallet-flow windows are launch-relative, not rolling windows. Only
             # use them for a genuinely fresh pool while the first-five-minute
             # observation window is still live.
-            if age > 0.25:
+            # This fallback uses launch-relative first-five-minute windows.
+            # It must not keep presenting them as live after minute five.
+            if age * 3600 > 300:
                 continue
             coverage = flow.get("observation_coverage") if isinstance(flow.get("observation_coverage"), dict) else {}
             try:
@@ -755,7 +767,13 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
             except (TypeError, ValueError, OverflowError):
                 continue
             trade_age = now_unix - last_trade_at
-            if not math.isfinite(last_trade_at) or trade_age < -60 or trade_age > 300:
+            if (
+                not math.isfinite(last_trade_at)
+                or last_trade_at < created_at
+                or last_trade_at > created_at + 300
+                or trade_age < -60
+                or trade_age > 300
+            ):
                 continue
         windows = flow.get("windows") if isinstance(flow.get("windows"), dict) else {}
         five = windows.get("5m") if isinstance(windows.get("5m"), dict) else {}
@@ -826,6 +844,16 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
             continue
         key = f"{chain}:{normalize_chain_address(chain, address)}"
         progress = state.get(key)
+        # Older versions lowercased every address, including case-sensitive
+        # Solana base58 mints. Migrate that legacy key before deduplication.
+        legacy_key = f"{chain}:{address.lower()}" if chain == "solana" else key
+        if not isinstance(progress, dict) and legacy_key != key:
+            legacy_progress = state.get(legacy_key)
+            if isinstance(legacy_progress, dict):
+                progress = dict(legacy_progress)
+                state[key] = progress
+                state.pop(legacy_key, None)
+                checkpoint()
         if isinstance(progress, dict) and progress.get("first_alerted_at") and "detail" not in progress:
             # Migrate legacy all-or-nothing radar checkpoints.
             progress["detail"] = True
