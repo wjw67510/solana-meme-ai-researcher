@@ -77,7 +77,7 @@ class FourMemeLaunchStreamTests(unittest.TestCase):
             end = int(query["toBlock"], 16)
             calls.append((start, end))
             if end - start + 1 > 50:
-                raise RuntimeError("{'code': -32005, 'message': 'limit exceeded'}")
+                raise RuntimeError("{'code': -32602, 'message': 'query exceeds max block range 10000'}")
             return []
         with tempfile.TemporaryDirectory() as folder:
             result = scan_recent_events(
@@ -225,9 +225,12 @@ class FourMemeLaunchStreamTests(unittest.TestCase):
             _save(path, {"events": {}, "next_block": 1000})
             result = scan_recent_events(path, rpc_call=fake_rpc, max_block_span=12000)
 
-        self.assertEqual(calls, [(1000, 12999)])
+        self.assertEqual(calls, [(1000, 12999), (18801, 20000)])
         self.assertEqual(result["from_block"], 1000)
         self.assertEqual(result["to_block"], 12999)
+        self.assertEqual(result["recent_from_block"], 18801)
+        self.assertEqual(result["recent_to_block"], 20000)
+        self.assertTrue(result["backfill_pending"])
         self.assertEqual(result["next_block"], 13000)
 
 
