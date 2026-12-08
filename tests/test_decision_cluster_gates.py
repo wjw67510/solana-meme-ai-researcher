@@ -89,18 +89,30 @@ class EarlyWalletClusterGateTests(unittest.TestCase):
         }
         self.assertEqual(_early_wallet_cluster_blockers(candidate), [])
 
-    def test_actual_launch_slot_concentration_is_blocked(self):
+    def test_actual_launch_slot_concentration_uses_independent_five_minute_cohort(self):
         candidate = {
             "wallet_flow": {
                 "first_three_slot_basis": "actual_launch_slot",
                 "sniper_wallets_first_3_slots": ["a", "b", "c"],
-                "early_buyers_first_3_observed_slots": ["a", "b", "c", "d", "e"],
+                "early_buyers_first_3_observed_slots": ["a", "b", "c"],
+                "wallet_behavior": {"early_buyer_wallets_in_first_5m": 5},
             }
         }
         blockers = _early_wallet_cluster_blockers(candidate)
         self.assertEqual(len(blockers), 1)
         self.assertIn("首发狙击集中拦截", blockers[0])
-        self.assertIn("60%", blockers[0])
+        self.assertIn("前5分钟已观察买家60%", blockers[0])
+
+    def test_normal_early_launch_activity_is_not_blocked_by_self_denominator(self):
+        candidate = {
+            "wallet_flow": {
+                "first_three_slot_basis": "actual_launch_slot",
+                "sniper_wallets_first_3_slots": ["a", "b", "c"],
+                "early_buyers_first_3_observed_slots": ["a", "b", "c"],
+                "wallet_behavior": {"early_buyer_wallets_in_first_5m": 8},
+            }
+        }
+        self.assertEqual(_early_wallet_cluster_blockers(candidate), [])
 
     def test_missing_funding_and_launch_slot_evidence_does_not_invent_a_cluster(self):
         self.assertEqual(_early_wallet_cluster_blockers({}), [])
