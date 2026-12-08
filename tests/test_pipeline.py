@@ -4,6 +4,71 @@ from datetime import datetime, timezone, timedelta
 from meme_researcher.pipeline import analyze_pair, render_markdown
 
 class PipelineTests(unittest.TestCase):
+    def test_ave_metrics_never_fill_canonical_pool_metrics(self):
+        from meme_researcher.pipeline import merge_ave_market_fields
+        existing = {
+            "chain": "base", "token_address": "0x" + "1" * 40,
+            "pair_address": "0x" + "2" * 40,
+            "price_usd": None, "liquidity_usd": None, "volume_24h_usd": None,
+            "buys_24h": None, "sells_24h": None, "sources": ["DexScreener"],
+        }
+        candidate = {
+            "price_usd": 0.025, "liquidity_usd": 90000, "volume_24h_usd": 250000,
+            "buys_24h": 140, "sells_24h": 20, "price_change_24h_pct": 66,
+            "holders": 1200, "ave_source_topics": ["new", "gainer"],
+            "ave_listing_age_hours": 3.5,
+        }
+        result = merge_ave_market_fields(existing, candidate)
+        for field in ("price_usd", "liquidity_usd", "volume_24h_usd", "buys_24h", "sells_24h"):
+            self.assertIsNone(result[field])
+        self.assertEqual(result["ave_price_usd"], 0.025)
+        self.assertEqual(result["ave_liquidity_usd"], 90000)
+        self.assertEqual(result["ave_volume_24h_usd"], 250000)
+        self.assertEqual(result["ave_buys_24h"], 140)
+        self.assertEqual(result["ave_sells_24h"], 20)
+        self.assertEqual(result["ave_price_change_24h_pct"], 66)
+        self.assertEqual(result["ave_holders"], 1200)
+        self.assertEqual(result["ave_source_topics"], ["gainer", "new"])
+        self.assertEqual(set(result["sources"]), {"AVE", "DexScreener"})
+
+    def test_ave_metrics_do_not_overwrite_observed_dex_pool_metrics(self):
+        from meme_researcher.pipeline import merge_ave_market_fields
+        existing = {
+            "price_usd": 0.02, "liquidity_usd": 20000, "volume_24h_usd": 30000,
+            "buys_24h": 50, "sells_24h": 10, "sources": ["DexScreener"],
+        }
+        candidate = {
+            "price_usd": 0.03, "liquidity_usd": 90000, "volume_24h_usd": 250000,
+            "buys_24h": 140, "sells_24h": 20,
+        }
+        result = merge_ave_market_fields(existing, candidate)
+        self.assertEqual(result["liquidity_usd"], 20000)
+        self.assertEqual(result["volume_24h_usd"], 30000)
+        self.assertEqual(result["buys_24h"], 50)
+        self.assertEqual(result["ave_liquidity_usd"], 90000)
+        self.assertEqual(result["ave_volume_24h_usd"], 250000)
+
+    def test_ave_only_discovery_is_radar_only_without_pool_age_or_market_metrics(self):
+        from meme_researcher.pipeline import build_ave_only_radar_candidate
+        result = build_ave_only_radar_candidate({
+            "chain": "solana", "token_address": "MintOnlyAVE",
+            "price_usd": 0.01, "liquidity_usd": 50000, "volume_24h_usd": 120000,
+            "buys_24h": 100, "sells_24h": 10, "price_change_24h_pct": 75,
+            "pool_age_hours": 1.2, "ave_listing_age_hours": 4.0,
+            "pair_address": "fake-pool", "pool_created_at_unix": 123,
+        })
+        self.assertEqual(result["sources"], ["AVE"])
+        self.assertIsNone(result["pool_age_hours"])
+        self.assertIsNone(result["pool_created_at_unix"])
+        self.assertIsNone(result["pair_address"])
+        for field in ("price_usd", "liquidity_usd", "volume_24h_usd", "buys_24h", "sells_24h"):
+            self.assertIsNone(result[field])
+        self.assertEqual(result["ave_liquidity_usd"], 50000)
+        self.assertEqual(result["ave_volume_24h_usd"], 120000)
+        self.assertEqual(result["ave_price_change_24h_pct"], 75)
+        self.assertEqual(result["ave_listing_age_hours"], 4.0)
+        self.assertEqual(result["research_score"], 0)
+
     def test_security_targets_prioritize_only_verified_early_pool_window(self):
         from meme_researcher.pipeline import select_security_targets
         rows = [
