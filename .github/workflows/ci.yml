@@ -92,7 +92,9 @@ jobs:
           TELEGRAM_TEST_MESSAGE: ${{ inputs.telegram_test }}
         run: python -m meme_researcher.pipeline
       - name: Save long-term history
-        if: success() && github.ref == 'refs/heads/main'
+        # Preserve valid state files produced before a later research step fails.
+        # On failures before any state changes, the staged diff remains empty.
+        if: always() && github.ref == 'refs/heads/main'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
