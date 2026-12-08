@@ -30,10 +30,16 @@ state.setdefault("calls", []).append(args)
 command = args[0] if args else ""
 code = 0
 if command == "ls-remote":
-    if state.get("branch_missing"):
+    if state.get("ls_remote_failures", 0) > 0:
+        state["ls_remote_failures"] -= 1
+        code = 128
+    elif state.get("branch_missing"):
         code = 2
 elif command == "rev-parse":
-    print(state.get("remote_sha", "abc123"))
+    print(state.get("run_base_sha", "base123") if args[-1:] == ["HEAD^"] else state.get("remote_sha", "abc123"))
+elif command == "merge-base":
+    if state.get("remote_not_descendant"):
+        code = 1
 elif command == "diff":
     code = 0 if state.get("no_changes") else 1
 elif command == "fetch":
@@ -126,6 +132,19 @@ class LaunchpadStatePersistenceWorkflowTests(unittest.TestCase):
         result, calls = self._run_helper({"branch_missing": True})
         self.assertEqual(result.returncode, 1)
         self.assertFalse(any(call[0] in {"fetch", "push"} for call in calls))
+
+    def test_transient_remote_branch_lookup_failure_retries(self):
+        result, calls = self._run_helper({"ls_remote_failures": 1})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(sum(call[0] == "ls-remote" for call in calls), 2)
+        self.assertEqual(sum(call[0] == "fetch" for call in calls), 1)
+
+    def test_rewound_or_recreated_branch_refuses_stale_state_write(self):
+        result, calls = self._run_helper({"remote_not_descendant": True})
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("no longer descends", result.stderr)
+        self.assertTrue(any(call[0] == "merge-base" for call in calls))
+        self.assertFalse(any(call[0] in {"rebase", "push"} for call in calls))
 
     def test_exact_branch_refs_and_lease_are_used(self):
         result, calls = self._run_helper({})
