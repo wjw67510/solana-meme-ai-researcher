@@ -56,6 +56,12 @@ def send_no_recommendation_diagnostic(
 
 
 
+def format_security_provider_errors(chain: str, address: str, provider_errors: list[str]) -> list[str]:
+    """Format only this token's provider failures; never replay prior tokens' errors."""
+    prefix = f"{str(chain).lower()}:{str(address)[:8]}… "
+    return [prefix + str(detail) for detail in provider_errors if str(detail).strip()]
+
+
 def build_launchpad_scanner_status(
     fourmeme_outcome: str | None,
     genius_outcome: str | None,
@@ -1639,8 +1645,9 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             candidate["token_2022_extensions"] = rpc.get("token_2022_extensions") or []
             candidate["unknown_token_2022_extension_types"] = rpc.get("unknown_token_2022_extension_types") or []
             candidate["risk_flags"].extend(candidate["ave_risk_flags"])
-        for detail in provider_errors:
-            security_check_errors.append(f"{chain}:{address[:8]}… {detail}")
+        security_check_errors.extend(
+            format_security_provider_errors(chain, address, provider_errors)
+        )
         if not provider_results:
             candidate["security_provider"] = "无可用安全源"
             candidate["ave_risk_checked"] = False
@@ -1649,7 +1656,8 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         candidate["security_checked_at"] = (
             datetime.now(timezone.utc).isoformat() if provider_results else None
         )
-        errors.extend(security_check_errors)
+    # Append provider failures once after all candidates have been processed.
+    errors.extend(security_check_errors)
     total_security_checks = sum(security_checks_by_provider.values())
     gmgn_summary = enrich_with_gmgn(results)
     errors.extend(gmgn_summary.get('errors', []))
