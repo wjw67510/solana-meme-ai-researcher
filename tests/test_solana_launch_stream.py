@@ -299,6 +299,24 @@ class SolanaLaunchStreamTests(unittest.TestCase):
             self.assertEqual(record_launches(loaded, [row]), 0)
 
 
+    def test_funding_lookup_rejects_extremely_large_integer_timestamp_without_aborting(self):
+        diagnostics = {}
+        def fake_rpc(method, params):
+            if method == "getSignaturesForAddress":
+                return [
+                    {"signature": "huge-time", "blockTime": 10**10000, "err": None},
+                    {"signature": "valid", "blockTime": 1500, "err": None},
+                ]
+            return {"meta": {"err": None}, "transaction": {"message": {"instructions": []}}}
+        edges = fetch_direct_funding_edges(
+            ["BUYER"], 2000, rpc_call=fake_rpc, diagnostics=diagnostics,
+        )
+        self.assertEqual(edges, {})
+        self.assertEqual(diagnostics["invalid_signature_rows"], 1)
+        self.assertEqual(diagnostics["transactions_requested"], 1)
+        self.assertEqual(diagnostics["status"], "partial")
+
+
 if __name__ == "__main__":
     unittest.main()
 
