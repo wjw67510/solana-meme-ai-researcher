@@ -101,6 +101,29 @@ class PipelineTests(unittest.TestCase):
             ("bsc", "BSC_EARLY"),
         })
 
+    def test_newborn_precheck_budget_is_reserved_without_starving_active_early_pool_slots(self):
+        from meme_researcher.pipeline import select_security_targets
+        rows = [
+            {"chain": "bsc", "token_address": f"NEW{i}", "pool_age_hours": 0.01 + i / 1000,
+             "liquidity_usd": 10000 + i * 1000, "volume_5m_usd": i * 1000}
+            for i in range(4)
+        ] + [
+            {"chain": "bsc", "token_address": "FAST1", "pool_age_hours": 0.08,
+             "liquidity_usd": 80000, "volume_5m_usd": 9000},
+            {"chain": "bsc", "token_address": "FAST2", "pool_age_hours": 0.12,
+             "liquidity_usd": 70000, "volume_5m_usd": 8000},
+            {"chain": "bsc", "token_address": "FAST3", "pool_age_hours": 0.20,
+             "liquidity_usd": 60000, "volume_5m_usd": 7000},
+        ]
+        selected = select_security_targets(rows, per_chain_limit=5, newborn_limit=2)
+        identities = [row["token_address"] for row in selected]
+        self.assertEqual(len(selected), 5)
+        self.assertIn("NEW3", identities)
+        self.assertIn("NEW2", identities)
+        self.assertIn("FAST1", identities)
+        self.assertIn("FAST2", identities)
+        self.assertIn("FAST3", identities)
+
     def test_security_target_budget_is_applied_per_chain(self):
         from meme_researcher.pipeline import select_security_targets
         rows = [
