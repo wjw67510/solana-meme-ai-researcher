@@ -80,6 +80,19 @@ class ProviderRateLimitTests(unittest.TestCase):
         self.assertEqual(existing["buyers_5m"], 1)
         self.assertNotIn("gecko_new_pool", existing)
 
+    def test_same_pool_address_but_different_token_identity_is_rejected(self):
+        existing = {
+            "chain": "solana", "token_address": "MintOne", "pair_address": "PoolShared",
+            "pool_created_at_unix": 1790000000, "buyers_5m": 1,
+        }
+        candidate = {
+            "chain": "solana", "token_address": "MintTwo", "pair_address": "PoolShared",
+            "pool_created_at_unix": 1790000000, "buyers_5m": 99,
+        }
+        self.assertIsNone(merge_gecko_market_fields(existing, candidate))
+        self.assertEqual(existing["buyers_5m"], 1)
+        self.assertNotIn("gecko_new_pool", existing)
+
     def test_same_pool_merge_rejects_conflicting_creation_timestamps(self):
         existing = {
             "chain": "base", "token_address": "0xMint", "pair_address": "0xPool",
