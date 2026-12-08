@@ -97,6 +97,23 @@ jobs:
           SOLANA_LAUNCH_STREAM_SECONDS: "30"
           SOLANA_LAUNCH_STATE: data/solana_launch_events.json
         run: python -m meme_researcher.solana_launch_stream
+      - name: Refresh Four.Meme BNB launch events before market analysis
+        if: github.ref == 'refs/heads/main'
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          FOUR_MEME_STATE_PATH: data/fourmeme_launch_events.json
+          BSC_RPC_HTTP: https://bsc-rpc.publicnode.com
+          FOUR_MEME_MAX_BLOCK_SPAN: "30000"
+        run: python -m meme_researcher.fourmeme_launch_stream
+      - name: Refresh Genius.fun BNB factory events before market analysis
+        if: github.ref == 'refs/heads/main'
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          GENIUS_STATE_PATH: data/genius_launch_events.json
+          BSC_RPC_HTTP: https://bsc-rpc.publicnode.com
+        run: python -m meme_researcher.genius_launch_stream
       - name: Collect public multi-chain market snapshot
         env:
           TOKEN_LIMIT: "30"
@@ -133,6 +150,8 @@ jobs:
           fi
           if [ -f data/recommendation_followup_alerts.json ]; then git add data/recommendation_followup_alerts.json; fi
           if [ -f data/flap_launch_seen.json ]; then git add data/flap_launch_seen.json; fi
+          if [ -f data/fourmeme_launch_events.json ]; then git add data/fourmeme_launch_events.json; fi
+          if [ -f data/genius_launch_events.json ]; then git add data/genius_launch_events.json; fi
           if [ -f data/wallets.jsonl ]; then git add data/wallets.jsonl; fi
           if [ -f data/public_wallets_history.jsonl ]; then git add data/public_wallets_history.jsonl; fi
           if [ -f data/x_post_performance.json ]; then git add data/x_post_performance.json; fi

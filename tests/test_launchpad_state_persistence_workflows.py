@@ -126,6 +126,39 @@ class LaunchpadStatePersistenceWorkflowTests(unittest.TestCase):
                     content,
                 )
 
+    def test_main_research_cycle_refreshes_bnb_launch_ledgers_before_token_analysis(self):
+        path = ROOT / ".github/workflows/ci.yml"
+        workflow = yaml.load(path.read_text(encoding="utf-8"), Loader=UniqueKeyLoader)
+        steps = workflow["jobs"]["research"]["steps"]
+        names = [step.get("name", "") for step in steps]
+        four_index = names.index("Refresh Four.Meme BNB launch events before market analysis")
+        genius_index = names.index("Refresh Genius.fun BNB factory events before market analysis")
+        market_index = names.index("Collect public multi-chain market snapshot")
+        self.assertLess(four_index, market_index)
+        self.assertLess(genius_index, market_index)
+        for index, module, state_path in (
+            (four_index, "meme_researcher.fourmeme_launch_stream", "data/fourmeme_launch_events.json"),
+            (genius_index, "meme_researcher.genius_launch_stream", "data/genius_launch_events.json"),
+        ):
+            step = steps[index]
+            self.assertTrue(step.get("continue-on-error"))
+            self.assertEqual(step["timeout-minutes"], "2")
+            self.assertEqual(step["env"]["BSC_RPC_HTTP"], "https://bsc-rpc.publicnode.com")
+            self.assertEqual(step["env"]["FOUR_MEME_STATE_PATH"] if index == four_index else step["env"]["GENIUS_STATE_PATH"], state_path)
+            self.assertEqual(step["run"], f"python -m {module}")
+        save_step = next(step for step in steps if step.get("name") == "Save long-term history")
+        self.assertIn("git add data/fourmeme_launch_events.json", save_step["run"])
+        self.assertIn("git add data/genius_launch_events.json", save_step["run"])
+
+    def test_bnb_launch_scanners_are_not_scheduled_twice(self):
+        for relative_path in (
+            ".github/workflows/fourmeme-launch-stream.yml",
+            ".github/workflows/genius-launch-stream.yml",
+        ):
+            workflow = yaml.load((ROOT / relative_path).read_text(encoding="utf-8"), Loader=UniqueKeyLoader)
+            self.assertNotIn("schedule", workflow.get("on", {}))
+            self.assertIn("workflow_dispatch", workflow.get("on", {}))
+
     def test_yaml_parser_rejects_duplicate_run_and_with_keys(self):
         duplicate_run = "jobs:\n  scan:\n    steps:\n      - run: first\n        run: second\n"
         duplicate_with = "jobs:\n  scan:\n    steps:\n      - uses: actions/example@v1\n        with:\n          token: first\n          token: second\n"

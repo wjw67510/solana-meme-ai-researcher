@@ -147,24 +147,43 @@ def scan_recent_events(state_path: Path, rpc_call=_rpc, max_block_span: int = 12
     # First run starts at a short recent window; later runs continue from the last completed block.
     from_block = int(state.get("next_block") or max(0, latest - 1200))
     to_block = min(latest, from_block + max(1, max_block_span) - 1)
-    if from_block > latest:
-        return {"status": "up_to_date", "new_tokens": 0, "next_block": from_block, "errors": []}
-    logs = _get_logs_adaptive(rpc_call, from_block, to_block)
-    rows = [row for log in logs if isinstance(log, dict) and (row := decode_token_create_log(log))]
 
-    # TokenCreate events may expose a zero launchTime. Resolve the actual BNB
-    # block timestamp so downstream early-radar age calculations are usable.
-    block_timestamps: dict[int, int | None] = {}
-    for row in rows:
+    # Do not return early when the block cursor is current: stored TokenCreate
+    # records with a temporarily unavailable block timestamp still need retries.
+    logs: list[dict[str, Any]] = []
+    scanned_range = from_block <= latest
+    if scanned_range:
+        logs = _get_logs_adaptive(rpc_call, from_block, to_block)
+        rows = [row for log in logs if isinstance(log, dict) and (row := decode_token_create_log(log))]
+    else:
+        rows = []
+
+    added = record_events(state, rows)
+    events = state.get("events")
+    if not isinstance(events, dict):
+        events = {}
+        state["events"] = events
+
+    # Resolve launchTime from its exact BNB block. Retry the newest missing
+    # timestamps on later scans, including runs with no new logs, so a single
+    # temporary RPC failure cannot permanently hide a token's true age.
+    pending = []
+    for event in events.values():
+        if not isinstance(event, dict):
+            continue
         try:
-            existing_timestamp = int(row.get("launch_time") or 0)
+            launch_time = int(event.get("launch_time") or 0)
+            block_number = int(event.get("block_number") or 0)
         except (TypeError, ValueError, OverflowError):
-            existing_timestamp = 0
-        if existing_timestamp > 0:
-            continue
-        block_number = int(row.get("block_number") or 0)
-        if block_number <= 0:
-            continue
+            launch_time, block_number = 0, 0
+        if launch_time <= 0 and block_number > 0:
+            pending.append((int(event.get("discovered_at") or 0), event, block_number))
+
+    pending.sort(key=lambda item: item[0], reverse=True)
+    timestamps_resolved = 0
+    timestamp_lookup_errors: list[str] = []
+    block_timestamps: dict[int, int | None] = {}
+    for _, event, block_number in pending[:25]:
         if block_number not in block_timestamps:
             try:
                 block = rpc_call("eth_getBlockByNumber", [hex(block_number), False])
@@ -176,28 +195,46 @@ def scan_recent_events(state_path: Path, rpc_call=_rpc, max_block_span: int = 12
                 else:
                     timestamp = 0
                 block_timestamps[block_number] = timestamp if timestamp > 0 else None
-            except (RuntimeError, ValueError, TypeError, OverflowError, TimeoutError, OSError):
+                if timestamp <= 0:
+                    timestamp_lookup_errors.append(f"block {block_number}: empty or invalid timestamp")
+            except (RuntimeError, ValueError, TypeError, OverflowError, TimeoutError, OSError) as exc:
                 block_timestamps[block_number] = None
+                timestamp_lookup_errors.append(
+                    f"block {block_number}: {type(exc).__name__}: {str(exc)[:100]}"
+                )
         timestamp = block_timestamps[block_number]
         if timestamp is not None:
-            row["launch_time"] = timestamp
-            row["launch_time_source"] = "bsc_block_timestamp"
+            event["launch_time"] = timestamp
+            event["launch_time_source"] = "bsc_block_timestamp"
+            timestamps_resolved += 1
 
-    added = record_events(state, rows)
-    state["next_block"] = to_block + 1
+    pending_count = 0
+    for event in events.values():
+        if not isinstance(event, dict):
+            continue
+        try:
+            remaining_launch_time = int(event.get("launch_time") or 0)
+        except (TypeError, ValueError, OverflowError):
+            remaining_launch_time = 0
+        if remaining_launch_time <= 0:
+            pending_count += 1
+    if scanned_range:
+        state["next_block"] = to_block + 1
     state["last_scan_at"] = int(time.time())
     _save(state_path, state)
     return {
-        "status": "completed",
-        "from_block": from_block,
-        "to_block": to_block,
+        "status": "completed" if not timestamp_lookup_errors and pending_count == 0 else "completed_with_warnings",
+        "from_block": from_block if scanned_range else None,
+        "to_block": to_block if scanned_range else None,
         "logs_seen": len(logs),
         "new_tokens": added,
-        "stored_tokens": len(state.get("events") or {}),
-        "next_block": state["next_block"],
+        "timestamps_resolved": timestamps_resolved,
+        "timestamp_backfill_pending": pending_count,
+        "timestamp_lookup_errors": timestamp_lookup_errors[:10],
+        "stored_tokens": len(events),
+        "next_block": state.get("next_block", from_block),
         "errors": [],
     }
-
 
 def main() -> int:
     path = Path(os.getenv("FOUR_MEME_STATE_PATH", "data/fourmeme_launch_events.json"))
