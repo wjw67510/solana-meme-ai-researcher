@@ -49,7 +49,7 @@ jobs:
         with:
           # A manual dispatch from a feature branch must test that branch's code.
           # Scheduled production scans still resolve to main automatically.
-          ref: ${{ github.ref == 'refs/heads/main' && 'main' || github.sha }}
+          ref: ${{ github.sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
