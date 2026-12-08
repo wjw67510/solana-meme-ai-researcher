@@ -1217,6 +1217,125 @@ def send_launchpad_discovery_alerts(results: list[dict[str, Any]], state_path: P
         return {"status": "sent_checkpoint_failed", "sent": 1, "tokens_sent": len(batch), "eligible": len(eligible)}
     return {"status": "sent", "sent": 1, "tokens_sent": len(batch), "eligible": len(eligible), "deferred": max(0, len(eligible) - len(batch))}
 
+def send_x_public_signal_alerts(results: list[dict[str, Any]], state_path: Path) -> dict[str, Any]:
+    """Send deduplicated observation-only alerts for explicit public-account launch/bullish/warning posts."""
+    token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+    chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
+    if not token or not chat_id:
+        return {"status": "not_configured", "sent": 0}
+    try:
+        state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
+        if not isinstance(state, dict):
+            state = {}
+    except (OSError, ValueError, TypeError):
+        state = {}
+
+    now = datetime.now(timezone.utc)
+    cutoff = now - timedelta(days=30)
+    for old_key, raw_time in list(state.items()):
+        try:
+            recorded = datetime.fromisoformat(str(raw_time).replace("Z", "+00:00"))
+            if recorded.tzinfo is not None and recorded.astimezone(timezone.utc) < cutoff:
+                state.pop(old_key, None)
+        except (TypeError, ValueError, OverflowError):
+            continue
+
+    signal_labels = {
+        "new_launch": "🆕 提到新币发行/上线",
+        "bullish": "📈 明确看好/支持",
+        "warning": "⚠️ 提醒风险/避雷",
+    }
+    eligible: list[dict[str, Any]] = []
+    for row in results:
+        if not isinstance(row, dict):
+            continue
+        chain = str(row.get("chain") or "").strip().lower()
+        address = str(row.get("token_address") or "").strip()
+        if not chain or not address:
+            continue
+        for post in row.get("x_public_signal_posts") or []:
+            if not isinstance(post, dict) or post.get("signal_kind") not in signal_labels:
+                continue
+            handle = str(post.get("handle") or "").strip().lstrip("@").lower()
+            published = str(post.get("published_at") or "").strip()
+            post_url = str(post.get("url") or "").strip()
+            if not handle or not published:
+                continue
+            try:
+                posted_at = datetime.fromisoformat(published.replace("Z", "+00:00"))
+                if posted_at.tzinfo is None:
+                    posted_at = posted_at.replace(tzinfo=timezone.utc)
+                posted_at = posted_at.astimezone(timezone.utc)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if posted_at < now - timedelta(hours=24) or posted_at > now + timedelta(minutes=10):
+                continue
+            identity = token_identity(chain, address)
+            event_key = f"{identity[0]}:{identity[1]}:{handle}:{post_url or published}"
+            if event_key in state:
+                continue
+            eligible.append({
+                "chain": chain,
+                "address": address,
+                "name": str(row.get("token_name") or "未命名"),
+                "symbol": str(row.get("token_symbol") or row.get("symbol") or "未知代号"),
+                "handle": handle,
+                "source_group": str(post.get("source_group") or "custom_watchlist"),
+                "source_role": str(post.get("source_role") or "观察名单账号"),
+                "signal_kind": str(post.get("signal_kind")),
+                "match_method": str(post.get("match_method") or "unknown"),
+                "match_confidence": str(post.get("match_confidence") or "unknown"),
+                "excerpt": str(post.get("text_excerpt") or "")[:240],
+                "url": post_url,
+                "published_at": published,
+                "_state_key": event_key,
+            })
+
+    if not eligible:
+        return {"status": "no_new_signals", "sent": 0, "eligible": 0}
+
+    batch = eligible[:8]
+    lines = [
+        "📡【官方/公众人物动态雷达｜仅观察，不是买入推荐】",
+        f"发现时间：{now.isoformat()}",
+        "以下动态与当前候选代币匹配，先核实原帖、账号和合约：",
+        "",
+    ]
+    for item in batch:
+        lines.extend([
+            f"【{item['chain'].upper()}】{item['name']}（\${item['symbol']}）",
+            f"动态类型：{signal_labels[item['signal_kind']]}",
+            f"来源：@{item['handle']}｜{item['source_role']}",
+            f"关联方式：{'完整合约地址匹配' if item['match_method'] == 'exact_contract_address' else '唯一代号 + 明确措辞匹配（中等可信度）'}",
+            f"合约：{item['address']}",
+            f"原文摘要：{item['excerpt'] or '未提供摘要'}",
+            f"原帖：{item['url'] or '链接缺失'}",
+            "",
+        ])
+    lines.append("注意：观察名单分类不等于 X 实时认证；账号可能被冒充或盗用，发帖也可能是付费推广。此提醒不会提高金狗评分；仍须通过原有合约安全、流动性和真实买盘门槛。")
+    result = _send_text(token, chat_id, "\n".join(lines)[:3900])
+    if result.get("status") != "sent":
+        return {
+            "status": "send_failed", "sent": 0, "eligible": len(eligible),
+            "message": result.get("message", "Telegram send failed"),
+        }
+
+    sent_at = now.isoformat()
+    for item in batch:
+        state[item["_state_key"]] = sent_at
+    try:
+        _atomic_write_json(state_path, state)
+    except OSError:
+        return {
+            "status": "sent_checkpoint_failed", "sent": 1,
+            "signals_sent": len(batch), "eligible": len(eligible),
+        }
+    return {
+        "status": "sent", "sent": 1, "signals_sent": len(batch),
+        "eligible": len(eligible), "deferred": max(0, len(eligible) - len(batch)),
+    }
+
+
 def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) -> dict[str, Any]:
     """Alert once when a genuinely young pool first shows measurable short-window buy activity.
 
