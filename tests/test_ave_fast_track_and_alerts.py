@@ -88,6 +88,8 @@ class WorkflowStateOwnershipTests(unittest.TestCase):
         self.assertIn('if [ -f "$state_file" ]; then git add "$state_file"; fi', save_step)
         self.assertIn("data/radar_activity_alert_state.json", save_step)
         self.assertIn("data/growth_alert_state.json", save_step)
+        self.assertIn("data/snapshots.jsonl", save_step)
+        self.assertIn("if ! git diff --cached --quiet; then", save_step)
 
 
 class AveChainAliasTests(unittest.TestCase):
