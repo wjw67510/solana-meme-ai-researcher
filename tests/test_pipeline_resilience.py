@@ -44,6 +44,22 @@ class ProviderRateLimitTests(unittest.TestCase):
         })
         self.assertEqual(merged["buyers_5m"], 9)
 
+    def test_exact_pool_merge_returns_updated_existing_candidate(self):
+        existing = {
+            "chain": "solana", "token_address": "MintExact",
+            "pair_address": "PoolExact", "pool_created_at_unix": 1790000000,
+            "sources": ["DexScreener"], "liquidity_usd": 12000,
+        }
+        merged = merge_gecko_market_fields(existing, {
+            "chain": "solana", "token_address": "MintExact",
+            "pair_address": "PoolExact", "pool_created_at_unix": 1790000000,
+            "gecko_observed_at_unix": 1790000100, "buyers_5m": 7,
+        })
+        self.assertIs(merged, existing)
+        self.assertTrue(existing["gecko_pool_identity_verified"])
+        self.assertEqual(existing["gecko_pool_address"], "PoolExact")
+        self.assertEqual(existing["buyers_5m"], 7)
+
     def test_gecko_metrics_from_a_different_pool_are_rejected(self):
         existing = {
             "chain": "solana", "token_address": "MintSame",
