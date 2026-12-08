@@ -81,6 +81,14 @@ class WorkflowStateOwnershipTests(unittest.TestCase):
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text(encoding="utf-8")
         self.assertNotIn("git add data/flap_launch_seen.json", workflow)
 
+    def test_main_saves_local_checkpoints_even_when_research_step_fails(self):
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        save_step = workflow.split("- name: Save long-term history", 1)[1].split("- name: Upload research report", 1)[0]
+        self.assertIn("if: always() && github.ref == 'refs/heads/main'", save_step)
+        self.assertIn('if [ -f "$state_file" ]; then git add "$state_file"; fi', save_step)
+        self.assertIn("data/radar_activity_alert_state.json", save_step)
+        self.assertIn("data/growth_alert_state.json", save_step)
+
 
 class AveChainAliasTests(unittest.TestCase):
     @patch("meme_researcher.ave._request")
