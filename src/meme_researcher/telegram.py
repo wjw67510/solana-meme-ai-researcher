@@ -672,6 +672,15 @@ def send_launchpad_discovery_alerts(results: list[dict[str, Any]], state_path: P
         state = {}
 
     now = datetime.now(timezone.utc)
+    cutoff = now - timedelta(days=30)
+    for old_key, raw_time in list(state.items()):
+        try:
+            recorded = datetime.fromisoformat(str(raw_time).replace("Z", "+00:00"))
+            if recorded.tzinfo is not None and recorded.astimezone(timezone.utc) < cutoff:
+                state.pop(old_key, None)
+        except (TypeError, ValueError, OverflowError):
+            # Preserve unrecognized legacy checkpoints rather than risking repeats.
+            continue
     eligible: list[dict[str, Any]] = []
     for row in results:
         if not isinstance(row, dict) or row.get("launchpad_discovered") is not True:
