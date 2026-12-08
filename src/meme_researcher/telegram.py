@@ -106,6 +106,45 @@ def _candidate_report_is_fresh(report: dict[str, Any], now: datetime | None = No
     return True, "fresh"
 
 
+def _candidate_has_complete_wallet_evidence(item: dict[str, Any]) -> bool:
+    """Recheck the wallet-flow gate before Telegram emits a BUY-style alert."""
+    gate = item.get("wallet_quality_gate")
+    gate = gate if isinstance(gate, dict) else {}
+    flow = item.get("wallet_flow")
+    flow = flow if isinstance(flow, dict) else {}
+    quality = flow.get("flow_quality")
+    quality = quality if isinstance(quality, dict) else {}
+    behavior = flow.get("wallet_behavior")
+    behavior = behavior if isinstance(behavior, dict) else {}
+
+    if gate.get("passed") is not True or gate.get("evidence_complete") is not True:
+        return False
+    if flow.get("status") != "observed" or quality.get("evidence_complete") is not True:
+        return False
+    if quality.get("feed_coverage_status") != "provider_attested_complete":
+        return False
+    if quality.get("status") != "BUY_SIDE_BUILDING":
+        return False
+    if gate.get("creator_wallet_known") is not True:
+        return False
+    if gate.get("creator_sell_status") != "no_creator_sell_in_observed_feed":
+        return False
+    if behavior.get("creator_sell_status") != "no_creator_sell_in_observed_feed":
+        return False
+
+    try:
+        buyers = float(quality.get("unique_buyers_5m"))
+        ratio = float(quality.get("buy_sell_amount_ratio_5m"))
+        concentration = float(quality.get("top_buyer_token_share_5m_pct"))
+    except (TypeError, ValueError, OverflowError):
+        return False
+    return (
+        math.isfinite(buyers) and buyers >= 3
+        and math.isfinite(ratio) and ratio > 1
+        and math.isfinite(concentration) and 0 <= concentration < 50
+    )
+
+
 def send_candidate_alerts(
     report: dict[str, Any], state_path: Path,
     now_provider: Callable[[], datetime] | None = None,
@@ -126,6 +165,7 @@ def send_candidate_alerts(
         and item.get("security_checked") is True
         and item.get("security_complete") is True
         and item.get("security_fresh") is True
+        and _candidate_has_complete_wallet_evidence(item)
     ]
     if not candidates:
         return {
