@@ -161,7 +161,7 @@ def fetch_direct_funding_edges(
             signature = signature_row.get("signature")
             if (
                 isinstance(block_time, bool) or not isinstance(block_time, (int, float))
-                or not math.isfinite(float(block_time))
+                or (isinstance(block_time, float) and not math.isfinite(block_time))
                 or not isinstance(signature, str) or not signature.strip()
             ):
                 stats["invalid_signature_rows"] += 1
