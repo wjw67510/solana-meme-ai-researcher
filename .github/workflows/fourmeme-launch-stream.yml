@@ -20,7 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ github.ref }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -33,4 +33,5 @@ jobs:
         run: python -m meme_researcher.fourmeme_launch_stream
       - name: Persist Four.Meme event ledger
         if: always()
-        run: bash .github/scripts/persist-launchpad-state.sh "data/fourmeme_launch_events.json" "data: persist Four.Meme launch events"
+        run: |
+          bash .github/scripts/persist-launchpad-state.sh "data/fourmeme_launch_events.json" "data: persist Four.Meme launch events"
