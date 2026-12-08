@@ -174,3 +174,77 @@ class EarlyWalletClusterGateTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_real_creator_funding_output_blocks_decision_end_to_end(self):
+        from meme_researcher.wallet_flow import analyze_early_wallet_flow
+
+        rows = [
+            {
+                "timestamp": 1001, "slot": 501, "buyer_wallet": "buyer-a", "token_delta": 1,
+                "native_transfers": [{
+                    "source": "CREATOR", "destination": "buyer-a", "amount": 0.2,
+                    "timestamp": 1000, "signature": "sig-a",
+                }],
+            },
+            {
+                "timestamp": 1002, "slot": 502, "buyer_wallet": "buyer-b", "token_delta": 1,
+                "native_transfers": [{
+                    "source": "CREATOR", "destination": "buyer-b", "amount": 0.2,
+                    "timestamp": 1000, "signature": "sig-b",
+                }],
+            },
+        ]
+        flow = analyze_early_wallet_flow(rows, 1000, launch_slot=500, creator_wallet="CREATOR")
+        self.assertEqual(
+            flow["wallet_behavior"]["creator_funded_early_buyers"],
+            ["buyer-a", "buyer-b"],
+        )
+        candidate = strong_candidate()
+        candidate["wallet_flow"] = flow
+        result = assess_token(candidate)
+        self.assertEqual(result["trade_action"], "不买")
+        self.assertTrue(any("创建者资金关联拦截" in item for item in result["objections"]))
+        self.assertEqual(build_decisions([candidate])["top_candidates"], [])
+
+    def test_real_unlabelled_shared_funder_output_is_observation_not_false_veto(self):
+        from meme_researcher.wallet_flow import analyze_early_wallet_flow
+
+        rows = [
+            {
+                "timestamp": 1001, "slot": 501, "buyer_wallet": "buyer-a", "token_delta": 1,
+                "native_transfers": [{
+                    "source": "unknown-funder", "destination": "buyer-a", "amount": 0.2,
+                    "timestamp": 1000, "signature": "sig-a",
+                }],
+            },
+            {
+                "timestamp": 1002, "slot": 502, "buyer_wallet": "buyer-b", "token_delta": 1,
+                "native_transfers": [{
+                    "source": "unknown-funder", "destination": "buyer-b", "amount": 0.2,
+                    "timestamp": 1000, "signature": "sig-b",
+                }],
+            },
+        ]
+        flow = analyze_early_wallet_flow(rows, 1000, launch_slot=500)
+        self.assertEqual(
+            flow["wallet_behavior"]["shared_funder_early_buyer_clusters"],
+            {"unknown-funder": ["buyer-a", "buyer-b"]},
+        )
+        candidate = strong_candidate()
+        candidate["wallet_flow"] = flow
+        self.assertEqual(assess_token(candidate)["trade_action"], "可考虑买入")
+
+    def test_real_launch_slot_cohort_uses_five_minute_denominator(self):
+        from meme_researcher.wallet_flow import analyze_early_wallet_flow
+
+        rows = [
+            {"timestamp": 1001 + index, "slot": 500 + index, "buyer_wallet": f"buyer-{index}", "token_delta": 1}
+            for index in range(5)
+        ]
+        flow = analyze_early_wallet_flow(rows, 1000, launch_slot=500)
+        candidate = strong_candidate()
+        candidate["wallet_flow"] = flow
+        result = assess_token(candidate)
+        self.assertEqual(result["trade_action"], "不买")
+        self.assertTrue(any("首发狙击集中拦截" in item for item in result["objections"]))
