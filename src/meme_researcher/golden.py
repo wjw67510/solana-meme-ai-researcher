@@ -42,16 +42,24 @@ def _finite_return(value: Any) -> float | None:
         return None
 
 
-def _forward_summary(cohort: list[dict[str, Any]]) -> dict[str, Any]:
+def _forward_summary(
+    cohort: list[dict[str, Any]], as_of: datetime | None = None
+) -> dict[str, Any]:
     summary: dict[str, Any] = {}
     for hours in FORWARD_HORIZONS:
         key = f"{hours}h"
-        rows = [
-            token["forward_checkpoints"][key]
-            for token in cohort
-            if isinstance(token.get("forward_checkpoints"), dict)
-            and isinstance(token["forward_checkpoints"].get(key), dict)
-        ]
+        rows = []
+        for token in cohort:
+            checkpoints = token.get("forward_checkpoints")
+            checkpoint = checkpoints.get(key) if isinstance(checkpoints, dict) else None
+            if not isinstance(checkpoint, dict):
+                continue
+            if as_of is not None:
+                observed_at = _dt(checkpoint.get("observed_at"))
+                # An earlier report must not consume performance recorded afterward.
+                if observed_at is None or observed_at > as_of:
+                    continue
+            rows.append(checkpoint)
         returns = [
             value for row in rows
             if (value := _finite_return(row.get("return_pct"))) is not None
@@ -129,6 +137,33 @@ def update_golden_tracker(
         tokens = {}
     tokens = {key: value for key, value in tokens.items() if isinstance(key, str) and isinstance(value, dict)}
 
+    # Reconcile stored timing against immutable first_seen_at. A pool discovered
+    # later than the first observation cannot be presented as that token's
+    # original pool or used to claim an impossible negative discovery lag.
+    for saved_row in tokens.values():
+        first_seen_saved = _dt(saved_row.get("first_seen_at"))
+        pool_created_saved = _dt(saved_row.get("pool_created_at"))
+        if first_seen_saved is None or pool_created_saved is None:
+            saved_row["pool_created_at"] = None
+            saved_row["pool_age_hours_at_first_observation"] = None
+            saved_row["discovery_lag_seconds"] = None
+            saved_row["discovery_lag_source"] = "unknown"
+            continue
+        first_seen_lag = (first_seen_saved - pool_created_saved).total_seconds()
+        if first_seen_lag < 0:
+            saved_row["pool_created_at"] = None
+            saved_row["pool_age_hours_at_first_observation"] = None
+            saved_row["discovery_lag_seconds"] = None
+            saved_row["discovery_lag_source"] = "unknown_pool_created_after_first_observation"
+        else:
+            saved_row["pool_age_hours_at_first_observation"] = round(first_seen_lag / 3600, 4)
+            saved_row["discovery_lag_seconds"] = round(first_seen_lag, 1)
+            source = saved_row.get("discovery_lag_source")
+            if not isinstance(source, str) or source not in {
+                "provider_pool_created_at", "derived_from_provider_pool_age"
+            }:
+                saved_row["discovery_lag_source"] = "unknown_pool_creation_source"
+
     new_count = 0
     processed: set[str] = set()
     for item in results if isinstance(results, list) else []:
@@ -185,11 +220,24 @@ def update_golden_tracker(
             tokens[key] = row
             new_count += 1
 
-        # Enrich old records once when a source later supplies pool timing.
+        # Enrich old records only when the source proves the pool existed
+        # by the immutable first_seen_at timestamp.
         if row.get("pool_created_at") is None:
             timing = _pool_timing(item, now)
-            if timing.get("pool_created_at") is not None:
-                row.update(timing)
+            candidate_created = _dt(timing.get("pool_created_at"))
+            first_seen_for_pool = _dt(row.get("first_seen_at"))
+            if candidate_created is not None and first_seen_for_pool is not None:
+                first_seen_lag = (first_seen_for_pool - candidate_created).total_seconds()
+                if first_seen_lag >= 0:
+                    row["pool_created_at"] = candidate_created.isoformat()
+                    row["pool_age_hours_at_first_observation"] = round(first_seen_lag / 3600, 4)
+                    row["discovery_lag_seconds"] = round(first_seen_lag, 1)
+                    row["discovery_lag_source"] = timing.get("discovery_lag_source") or "unknown"
+                else:
+                    row["pool_created_at"] = None
+                    row["pool_age_hours_at_first_observation"] = None
+                    row["discovery_lag_seconds"] = None
+                    row["discovery_lag_source"] = "unknown_pool_created_after_first_observation"
 
         # Never mix market-cap observations with FDV proxies for the same token.
         if row.get("metric") != metric_name:
@@ -258,7 +306,7 @@ def update_golden_tracker(
                 isinstance(row.get("observations"), int) and not isinstance(row.get("observations"), bool)
                 and row.get("observations", 0) >= 2 for row in chain_rows
             ),
-            "forward_performance": _forward_summary(chain_rows),
+            "forward_performance": _forward_summary(chain_rows, now),
         }
 
     keep = now - timedelta(days=7)
@@ -292,7 +340,7 @@ def update_golden_tracker(
         "tokens": tokens,
         "observed_count_24h": len(observed),
         "awaiting_followup_count_24h": len(cohort) - len(observed),
-        "forward_performance_24h_cohort": _forward_summary(cohort),
+        "forward_performance_24h_cohort": _forward_summary(cohort, now),
         "forward_performance_by_chain": by_chain,
         "note": (
             "按首次观测后的市值倍数排序；无市值时使用FDV代理并单独标记；包含失败样本。"
