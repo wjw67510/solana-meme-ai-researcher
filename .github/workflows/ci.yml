@@ -166,7 +166,20 @@ jobs:
             pushed=false
             for attempt in 1 2 3; do
               git fetch origin main
-              git rebase origin/main
+              if ! git rebase origin/main; then
+                echo "Concurrent research state conflict; merging append-only history and keyed state"
+                if python .github/scripts/merge_research_state_conflicts.py; then
+                  if ! GIT_EDITOR=true git rebase --continue; then
+                    echo "Research state conflict could not be safely completed; aborting this persistence attempt" >&2
+                    git rebase --abort || true
+                    continue
+                  fi
+                else
+                  echo "Research state conflict contains unsupported or invalid files; aborting this persistence attempt" >&2
+                  git rebase --abort || true
+                  continue
+                fi
+              fi
               if git push origin HEAD:main; then
                 pushed=true
                 break

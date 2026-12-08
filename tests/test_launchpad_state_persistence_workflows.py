@@ -159,6 +159,16 @@ class LaunchpadStatePersistenceWorkflowTests(unittest.TestCase):
             self.assertNotIn("schedule", workflow.get("on", {}))
             self.assertIn("workflow_dispatch", workflow.get("on", {}))
 
+    def test_main_state_save_merges_known_concurrent_data_conflicts(self):
+        workflow = yaml.load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"), Loader=UniqueKeyLoader)
+        steps = workflow["jobs"]["research"]["steps"]
+        save_step = next(step for step in steps if step.get("name") == "Save long-term history")
+        script = save_step["run"]
+        self.assertIn("if ! git rebase origin/main; then", script)
+        self.assertIn("python .github/scripts/merge_research_state_conflicts.py", script)
+        self.assertIn("GIT_EDITOR=true git rebase --continue", script)
+        self.assertIn("git rebase --abort", script)
+
     def test_yaml_parser_rejects_duplicate_run_and_with_keys(self):
         duplicate_run = "jobs:\n  scan:\n    steps:\n      - run: first\n        run: second\n"
         duplicate_with = "jobs:\n  scan:\n    steps:\n      - uses: actions/example@v1\n        with:\n          token: first\n          token: second\n"
