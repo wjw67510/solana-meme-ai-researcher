@@ -2,6 +2,7 @@ import unittest
 import json
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 from datetime import datetime, timezone
 
 from meme_researcher.x_social import collect_x_mentions, load_x_watch_feeds, parse_x_rss_feed, update_x_post_performance, summarize_x_account_performance, load_x_followup_targets, extract_post_token_refs, load_recent_x_launch_leads
@@ -457,6 +458,22 @@ class XSocialTests(unittest.TestCase):
                 max_age_hours=2,
             )
         self.assertEqual(leads, [])
+
+
+    def test_environment_watchlist_extends_defaults_instead_of_replacing_them(self):
+        custom = json.dumps([{
+            "handle": "customfounder",
+            "feed_url": "https://rss.example/customfounder",
+            "source_group": "public_figure",
+            "source_role": "自定义项目创始人",
+        }])
+        with patch.dict("os.environ", {"X_WATCH_FEEDS_JSON": custom}):
+            feeds = load_x_watch_feeds(None)
+        handles = {row["handle"] for row in feeds}
+        self.assertIn("elonmusk", handles)
+        self.assertIn("solana", handles)
+        self.assertIn("customfounder", handles)
+        self.assertLessEqual(len(feeds), 30)
 
 
 if __name__ == "__main__":
