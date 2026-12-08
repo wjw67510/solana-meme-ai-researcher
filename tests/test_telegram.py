@@ -925,3 +925,27 @@ class RadarIntegratedFlowQualityTests(unittest.TestCase):
             result = send_launchpad_discovery_alerts(rows, Path(folder) / "launchpad.json")
         self.assertEqual(result["status"], "no_new_discoveries")
         mocked.assert_not_called()
+
+
+    def test_launchpad_discovery_alert_derives_age_from_launchpad_created_at(self):
+        from datetime import datetime, timezone, timedelta
+        from meme_researcher.telegram import send_launchpad_discovery_alerts
+        created = (datetime.now(timezone.utc) - timedelta(minutes=7)).isoformat()
+        row = {
+            "chain": "bsc",
+            "token_address": "0x6740a97e4a9e95d20bdb67f96c90dfe69dc9ffff",
+            "token_name": "ALM",
+            "token_symbol": "ALM",
+            "launchpad": "four.meme",
+            "launchpad_discovered": True,
+            "launchpad_created_at": created,
+            "liquidity_usd": None,
+            "volume_24h_usd": None,
+        }
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"
+        }), patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as mocked:
+            result = send_launchpad_discovery_alerts([row], Path(folder) / "launchpad.json")
+        self.assertEqual(result["status"], "sent")
+        self.assertEqual(result["tokens_sent"], 1)
+        self.assertIn("发行约7分钟前", mocked.call_args.args[2])
