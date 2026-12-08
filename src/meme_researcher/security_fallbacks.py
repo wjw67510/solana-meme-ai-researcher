@@ -18,6 +18,21 @@ def _truthy(value: Any) -> bool:
     return str(value or "").strip().lower() in {"1", "true", "yes", "y"}
 
 
+def _optional_bool(value: Any) -> bool | None:
+    """Accept only explicitly documented GoPlus boolean encodings for LP locks."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int) and not isinstance(value, bool) and value in (0, 1):
+        return bool(value)
+    if isinstance(value, str):
+        normalized = value.strip()
+        if normalized == "1":
+            return True
+        if normalized == "0":
+            return False
+    return None
+
+
 def _first(mapping: dict[str, Any], *keys: str) -> Any:
     for key in keys:
         if key in mapping and mapping[key] not in (None, ""):
@@ -79,30 +94,50 @@ def fetch_goplus_security(chain: str, address: str, get_json) -> dict[str, Any]:
         locked_total = 0.0
         burned_total = 0.0
         known_lock_rows = 0
+        invalid_percentage_rows = 0
+        invalid_lock_state_rows = 0
         for lp in lp_rows:
             if not isinstance(lp, dict):
+                invalid_percentage_rows += 1
+                invalid_lock_state_rows += 1
                 continue
-            raw_pct = _strict_finite_number(_first(lp, "percent", "percentage"))
-            pct = raw_pct * 100 if raw_pct is not None and raw_pct >= 0 else None
-            if pct is not None and pct >= 0:
+            raw_pct = _first(lp, "percent", "percentage")
+            raw_number = _strict_finite_number(raw_pct)
+            pct_valid = raw_number is not None and 0 <= raw_number <= 1
+            pct = raw_number * 100 if pct_valid else None
+            if not pct_valid:
+                invalid_percentage_rows += 1
+            else:
                 lp_total += pct
-            lock_value = _first(lp, "is_locked", "locked")
-            if lock_value is not None:
+            lock_value = _optional_bool(_first(lp, "is_locked", "locked"))
+            if lock_value is None:
+                invalid_lock_state_rows += 1
+            else:
                 known_lock_rows += 1
-                if _truthy(lock_value) and pct is not None:
+                if lock_value and pct is not None:
                     locked_total += pct
-            burn_value = _strict_finite_number(_first(lp, "burn_ratio", "burn_percent"))
-            if burn_value is not None and burn_value >= 0:
-                burned_total += burn_value * (100 if burn_value <= 1 else 1)
+            burn_number = _strict_finite_number(_first(lp, "burn_ratio", "burn_percent"))
+            if burn_number is not None and 0 <= burn_number <= 100:
+                burned_total += burn_number * (100 if burn_number <= 1 else 1)
+        invalid_aggregate_total = not math.isfinite(lp_total) or lp_total > 100.01
+        lock_coverage_complete = (
+            known_lock_rows == len(lp_rows)
+            and invalid_percentage_rows == 0
+            and invalid_lock_state_rows == 0
+            and not invalid_aggregate_total
+        )
         lp_analysis = {
             "rows": len(lp_rows),
-            "lp_share_pct": round(lp_total, 4) if lp_total else None,
+            "lp_share_pct": round(lp_total, 4) if math.isfinite(lp_total) and lp_total else None,
             "observed_locked_lp_share_pct": round(locked_total, 4) if known_lock_rows and lp_total else None,
-            "locked_lp_share_pct": round(locked_total, 4) if known_lock_rows == len(lp_rows) and lp_total else None,
+            "locked_lp_share_pct": round(locked_total, 4) if lock_coverage_complete and lp_total else None,
             "lock_coverage_rows": known_lock_rows,
-            "lock_coverage_complete": known_lock_rows == len(lp_rows),
+            "invalid_percentage_rows": invalid_percentage_rows,
+            "invalid_lock_state_rows": invalid_lock_state_rows,
+            "invalid_aggregate_total": invalid_aggregate_total,
+            "lock_coverage_complete": lock_coverage_complete,
             "burn_ratio_sum_pct": round(burned_total, 4) if burned_total else None,
-            "note": "按 GoPlus 返回的 LP holder 行统计；不代表锁仓合约已独立审计，也不证明流动性永久不可撤回。",
+            "note": "按 GoPlus 返回的 LP holder 行统计；比例/锁定状态缺失或异常时不计为完整覆盖；不代表锁仓合约已独立审计，也不证明流动性永久不可撤回。",
         }
 
     creator_percent = _strict_finite_number(_first(row, "creator_percent", "creator_percentage"))
@@ -129,6 +164,11 @@ def fetch_goplus_security(chain: str, address: str, get_json) -> dict[str, Any]:
         "creator_percent": creator_percent,
         "token_holders_rank": normalized_holders,
         "lp_holder_analysis": lp_analysis,
+        "invalid_fields": (
+            (["lp_holder_percentages"] if lp_analysis and lp_analysis["invalid_percentage_rows"] else [])
+            + (["lp_holder_lock_state"] if lp_analysis and lp_analysis["invalid_lock_state_rows"] else [])
+            + (["lp_holder_aggregate_total"] if lp_analysis and lp_analysis["invalid_aggregate_total"] else [])
+        ),
         "buy_tax": percentage_points(_first(row, "buy_tax")),
         "sell_tax": percentage_points(_first(row, "sell_tax")),
         "external_call": _first(row, "external_call"),
