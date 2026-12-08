@@ -747,7 +747,7 @@ class RadarWalletFlowFallbackTests(unittest.TestCase):
             "pool_age_hours": 0.08, "token_age_hours": 0.08, "liquidity_usd": 12000,
             "pair_address": "LaunchPool", "pool_created_at_unix": datetime.now(timezone.utc).timestamp() - 0.08 * 3600,
             "wallet_flow": {**_fresh_wallet_flow_observation(), "windows": {
-                "5m": {"independent_buyers": 5, "buy_transactions": 6, "sell_transactions": 1},
+                "5m": {"independent_buyers": 5, "buy_transactions": 7, "sell_transactions": 1},
                 "15m": {"independent_buyers": 5, "buy_transactions": 8, "sell_transactions": 3},
             }},
         }
