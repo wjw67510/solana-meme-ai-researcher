@@ -46,7 +46,9 @@ class SharedProjectFunderClusterGateTests(unittest.TestCase):
         candidate = self.candidate(["buyer-a", "buyer-b", "buyer-c"])
         candidate["wallet_flow"]["status"] = "unavailable"
         self.assertEqual(_shared_project_funder_cluster_blockers(candidate), [])
-        self.assertEqual(assess_token(candidate)["trade_action"], "可考虑买入")
+        result = assess_token(candidate)
+        self.assertEqual(result["trade_action"], "不买")
+        self.assertFalse(any("共同资金来源拦截" in value for value in result["objections"]))
 
     def test_actual_decoded_shared_funder_edges_reach_recommendation_gate(self):
         rows = [
