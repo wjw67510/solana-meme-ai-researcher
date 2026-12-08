@@ -12,7 +12,13 @@ def key(char):
         number, remainder = divmod(number, 58)
         encoded = alphabet[remainder] + encoded
     leading = len(raw) - len(raw.lstrip(b"\\x00"))
-    return "1" * leading + encoded
+    address = "1" * leading + encoded
+    decoded = 0
+    for item in address:
+        decoded = decoded * 58 + alphabet.index(item)
+    decoded_bytes = (decoded.bit_length() + 7) // 8 + leading
+    assert decoded_bytes == 32
+    return address
 
 
 class CrossTokenAssociationGraphTests(unittest.TestCase):
