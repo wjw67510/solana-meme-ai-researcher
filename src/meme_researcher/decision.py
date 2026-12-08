@@ -302,11 +302,15 @@ def _early_wallet_cluster_blockers(x: dict[str, Any]) -> list[str]:
         # compares the same cohort with itself and therefore always yields 100%.
         # Use the independent first-five-minute buyer cohort as the denominator.
         first_five_minute_buyers = _finite_number(behavior.get("early_buyer_wallets_in_first_5m"))
+        # A partial/very small launch feed cannot establish concentration:
+        # with only the first three observed buyers, the ratio is mechanically 100%.
+        # Require a minimally useful independent five-minute cohort before this
+        # signal can become a hard veto. Smaller samples remain observational only.
         if (
             len(sniper_wallets) >= 3
             and first_five_minute_buyers is not None
+            and first_five_minute_buyers >= 8
             and first_five_minute_buyers >= len(sniper_wallets)
-            and first_five_minute_buyers > 0
         ):
             share = len(sniper_wallets) / first_five_minute_buyers
             if share >= 0.4:
