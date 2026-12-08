@@ -56,9 +56,19 @@ class CreatorFundingGateTests(unittest.TestCase):
         candidate = strong_candidate()
         candidate["wallet_flow"] = {
             "status": "observed",
+            "flow_quality": {
+                "status": "BUY_SIDE_BUILDING",
+                "evidence_complete": True,
+                "feed_coverage_status": "provider_attested_complete",
+                "unique_buyers_5m": 5,
+                "buy_sell_amount_ratio_5m": 1.5,
+                "top_buyer_token_share_5m_pct": 25,
+            },
             "wallet_behavior": {
                 "funding_link_status": "observed",
                 "creator_funded_early_buyers": ["buyer-a"],
+                "creator_wallet": "CREATOR",
+                "creator_sell_status": "no_creator_sell_in_observed_feed",
             },
         }
         self.assertEqual(_creator_funding_blockers(candidate), [])
@@ -84,7 +94,10 @@ class CreatorFundingGateTests(unittest.TestCase):
             candidate = strong_candidate()
             candidate["wallet_flow"] = flow
             self.assertEqual(_creator_funding_blockers(candidate), [])
-            self.assertEqual(assess_token(candidate)["trade_action"], "可考虑买入")
+            result = assess_token(candidate)
+            self.assertEqual(result["trade_action"], "不买")
+            self.assertTrue(result["wallet_quality_gate"]["blockers"])
+            self.assertFalse(any("创建者资金关联拦截" in item for item in result["objections"]))
 
 
 if __name__ == "__main__":
