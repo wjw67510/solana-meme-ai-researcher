@@ -888,5 +888,5 @@ def build_radar_summary(results: list[dict[str, Any]]) -> dict[str, Any]:
         "discovered_total": len(results),
         "by_stage": totals,
         "by_chain": by_chain,
-        "note": "池龄0–3分钟只做极速预检；3分钟至2小时进入分层安全与买盘筛选，所有硬门槛通过才进入严格推荐。雷达收录不等于推荐。",
+        "note": "池龄0–1分钟只做极速预检；1分钟至15分钟进入强化买盘快速筛选，15分钟至2小时继续严格审查，所有硬门槛通过才进入严格推荐。雷达收录不等于推荐。",
     }
