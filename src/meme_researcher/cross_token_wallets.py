@@ -403,6 +403,29 @@ def attach_wallet_track_records(
     return enriched
 
 
+def _solana_base58_decoded_length(value: str) -> int | None:
+    """Return the decoded byte length for a Base58 string, or None if malformed."""
+    alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+    if not value or any(char not in alphabet for char in value):
+        return None
+    number = 0
+    for char in value:
+        number = number * 58 + alphabet.index(char)
+    leading_zero_bytes = len(value) - len(value.lstrip("1"))
+    significant_bytes = (number.bit_length() + 7) // 8
+    return leading_zero_bytes + significant_bytes
+
+
+def _valid_association_address(chain: str, address: Any) -> bool:
+    """Accept only valid-length public wallet/token addresses for supported chains."""
+    value = str(address or "").strip()
+    if chain in {"ethereum", "eth", "bsc", "base"}:
+        return len(value) == 42 and value[:2].lower() == "0x" and all(ch in "0123456789abcdefABCDEF" for ch in value[2:])
+    if chain == "solana":
+        return 32 <= len(value) <= 44 and _solana_base58_decoded_length(value) == 32
+    return False
+
+
 def build_cross_token_association_graph(
     observations: list[dict[str, Any]],
     *,
@@ -419,22 +442,32 @@ def build_cross_token_association_graph(
     if isinstance(maximum_clusters, bool) or not isinstance(maximum_clusters, int) or not 1 <= maximum_clusters <= 500:
         raise ValueError("maximum_clusters must be an integer between 1 and 500")
 
-    valid_rows = [row for row in observations if isinstance(row, dict)]
+    valid_rows = []
+    invalid_observation_rows = 0
+    invalid_funder_addresses = 0
     by_funder: dict[tuple[str, str], set[str]] = {}
     token_funders: dict[tuple[str, str], dict[str, set[str]]] = {}
 
-    for row in valid_rows:
+    for row in observations:
+        if not isinstance(row, dict):
+            invalid_observation_rows += 1
+            continue
         chain = str(row.get("chain") or "").strip().lower()
         token = normalize_chain_address(chain, row.get("token_address"))
         wallet = _wallet_identity(chain, row.get("wallet_address"))
-        if not chain or not token or not wallet:
+        if not _valid_association_address(chain, token) or not _valid_association_address(chain, wallet):
+            invalid_observation_rows += 1
             continue
+        valid_rows.append(row)
         direct_funders = row.get("direct_funders")
         if not isinstance(direct_funders, list):
             continue
         for raw_funder in direct_funders:
             funder = normalize_chain_address(chain, raw_funder)
-            if not funder or funder == wallet:
+            if not _valid_association_address(chain, funder):
+                invalid_funder_addresses += 1
+                continue
+            if funder == wallet:
                 continue
             by_funder.setdefault((chain, funder), set()).add(wallet)
             token_funders.setdefault((chain, token), {}).setdefault(funder, set()).add(wallet)
@@ -473,6 +506,7 @@ def build_cross_token_association_graph(
         "same_token_early_buyer_groups": repeated_co_buy_groups[:maximum_clusters],
         "cluster_count": len(clusters),
         "same_token_group_count": len(repeated_co_buy_groups),
-        "invalid_observation_rows": len(observations) - len(valid_rows),
+        "invalid_observation_rows": invalid_observation_rows,
+        "invalid_funder_addresses": invalid_funder_addresses,
         "note": "只使用明确解码的直接原生币转账作为资金边；未追踪多跳资金路径。共同资金来源仅是链上关联线索，不等于共同控制、团队身份或恶意协同行为。时间相近、金额相似不会自动建立关系。",
     }
