@@ -247,6 +247,27 @@ def _blocker_categories(objections: list[str]) -> list[str]:
     return sorted(found)
 
 
+def _creator_funding_blockers(x: dict[str, Any]) -> list[str]:
+    """Hard-block repeated direct creator funding of first-five-minute buyers."""
+    flow = x.get("wallet_flow") if isinstance(x.get("wallet_flow"), dict) else {}
+    behavior = flow.get("wallet_behavior") if isinstance(flow.get("wallet_behavior"), dict) else {}
+    if flow.get("status") != "observed" or behavior.get("funding_link_status") != "observed":
+        return []
+    raw_wallets = behavior.get("creator_funded_early_buyers")
+    if not isinstance(raw_wallets, list):
+        return []
+    wallets = {
+        str(value).strip()
+        for value in raw_wallets
+        if isinstance(value, str) and value.strip()
+    }
+    if len(wallets) < 2:
+        return []
+    return [
+        f"创建者资金关联拦截：已观察到创建者在链上直接向{len(wallets)}个前5分钟买家钱包转账；资金关联需人工核验，不能单凭转账认定同一控制人"
+    ]
+
+
 def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     """Research shortlist: verified 15m–2h pool age plus liquidity/activity and transparent momentum evidence."""
     age_raw = x.get("pool_age_hours")
@@ -257,7 +278,12 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     change_1h = abs(_num(x.get("price_change_1h_pct")))
     flags = list(x.get("risk_flags") or [])
     reasons: list[str] = []
-    objections: list[str] = _invalid_numeric_observations(x) + _critical_security_blockers(x) + _liquidity_exit_control_blockers(x)
+    objections: list[str] = (
+        _invalid_numeric_observations(x)
+        + _critical_security_blockers(x)
+        + _liquidity_exit_control_blockers(x)
+        + _creator_funding_blockers(x)
+    )
     if x.get("creator_history_hard_block") is True:
         reason = str(x.get("creator_history_block_reason") or "创建者历史出现重复严重回撤模式")
         objections.append(reason)
