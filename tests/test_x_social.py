@@ -30,7 +30,11 @@ class XSocialTests(unittest.TestCase):
 
     def test_feed_config_requires_https_and_deduplicates(self):
         rows = load_x_watch_feeds('[{"handle":"@ElonMusk","feed_url":"https://rss.example/feed"},{"handle":"elonmusk","feed_url":"https://rss.example/feed"},{"handle":"bad","feed_url":"http://rss.example/feed"}]')
-        self.assertEqual(rows, [{"handle": "elonmusk", "feed_url": "https://rss.example/feed"}])
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["handle"], "elonmusk")
+        self.assertEqual(rows[0]["feed_url"], "https://rss.example/feed")
+        self.assertEqual(rows[0]["source_group"], "custom_watchlist")
+        self.assertEqual(rows[0]["identity_status"], "watchlist_only_not_verified")
 
     def test_exact_address_match_is_observation_only(self):
         xml = f"""<rss><channel><item><title>Watch {MINT}</title>
