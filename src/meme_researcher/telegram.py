@@ -351,6 +351,7 @@ def send_no_recommendation_digest(report: dict[str, Any], state_path: Path, cool
         f"本轮分析：{diagnostics.get('analyzed_count', report.get('analyzed_tokens', 0))} 个代币",
         f"安全检查：已检查 {diagnostics.get('security_checked_count', 0)}｜完整 {diagnostics.get('security_complete_count', 0)}｜未检查 {diagnostics.get('security_not_checked_count', 0)}",
         f"短线买盘数据：{diagnostics.get('short_window_data_count', 0)} 个有数据，{diagnostics.get('short_window_positive_count', 0)} 个达到观察阈值",
+        f"市场门槛：{summary.get('eligible_before_strict_gate_count', 0)} 个进入基础观察；仅观察 {summary.get('watch_only_count', diagnostics.get('watch_count', 0))} 个；未达门槛 {diagnostics.get('no_recommendation_count', 0)} 个",
         "",
         "主要拦截原因：",
     ]
@@ -363,8 +364,9 @@ def send_no_recommendation_digest(report: dict[str, Any], state_path: Path, cool
         lines.extend(["", "接近观察门槛（仅雷达，不是推荐）："])
         for item in near[:3]:
             lines.append(
-                f"• {item.get('chain', '?')} ${item.get('token_symbol', 'N/A')}｜分数 {item.get('gem_score', '?')}｜"
-                f"流动性 {_money(item.get('liquidity_usd'))}｜拦截：{'；'.join(item.get('blockers') or [])[:180]}"
+                f"• {item.get('chain', '?')} ${item.get('token_symbol', 'N/A')}｜结论：{item.get('trade_action') or '不买'}｜"
+                f"分数 {item.get('gem_score', '?')}｜流动性 {_money(item.get('liquidity_usd'))}｜"
+                f"原因：{item.get('trade_action_reason') or '；'.join(item.get('blockers') or [])[:180]}"
             )
             if item.get("token_address"):
                 lines.append(f"  合约：{item['token_address']}")
