@@ -176,12 +176,16 @@ def _holder_distribution(rows: Any) -> dict[str, Any]:
             invalid += 1
             continue
         row_type = str(row.get("holder_type") or row.get("type") or "").strip().lower().replace("-", "_").replace(" ", "_")
-        address = str(row.get("address") or row.get("holder") or row.get("owner") or "").strip().lower()
+        address = str(row.get("address") or row.get("holder") or row.get("owner") or "").strip()
+        address_key = address.lower() if address.startswith("0x") else address
         explicit_exclusion = any(
-            row.get(key) is True
+            value is True or value == 1 or (
+                isinstance(value, str) and value.strip().lower() in {"1", "true", "yes", "y"}
+            )
             for key in ("is_lp", "is_pool", "is_burn", "is_dead", "is_locker", "is_vault", "is_exchange")
+            for value in (row.get(key),)
         )
-        if explicit_exclusion or row_type in excluded_types or address in burn_addresses:
+        if explicit_exclusion or row_type in excluded_types or address_key in burn_addresses:
             excluded += 1
             continue
         raw = row.get("percent")
