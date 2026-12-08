@@ -170,6 +170,10 @@ def fetch_gecko_pool_trades(
     get_json: Callable[[str], Any],
     chain: str,
     pool_address: str,
+    post_json: Callable[..., Any] | None = None,
+    rpc_urls: list[str] | None = None,
+    max_rpc_signatures: int = 20,
+    rpc_request_budget: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Fetch public recent pool trades; retain only provider-classified buy/sell swaps."""
     network = GECKO_NETWORKS.get(chain)
@@ -255,4 +259,14 @@ def fetch_gecko_pool_trades(
         # Keep malformed provider rows visible to downstream risk analysis;
         # silently dropping a malformed sell could make the remaining feed look bullish.
         rows.append({"_invalid_trade_rows": rejected_rows, "source": "GeckoTerminal"})
+    if chain == "solana" and callable(post_json) and rows:
+        from meme_researcher.solana_swap_events import attach_raydium_clmm_event_ids
+        rows = attach_raydium_clmm_event_ids(
+            rows,
+            pool_address,
+            post_json,
+            rpc_urls=rpc_urls,
+            max_signatures=max_rpc_signatures,
+            request_budget=rpc_request_budget,
+        )
     return rows
