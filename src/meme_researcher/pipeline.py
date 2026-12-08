@@ -33,6 +33,7 @@ from meme_researcher.public_wallets import monitor_public_wallets, append_public
 from meme_researcher.cross_token_wallets import record_cross_token_early_buyers, update_wallet_forward_performance, build_cross_token_association_graph, load_cross_token_wallet_history, attach_wallet_track_records
 from meme_researcher.recommendation_tracker import acknowledge_security_alerts, exclude_revoked_from_decision_summary, load_recommendation_targets, update_recommendation_tracker
 from meme_researcher.identity import normalize_chain_address, token_identity
+from meme_researcher.whale_monitor import evaluate_whale_sell_pressure
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -2130,6 +2131,61 @@ def main() -> int:
                 followup_lookup_errors.append(f"{tracked['chain']}:{tracked['token_address'][:8]}… no current public pool data")
         except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError, KeyError, TypeError) as exc:
             followup_lookup_errors.append(f"{tracked['chain']}:{tracked['token_address'][:8]}… follow-up: {type(exc).__name__}: {str(exc)[:120]}")
+    # Recheck recent AVE swaps for already-recommended tokens and match sellers
+    # against their last complete top-holder snapshot. Incomplete feeds never alert.
+    whale_sell_monitor = {"status": "not_configured", "checked_count": 0, "alert_count": 0, "skipped_count": 0}
+    if os.getenv("AVE_API_KEY", "").strip():
+        try:
+            whale_limit = max(1, min(10, int(os.getenv("AVE_WHALE_SELL_MONITOR_LIMIT", "5"))))
+        except (TypeError, ValueError, OverflowError):
+            whale_limit = 5
+        now_unix = int(datetime.now(timezone.utc).timestamp())
+        whale_sell_monitor["status"] = "checked"
+        for tracked in tracked_targets[:whale_limit]:
+            identity = token_identity(tracked.get("chain"), tracked.get("token_address"))
+            market_row = next((
+                item for item in followup_rows
+                if token_identity(item.get("chain"), item.get("token_address")) == identity
+            ), None)
+            if not market_row:
+                whale_sell_monitor["skipped_count"] += 1
+                continue
+            review = tracked.get("security_review") if isinstance(tracked.get("security_review"), dict) else {}
+            permissions = review.get("permissions") if isinstance(review.get("permissions"), dict) else {}
+            top_holders = permissions.get("ave_top_holders")
+            holder_complete = permissions.get("ave_holder_distribution_status") == "complete"
+            pair_address = market_row.get("pair_address") or market_row.get("pair")
+            if not pair_address or not holder_complete or not isinstance(top_holders, list) or len(top_holders) < 10:
+                whale_sell_monitor["skipped_count"] += 1
+                continue
+            try:
+                trades, feed = fetch_pair_swap_transactions(
+                    str(pair_address), str(tracked.get("chain") or ""), str(tracked.get("token_address") or ""),
+                    from_time=max(1, now_unix - 300), to_time=now_unix, limit=300,
+                )
+                evaluation = evaluate_whale_sell_pressure(
+                    trades, top_holders, chain=str(tracked.get("chain") or ""),
+                    liquidity_usd=market_row.get("liquidity_usd") or tracked.get("current_liquidity_usd"),
+                    feed_complete=feed.get("complete") is True,
+                    holder_snapshot_complete=holder_complete,
+                )
+                whale_sell_monitor["checked_count"] += 1
+                if evaluation.get("alert"):
+                    market_row["ave_whale_sell_alert_reasons"] = list(evaluation.get("reasons") or [])
+                    market_row["ave_whale_sell_alert_details"] = {
+                        "matched_seller_count": evaluation.get("matched_seller_count"),
+                        "sell_volume_usd": evaluation.get("sell_volume_usd"),
+                        "feed": feed,
+                    }
+                    whale_sell_monitor["alert_count"] += 1
+            except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError, KeyError, TypeError) as exc:
+                whale_sell_monitor["skipped_count"] += 1
+                followup_lookup_errors.append(
+                    f"whale sell check {tracked.get('chain')}:{str(tracked.get('token_address') or '')[:8]}… {type(exc).__name__}"
+                )
+        if whale_sell_monitor["checked_count"] == 0:
+            whale_sell_monitor["status"] = "no_attested_checks"
+    report["whale_sell_monitor"] = whale_sell_monitor
     report["recommendation_followup"] = update_recommendation_tracker(
         recommendation_tracker_path,
         followup_rows,

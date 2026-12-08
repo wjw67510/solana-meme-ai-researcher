@@ -629,6 +629,22 @@ def update_recommendation_tracker(
                 if isinstance(item.get("security_review"), dict) else "尚无有效安全基线"
             )
         if row is not None:
+            whale_reasons = [
+                str(value) for value in (row.get("ave_whale_sell_alert_reasons") or [])
+                if isinstance(value, str) and value.strip()
+            ]
+            if whale_reasons:
+                item["security_alert_this_run"] = True
+                item["security_alert_reasons"] = list(dict.fromkeys(
+                    list(item.get("security_alert_reasons") or []) + whale_reasons
+                ))
+                pending_reasons = {
+                    value for value in (item.get("security_alert_pending_reasons") or [])
+                    if isinstance(value, str) and value
+                }
+                pending_reasons.update(whale_reasons)
+                item["security_alert_pending_reasons"] = sorted(pending_reasons)
+                item["security_alert_pending"] = True
             previous_security = item.get("security_review")
             if not isinstance(previous_security, dict):
                 previous_security = None
