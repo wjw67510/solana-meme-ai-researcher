@@ -95,8 +95,13 @@ def _checkpoint_json_to_github(path: Path, state: dict[str, Any]) -> bool:
     if not repository or not token or ref != "refs/heads/main":
         return False
     try:
-        relative_path = path.resolve().relative_to(Path.cwd().resolve()).as_posix()
-    except (OSError, ValueError):
+        root = os.path.abspath(os.fspath(Path.cwd()))
+        target = os.path.abspath(os.fspath(path))
+        relative = os.path.relpath(target, root)
+        if relative == os.pardir or relative.startswith(os.pardir + os.sep):
+            return False
+        relative_path = Path(relative).as_posix()
+    except (OSError, TypeError, ValueError):
         return False
     api_url = f"https://api.github.com/repos/{repository}/contents/{relative_path}"
     headers = {
