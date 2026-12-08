@@ -4,8 +4,21 @@ on:
   push:
     branches: ["main", "bootstrap/**", "improve/**", "feature/**"]
     paths-ignore:
-      # Generated scan state must not trigger another scan after it is saved.
-      - "data/**"
+      # Ignore only generated artifacts; operator inputs such as data/public_wallets.json
+      # must still trigger a scan when changed.
+      - "data/snapshots.jsonl"
+      - "data/golden_tracker.json"
+      - "data/telegram_sent.json"
+      - "data/growth_alert_state.json"
+      - "data/golden_telegram_state.json"
+      - "data/radar_activity_alert_state.json"
+      - "data/no_recommendation_digest_state.json"
+      - "data/recommendation_tracker.json"
+      - "data/recommendation_followup_alerts.json"
+      - "data/flap_launch_seen.json"
+      - "data/wallets.jsonl"
+      - "data/public_wallets_history.jsonl"
+      - "data/x_post_performance.json"
       - "reports/**"
   pull_request:
   workflow_dispatch:
@@ -106,7 +119,14 @@ jobs:
           if [ -f data/golden_telegram_state.json ]; then git add data/golden_telegram_state.json; fi
           if [ -f data/radar_activity_alert_state.json ]; then git add data/radar_activity_alert_state.json; fi
           if [ -f data/no_recommendation_digest_state.json ]; then git add data/no_recommendation_digest_state.json; fi
-          if [ -f data/recommendation_tracker.json ]; then git add data/recommendation_tracker.json; fi
+          # This tracker advances before Telegram follow-ups are sent. If the scan
+          # failed later, do not publish the advanced baseline or the next run may
+          # suppress an alert that was never delivered.
+          if [ "${{ job.status }}" = "success" ] && [ -f data/recommendation_tracker.json ]; then
+            git add data/recommendation_tracker.json
+          elif [ -f data/recommendation_tracker.json ]; then
+            echo "Skipping recommendation tracker after failed scan; keep prior alert baseline"
+          fi
           if [ -f data/recommendation_followup_alerts.json ]; then git add data/recommendation_followup_alerts.json; fi
           if [ -f data/flap_launch_seen.json ]; then git add data/flap_launch_seen.json; fi
           if [ -f data/wallets.jsonl ]; then git add data/wallets.jsonl; fi
