@@ -47,11 +47,11 @@ class PipelineTests(unittest.TestCase):
         rows = [
             {"chain": "solana", "token_address": "LOW_SCORE", "pool_created_at_unix": 2000000000 - 3600,
              "research_score": 1, "liquidity_usd": 999, "volume_24h_usd": 999},
-            {"chain": "solana", "token_address": "HIGH_SCORE", "pool_age_hours": 1,
+            {"chain": "solana", "token_address": "HIGH_SCORE", "pool_created_at_unix": 2000000000 - 3600,
              "research_score": 2, "liquidity_usd": 1, "volume_24h_usd": 1},
-            {"chain": "solana", "token_address": "HIGH_LIQ", "pool_age_hours": 1,
+            {"chain": "solana", "token_address": "HIGH_LIQ", "pool_created_at_unix": 2000000000 - 3600,
              "research_score": 2, "liquidity_usd": 3, "volume_24h_usd": 1},
-            {"chain": "solana", "token_address": "HIGH_VOL", "pool_age_hours": 1,
+            {"chain": "solana", "token_address": "HIGH_VOL", "pool_created_at_unix": 2000000000 - 3600,
              "research_score": 2, "liquidity_usd": 3, "volume_24h_usd": 4},
         ]
         selected = select_security_targets(rows, per_chain_limit=10, now_ts=2000000000)
@@ -126,7 +126,7 @@ class PipelineTests(unittest.TestCase):
         from meme_researcher.pipeline import select_security_targets
         start = 2000000000
         rows = [
-            {"chain": "solana", "token_address": "A", "pool_created_at_unix": start - 2 * 3600},
+            {"chain": "solana", "token_address": "A", "pool_created_at_unix": start - 2 * 3600, "research_score": 999},
             *[
                 {"chain": "solana", "token_address": f"EARLY_{i}",
                  "pool_created_at_unix": start - (1.5 * 3600) - i}
@@ -135,7 +135,7 @@ class PipelineTests(unittest.TestCase):
         ]
         before = select_security_targets(rows, per_chain_limit=5, now_ts=start)
         after = select_security_targets(rows, per_chain_limit=5, now_ts=start + 120)
-        self.assertNotIn("A", [row["token_address"] for row in before])
+        self.assertIn("A", [row["token_address"] for row in before])
         self.assertNotIn("A", [row["token_address"] for row in after])
         self.assertEqual(len(after), 5)
 
