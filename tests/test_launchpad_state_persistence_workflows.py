@@ -27,13 +27,18 @@ args = sys.argv[1:]
 state.setdefault("calls", []).append(args)
 command = args[0] if args else ""
 code = 0
-if command == "diff":
+if command == "ls-remote":
+    if state.get("branch_missing"):
+        code = 2
+elif command == "rev-parse":
+    print(state.get("remote_sha", "abc123"))
+elif command == "diff":
     code = 0 if state.get("no_changes") else 1
 elif command == "fetch":
     if state.get("fetch_failures", 0) > 0:
         state["fetch_failures"] -= 1
         code = 1
-elif command == "rebase" and len(args) > 1 and args[1].startswith("origin/"):
+elif command == "rebase" and len(args) > 1 and args[1].startswith("refs/remotes/origin/"):
     if state.get("rebase_failures", 0) > 0:
         state["rebase_failures"] -= 1
         code = 1
@@ -92,24 +97,36 @@ class LaunchpadStatePersistenceWorkflowTests(unittest.TestCase):
         result, calls = self._run_helper({"push_failures": 1})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(sum(call[0] == "push" for call in calls), 2)
-        self.assertIn(["push", "origin", "HEAD:feature/dispatch-check"], calls)
-        self.assertEqual(sum(call[:2] == ["fetch", "origin"] for call in calls), 2)
-        self.assertEqual(sum(call[:2] == ["rebase", "origin/feature/dispatch-check"] for call in calls), 2)
+        self.assertIn(["push", "--force-with-lease=refs/heads/feature/dispatch-check:abc123", "origin", "HEAD:refs/heads/feature/dispatch-check"], calls)
+        self.assertEqual(sum(call[:2] == ["fetch", "refs/heads/feature/dispatch-check:refs/remotes/origin/feature/dispatch-check"] for call in calls), 2)
+        self.assertEqual(sum(call[:2] == ["rebase", "refs/remotes/origin/feature/dispatch-check"] for call in calls), 2)
 
     def test_rebase_failure_is_aborted_before_next_attempt(self):
         result, calls = self._run_helper({"rebase_failures": 1})
         self.assertEqual(result.returncode, 0, result.stderr)
         abort_index = calls.index(["rebase", "--abort"])
-        next_fetch = next(i for i, call in enumerate(calls) if i > abort_index and call[:2] == ["fetch", "origin"])
+        next_fetch = next(i for i, call in enumerate(calls) if i > abort_index and call[:2] == ["fetch", "refs/heads/feature/dispatch-check:refs/remotes/origin/feature/dispatch-check"])
         self.assertGreater(next_fetch, abort_index)
         self.assertEqual(sum(call[0] == "push" for call in calls), 1)
-        self.assertIn(["push", "origin", "HEAD:feature/dispatch-check"], calls)
+        self.assertIn(["push", "--force-with-lease=refs/heads/feature/dispatch-check:abc123", "origin", "HEAD:refs/heads/feature/dispatch-check"], calls)
+
+    def test_missing_remote_branch_fails_without_recreating_it(self):
+        result, calls = self._run_helper({"branch_missing": True})
+        self.assertEqual(result.returncode, 1)
+        self.assertFalse(any(call[0] in {"fetch", "push"} for call in calls))
+
+    def test_exact_branch_refs_and_lease_are_used(self):
+        result, calls = self._run_helper({})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(["ls-remote", "--exit-code", "--heads", "origin", "refs/heads/feature/dispatch-check"], calls)
+        self.assertIn(["fetch", "refs/heads/feature/dispatch-check:refs/remotes/origin/feature/dispatch-check"], calls)
+        self.assertIn(["push", "--force-with-lease=refs/heads/feature/dispatch-check:abc123", "origin", "HEAD:refs/heads/feature/dispatch-check"], calls)
 
     def test_three_push_failures_return_nonzero(self):
         result, calls = self._run_helper({"push_failures": 3})
         self.assertEqual(result.returncode, 1)
         self.assertEqual(sum(call[0] == "push" for call in calls), 3)
-        self.assertIn(["push", "origin", "HEAD:feature/dispatch-check"], calls)
+        self.assertIn(["push", "--force-with-lease=refs/heads/feature/dispatch-check:abc123", "origin", "HEAD:refs/heads/feature/dispatch-check"], calls)
         self.assertIn("Failed to persist workflow state after three attempts", result.stderr)
 
 
