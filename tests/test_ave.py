@@ -108,5 +108,52 @@ class AveTests(unittest.TestCase):
         self.assertEqual(errors, [])
 
 
+    def test_holder_concentration_skips_pool_and_burn_rows_before_selecting_top_ten(self):
+        rows = [
+            {"percent": 0.80, "is_lp": True},
+            {"percent": 0.50, "holder_type": "burn"},
+            *[{"percent": 0.02, "address": f"wallet-{i}"} for i in range(10)],
+        ]
+        result = summarize_contract_risk({
+            "is_honeypot": False, "cannot_buy": False, "cannot_sell_all": False,
+            "has_black_method": False, "has_mint_method": False,
+            "hidden_owner": False, "can_take_back_ownership": False,
+            "creator_percent": 1.2, "token_holders_rank": rows, "err_code": "0",
+        })
+        self.assertEqual(result["ave_top10_holder_percent"], 20.0)
+        self.assertEqual(result["ave_holder_rows_checked"], 10)
+        self.assertEqual(result["ave_holder_rows_excluded"], 2)
+        self.assertEqual(result["ave_holder_distribution_status"], "complete")
+        self.assertTrue(result["ave_security_complete"])
+
+    def test_holder_concentration_is_unknown_when_only_nine_economic_holders_remain(self):
+        rows = [
+            {"percent": 0.70, "is_lp": True},
+            *[{"percent": 0.01, "address": f"wallet-{i}"} for i in range(9)],
+        ]
+        result = summarize_contract_risk({"token_holders_rank": rows, "err_code": "0"})
+        self.assertIsNone(result["ave_top10_holder_percent"])
+        self.assertEqual(result["ave_holder_rows_checked"], 9)
+        self.assertEqual(result["ave_holder_distribution_status"], "insufficient_economic_holders")
+        self.assertFalse(result["ave_security_complete"])
+
+    def test_invalid_holder_percentages_do_not_become_zero_or_safe(self):
+        rows = [{"percent": 0.01, "address": f"wallet-{i}"} for i in range(10)]
+        rows[3] = {"percent": "not-a-number", "address": "wallet-3"}
+        result = summarize_contract_risk({"token_holders_rank": rows, "err_code": "0"})
+        self.assertEqual(result["ave_holder_rows_invalid"], 1)
+        self.assertEqual(result["ave_holder_distribution_status"], "partial_invalid_rows")
+        self.assertFalse(result["ave_security_complete"])
+
+    def test_known_pool_and_burn_addresses_are_excluded(self):
+        rows = [
+            {"percent": 0.75, "address": "0x000000000000000000000000000000000000dead"},
+            *[{"percent": 0.015, "address": f"wallet-{i}"} for i in range(10)],
+        ]
+        result = summarize_contract_risk({"token_holders_rank": rows, "err_code": "0"})
+        self.assertEqual(result["ave_top10_holder_percent"], 15.0)
+        self.assertEqual(result["ave_holder_rows_excluded"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()
