@@ -107,6 +107,25 @@ class PipelineTests(unittest.TestCase):
         # Launchpad pair selection must tolerate provider fields that are unknown.
         self.assertEqual(max([{"liquidity_usd": None, "volume_24h_usd": 9000}, {"liquidity_usd": 500, "volume_24h_usd": None}], key=_pair_rank_key)["liquidity_usd"], 500)
 
+    def test_unindexed_launchpad_candidate_keeps_unobserved_market_metrics_unknown(self):
+        from meme_researcher.pipeline import build_unindexed_launchpad_candidate
+        candidate = build_unindexed_launchpad_candidate({
+            "chain": "solana", "token_address": "MintEarly",
+            "launchpad": "Pump.fun", "launchpad_created_at": 1790000000,
+        })
+        for field in (
+            "price_usd", "liquidity_usd", "volume_24h_usd",
+            "buys_24h", "sells_24h", "buys_1h", "sells_1h",
+            "price_change_1h_pct", "price_change_24h_pct",
+            "fdv_usd", "market_cap_usd", "pool_age_hours",
+            "pool_created_at_unix",
+        ):
+            self.assertIsNone(candidate[field], field)
+        self.assertEqual(candidate["research_score"], 0)
+        self.assertEqual(candidate["token_address"], "MintEarly")
+        self.assertEqual(candidate["launchpad_created_at"], 1790000000)
+
+
     def test_missing_dex_metrics_remain_unknown_not_zero(self):
         result = analyze_pair({
             "baseToken": {"address": "MintUnknown", "name": "Unknown", "symbol": "UNK"},
