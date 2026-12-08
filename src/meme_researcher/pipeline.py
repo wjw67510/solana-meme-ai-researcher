@@ -351,6 +351,55 @@ def analyze_pair(pair: dict[str, Any], chain: str | None = None, profile: dict[s
     }
 
 
+def select_security_targets(
+    results: list[dict[str, Any]],
+    *,
+    per_chain_limit: int = 5,
+) -> list[dict[str, Any]]:
+    """Spend the bounded security-provider budget on fresh, active, unique tokens first."""
+    if isinstance(per_chain_limit, bool) or not isinstance(per_chain_limit, int) or not 1 <= per_chain_limit <= 20:
+        raise ValueError("per_chain_limit must be an integer between 1 and 20")
+
+    def priority(row: dict[str, Any]) -> tuple[float, ...]:
+        age = _optional_number(row.get("pool_age_hours"))
+        fresh_pool = age is not None and 0 <= age <= 2
+        buyers = max(_number(row.get("buyers_5m")), _number(row.get("buyers_15m")))
+        short_signal = False
+        for buy_key, sell_key, buyer_key, min_trades, min_buyers, min_ratio in (
+            ("buys_5m", "sells_5m", "buyers_5m", 3, 2, 0.60),
+            ("buys_15m", "sells_15m", "buyers_15m", 8, 4, 0.55),
+        ):
+            buys = _optional_number(row.get(buy_key))
+            sells = _optional_number(row.get(sell_key))
+            unique_buyers = _optional_number(row.get(buyer_key))
+            if buys is None or sells is None or unique_buyers is None or buys + sells <= 0:
+                continue
+            if buys + sells >= min_trades and unique_buyers >= min_buyers and buys / (buys + sells) >= min_ratio:
+                short_signal = True
+                break
+        return (
+            float(fresh_pool),
+            float(short_signal),
+            buyers,
+            _number(row.get("liquidity_usd")),
+            _number(row.get("volume_24h_usd")),
+        )
+
+    selected: list[dict[str, Any]] = []
+    for chain in ("solana", "bsc", "base", "ethereum"):
+        by_identity: dict[tuple[str, str], dict[str, Any]] = {}
+        for row in results:
+            if str(row.get("chain") or "").lower() != chain or not row.get("token_address"):
+                continue
+            identity = token_identity(chain, row.get("token_address"))
+            previous = by_identity.get(identity)
+            if previous is None or priority(row) > priority(previous):
+                by_identity[identity] = row
+        ranked = sorted(by_identity.values(), key=priority, reverse=True)
+        selected.extend(ranked[:per_chain_limit])
+    return selected
+
+
 def enrich_ave_only_candidates(
     results: list[dict[str, Any]],
     *,
@@ -696,7 +745,11 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             candidate['community_takeover'] = key in takeover_map
             results.append(candidate)
             by_identity[key] = candidate
-    ave_pair_enrichment = enrich_ave_only_candidates(results, per_chain_limit=5)
+    try:
+        ave_pair_limit = max(1, min(10, int(os.getenv("AVE_PAIR_ENRICH_LIMIT_PER_CHAIN", "8"))))
+    except (TypeError, ValueError):
+        ave_pair_limit = 8
+    ave_pair_enrichment = enrich_ave_only_candidates(results, per_chain_limit=ave_pair_limit)
     errors.extend(ave_pair_enrichment.get("errors") or [])
 
     # Inspect up to three genuinely new pools per chain. This expands early-wallet
@@ -923,14 +976,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
     # when configured. Solana uses RugCheck + GoPlus Solana Beta. No provider's missing
     # fields are inferred from another provider, and only a complete AVE or GoPlus EVM
     # report can satisfy the current strict EVM hard gate.
-    risk_targets = []
-    for chain in ("solana", "bsc", "base", "ethereum"):
-        chain_rows = [x for x in results if x.get("chain") == chain and x.get("token_address")]
-        risk_targets.extend(sorted(
-            chain_rows,
-            key=lambda x: (_number(x.get("volume_24h_usd")), _number(x.get("liquidity_usd"))),
-            reverse=True,
-        )[:5])
+    risk_targets = select_security_targets(results, per_chain_limit=5)
     security_checks_by_provider = {"AVE": 0, "GoPlus": 0, "Honeypot.is": 0, "GoPlusSolanaBeta": 0, "RugCheck": 0, "SolanaRPC": 0}
     security_check_errors = []
     for candidate in risk_targets:
@@ -1098,7 +1144,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         candidate["security_checked_at"] = (
             datetime.now(timezone.utc).isoformat() if provider_results else None
         )
-        errors.extend(security_check_errors)
+    errors.extend(security_check_errors)
     total_security_checks = sum(security_checks_by_provider.values())
     gmgn_summary = enrich_with_gmgn(results)
     errors.extend(gmgn_summary.get('errors', []))
