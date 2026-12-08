@@ -66,6 +66,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          # Checkpoint restoration verifies that the artifact commit is an ancestor.
+          fetch-depth: 0
           # A manual dispatch from a feature branch must test that branch's code.
           # Scheduled production scans still resolve to main automatically.
           ref: ${{ github.sha }}
@@ -155,6 +157,8 @@ jobs:
       - name: Collect public multi-chain market snapshot
         env:
           TOKEN_LIMIT: "30"
+          GITHUB_TOKEN: ${{ github.ref == 'refs/heads/main' && github.token || '' }}
+          GH_TOKEN: ${{ github.ref == 'refs/heads/main' && github.token || '' }}
           AVE_API_KEY: ${{ secrets.AVE_API_KEY }}
           GOPLUS_API_KEY: ${{ secrets.GOPLUS_API_KEY }}
           GMGN_API_KEY: ${{ secrets.GMGN_API_KEY }}
