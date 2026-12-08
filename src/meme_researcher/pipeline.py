@@ -38,6 +38,21 @@ DEX_BASE = "https://api.dexscreener.com"
 USER_AGENT = "solana-meme-ai-researcher/0.2 (+https://github.com/wjw67510/solana-meme-ai-researcher)"
 
 
+def send_no_recommendation_diagnostic(
+    report: dict[str, Any], state_path: Path, test_mode: bool = False
+) -> dict[str, Any]:
+    """Send diagnostics for an empty strict shortlist without promoting radar-only tokens."""
+    if test_mode:
+        return {"status": "test_mode", "sent": 0}
+    summary = report.get("decision_summary") if isinstance(report, dict) else {}
+    summary = summary if isinstance(summary, dict) else {}
+    if summary.get("top_candidates"):
+        return {"status": "not_needed", "sent": 0}
+    return send_no_recommendation_digest(report, state_path)
+
+
+
+
 def _is_http_429(exc: Exception) -> bool:
     """Recognize an explicit provider rate-limit response; do not infer from message text."""
     return isinstance(exc, HTTPError) and exc.code == 429
@@ -1582,10 +1597,16 @@ def main() -> int:
     else:
         report["recommendation_followup_alerts"] = {"status": "test_mode", "sent": 0}
     notification = send_test_message() if os.getenv('TELEGRAM_TEST_MESSAGE', '').strip().lower() == 'true' else send_candidate_alerts(report, sent_path)
+    test_mode = os.getenv("TELEGRAM_TEST_MESSAGE", "").strip().lower() == "true"
     send_research_alert_channels(
         report,
         history_path.parent,
-        test_mode=os.getenv("TELEGRAM_TEST_MESSAGE", "").strip().lower() == "true",
+        test_mode=test_mode,
+    )
+    report["no_recommendation_digest"] = send_no_recommendation_diagnostic(
+        report,
+        history_path.parent / "no_recommendation_digest_state.json",
+        test_mode=test_mode,
     )
     report["telegram_notification"] = notification
     report["notification_audit"] = {
@@ -1615,7 +1636,7 @@ def main() -> int:
     print(f"Telegram recommendation follow-up alerts: {(report.get('recommendation_followup_alerts') or {}).get('status', 'not_run')}")
     public_watch = report.get("public_wallet_watch") or {}
     print(f"Public wallet watch: {public_watch.get('status')} (configured={public_watch.get('wallet_count', 0)}, observed={public_watch.get('observed_count', 0)})")
-    for channel in ("launchpad_discovery_alerts", "golden_telegram", "growth_alerts", "radar_activity_alerts"):
+    for channel in ("launchpad_discovery_alerts", "golden_telegram", "growth_alerts", "radar_activity_alerts", "no_recommendation_digest"):
         outcome = report.get(channel) or {}
         print(f"Telegram {channel}: {outcome.get('status', 'not_run')} (sent={outcome.get('sent', 0)})")
     for candidate in (report.get("decision_summary", {}).get("top_candidates") or []):
