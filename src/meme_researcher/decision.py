@@ -756,12 +756,15 @@ def build_decisions(results: list[dict[str, Any]]) -> dict[str, Any]:
 
 def classify_radar(x: dict[str, Any]) -> dict[str, Any]:
     """Discovery stages are separate from recommendation eligibility."""
-    age = x.get("pool_age_hours")
+    # Provider payloads can contain numeric strings, malformed strings, booleans,
+    # NaN or negative sentinels. Only a finite, non-negative age is a valid pool age.
+    raw_age = x.get("pool_age_hours")
+    age = _finite_number(raw_age)
     liq, vol = _num(x.get("liquidity_usd")), _num(x.get("volume_24h_usd"))
     buys, sells = _num(x.get("buys_24h")), _num(x.get("sells_24h"))
-    if age is None:
+    if age is None or age < 0:
         stage, label = "DATA_PENDING", "池龄未核实"
-        reasons = ["没有真实交易池创建时间；不进入早期推荐"]
+        reasons = ["交易池创建时间缺失或格式无效；不进入早期推荐"]
     elif age < 0.5:
         stage, label = "NEW_TOKEN_RADAR", "优先新币雷达（0–30分钟）"
         reasons = ["新池刚出现，先快速观察流动性与真实买卖，不直接推荐"]
