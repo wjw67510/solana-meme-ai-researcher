@@ -181,11 +181,23 @@ def _holder_distribution(rows: Any) -> dict[str, Any]:
         row_type = str(row.get("holder_type") or row.get("type") or "").strip().lower().replace("-", "_").replace(" ", "_")
         address = str(row.get("owner") or row.get("address") or row.get("holder") or "").strip()
         address_key = address.lower() if address[:2].lower() == "0x" else address
+        classification_keys = ("is_lp", "is_pool", "is_burn", "is_dead", "is_locker", "is_vault", "is_exchange")
+        # Positive provider labels may conservatively exclude a known non-economic
+        # account. A string "false"/"no" is not accepted as proof that the row is
+        # an ordinary holder: provider booleans must be native bool or 0/1.
+        malformed_classification = any(
+            isinstance(row.get(key), str)
+            and row.get(key).strip().lower() not in {"1", "true", "yes", "y"}
+            for key in classification_keys if key in row and row.get(key) is not None
+        )
+        if malformed_classification:
+            invalid += 1
+            continue
         explicit_exclusion = any(
-            value is True or value == 1 or (
+            value is True or (type(value) in (int, float) and value == 1) or (
                 isinstance(value, str) and value.strip().lower() in {"1", "true", "yes", "y"}
             )
-            for key in ("is_lp", "is_pool", "is_burn", "is_dead", "is_locker", "is_vault", "is_exchange")
+            for key in classification_keys
             for value in (row.get(key),)
         )
         # Validate every row's percentage before excluding non-economic accounts.
