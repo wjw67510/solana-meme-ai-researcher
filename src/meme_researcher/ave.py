@@ -136,6 +136,115 @@ def discover_market_tokens(limit_per_chain: int = 50) -> tuple[list[dict[str, An
 def discover_new_tokens(limit_per_chain: int = 50) -> tuple[list[dict[str, Any]], list[str]]:
     """Backward-compatible alias; discovery now sweeps all supported AVE boards."""
     return discover_market_tokens(limit_per_chain)
+def fetch_pair_swap_transactions(
+    pair_address: str,
+    chain: str,
+    token_address: str,
+    *,
+    from_time: int,
+    to_time: int,
+    limit: int = 300,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Fetch AVE pair swaps and attest only a fully returned bounded time window.
+
+    The response is complete only when AVE's total_count matches every returned
+    row, the provider stayed within the requested interval, and no row needed
+    to be discarded. A truncated or malformed feed remains non-attested.
+    """
+    if not os.getenv("AVE_API_KEY", "").strip():
+        return [], {"status": "not_configured", "complete": False, "reason": "AVE_API_KEY missing"}
+    if not pair_address or not token_address or chain not in {"solana", "bsc", "base", "ethereum"}:
+        return [], {"status": "invalid_request", "complete": False}
+    try:
+        start = int(from_time)
+        end = int(to_time)
+        cap = max(1, min(300, int(limit)))
+    except (TypeError, ValueError, OverflowError):
+        return [], {"status": "invalid_request", "complete": False}
+    if start <= 0 or end <= start:
+        return [], {"status": "invalid_request", "complete": False}
+
+    ave_chain = "eth" if chain == "ethereum" else chain
+    pair_id = f"{pair_address}-{ave_chain}"
+    payload = _request(
+        f"/txs/{pair_id}",
+        {"limit": cap, "from_time": start, "to_time": end, "sort": "desc"},
+    )
+    if not isinstance(payload, dict):
+        return [{"_invalid_trade_rows": 1, "source": "AVE"}], {
+            "status": "invalid_response", "complete": False,
+        }
+    raw_rows = payload.get("txs")
+    if not isinstance(raw_rows, list):
+        return [{"_invalid_trade_rows": 1, "source": "AVE"}], {
+            "status": "invalid_response", "complete": False,
+        }
+
+    wanted = normalize_chain_address(chain, token_address)
+    rows: list[dict[str, Any]] = []
+    invalid = 0
+    for item in raw_rows:
+        if not isinstance(item, dict):
+            invalid += 1
+            continue
+        from_address = normalize_chain_address(chain, item.get("from_token_address"))
+        to_address = normalize_chain_address(chain, item.get("to_token_address"))
+        if to_address == wanted and from_address != wanted:
+            side = "buy"
+            amount_raw = item.get("to_token_amount")
+        elif from_address == wanted and to_address != wanted:
+            side = "sell"
+            amount_raw = item.get("from_token_amount")
+        else:
+            invalid += 1
+            continue
+
+        wallet = str(item.get("wallet_address") or item.get("sender_address") or "").strip()
+        timestamp = _strict_num(item.get("tx_time"))
+        amount = _strict_num(amount_raw)
+        if (
+            not wallet or timestamp is None or amount is None or amount <= 0
+            or timestamp < start or timestamp > end
+        ):
+            invalid += 1
+            continue
+        volume = _strict_num(item.get("amount_usd"))
+        if volume is not None and volume <= 0:
+            volume = None
+        block = _strict_count(item.get("block_number"))
+        rows.append({
+            "timestamp": timestamp,
+            "slot": block,
+            "wallet_address": wallet,
+            "buyer_wallet": wallet if side == "buy" else None,
+            "seller_wallet": wallet if side == "sell" else None,
+            "side": side,
+            "token_delta": amount,
+            "tx_hash": item.get("tx_hash"),
+            "volume_usd": volume,
+            "source": "AVE",
+        })
+
+    total_count = _strict_count(payload.get("total_count"))
+    complete = (
+        total_count is not None
+        and total_count == len(raw_rows)
+        and len(raw_rows) <= cap
+        and invalid == 0
+    )
+    return rows + ([{"_invalid_trade_rows": invalid, "source": "AVE"}] if invalid else []), {
+        "status": "complete" if complete else "partial_or_unattested",
+        "complete": complete,
+        "total_count": total_count,
+        "returned_rows": len(raw_rows),
+        "accepted_rows": len(rows),
+        "invalid_rows": invalid,
+        "requested_from_time": start,
+        "requested_to_time": end,
+        "limit": cap,
+    }
+
+
 def fetch_contract_risk(token_address: str, chain: str) -> dict[str, Any]:
     ave_chain = {"ethereum": "eth", "eth": "eth", "bnb": "bsc", "bnb chain": "bsc"}.get(str(chain).strip().lower(), str(chain).strip().lower())
     token_id = f"{token_address}-{ave_chain}"
