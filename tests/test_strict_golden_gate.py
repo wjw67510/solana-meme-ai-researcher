@@ -1,7 +1,7 @@
 import unittest
 from datetime import datetime, timezone, timedelta
 
-from meme_researcher.decision import assess_token, build_decisions
+from meme_researcher.decision import assess_token, build_decisions, classify_radar, build_radar_summary
 
 
 def strong_candidate(security_checked=True):
@@ -473,3 +473,25 @@ class StrictGoldenGateTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class RadarPoolAgeValidationTests(unittest.TestCase):
+    def test_malformed_pool_age_stays_data_pending_without_crashing(self):
+        for value in ("unknown", "NaN", float("nan"), float("inf"), True, False, -0.1):
+            with self.subTest(value=value):
+                result = classify_radar({"pool_age_hours": value})
+                self.assertEqual(result["radar_stage"], "DATA_PENDING")
+                self.assertIn("格式无效", result["radar_reasons"][0])
+
+    def test_numeric_string_pool_age_is_classified_as_new_token_radar(self):
+        result = classify_radar({"pool_age_hours": "0.20"})
+        self.assertEqual(result["radar_stage"], "NEW_TOKEN_RADAR")
+
+    def test_radar_summary_handles_malformed_pool_age(self):
+        result = build_radar_summary([
+            {"chain": "solana", "pool_age_hours": "not-a-number"},
+            {"chain": "base", "pool_age_hours": True},
+            {"chain": "bsc", "pool_age_hours": 0.2},
+        ])
+        self.assertEqual(result["by_stage"]["DATA_PENDING"], 2)
+        self.assertEqual(result["by_stage"]["NEW_TOKEN_RADAR"], 1)
+
