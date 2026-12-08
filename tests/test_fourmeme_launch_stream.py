@@ -158,7 +158,7 @@ class FourMemeLaunchStreamTests(unittest.TestCase):
             if method == "eth_getLogs":
                 return logs
             if method == "eth_getBlockByNumber":
-                block_number = int(params[0][0], 16)
+                block_number = int(params[0], 16)
                 lookups.append(block_number)
                 return {"timestamp": hex(1_790_000_000 + block_number)}
             raise AssertionError(method)
