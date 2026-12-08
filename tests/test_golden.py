@@ -230,3 +230,100 @@ class GoldenTrackerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_later_pool_timestamp_cannot_rewrite_original_first_observation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "golden.json"
+            update_golden_tracker(path, [{
+                "chain": "bsc",
+                "token_address": "0xLatePool",
+                "market_cap_usd": 1000,
+            }], "2026-12-06T02:00:00+00:00")
+
+            result = update_golden_tracker(path, [{
+                "chain": "bsc",
+                "token_address": "0xLatePool",
+                "market_cap_usd": 1200,
+                "pool_created_at_unix": 1796522700,
+            }], "2026-12-06T02:10:00+00:00")
+            row = result["tokens"]["bsc:0xlatepool"]
+
+            self.assertEqual(row["first_seen_at"], "2026-12-06T02:00:00+00:00")
+            self.assertIsNone(row["pool_created_at"])
+            self.assertIsNone(row["pool_age_hours_at_first_observation"])
+            self.assertIsNone(row["discovery_lag_seconds"])
+            self.assertEqual(
+                row["discovery_lag_source"],
+                "unknown_pool_created_after_first_observation",
+            )
+
+    def test_persisted_pool_created_after_first_seen_is_reset_to_unknown(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "golden.json"
+            path.write_text(json.dumps({"tokens": {
+                "bsc:0xlatepool": {
+                    "chain": "bsc",
+                    "address": "0xLatePool",
+                    "first_seen_at": "2026-12-06T02:00:00+00:00",
+                    "last_seen_at": "2026-12-06T02:10:00+00:00",
+                    "pool_created_at": "2026-12-06T02:05:00+00:00",
+                    "pool_age_hours_at_first_observation": 0.08,
+                    "discovery_lag_seconds": 300,
+                    "discovery_lag_source": "provider_pool_created_at",
+                    "initial_market_cap_usd": 1000,
+                    "peak_market_cap_usd": 1200,
+                    "current_market_cap_usd": 1200,
+                    "current_multiple": 1.2,
+                    "peak_multiple": 1.2,
+                    "metric": "market_cap",
+                    "observations": 2,
+                    "forward_checkpoints": {},
+                }
+            }}), encoding="utf-8")
+
+            result = update_golden_tracker(path, [], "2026-12-06T02:20:00+00:00")
+            row = result["tokens"]["bsc:0xlatepool"]
+            self.assertIsNone(row["pool_created_at"])
+            self.assertIsNone(row["discovery_lag_seconds"])
+            self.assertEqual(
+                row["discovery_lag_source"],
+                "unknown_pool_created_after_first_observation",
+            )
+
+    def test_forward_performance_ignores_checkpoints_after_report_cutoff(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "golden.json"
+            path.write_text(json.dumps({"tokens": {
+                "solana:MintFutureCheckpoint": {
+                    "chain": "solana",
+                    "address": "MintFutureCheckpoint",
+                    "first_seen_at": "2026-12-06T00:00:00+00:00",
+                    "last_seen_at": "2026-12-06T02:00:00+00:00",
+                    "initial_market_cap_usd": 1000,
+                    "peak_market_cap_usd": 10000,
+                    "current_market_cap_usd": 10000,
+                    "current_multiple": 10,
+                    "peak_multiple": 10,
+                    "metric": "market_cap",
+                    "observations": 2,
+                    "forward_checkpoints": {
+                        "1h": {
+                            "observed_at": "2026-12-06T04:00:00+00:00",
+                            "elapsed_hours": 4,
+                            "multiple": 10,
+                            "return_pct": 900,
+                            "metric": "market_cap",
+                        }
+                    },
+                }
+            }}), encoding="utf-8")
+
+            result = update_golden_tracker(path, [], "2026-12-06T03:00:00+00:00")
+            self.assertEqual(
+                result["forward_performance_24h_cohort"]["1h"]["sample_count"], 0
+            )
+            self.assertEqual(
+                result["forward_performance_by_chain"]["solana"]["forward_performance"]["1h"]["sample_count"],
+                0,
+            )
