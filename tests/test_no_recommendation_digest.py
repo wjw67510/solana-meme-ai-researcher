@@ -131,6 +131,7 @@ class NoRecommendationDiagnosticTests(unittest.TestCase):
                 result = send_no_recommendation_digest(report, state)
                 message = send.call_args.args[2]
                 second = send_no_recommendation_digest(report, state)
+            persisted = json.loads(state.read_text(encoding="utf-8"))
         self.assertEqual(result, {"status": "sent", "sent": 1})
         self.assertEqual(second["status"], "cooldown")
         self.assertNotIn(chr(10) + "🟢 BUY NOW", message)
@@ -140,7 +141,6 @@ class NoRecommendationDiagnosticTests(unittest.TestCase):
         self.assertIn("权限未知 ×2", message)
         self.assertIn("SCAM", message)
         self.assertEqual(send.call_count, 1)
-        persisted = json.loads(state.read_text(encoding="utf-8"))
         self.assertEqual(persisted["last_status"], "no_strict_candidates")
 
     def test_successful_telegram_send_reports_cooldown_state_write_failure(self):
