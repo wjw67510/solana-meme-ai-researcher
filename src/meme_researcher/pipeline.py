@@ -26,7 +26,7 @@ from meme_researcher.launchpad_sources import discover_launchpad_tokens
 from meme_researcher.decision import build_decisions, classify_radar, build_radar_summary
 from meme_researcher.telegram import send_candidate_alerts, send_test_message, send_no_recommendation_digest, send_recommendation_followup_alerts, send_supply_scarcity_alerts, send_x_public_signal_alerts
 from meme_researcher.socials import summarize_social_presence, annotate_reused_social_links
-from meme_researcher.x_social import collect_x_mentions, update_x_post_performance, load_x_followup_targets
+from meme_researcher.x_social import collect_x_mentions, update_x_post_performance, load_x_followup_targets, load_recent_x_launch_leads
 from meme_researcher.wallets import monitor_smart_wallets, append_wallet_snapshot, compare_wallet_history
 from meme_researcher.team import run_team_review
 from meme_researcher.public_wallets import monitor_public_wallets, append_public_wallet_snapshot
@@ -1037,6 +1037,13 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         if isinstance(launch, dict):
             launch.setdefault("launchpad_discovered_at", started.isoformat())
     errors.extend(launchpad_errors)
+    # Replay recent exact-contract public-post launch leads into market enrichment.
+    # Post time is discovery evidence only, never treated as token creation time.
+    x_launch_lead_path = Path("data/x_public_launch_leads.json")
+    x_launch_leads = load_recent_x_launch_leads(
+        x_launch_lead_path, now=started, max_age_hours=2, limit=50
+    )
+    launchpad_rows.extend(x_launch_leads)
     # Merge the independently persisted Solana on-chain launch ledger (Pump.fun + LaunchLab).
     # Only recent events are replayed into the radar; security and market gates remain unchanged.
     solana_launch_state_path = Path("data/solana_launch_events.json")
@@ -1733,7 +1740,9 @@ def run_research(limit: int = 30) -> dict[str, Any]:
     total_security_checks = sum(security_checks_by_provider.values())
     gmgn_summary = enrich_with_gmgn(results)
     errors.extend(gmgn_summary.get('errors', []))
-    x_social_summary = collect_x_mentions(results)
+    x_social_summary = collect_x_mentions(
+        results, launch_leads_path=Path("data/x_public_launch_leads.json")
+    )
     community_link_audit = annotate_reused_social_links(results, Path("data/community_link_history.jsonl"))
     x_performance_path = Path("data/x_post_performance.json")
     current_token_ids = {
@@ -1782,6 +1791,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "source": "First-party launchpad discovery + DexScreener + GeckoTerminal + independent security checks (GoPlus, Honeypot.is, RugCheck, GoPlus Solana Beta) + optional AVE/GMGN",
         "gmgn": gmgn_summary,
         "x_social_watch": x_social_summary,
+        "x_launch_lead_replay": {"loaded": len(x_launch_leads), "max_age_hours": 2},
         "x_post_performance": x_post_performance_summary,
         "ave_connected": bool(os.getenv("AVE_API_KEY", "").strip()),
         "ave_discovered_tokens": len(ave_tokens),
