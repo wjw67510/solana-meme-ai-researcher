@@ -128,7 +128,7 @@ def fetch_direct_funding_edges(
             try:
                 tx = rpc_call("getTransaction", [
                     signature,
-                    {"encoding": "jsonParsed", "commitment": "confirmed", "maxSupportedTransactionVersion": 0},
+                    {"encoding": "jsonParsed", "commitment": "confirmed", "maxSupportedTransactionVersion": 1},
                 ])
             except Exception:
                 continue
@@ -285,7 +285,7 @@ def _token_mints(tx: dict[str, Any], program: str | None = None) -> list[str]:
 def extract_launches(signature: str, program: str, rpc_call=_rpc) -> list[dict[str, Any]]:
     tx = rpc_call("getTransaction", [
         signature,
-        {"encoding": "json", "commitment": "confirmed", "maxSupportedTransactionVersion": 0},
+        {"encoding": "json", "commitment": "confirmed", "maxSupportedTransactionVersion": 1},
     ])
     if not isinstance(tx, dict):
         raise RuntimeError("Solana transaction is unavailable or malformed; keep the replay cursor for retry")
