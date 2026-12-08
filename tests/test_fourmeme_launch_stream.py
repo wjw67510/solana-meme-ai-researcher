@@ -111,7 +111,7 @@ class FourMemeLaunchStreamTests(unittest.TestCase):
     def test_scanner_uses_block_timestamp_when_token_create_time_is_zero(self):
         log = _token_create_log()
         raw = bytearray(bytes.fromhex(log["data"].removeprefix("0x")))
-        raw[7 * 32:8 * 32] = _abi_word(0)
+        raw[6 * 32:7 * 32] = _abi_word(0)
         log["data"] = "0x" + raw.hex()
         expected_timestamp = int("0x6a2c0000", 16)
 
