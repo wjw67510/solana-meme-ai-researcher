@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from meme_researcher.fourmeme_launch_stream import (
@@ -134,6 +135,55 @@ class FourMemeLaunchStreamTests(unittest.TestCase):
         self.assertEqual(result["new_tokens"], 1)
         self.assertEqual(saved["launch_time"], expected_timestamp)
         self.assertEqual(saved["launch_time_source"], "bsc_block_timestamp")
+
+    def test_timestamp_backfill_prioritizes_newest_block_numbers(self):
+        logs = []
+        for index in range(30):
+            log = _token_create_log()
+            raw = bytearray(bytes.fromhex(log["data"].removeprefix("0x")))
+            token_address = f"0x{(index + 1):040x}"
+            raw[32:64] = _abi_address(token_address)
+            raw[6 * 32:7 * 32] = _abi_word(0)
+            log["data"] = "0x" + raw.hex()
+            log["blockNumber"] = hex(19_970 + index)
+            log["transactionHash"] = f"0x{index + 1:064x}"
+            log["logIndex"] = hex(index)
+            logs.append(log)
+
+        lookups = []
+
+        def fake_rpc(method, params):
+            if method == "eth_blockNumber":
+                return hex(20_000)
+            if method == "eth_getLogs":
+                return logs
+            if method == "eth_getBlockByNumber":
+                block_number = int(params[0][0], 16)
+                lookups.append(block_number)
+                return {"timestamp": hex(1_790_000_000 + block_number)}
+            raise AssertionError(method)
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "fourmeme.json"
+            with patch("meme_researcher.fourmeme_launch_stream.time.time", return_value=1_790_000_000):
+                result = scan_recent_events(
+                    path,
+                    rpc_call=fake_rpc,
+                    max_block_span=1200,
+                    recent_window_blocks=1200,
+                )
+            state = _load(path)
+
+        self.assertEqual(result["new_tokens"], 30)
+        self.assertEqual(result["timestamps_resolved"], 25)
+        self.assertEqual(result["timestamp_backfill_pending"], 5)
+        self.assertEqual(lookups, list(range(19_999, 19_974, -1)))
+        resolved_blocks = sorted(
+            int(event["block_number"])
+            for event in state["events"].values()
+            if int(event.get("launch_time") or 0) > 0
+        )
+        self.assertEqual(resolved_blocks, list(range(19_975, 20_000)))
 
     def test_missing_launch_timestamp_is_retried_after_initial_rpc_failure(self):
         log = _token_create_log()
