@@ -163,8 +163,17 @@ def send_candidate_alerts(
             invalid_identity_count += 1
             continue
         key = f"{chain}:{normalize_chain_address(chain, address)}"
-        if key not in state:
-            pending.append((key, item))
+        progress = state.get(key)
+        # Legacy string checkpoints mean both messages were delivered. New dict
+        # checkpoints preserve detail/address progress independently for retries.
+        if isinstance(progress, str) or (
+            isinstance(progress, dict) and progress.get("detail") and progress.get("address")
+        ):
+            continue
+        if not isinstance(progress, dict):
+            progress = {"detail": False, "address": False}
+            state[key] = progress
+        pending.append((key, item, progress))
     if not pending:
         if invalid_identity_count == len(candidates):
             return {
@@ -180,9 +189,17 @@ def send_candidate_alerts(
             "invalid_identity_count": invalid_identity_count,
         }
 
+    def checkpoint() -> bool:
+        try:
+            state_path.parent.mkdir(parents=True, exist_ok=True)
+            state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+            return True
+        except OSError:
+            return False
+
     sent_tokens = 0
     sent_messages = 0
-    for key, item in pending:
+    for key, item, progress in pending:
         # A long batch (or slow Telegram response) must not let a later
         # candidate start after this scan has crossed the freshness window.
         fresh, freshness_reason = _candidate_report_is_fresh(report, now=clock())
@@ -217,23 +234,34 @@ def send_candidate_alerts(
             f"链上查询：{explorer}",
             "说明：这是研究筛选，不是买入指令或收益保证；Meme币可能快速归零。",
         ]
-        result = _send_text(token, chat_id, "\n".join(detail_lines))
-        if result.get("status") != "sent":
-            return {"status": "partial_or_failed", "sent": sent_tokens, "messages_sent": sent_messages,
-                    "message": result.get("message", "Telegram detail message failed")}
-        sent_messages += 1
-        result = _send_text(token, chat_id, address)
-        if result.get("status") != "sent":
-            return {"status": "partial_or_failed", "sent": sent_tokens, "messages_sent": sent_messages,
-                    "message": result.get("message", "Telegram contract message failed")}
-        sent_messages += 1
-        state[key] = report.get("generated_at", "sent")
+        if not progress.get("detail"):
+            result = _send_text(token, chat_id, "\n".join(detail_lines))
+            if result.get("status") != "sent":
+                checkpoint()
+                return {"status": "partial_or_failed", "sent": sent_tokens, "messages_sent": sent_messages,
+                        "message": result.get("message", "Telegram detail message failed")}
+            sent_messages += 1
+            progress["detail"] = True
+            if not checkpoint():
+                return {"status": "checkpoint_failed", "sent": sent_tokens, "messages_sent": sent_messages,
+                        "message": "Detail delivered but delivery checkpoint could not be saved"}
+        if not progress.get("address"):
+            result = _send_text(token, chat_id, address)
+            if result.get("status") != "sent":
+                checkpoint()
+                return {"status": "partial_or_failed", "sent": sent_tokens, "messages_sent": sent_messages,
+                        "message": result.get("message", "Telegram contract message failed")}
+            sent_messages += 1
+            progress["address"] = True
+            if not checkpoint():
+                return {"status": "checkpoint_failed", "sent": sent_tokens, "messages_sent": sent_messages,
+                        "message": "Address delivered but delivery checkpoint could not be saved"}
         sent_tokens += 1
-        state_path.parent.mkdir(parents=True, exist_ok=True)
-        state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
     if len(state) > 2000:
         state = dict(list(state.items())[-1500:])
-        state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+        if not checkpoint():
+            return {"status": "checkpoint_failed", "sent": sent_tokens, "messages_sent": sent_messages,
+                    "message": "Alerts delivered but state compaction could not be saved"}
     return {"status": "sent", "sent": sent_tokens, "messages_sent": sent_messages,
             "invalid_identity_count": invalid_identity_count,
             "message": "Telegram candidate detail and copyable address delivered"}
