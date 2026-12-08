@@ -143,15 +143,15 @@ class NoRecommendationDiagnosticTests(unittest.TestCase):
         self.assertEqual(send.call_count, 1)
         self.assertEqual(persisted["last_status"], "no_strict_candidates")
 
-    def test_successful_telegram_send_reports_cooldown_state_write_failure(self):
+    def test_failed_attempt_state_write_prevents_untracked_telegram_send(self):
         report = {"decision_summary": {"top_candidates": [], "diagnostics": {}}}
         env = {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"}
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
-            with patch("meme_researcher.telegram._send_text",
-                       return_value={"status": "sent", "sent": 1}):
+            with patch("meme_researcher.telegram._send_text") as send:
                 with patch.object(Path, "write_text", side_effect=OSError("disk unavailable")):
                     result = send_no_recommendation_digest(report, Path(folder) / "state.json")
-        self.assertEqual(result, {"status": "sent_state_persist_failed", "sent": 1})
+        self.assertEqual(result, {"status": "attempt_state_persist_failed", "sent": 0})
+        send.assert_not_called()
 
 
 if __name__ == "__main__":
