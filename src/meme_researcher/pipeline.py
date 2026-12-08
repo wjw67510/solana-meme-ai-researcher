@@ -351,6 +351,103 @@ def analyze_pair(pair: dict[str, Any], chain: str | None = None, profile: dict[s
     }
 
 
+def enrich_ave_only_candidates(
+    results: list[dict[str, Any]],
+    *,
+    per_chain_limit: int = 5,
+) -> dict[str, Any]:
+    """Cross-check a bounded AVE-only sample against exact-token DexScreener pools.
+
+    AVE rank discovery alone is not enough for an early recommendation: a matching
+    live pool is required for pool age, liquidity, volume and transaction evidence.
+    Never merge a pair whose base-token identity does not exactly match the AVE token.
+    """
+    if isinstance(per_chain_limit, bool) or not isinstance(per_chain_limit, int) or not 1 <= per_chain_limit <= 10:
+        raise ValueError("per_chain_limit must be an integer between 1 and 10")
+    summary = {"attempted": 0, "matched": 0, "unmatched": 0, "errors": []}
+    for chain in ("solana", "bsc", "base", "ethereum"):
+        candidates = [
+            row for row in results
+            if str(row.get("chain") or "").lower() == chain
+            and row.get("token_address")
+            and "AVE" in (row.get("sources") or [])
+            and not row.get("pair_address")
+        ]
+        candidates.sort(
+            key=lambda row: (
+                "new" in (row.get("ave_source_topics") or []),
+                _number(row.get("volume_24h_usd")),
+                _number(row.get("liquidity_usd")),
+            ),
+            reverse=True,
+        )
+        for candidate in candidates[:per_chain_limit]:
+            address = str(candidate.get("token_address") or "").strip()
+            identity = token_identity(chain, address)
+            summary["attempted"] += 1
+            try:
+                pairs = fetch_token_pairs(address, chain)
+                matching = []
+                for pair in pairs:
+                    base = _mapping(pair.get("baseToken")).get("address")
+                    if token_identity(chain, base) != identity:
+                        continue
+                    analyzed = analyze_pair(pair, chain)
+                    if token_identity(chain, analyzed.get("chain"),) == identity:
+                        matching.append(analyzed)
+                if not matching:
+                    candidate["ave_market_crosscheck_status"] = "no_matching_live_pool"
+                    candidate["ave_market_crosscheck_checked_at"] = datetime.now(timezone.utc).isoformat()
+                    summary["unmatched"] += 1
+                    continue
+                best = max(matching, key=_pair_rank_key)
+                for field in (
+                    "pair_address", "dex", "url", "price_usd", "liquidity_usd",
+                    "volume_24h_usd", "buys_24h", "sells_24h", "buys_1h",
+                    "sells_1h", "price_change_1h_pct", "price_change_24h_pct",
+                    "fdv_usd", "market_cap_usd", "pool_age_hours",
+                    "pool_created_at_unix", "research_score",
+                ):
+                    value = best.get(field)
+                    if value is not None:
+                        candidate[field] = value
+                candidate["sources"] = sorted(set(candidate.get("sources") or []) | {"DexScreener"})
+                candidate["ave_market_crosscheck_status"] = "matched_exact_token_pool"
+                candidate["ave_market_crosscheck_checked_at"] = datetime.now(timezone.utc).isoformat()
+                prior_flags = [flag for flag in (candidate.get("risk_flags") or [])
+                               if flag != "仅由 AVE 新币榜发现；尚无 DexScreener 交易池交叉数据"]
+                candidate["risk_flags"] = sorted(set(prior_flags + (best.get("risk_flags") or [])))
+                summary["matched"] += 1
+            except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError, KeyError, TypeError) as exc:
+                candidate["ave_market_crosscheck_status"] = "provider_error"
+                summary["errors"].append(
+                    f"{chain}:{address[:8]}… AVE pool cross-check: {type(exc).__name__}: {str(exc)[:140]}"
+                )
+    return summary
+
+
+def send_research_alert_channels(report: dict[str, Any], state_dir: Path, *, test_mode: bool = False) -> None:
+    """Run independent, deduplicated research alerts; test-message runs stay isolated."""
+    if test_mode:
+        report["golden_telegram"] = {"status": "test_mode", "sent": 0}
+        report["growth_alerts"] = {"status": "test_mode", "sent": 0}
+        report["radar_activity_alerts"] = {"status": "test_mode", "sent": 0}
+        report["no_recommendation_digest"] = {"status": "test_mode", "sent": 0}
+        return
+    report["golden_telegram"] = send_golden_leaderboard(
+        report.get("golden_tracker") or {}, state_dir / "golden_telegram_state.json"
+    )
+    report["growth_alerts"] = send_growth_alerts(
+        report.get("golden_tracker") or {}, state_dir / "growth_alert_state.json"
+    )
+    report["radar_activity_alerts"] = send_radar_activity_alerts(
+        report.get("results") or [], state_dir / "radar_activity_alert_state.json"
+    )
+    report["no_recommendation_digest"] = send_no_recommendation_digest(
+        report, state_dir / "no_recommendation_digest_state.json"
+    )
+
+
 def run_research(limit: int = 30) -> dict[str, Any]:
     started = datetime.now(timezone.utc)
     errors: list[str] = []
@@ -599,6 +696,9 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             candidate['community_takeover'] = key in takeover_map
             results.append(candidate)
             by_identity[key] = candidate
+    ave_pair_enrichment = enrich_ave_only_candidates(results, per_chain_limit=5)
+    errors.extend(ave_pair_enrichment.get("errors") or [])
+
     # Inspect up to three genuinely new pools per chain. This expands early-wallet
     # coverage beyond the single highest-liquidity pool while keeping the public
     # GeckoTerminal request budget explicit and bounded (12 calls per scan).
@@ -1054,6 +1154,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "x_post_performance": x_post_performance_summary,
         "ave_connected": bool(os.getenv("AVE_API_KEY", "").strip()),
         "ave_discovered_tokens": len(ave_tokens),
+        "ave_pair_enrichment": ave_pair_enrichment,
         "ave_contract_risk_checks": security_checks_by_provider.get("AVE", 0),
         "security_checks_total": total_security_checks,
         "security_checks_by_provider": security_checks_by_provider,
@@ -1523,11 +1624,11 @@ def main() -> int:
     else:
         report["recommendation_followup_alerts"] = {"status": "test_mode", "sent": 0}
     notification = send_test_message() if os.getenv('TELEGRAM_TEST_MESSAGE', '').strip().lower() == 'true' else send_candidate_alerts(report, sent_path)
-    report["golden_telegram"] = {"status": "disabled_recommendation_only_mode", "sent": 0}
-    report["growth_alerts"] = {"status": "disabled_recommendation_only_mode", "sent": 0}
-    report["radar_activity_alerts"] = {"status": "disabled_recommendation_only_mode", "sent": 0}
-    no_recommendation_digest = {"status": "disabled_recommendation_only_mode", "sent": 0}
-    report["no_recommendation_digest"] = no_recommendation_digest
+    send_research_alert_channels(
+        report,
+        history_path.parent,
+        test_mode=os.getenv("TELEGRAM_TEST_MESSAGE", "").strip().lower() == "true",
+    )
     report["telegram_notification"] = notification
     report["notification_audit"] = {
         "candidate_alerts": notification,
