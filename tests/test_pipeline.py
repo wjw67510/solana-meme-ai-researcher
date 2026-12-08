@@ -533,12 +533,12 @@ class HistoryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "snapshots.jsonl"
             append_snapshot(path, {"generated_at": "2026-12-06T10:00:00+00:00", "results": [{
-                "chain": "solana", "token_address": "MINT", "liquidity_usd": 100000,
+                "chain": "solana", "token_address": "MINT", "pair_address": "MINT-POOL", "liquidity_usd": 100000,
                 "buys_1h": 100, "sells_1h": 50,
                 "wallet_risk": {"level": "LOW"},
             }]})
             current = [{
-                "chain": "solana", "token_address": "MINT", "liquidity_usd": 65000,
+                "chain": "solana", "token_address": "MINT", "pair_address": "MINT-POOL", "liquidity_usd": 65000,
                 "buys_1h": 40, "sells_1h": 80,
                 "wallet_risk": {"level": "HIGH"},
             }]
