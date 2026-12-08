@@ -68,18 +68,53 @@ GECKO_MARKET_FIELDS = (
 
 
 def merge_gecko_market_fields(existing: dict[str, Any], candidate: dict[str, Any]) -> dict[str, Any]:
-    """Merge only observed Gecko metrics; never erase valid fields with missing values."""
+    """Merge Gecko pool metrics only after exact chain, token and pool identity checks."""
+    chain = str(existing.get("chain") or "").strip().lower()
+    candidate_chain = str(candidate.get("chain") or "").strip().lower()
+    token = str(existing.get("token_address") or "").strip()
+    candidate_token = str(candidate.get("token_address") or "").strip()
+    existing_pool = str(existing.get("pair_address") or "").strip()
+    candidate_pool = str(candidate.get("pair_address") or "").strip()
+
+    if (
+        not chain or chain != candidate_chain
+        or not token or not candidate_token
+        or token_identity(chain, token) != token_identity(candidate_chain, candidate_token)
+        or not existing_pool or not candidate_pool
+        or normalize_chain_address(chain, existing_pool)
+        != normalize_chain_address(candidate_chain, candidate_pool)
+    ):
+        existing["gecko_pool_match_status"] = "pool_identity_unavailable_or_mismatched"
+        return existing
+
+    existing_created = _launch_timestamp_unix(existing.get("pool_created_at_unix"))
+    candidate_created = _launch_timestamp_unix(candidate.get("pool_created_at_unix"))
+    if (
+        existing_created is not None and candidate_created is not None
+        and abs(existing_created - candidate_created) > 60
+    ):
+        existing["gecko_pool_match_status"] = "pool_creation_time_mismatch"
+        return existing
+
     sources = existing.get("sources")
     if not isinstance(sources, list):
         sources = [sources] if isinstance(sources, str) and sources else []
     existing["sources"] = sorted(set(str(value) for value in sources if value) | {"GeckoTerminal"})
     existing["gecko_new_pool"] = True
+    existing["gecko_pool_identity_verified"] = True
+    existing["gecko_pool_address"] = candidate_pool
+    existing["gecko_pool_match_status"] = (
+        "matched_with_creation_time"
+        if existing_created is not None and candidate_created is not None
+        else "matched_identity_time_unverified"
+    )
     for field in GECKO_MARKET_FIELDS:
         value = candidate.get(field)
         if value is not None:
             existing[field] = value
-    if candidate.get("pool_age_hours") is not None and not existing.get("pool_age_hours"):
-        existing["pool_age_hours"] = candidate["pool_age_hours"]
+    if candidate.get("pool_created_at_unix") is not None:
+        existing["pool_created_at_unix"] = candidate["pool_created_at_unix"]
+        existing["pool_age_hours"] = candidate.get("pool_age_hours")
     return existing
 
 
