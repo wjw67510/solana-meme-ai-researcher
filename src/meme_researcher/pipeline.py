@@ -230,6 +230,39 @@ def _pair_rank_key(item: dict[str, Any]) -> tuple[float, float]:
     return (_number(item.get("liquidity_usd")), _number(item.get("volume_24h_usd")))
 
 
+def _security_target_rank(item: dict[str, Any]) -> tuple[int, float, float, float]:
+    """Prioritize pools in the actual early-entry window for scarce security checks."""
+    age = _optional_number(item.get("pool_age_hours"))
+    if age is not None and 0.25 <= age <= 2:
+        age_priority = 4
+    elif age is not None and 0 <= age < 0.25:
+        age_priority = 3
+    elif age is not None and 2 < age <= 6:
+        age_priority = 2
+    elif age is not None:
+        age_priority = 1
+    else:
+        age_priority = 0
+    return (
+        age_priority,
+        _number(item.get("research_score")),
+        _number(item.get("liquidity_usd")),
+        _number(item.get("volume_24h_usd")),
+    )
+
+
+def select_security_targets(results: list[dict[str, Any]], per_chain_limit: int = 5) -> list[dict[str, Any]]:
+    """Bound security API usage while screening early pools before old high-volume tokens."""
+    selected: list[dict[str, Any]] = []
+    for chain in ("solana", "bsc", "base", "ethereum"):
+        chain_rows = [
+            item for item in results
+            if item.get("chain") == chain and item.get("token_address")
+        ]
+        selected.extend(sorted(chain_rows, key=_security_target_rank, reverse=True)[:max(0, per_chain_limit)])
+    return selected
+
+
 def _append_liquidity_observation(
     observations: list[dict[str, Any]],
     liquidity_value: Any,
@@ -823,14 +856,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
     # when configured. Solana uses RugCheck + GoPlus Solana Beta. No provider's missing
     # fields are inferred from another provider, and only a complete AVE or GoPlus EVM
     # report can satisfy the current strict EVM hard gate.
-    risk_targets = []
-    for chain in ("solana", "bsc", "base", "ethereum"):
-        chain_rows = [x for x in results if x.get("chain") == chain and x.get("token_address")]
-        risk_targets.extend(sorted(
-            chain_rows,
-            key=lambda x: (_number(x.get("volume_24h_usd")), _number(x.get("liquidity_usd"))),
-            reverse=True,
-        )[:5])
+    risk_targets = select_security_targets(results, per_chain_limit=5)
     security_checks_by_provider = {"AVE": 0, "GoPlus": 0, "Honeypot.is": 0, "GoPlusSolanaBeta": 0, "RugCheck": 0, "SolanaRPC": 0}
     security_check_errors = []
     for candidate in risk_targets:
