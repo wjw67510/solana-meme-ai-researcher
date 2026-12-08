@@ -1074,3 +1074,102 @@ class RadarIntegratedFlowQualityTests(unittest.TestCase):
         self.assertEqual(result["status"], "sent")
         self.assertEqual(result["tokens_sent"], 1)
         self.assertIn("发行约7分钟前", mocked.call_args.args[2])
+
+
+    def test_growth_alerts_are_capped_and_deferred_tokens_remain_pending(self):
+        import json
+        from datetime import datetime, timezone, timedelta
+
+        now = datetime.now(timezone.utc)
+        tokens = {
+            f"bsc:token{i}": {
+                "chain": "bsc",
+                "symbol": f"T{i}",
+                "address": f"0x{i:040x}",
+                "current_multiple": 1.6,
+                "peak_multiple": 1.6,
+                "drawdown_from_peak_pct": 0,
+                "first_seen_at": (now - timedelta(minutes=i)).isoformat(),
+                "peak_at": now.isoformat(),
+                "liquidity_usd": 25000,
+                "volume_24h_usd": 50000,
+                "price_change_1h_pct": 5,
+            }
+            for i in range(8)
+        }
+        tracker = {"updated_at": now.isoformat(), "tokens": tokens}
+        env = {
+            "TELEGRAM_BOT_TOKEN": "test-token",
+            "TELEGRAM_CHAT_ID": "123",
+            "GROWTH_ALERTS_MAX_PER_SCAN": "3",
+        }
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env), \
+             patch("meme_researcher.telegram._send_text", return_value={"status": "sent"}) as mocked:
+            state_path = Path(folder) / "growth.json"
+            first = send_growth_alerts(tracker, state_path)
+            first_state = json.loads(state_path.read_text(encoding="utf-8"))
+            self.assertEqual(first["sent"], 3)
+            self.assertEqual(first["deferred"], 5)
+            self.assertEqual(len(first_state), 3)
+
+            second = send_growth_alerts(tracker, state_path)
+            second_state = json.loads(state_path.read_text(encoding="utf-8"))
+            self.assertEqual(second["sent"], 3)
+            self.assertEqual(second["deferred"], 2)
+            self.assertEqual(len(second_state), 6)
+
+            third = send_growth_alerts(tracker, state_path)
+            self.assertEqual(third["sent"], 2)
+            self.assertEqual(third["deferred"], 0)
+            self.assertEqual(len(json.loads(state_path.read_text(encoding="utf-8"))), 8)
+
+            fourth = send_growth_alerts(tracker, state_path)
+            self.assertEqual(fourth["status"], "no_new_signal")
+            self.assertEqual(mocked.call_count, 8)
+
+    def test_growth_alert_partial_delivery_checkpoints_only_confirmed_messages(self):
+        import json
+        from datetime import datetime, timezone, timedelta
+
+        now = datetime.now(timezone.utc)
+        tokens = {
+            f"base:token{i}": {
+                "chain": "base",
+                "symbol": f"B{i}",
+                "address": f"0x{i:040x}",
+                "current_multiple": 2.1,
+                "peak_multiple": 2.1,
+                "drawdown_from_peak_pct": 0,
+                "first_seen_at": (now - timedelta(minutes=i)).isoformat(),
+                "peak_at": now.isoformat(),
+                "liquidity_usd": 30000,
+                "volume_24h_usd": 60000,
+                "price_change_1h_pct": 5,
+            }
+            for i in range(3)
+        }
+        tracker = {"updated_at": now.isoformat(), "tokens": tokens}
+        env = {
+            "TELEGRAM_BOT_TOKEN": "test-token",
+            "TELEGRAM_CHAT_ID": "123",
+            "GROWTH_ALERTS_MAX_PER_SCAN": "5",
+        }
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
+            state_path = Path(folder) / "growth.json"
+            with patch("meme_researcher.telegram._send_text", side_effect=[
+                {"status": "sent"},
+                {"status": "failed", "message": "rate limited"},
+            ]) as first_batch:
+                failed = send_growth_alerts(tracker, state_path)
+            saved = json.loads(state_path.read_text(encoding="utf-8"))
+            self.assertEqual(failed["status"], "partial_or_failed")
+            self.assertEqual(failed["sent"], 1)
+            self.assertEqual(len(saved), 1)
+            first_batch.assert_called()
+
+            with patch("meme_researcher.telegram._send_text", return_value={"status": "sent"}) as retry:
+                retried = send_growth_alerts(tracker, state_path)
+            self.assertEqual(retried["sent"], 2)
+            self.assertEqual(retried["deferred"], 0)
+            self.assertEqual(len(json.loads(state_path.read_text(encoding="utf-8"))), 3)
+            self.assertEqual(retry.call_count, 2)
