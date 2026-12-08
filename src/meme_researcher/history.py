@@ -48,6 +48,13 @@ def append_snapshot(path: Path, report: dict[str, Any]) -> None:
                 "research_score": item.get("research_score"),
                 "liquidity_usd": item.get("liquidity_usd"),
                 "price_change_1h_pct": item.get("price_change_1h_pct"),
+                "pair_address": item.get("pair_address"),
+                "dex": item.get("dex"),
+                "buy_pressure_source": (
+                    "DexScreener pair h1"
+                    if item.get("pair_address") and item.get("buys_1h") is not None
+                    and item.get("sells_1h") is not None else None
+                ),
                 "buys_1h": item.get("buys_1h"),
                 "sells_1h": item.get("sells_1h"),
                 "gem_grade": item.get("gem_grade"),
@@ -201,6 +208,7 @@ def compare_candidate_rechecks(
     """Compare current candidates with their latest prior persisted observation."""
     previous_by_identity: dict[tuple[str, str], dict[str, Any]] = {}
     previous_liquidity_by_identity: dict[tuple[str, str], dict[str, Any]] = {}
+    previous_buy_pressure_by_identity: dict[tuple[tuple[str, str], tuple[str, str]], dict[str, Any]] = {}
     reference = now or datetime.now(timezone.utc)
     if reference.tzinfo is None or reference.utcoffset() is None:
         return {"checked_count": 0, "first_observation_count": 0, "risk_escalation_count": 0,
@@ -228,9 +236,10 @@ def compare_candidate_rechecks(
             for item in results:
                 if not isinstance(item, dict) or not item.get("token_address"):
                     continue
+                chain = str(item.get("chain") or "solana").lower()
                 key = (
-                    str(item.get("chain") or "solana").lower(),
-                    token_identity(item.get("chain") or "solana", item.get("token_address"))[1],
+                    chain,
+                    token_identity(chain, item.get("token_address"))[1],
                 )
                 prior = previous_by_identity.get(key)
                 if prior is None or snapshot_timestamp >= prior["_snapshot_timestamp"]:
@@ -247,6 +256,23 @@ def compare_candidate_rechecks(
                             **item, "_snapshot_timestamp": snapshot_timestamp
                         }
 
+                # Price/liquidity-only rows must not erase the latest snapshot
+                # that contains a comparable buy+sell count pair.
+                buys_value = _finite_number(item.get("buys_1h"))
+                sells_value = _finite_number(item.get("sells_1h"))
+                pair_address = item.get("pair_address")
+                if (
+                    isinstance(pair_address, str) and pair_address.strip()
+                    and buys_value is not None and sells_value is not None
+                    and buys_value >= 0 and sells_value >= 0
+                ):
+                    pressure_key = (key, token_identity(chain, pair_address.strip()))
+                    pressure_prior = previous_buy_pressure_by_identity.get(pressure_key)
+                    if pressure_prior is None or snapshot_timestamp >= pressure_prior["_snapshot_timestamp"]:
+                        previous_buy_pressure_by_identity[pressure_key] = {
+                            **item, "_snapshot_timestamp": snapshot_timestamp
+                        }
+
     checked: list[dict[str, Any]] = []
     for item in current_results:
         chain = str(item.get("chain") or "solana").lower()
@@ -258,7 +284,8 @@ def compare_candidate_rechecks(
             checked.append({
                 "chain": chain, "token_address": address,
                 "status": "FIRST_OBSERVATION", "signals": [],
-                "note": "首次记录，没有历史基线",
+                "buy_pressure_delta_pct": None, "buy_pressure_evaluated": False,
+                "note": "首次记录，没有历史基线；买卖压力尚无可比较基线",
             })
             continue
 
@@ -272,12 +299,31 @@ def compare_candidate_rechecks(
             if liquidity_delta_pct <= -30:
                 signals.append("流动性较上次观察下降至少30%")
 
-        old_buys = _finite_number(previous.get("buys_1h"))
-        old_sells = _finite_number(previous.get("sells_1h"))
+        current_pair_address = item.get("pair_address")
+        pressure_previous = None
+        if isinstance(current_pair_address, str) and current_pair_address.strip():
+            pressure_key = (
+                token_identity(chain, address),
+                token_identity(chain, current_pair_address.strip()),
+            )
+            pressure_previous = previous_buy_pressure_by_identity.get(pressure_key)
+        old_buys = _finite_number((pressure_previous or {}).get("buys_1h"))
+        old_sells = _finite_number((pressure_previous or {}).get("sells_1h"))
         new_buys = _finite_number(item.get("buys_1h"))
         new_sells = _finite_number(item.get("sells_1h"))
+        buy_pressure_evaluated = (
+            pressure_previous is not None
+            and isinstance(current_pair_address, str) and bool(current_pair_address.strip())
+            and all(value is not None and value >= 0
+                    for value in (old_buys, old_sells, new_buys, new_sells))
+        )
         buy_pressure_delta_pct = None
-        if all(value is not None for value in (old_buys, old_sells, new_buys, new_sells)):
+        baseline_timestamp = None
+        if pressure_previous is not None:
+            baseline_timestamp = datetime.fromtimestamp(
+                pressure_previous["_snapshot_timestamp"], timezone.utc
+            ).isoformat()
+        if buy_pressure_evaluated:
             old_ratio = old_buys / max(old_sells, 1)
             new_ratio = new_buys / max(new_sells, 1)
             if old_ratio > 0:
@@ -298,6 +344,15 @@ def compare_candidate_rechecks(
             "status": status, "signals": signals,
             "liquidity_delta_pct": liquidity_delta_pct,
             "buy_pressure_delta_pct": buy_pressure_delta_pct,
+            "buy_pressure_evaluated": buy_pressure_evaluated,
+            "buy_pressure_baseline_timestamp": baseline_timestamp,
+            "buy_pressure_baseline_pair_address": (
+                pressure_previous.get("pair_address") if pressure_previous else None
+            ),
+            "buy_pressure_comparison_scope": (
+                "同一交易池的最近有效买卖笔数记录"
+                if buy_pressure_evaluated else "缺少同一交易池的有效历史或当前买卖笔数"
+            ),
             "previous_wallet_risk": old_risk or None,
             "current_wallet_risk": new_risk or None,
             "note": "仅比较相邻采集快照；缺失字段不推断为零，变化不等于未来走势",
