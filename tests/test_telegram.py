@@ -77,13 +77,32 @@ class TelegramTests(unittest.TestCase):
         self.assertEqual(result["stale_rows_skipped"], 1)
         mocked.assert_not_called()
 
+    def test_growth_alert_rejects_stale_token_row_even_when_tracker_was_refreshed(self):
+        now = datetime.now(timezone.utc)
+        tracker = {"updated_at": now.isoformat(), "tokens": {
+            "solana:stale-row": {
+                "chain": "solana", "symbol": "STALE", "address": "MintStaleRow",
+                "current_multiple": 1.6, "peak_multiple": 1.6, "drawdown_from_peak_pct": 0,
+                "first_seen_at": (now - timedelta(hours=1)).isoformat(),
+                "last_seen_at": (now - timedelta(minutes=31)).isoformat(),
+                "peak_at": now.isoformat(), "price_change_1h_pct": 50,
+            }
+        }}
+        env = {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
+            with patch("meme_researcher.telegram._send_text") as mocked:
+                result = send_growth_alerts(tracker, Path(folder) / "growth.json")
+        self.assertEqual(result["status"], "stale_data")
+        self.assertEqual(result["stale_rows_skipped"], 1)
+        mocked.assert_not_called()
+
     def test_growth_alert_rejects_stale_tracker_snapshot(self):
         from datetime import datetime, timezone, timedelta
         now = datetime.now(timezone.utc)
         tracker = {"updated_at": (now - timedelta(hours=1)).isoformat(), "tokens": {
             "bsc:old": {"chain": "bsc", "symbol": "OLD", "address": "0xold",
                 "current_multiple": 1.3, "peak_multiple": 1.3, "drawdown_from_peak_pct": 0,
-                "first_seen_at": now.isoformat(), "peak_at": now.isoformat(), "price_change_1h_pct": 50}
+                "first_seen_at": now.isoformat(), "last_seen_at": now.isoformat(), "peak_at": now.isoformat(), "price_change_1h_pct": 50}
         }}
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
             "TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"
@@ -281,7 +300,7 @@ class TelegramTests(unittest.TestCase):
         tracker = {"updated_at": now.isoformat(), "tokens": {
             "solana:abc": {"chain": "solana", "symbol": "AAA", "address": "ABC123",
                 "current_multiple": 1.6, "peak_multiple": 1.6, "drawdown_from_peak_pct": 0,
-                "first_seen_at": now.isoformat(), "peak_at": now.isoformat(),
+                "first_seen_at": now.isoformat(), "last_seen_at": now.isoformat(), "peak_at": now.isoformat(),
                 "liquidity_usd": 25000, "volume_24h_usd": 50000, "price_change_1h_pct": 5}
         }}
         env = {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"}
@@ -928,7 +947,7 @@ class RadarIntegratedFlowQualityTests(unittest.TestCase):
         tracker = {"updated_at": now.isoformat(), "tokens": {
             "bsc:si": {"chain": "bsc", "symbol": "SI", "address": "0xabc",
                 "current_multiple": 1.21, "peak_multiple": 1.21, "drawdown_from_peak_pct": 0,
-                "first_seen_at": now.isoformat(), "peak_at": now.isoformat(),
+                "first_seen_at": now.isoformat(), "last_seen_at": now.isoformat(), "peak_at": now.isoformat(),
                 "initial_market_cap_usd": 70000000, "metric": "market_cap",
                 "pool_age_hours_at_first_observation": 17.0, "discovery_lag_seconds": 61200,
                 "liquidity_usd": 100000, "volume_24h_usd": 1000000}
@@ -967,9 +986,11 @@ class NotificationCheckpointRegressionTests(unittest.TestCase):
                         "current_multiple": 1.5, "drawdown_from_peak_pct": -6.25,
                     }],
                 }, state)
+                empty_again = send_golden_leaderboard({"updated_at": datetime.now(timezone.utc).isoformat()}, state)
         self.assertEqual(first["status"], "sent")
         self.assertEqual(second["status"], "cooldown")
         self.assertEqual(nonempty["status"], "sent")
+        self.assertEqual(empty_again["status"], "cooldown")
         self.assertEqual(len(calls), 3)
 
     def test_failed_empty_leaderboard_send_is_retryable(self):
@@ -993,10 +1014,10 @@ class NotificationCheckpointRegressionTests(unittest.TestCase):
         tracker = {"updated_at": now.isoformat(), "tokens": {
             "solana:first": {"chain": "solana", "symbol": "AAA", "address": "MintA",
                 "current_multiple": 1.6, "peak_multiple": 1.6, "drawdown_from_peak_pct": 0,
-                "first_seen_at": now.isoformat(), "peak_at": now.isoformat(), "price_change_1h_pct": 0},
+                "first_seen_at": now.isoformat(), "last_seen_at": now.isoformat(), "peak_at": now.isoformat(), "price_change_1h_pct": 0},
             "solana:second": {"chain": "solana", "symbol": "BBB", "address": "MintB",
                 "current_multiple": 1.6, "peak_multiple": 1.6, "drawdown_from_peak_pct": 0,
-                "first_seen_at": now.isoformat(), "peak_at": now.isoformat(), "price_change_1h_pct": 0},
+                "first_seen_at": now.isoformat(), "last_seen_at": now.isoformat(), "peak_at": now.isoformat(), "price_change_1h_pct": 0},
         }}
         calls = []
         def flaky_send(token, chat_id, message, parse_mode=None):
