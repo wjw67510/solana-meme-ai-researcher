@@ -49,7 +49,7 @@ jobs:
         with:
           # A manual dispatch from a feature branch must test that branch's code.
           # Scheduled production scans still resolve to main automatically.
-          ref: ${{ github.sha }}
+          ref: ${{ github.ref == 'refs/heads/main' && 'main' || github.sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -105,7 +105,6 @@ jobs:
           if [ -f data/no_recommendation_digest_state.json ]; then git add data/no_recommendation_digest_state.json; fi
           if [ -f data/recommendation_tracker.json ]; then git add data/recommendation_tracker.json; fi
           if [ -f data/recommendation_followup_alerts.json ]; then git add data/recommendation_followup_alerts.json; fi
-          if [ -f data/flap_launch_seen.json ]; then git add data/flap_launch_seen.json; fi
           if [ -f data/wallets.jsonl ]; then git add data/wallets.jsonl; fi
           if [ -f data/public_wallets_history.jsonl ]; then git add data/public_wallets_history.jsonl; fi
           if [ -f data/x_post_performance.json ]; then git add data/x_post_performance.json; fi
