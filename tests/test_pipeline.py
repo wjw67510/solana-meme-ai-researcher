@@ -577,7 +577,7 @@ class EarlyRadarTests(unittest.TestCase):
             "volume_24h_usd": None,
         })
         self.assertEqual(result["radar_stage"], "NEW_TOKEN_RADAR")
-        self.assertIn("池龄仍未知", result["radar_reasons"][0])
+        self.assertIn("交易池年龄仍未知", result["radar_reasons"][0])
         self.assertIn("不直接推荐", result["radar_reasons"][0])
 
     def test_verified_launch_time_does_not_promote_to_early_active_without_pool_age(self):
