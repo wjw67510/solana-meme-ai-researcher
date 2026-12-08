@@ -48,3 +48,57 @@ class WalletFlowSamplingIdentityRegressionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_global_wallet_flow_budget_rotates_fairly_across_chains_and_tokens(self):
+        from meme_researcher.wallet_flow import select_wallet_flow_scan_targets
+
+        candidates = {
+            chain: [
+                {
+                    "chain": chain,
+                    "token_address": f"{chain}-token-{index}",
+                    "liquidity_usd": 100 - index,
+                }
+                for index in range(3)
+            ]
+            for chain in ("solana", "bsc", "base", "ethereum")
+        }
+
+        first, first_deferred = select_wallet_flow_scan_targets(
+            candidates, request_limit=3, scan_slot=0
+        )
+        second, second_deferred = select_wallet_flow_scan_targets(
+            candidates, request_limit=3, scan_slot=1
+        )
+        third, _ = select_wallet_flow_scan_targets(
+            candidates, request_limit=3, scan_slot=2
+        )
+
+        self.assertEqual([row["chain"] for row in first], ["solana", "bsc", "base"])
+        self.assertEqual(
+            [row["token_address"] for row in first],
+            ["solana-token-0", "bsc-token-0", "base-token-0"],
+        )
+        self.assertEqual([row["chain"] for row in second], ["bsc", "base", "ethereum"])
+        self.assertEqual(
+            [row["token_address"] for row in second],
+            ["bsc-token-1", "base-token-1", "ethereum-token-1"],
+        )
+        self.assertEqual([row["chain"] for row in third], ["base", "ethereum", "solana"])
+        self.assertEqual(len(first_deferred), 9)
+        self.assertEqual(len(second_deferred), 9)
+        self.assertEqual(
+            {row["token_address"] for row in first + first_deferred},
+            {row["token_address"] for rows in candidates.values() for row in rows},
+        )
+
+    def test_global_wallet_flow_scheduler_validates_budgets_and_rotation_slot(self):
+        from meme_researcher.wallet_flow import select_wallet_flow_scan_targets
+
+        with self.assertRaises(ValueError):
+            select_wallet_flow_scan_targets({}, request_limit=0, scan_slot=0)
+        with self.assertRaises(ValueError):
+            select_wallet_flow_scan_targets({}, request_limit=3, scan_slot=-1)
+        with self.assertRaises(ValueError):
+            select_wallet_flow_scan_targets({}, request_limit=True, scan_slot=0)
