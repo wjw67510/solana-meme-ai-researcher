@@ -155,7 +155,7 @@ class HistoryEvidenceValidationTests(unittest.TestCase):
         ]
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "history.jsonl"
-            path.write_text("".join(json.dumps(row) + "\\n" for row in rows), encoding="utf-8")
+            path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
             result = review_history(path, now=now)
         self.assertEqual(result["raw_sample_count"], 2)
         self.assertEqual(result["sample_count"], 1)
