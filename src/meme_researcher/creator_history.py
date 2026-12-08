@@ -22,6 +22,7 @@ def analyze_creator_history(results: list[dict[str, Any]], snapshot_path: Path) 
     malformed_snapshot_rows = 0
     deduplicated_snapshot_observations = 0
     conflicting_snapshot_observations = 0
+    conflicted_creators: set[tuple[str, str]] = set()
     seen_snapshot_observations: set[tuple[str, str, str, str]] = set()
     history_source_status = "missing"
     if snapshot_path.exists():
@@ -80,6 +81,8 @@ def analyze_creator_history(results: list[dict[str, Any]], snapshot_path: Path) 
                 if len(prices) != 1:
                     conflicting_snapshot_observations += 1
                     malformed_snapshot_rows += 1
+                    _, chain, creator, _address = observation_key
+                    conflicted_creators.add((chain, creator))
                     continue
                 _, chain, creator, address = observation_key
                 price = next(iter(prices))
@@ -128,8 +131,10 @@ def analyze_creator_history(results: list[dict[str, Any]], snapshot_path: Path) 
         # Require repeated, independently observed prior launches before applying
         # a creator-level hard block; small samples remain diagnostic only.
         creator_rug_pattern = len(drawdowns) >= 3 and severe_drawdown_count >= 2
+        creator_history_conflicted = creator_key in conflicted_creators
         summary = {
-            "status": "observed" if prior else "no_prior_observed_tokens",
+            "status": "history_conflicted" if creator_history_conflicted else ("observed" if prior else "no_prior_observed_tokens"),
+            "history_conflicted": creator_history_conflicted,
             "chain": chain,
             "creator_address": creator,
             "prior_observed_token_count": len(prior),
@@ -140,6 +145,7 @@ def analyze_creator_history(results: list[dict[str, Any]], snapshot_path: Path) 
             "prior_tokens_with_50pct_observed_drawdown": sum(value <= -50 for value in drawdowns) if drawdowns else None,
             "prior_tokens_with_80pct_observed_drawdown": severe_drawdown_count,
             "drawdown_sample_count": len(drawdowns),
+            "conflicting_snapshot_observations": 1 if creator_history_conflicted else 0,
             "creator_rug_pattern_hard_block": creator_rug_pattern,
             "creator_rug_pattern_rule": "至少3个有多次价格观察的历史代币，且其中至少2个出现观察到的峰值至后续价格回撤达到80%；样本不足只提示，不硬拦截。",
             "note": "回撤按本系统已记录的价格序列从此前观察峰值到后续观察价格计算；未观测到的盘中高低点不会补猜。样本不代表创建者完整发行清单，也不是未来收益预测。",
