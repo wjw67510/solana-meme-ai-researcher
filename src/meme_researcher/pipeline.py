@@ -245,7 +245,8 @@ def _pair_rank_key(item: dict[str, Any]) -> tuple[float, float]:
 def _security_target_rank(item: dict[str, Any], now_ts: float) -> tuple[int, float, float, float]:
     """Rank using an exact, validated pool creation timestamp, never a rounded age field."""
     created_at = _optional_number(item.get("pool_created_at_unix"))
-    age = (now_ts - created_at) / 3600 if created_at is not None and 0 < created_at <= now_ts else None
+    has_pool_identity = bool(str(item.get("pair_address") or "").strip())
+    age = (now_ts - created_at) / 3600 if has_pool_identity and created_at is not None and 0 < created_at <= now_ts else None
     if age is not None and 0.25 <= age <= 2:
         age_priority = 4
     elif age is not None and 0 <= age < 0.25:
