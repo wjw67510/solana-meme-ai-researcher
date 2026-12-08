@@ -32,6 +32,17 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(statuses["Four.Meme"], "cancelled")
         self.assertTrue(any("cancelled" in error for error in errors))
 
+    def test_low_supply_watchlist_is_observation_only_and_uses_exact_addresses(self):
+        from meme_researcher.pipeline import build_supply_scarcity_watchlist
+        rows = [
+            {"chain": "solana", "token_symbol": "SCARCE", "token_address": "MintA", "ave_total_supply": 2_100_000},
+            {"chain": "base", "token_symbol": "HUGE", "token_address": "0x" + "1" * 40, "ave_total_supply": 1_000_000_000},
+            {"chain": "ethereum", "token_symbol": "UNKNOWN", "token_address": "0x" + "2" * 40, "ave_total_supply": None},
+        ]
+        watch = build_supply_scarcity_watchlist(rows)
+        self.assertEqual(len(watch), 1)
+        self.assertEqual(watch[0]["token_address"], "MintA")
+        self.assertIn("仍须通过", watch[0]["watch_status"])
     def test_ave_supply_observations_stay_separate_from_pool_metrics(self):
         from meme_researcher.pipeline import merge_ave_market_fields, build_ave_only_radar_candidate
         merged = merge_ave_market_fields({"sources": ["DexScreener"]}, {
