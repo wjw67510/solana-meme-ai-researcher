@@ -171,8 +171,9 @@ def send_candidate_alerts(
         ):
             continue
         if not isinstance(progress, dict):
+            # Do not create a persisted dedupe entry until at least one message
+            # has actually been acknowledged by Telegram.
             progress = {"detail": False, "address": False}
-            state[key] = progress
         pending.append((key, item, progress))
     if not pending:
         if invalid_identity_count == len(candidates):
@@ -242,6 +243,7 @@ def send_candidate_alerts(
                         "message": result.get("message", "Telegram detail message failed")}
             sent_messages += 1
             progress["detail"] = True
+            state[key] = progress
             if not checkpoint():
                 return {"status": "checkpoint_failed", "sent": sent_tokens, "messages_sent": sent_messages,
                         "message": "Detail delivered but delivery checkpoint could not be saved"}
