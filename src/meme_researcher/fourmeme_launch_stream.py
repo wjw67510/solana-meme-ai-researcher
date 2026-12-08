@@ -151,6 +151,38 @@ def scan_recent_events(state_path: Path, rpc_call=_rpc, max_block_span: int = 12
         return {"status": "up_to_date", "new_tokens": 0, "next_block": from_block, "errors": []}
     logs = _get_logs_adaptive(rpc_call, from_block, to_block)
     rows = [row for log in logs if isinstance(log, dict) and (row := decode_token_create_log(log))]
+
+    # TokenCreate events may expose a zero launchTime. Resolve the actual BNB
+    # block timestamp so downstream early-radar age calculations are usable.
+    block_timestamps: dict[int, int | None] = {}
+    for row in rows:
+        try:
+            existing_timestamp = int(row.get("launch_time") or 0)
+        except (TypeError, ValueError, OverflowError):
+            existing_timestamp = 0
+        if existing_timestamp > 0:
+            continue
+        block_number = int(row.get("block_number") or 0)
+        if block_number <= 0:
+            continue
+        if block_number not in block_timestamps:
+            try:
+                block = rpc_call("eth_getBlockByNumber", [hex(block_number), False])
+                raw_timestamp = block.get("timestamp") if isinstance(block, dict) else None
+                if isinstance(raw_timestamp, str):
+                    timestamp = int(raw_timestamp, 16) if raw_timestamp.lower().startswith("0x") else int(raw_timestamp)
+                elif isinstance(raw_timestamp, (int, float)) and not isinstance(raw_timestamp, bool):
+                    timestamp = int(raw_timestamp)
+                else:
+                    timestamp = 0
+                block_timestamps[block_number] = timestamp if timestamp > 0 else None
+            except (RuntimeError, ValueError, TypeError, OverflowError, TimeoutError, OSError):
+                block_timestamps[block_number] = None
+        timestamp = block_timestamps[block_number]
+        if timestamp is not None:
+            row["launch_time"] = timestamp
+            row["launch_time_source"] = "bsc_block_timestamp"
+
     added = record_events(state, rows)
     state["next_block"] = to_block + 1
     state["last_scan_at"] = int(time.time())
@@ -169,7 +201,14 @@ def scan_recent_events(state_path: Path, rpc_call=_rpc, max_block_span: int = 12
 
 def main() -> int:
     path = Path(os.getenv("FOUR_MEME_STATE_PATH", "data/fourmeme_launch_events.json"))
-    result = scan_recent_events(path)
+    try:
+        # A larger bounded window lets the next scheduled run recover several
+        # missed five-minute scans instead of replaying only the last 1,200 blocks.
+        max_block_span = int(os.getenv("FOUR_MEME_MAX_BLOCK_SPAN", "30000"))
+    except (TypeError, ValueError):
+        max_block_span = 30000
+    max_block_span = min(max(max_block_span, 1200), 50000)
+    result = scan_recent_events(path, max_block_span=max_block_span)
     print(json.dumps(result, ensure_ascii=False))
     return 0
 
