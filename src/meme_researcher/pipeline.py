@@ -1242,7 +1242,7 @@ def render_markdown(report: dict[str, Any]) -> str:
                   f"- Solana直接资金追查：{flow.get('funding_wallets_checked', 0)} / {flow.get('funding_wallet_lookup_cap', 10)} 个钱包",
                   f"- 资金来源查询状态：{(flow.get('funding_wallet_diagnostics') or {}).get('status', 'unknown')}；签名页触顶：{(flow.get('funding_wallet_diagnostics') or {}).get('truncated_signature_pages', 0)}；RPC查询失败：{(flow.get('funding_wallet_diagnostics') or {}).get('signature_lookup_failures', 0) + (flow.get('funding_wallet_diagnostics') or {}).get('transaction_lookup_failures', 0)}",
                   f"- 已核实直接转账边：{(flow.get('funding_wallet_diagnostics') or {}).get('inbound_transfer_edges', 0)}；覆盖声明：{(flow.get('funding_wallet_diagnostics') or {}).get('coverage_status', 'unknown')}",
-                  f"- 交易查询：{(flow.get('funding_wallet_diagnostics') or {}).get('transactions_requested', 0)} 次；无效响应：{(flow.get('funding_wallet_diagnostics') or {}).get('invalid_transaction_responses', 0)}；链上失败交易：{(flow.get('funding_wallet_diagnostics') or {}).get('failed_onchain_transactions', 0)}",
+                  f"- 交易查询：{(flow.get('funding_wallet_diagnostics') or {}).get('transactions_requested', 0)} 次；无效签名行：{(flow.get('funding_wallet_diagnostics') or {}).get('invalid_signature_rows', 0)}；无效签名响应：{(flow.get('funding_wallet_diagnostics') or {}).get('invalid_signature_responses', 0)}；无效交易响应：{(flow.get('funding_wallet_diagnostics') or {}).get('invalid_transaction_responses', 0)}；链上失败交易：{(flow.get('funding_wallet_diagnostics') or {}).get('failed_onchain_transactions', 0)}",
                   f"- 说明：{flow.get('note', '尚未执行')}",
                   "- 前三观察区块的买家只表示较早出现，不等于恶意狙击；创建者关联钱包必须有明确原生币转账证据。", ""])
     cross_wallet = report.get("cross_token_wallet_watch") or {}
