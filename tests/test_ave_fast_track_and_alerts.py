@@ -5,6 +5,7 @@ from unittest.mock import patch
 from meme_researcher.pipeline import (
     enrich_ave_only_candidates,
     send_research_alert_channels,
+    select_security_targets,
 )
 
 
@@ -68,6 +69,43 @@ class AveFastTrackTests(unittest.TestCase):
         result = enrich_ave_only_candidates([candidate])
         fetch_pairs.assert_not_called()
         self.assertEqual(result["attempted"], 0)
+
+
+class SecurityTargetPriorityTests(unittest.TestCase):
+    def test_fresh_active_tokens_beat_old_high_volume_tokens(self):
+        old = {
+            "chain": "solana", "token_address": "OldMint",
+            "pool_age_hours": 48, "liquidity_usd": 9000000,
+            "volume_24h_usd": 90000000,
+        }
+        fresh_active = {
+            "chain": "solana", "token_address": "FreshMint",
+            "pool_age_hours": 0.8, "liquidity_usd": 12000,
+            "volume_24h_usd": 18000,
+            "buys_5m": 12, "sells_5m": 3, "buyers_5m": 9,
+        }
+        selected = select_security_targets([old, fresh_active], per_chain_limit=1)
+        self.assertEqual([row["token_address"] for row in selected], ["FreshMint"])
+
+    def test_security_target_selection_deduplicates_token_pools_by_chain_identity(self):
+        older_pool = {
+            "chain": "base", "token_address": "0x" + "a" * 40,
+            "pool_age_hours": 5, "liquidity_usd": 1000000,
+            "volume_24h_usd": 2000000,
+        }
+        fresh_pool = {
+            "chain": "base", "token_address": ("0x" + "A" * 40),
+            "pool_age_hours": 0.5, "liquidity_usd": 25000,
+            "volume_24h_usd": 50000,
+            "buys_15m": 12, "sells_15m": 5, "buyers_15m": 8,
+        }
+        selected = select_security_targets([older_pool, fresh_pool], per_chain_limit=5)
+        self.assertEqual(len(selected), 1)
+        self.assertIs(selected[0], fresh_pool)
+
+    def test_security_target_limits_are_validated(self):
+        with self.assertRaises(ValueError):
+            select_security_targets([], per_chain_limit=0)
 
 
 class ResearchAlertChannelTests(unittest.TestCase):
