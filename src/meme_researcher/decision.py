@@ -50,6 +50,25 @@ def _invalid_numeric_observations(x: dict[str, Any]) -> list[str]:
         number = _finite_number(raw)
         if number is None or number < 0:
             blockers.append(f"数据质量硬拦截：{label}数值无效或为负数，不能用于推荐")
+    integer_count_fields = {
+        "buys_24h": "24小时买入笔数",
+        "sells_24h": "24小时卖出笔数",
+        "buys_5m": "5分钟买入笔数",
+        "sells_5m": "5分钟卖出笔数",
+        "buyers_5m": "5分钟独立买家数",
+        "sellers_5m": "5分钟独立卖家数",
+        "buys_15m": "15分钟买入笔数",
+        "sells_15m": "15分钟卖出笔数",
+        "buyers_15m": "15分钟独立买家数",
+        "sellers_15m": "15分钟独立卖家数",
+    }
+    for key, label in integer_count_fields.items():
+        raw = x.get(key)
+        if raw is None:
+            continue
+        number = _finite_number(raw)
+        if number is None or number < 0 or not number.is_integer():
+            blockers.append(f"数据质量硬拦截：{label}数值无效（笔数/人数必须为非负整数），不能用于推荐")
     for key, label in (
         ("price_change_5m_pct", "5分钟价格变化"),
         ("price_change_15m_pct", "15分钟价格变化"),
