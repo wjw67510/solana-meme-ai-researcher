@@ -1063,7 +1063,8 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "max_pools_per_chain": 3,
         "funding_wallets_checked": funding_wallets_checked,
         "funding_wallet_lookup_cap": funding_wallet_lookup_cap,
-        "note": "每条链最多对流动性排名前三且池龄不超过2小时的池读取公开成交；每轮最多追查10个Solana早期买家钱包的直接SOL转账；首批观察买家不是恶意狙击证明。",
+        "coverage_attestation_status": "unattested_recent_trades_sample" if wallet_flow_checked else "not_observed",
+        "note": "每条链最多对流动性排名前三且池龄不超过2小时的池读取公开近期成交；GeckoTerminal近期成交接口未提供完整五分钟窗口覆盖证明，因此即使同时观察到买卖，也只标记为样本，不作为完整成交覆盖或放行严格推荐的依据。每轮最多追查10个Solana早期买家钱包的直接SOL转账；首批观察买家不是恶意狙击证明。",
     }
 
     # Multi-provider security pass: AVE is optional enrichment, never a single point of failure.
@@ -1478,6 +1479,7 @@ def render_markdown(report: dict[str, Any]) -> str:
                   f"- 实际请求/成功/失败：{flow.get('pool_trade_feeds_requested', '未知')}/{flow.get('pool_trade_feeds_successful', flow.get('pool_trade_feeds_checked', '未知'))}/{flow.get('pool_trade_feeds_failed', '未知')} 个",
                   f"- 因请求预算跳过：{flow.get('pool_trade_feeds_skipped_by_request_budget', '未知')} 个；因429限流跳过：{flow.get('pool_trade_feeds_skipped_after_rate_limit', 0)} 个",
                   f"- 本轮状态：{flow.get('status', 'unknown')}；发现可验证买家钱包的交易池：{flow.get('pools_with_verified_buy_wallets', 0)} 个",
+                  f"- 成交覆盖证明：{flow.get('coverage_attestation_status', 'unknown')}；近期样本不等于完整窗口。",
                   f"- 数据源错误：{flow.get('provider_errors', 0)}",
                   f"- Solana直接资金追查：{flow.get('funding_wallets_checked', 0)} / {flow.get('funding_wallet_lookup_cap', 10)} 个钱包",
                   f"- 说明：{flow.get('note', '尚未执行')}",
@@ -1553,6 +1555,10 @@ def render_markdown(report: dict[str, Any]) -> str:
             )
         lines.append("")
     for candidate in decisions.get("top_candidates", []):
+        mention_quality = candidate.get("x_mention_quality") if isinstance(candidate.get("x_mention_quality"), dict) else {}
+        mention_count = candidate.get("x_mention_count")
+        mention_count_label = "未知" if mention_count is None else str(mention_count)
+        mention_source_status = mention_quality.get("source_status") or "unknown"
         lines.extend([
             f"### [{candidate.get('chain', 'solana')}] {candidate.get('token_symbol')}（{candidate.get('token_name')}）",
             f"- 合约地址：{candidate.get('token_address')}",
@@ -1575,7 +1581,7 @@ def render_markdown(report: dict[str, Any]) -> str:
             f"- 多源安全状态：{candidate.get('security_provider_results') or '未知'}；风险信号：{'；'.join(candidate.get('ave_risk_flags') or []) or '未观察到已知风险标记（不代表安全）'}",
             f"- LP锁仓证据（GoPlus）：{(candidate.get('goplus_lp_holder_analysis') or {}).get('locked_lp_share_pct', '未知')}%；可识别LP持有人 {(candidate.get('goplus_lp_holder_analysis') or {}).get('lock_coverage_rows', 0)}/{(candidate.get('goplus_lp_holder_analysis') or {}).get('rows', 0)} 条；说明：{(candidate.get('goplus_lp_holder_analysis') or {}).get('note', '未提供LP持有人明细')}",
             f"- 社交资料：{candidate.get('social_status')}；X：{candidate.get('x_url') or '未提供'}；Telegram：{candidate.get('telegram_url') or '未提供'}；官网：{candidate.get('website_url') or '未提供'}",
-            f"- X 监控提及：{candidate.get('x_mention_count', 0)} 个监控账号按完整合约地址提及；账号={', '.join(candidate.get('x_mention_accounts') or []) or '暂无'}；状态={candidate.get('x_mention_status', '未查询')}；仅观察，不加推荐分",
+            f"- X 监控提及：{mention_count_label} 个监控账号按完整合约地址提及；来源状态={mention_source_status}；账号={', '.join(candidate.get('x_mention_accounts') or []) or '暂无'}；状态={candidate.get('x_mention_status', '未查询')}；仅观察，不加推荐分",
             f"- X粉丝数：{candidate.get('x_followers_status')}；创建者历史：{candidate.get('creator_history_status')}；历史摘要：{candidate.get('creator_history') or '未知'}",
             f"- 推广/社区：Boost={candidate.get('dexscreener_boosted', False)}；社区接管={candidate.get('community_takeover', False)}；备注：{'；'.join(candidate.get('research_notes') or []) or '暂无'}",
             f"- GMGN 5分钟热度：上榜={candidate.get('gmgn_trending', False)}；排名={candidate.get('gmgn_rank', '未知')}；Smart Degen={candidate.get('gmgn_smart_degen_count', '未知')}；KOL={candidate.get('gmgn_renowned_count', '未知')}",
