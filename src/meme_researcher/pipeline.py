@@ -393,7 +393,7 @@ def enrich_ave_only_candidates(
                     if token_identity(chain, base) != identity:
                         continue
                     analyzed = analyze_pair(pair, chain)
-                    if token_identity(chain, analyzed.get("chain"),) == identity:
+                    if token_identity(analyzed.get("chain"), analyzed.get("token_address")) == identity:
                         matching.append(analyzed)
                 if not matching:
                     candidate["ave_market_crosscheck_status"] = "no_matching_live_pool"
