@@ -127,28 +127,58 @@ def send_supply_scarcity_alerts(
             continue
         if row.get("supply_source") != "AVE":
             continue
+        # Tokenized equities are not Meme launches and nominal supply is meaningless
+        # across different token denominations. Exclude known equity wrappers here.
+        symbol = str(row.get("token_symbol") or "").strip().upper()
+        name = str(row.get("token_name") or "").strip().lower()
+        equity_symbols = {
+            "AAPL", "MSFT", "TSLA", "NVDA", "AMZN", "META", "GOOGL",
+            "GOOG", "PLTR", "MSTR", "COIN", "HOOD", "AMD", "NFLX",
+            "MU", "SNDK", "ORCL", "AVGO", "INTC", "QQQ", "SPY",
+        }
+        if (
+            symbol in equity_symbols
+            or symbol.endswith("C") and symbol[:-1] in equity_symbols
+            or any(term in name for term in ("tokenized stock", "tokenized equity", "stock token", "equity token"))
+            or (chain == "base" and address.lower().startswith("0xb200000000000000000000"))
+        ):
+            continue
         key = f"{chain}:{normalize_chain_address(chain, address)}"
         if key not in state:
             pending.append((key, row, supply))
     if not pending:
         return {"status": "already_sent_or_no_supply_candidates", "sent": 0}
+    def display_number(value: Any, suffix: str = "") -> str:
+        try:
+            number = float(value)
+            if not math.isfinite(number):
+                return "未知"
+            return f"{number:,.2f}{suffix}"
+        except (TypeError, ValueError, OverflowError):
+            return "未知"
+
     lines = [
-        "⚠️ 发现低供应量代币｜优先观察，不是买入指令",
+        "🐶【低供应量观察｜不是买入信号】",
         f"扫描时间：{report.get('generated_at', '未知')}",
-        "以下代币总供应量不高于2,100万枚参考线：",
+        f"符合初筛的 Meme 候选：{min(len(pending), 8)} 个",
+        "说明：币量少只作参考，不能单独判断它会涨。",
         "",
     ]
-    for _key, row, supply in pending[:8]:
+    for index, (_key, row, supply) in enumerate(pending[:8], 1):
+        mintable = row.get("supply_mintable")
+        mint_text = "有增发权限" if mintable is True else "未发现增发权限" if mintable is False else "权限未知"
         lines.extend([
-            f"[{str(row.get('chain') or '').upper()}] {row.get('token_symbol') or '未知'} 总量={supply:g}",
-            f"流通量={row.get('circulating_supply', '未知')}；流通比例={row.get('circulating_supply_pct', '未知')}%",
-            f"增发权限={row.get('supply_mintable', '未知')}；市值={row.get('market_cap_usd', '未知')}；FDV={row.get('fdv_usd', '未知')}",
-            f"合约：{row.get('token_address')}",
-            "结论：低供应量观察；仍需通过全部安全、流动性和真实买盘门槛。",
+            f"{index}. {row.get('token_symbol') or '未知代币'}（{str(row.get('chain') or '').upper()}）",
+            f"总发行量：{display_number(supply)} 枚",
+            f"目前流通：{display_number(row.get('circulating_supply'))} 枚（{display_number(row.get('circulating_supply_pct'), '%')}）",
+            f"市值：{display_number(row.get('market_cap_usd'), ' 美元')}｜完全稀释估值：{display_number(row.get('fdv_usd'), ' 美元')}",
+            f"增发情况：{mint_text}",
+            f"合约地址：{row.get('token_address')}",
+            "当前结论：只进入观察名单；安全、流动性和真实买盘未全部确认前，不建议买入。",
             "",
         ])
-    lines.append("注意：供应单位不能跨代币直接比较；币量少不代表价格便宜或项目安全。")
-    result = _send_text(token, chat_id, "\\n".join(lines)[:3900])
+    lines.append("提醒：不同代币的发行单位不同，不能只按枚数比较稀缺程度。")
+    result = _send_text(token, chat_id, "\n".join(lines)[:3900])
     if result.get("status") == "sent":
         stamp = datetime.now(timezone.utc).isoformat()
         for key, row, supply in pending[:8]:
