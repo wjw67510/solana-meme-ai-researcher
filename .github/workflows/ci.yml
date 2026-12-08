@@ -2,7 +2,7 @@ name: Project checks and AVE-enhanced multi-chain research
 
 on:
   push:
-    branches: ["main", "bootstrap/**", "improve/**", "feature/**"]
+    branches: ["main", "bootstrap/**", "improve/**", "feature/**", "fix/**"]
     paths-ignore:
       # Ignore generated state to avoid a self-triggering research loop.
       # Operator inputs such as data/public_wallets.json still trigger scans.
