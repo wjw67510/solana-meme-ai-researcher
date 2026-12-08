@@ -172,10 +172,6 @@ class EarlyWalletClusterGateTests(unittest.TestCase):
         self.assertEqual(_early_wallet_cluster_blockers({}), [])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
     def test_real_creator_funding_output_blocks_decision_end_to_end(self):
         from meme_researcher.wallet_flow import analyze_early_wallet_flow
 
@@ -248,3 +244,7 @@ if __name__ == "__main__":
         result = assess_token(candidate)
         self.assertEqual(result["trade_action"], "不买")
         self.assertTrue(any("首发狙击集中拦截" in item for item in result["objections"]))
+
+
+if __name__ == "__main__":
+    unittest.main()
