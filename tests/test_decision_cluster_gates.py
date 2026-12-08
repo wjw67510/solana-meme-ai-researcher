@@ -26,16 +26,31 @@ class EarlyWalletClusterGateTests(unittest.TestCase):
     def test_shared_funder_cluster_blocks_an_otherwise_buy_eligible_candidate(self):
         candidate = strong_candidate()
         candidate["wallet_flow"] = {
+            "known_funder_labels": {"project-funder": "project"},
             "wallet_behavior": {
                 "early_buyer_wallets_in_first_5m": 10,
                 "shared_funder_early_buyer_clusters": {
-                    "unknown-funder": ["buyer-a", "buyer-b", "buyer-c"],
+                    "project-funder": ["buyer-a", "buyer-b", "buyer-c"],
                 },
             }
         }
         result = assess_token(candidate)
         self.assertEqual(result["trade_action"], "不买")
         self.assertTrue(any("共同资金来源拦截" in item for item in result["objections"]))
+
+    def test_unclassified_shared_funder_does_not_false_block_an_otherwise_buy_eligible_candidate(self):
+        candidate = strong_candidate()
+        candidate["wallet_flow"] = {
+            "wallet_behavior": {
+                "early_buyer_wallets_in_first_5m": 10,
+                "shared_funder_early_buyer_clusters": {
+                    "unclassified-funder": ["buyer-a", "buyer-b", "buyer-c"],
+                },
+            }
+        }
+        result = assess_token(candidate)
+        self.assertEqual(result["trade_action"], "可考虑买入")
+        self.assertFalse(any("共同资金来源拦截" in item for item in result["objections"]))
 
     def test_known_exchange_funder_does_not_block_an_otherwise_buy_eligible_candidate(self):
         candidate = strong_candidate()
