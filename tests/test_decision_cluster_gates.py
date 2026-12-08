@@ -81,7 +81,7 @@ class EarlyWalletClusterGateTests(unittest.TestCase):
     def test_real_wallet_flow_sniper_ratio_uses_all_first_five_minute_buyers(self):
         def make_flow(buyers):
             rows = [
-                {"timestamp": 1001 + i, "slot": 11 + i, "wallet_address": wallet,
+                {"timestamp": 1001 + i, "slot": 10 + i, "wallet_address": wallet,
                  "side": "buy", "token_delta": 1}
                 for i, wallet in enumerate(buyers)
             ]
