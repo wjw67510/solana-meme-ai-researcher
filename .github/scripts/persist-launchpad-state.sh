@@ -22,6 +22,7 @@ if git diff --cached --quiet; then
 fi
 
 git commit -m "$commit_message"
+run_base_sha="$(git rev-parse HEAD^)"
 
 for attempt in 1 2 3; do
   remote_ref="refs/heads/$target_branch"
@@ -29,9 +30,16 @@ for attempt in 1 2 3; do
 
   # Refuse to create a branch that no longer exists; use fully qualified
   # branch refs so a same-named tag cannot redirect persistence.
-  if ! git ls-remote --exit-code --heads origin "$remote_ref" >/dev/null; then
-    echo "Target branch does not exist on origin: $target_branch" >&2
-    exit 1
+  if git ls-remote --exit-code --heads origin "$remote_ref" >/dev/null; then
+    :
+  else
+    lookup_status=$?
+    if [[ "$lookup_status" -eq 2 ]]; then
+      echo "Target branch does not exist on origin: $target_branch" >&2
+      exit 1
+    fi
+    echo "Remote branch lookup failed on persistence attempt $attempt (exit $lookup_status)" >&2
+    continue
   fi
   if ! git fetch origin "$remote_ref:$tracking_ref"; then
     echo "Fetch failed on persistence attempt $attempt" >&2
@@ -39,6 +47,10 @@ for attempt in 1 2 3; do
   fi
 
   expected_remote_sha="$(git rev-parse "$tracking_ref")"
+  if ! git merge-base --is-ancestor "$run_base_sha" "$tracking_ref"; then
+    echo "Remote branch no longer descends from the workflow checkout; refusing stale state write" >&2
+    exit 1
+  fi
   if ! git rebase "$tracking_ref"; then
     echo "Rebase failed on persistence attempt $attempt" >&2
     git rebase --abort || true
