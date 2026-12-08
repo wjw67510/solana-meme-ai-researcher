@@ -87,16 +87,11 @@ class EarlyWalletClusterGateTests(unittest.TestCase):
             ]
             return analyze_early_wallet_flow(rows, 1000, launch_slot=10)
 
-        concentrated = strong_candidate()
-        concentrated["wallet_flow"] = make_flow(["a", "b", "c", "d", "e"])
-        self.assertEqual(
-            concentrated["wallet_flow"]["sniper_wallets_first_3_slots"], ["a", "b", "c"]
-        )
-        self.assertEqual(assess_token(concentrated)["trade_action"], "不买")
-
-        boundary = strong_candidate()
-        boundary["wallet_flow"] = make_flow(["a", "b", "c", "d", "e", "f", "g"])
-        self.assertEqual(assess_token(boundary)["trade_action"], "不买")
+        # A tiny or incomplete observed cohort must not become a 100% hard veto.
+        for buyers in (["a", "b", "c"], ["a", "b", "c", "d", "e"], ["a", "b", "c", "d", "e", "f", "g"]):
+            candidate = strong_candidate()
+            candidate["wallet_flow"] = make_flow(buyers)
+            self.assertEqual(assess_token(candidate)["trade_action"], "可考虑买入")
 
         dispersed = strong_candidate()
         dispersed["wallet_flow"] = make_flow(["a", "b", "c", "d", "e", "f", "g", "h"])
@@ -104,6 +99,28 @@ class EarlyWalletClusterGateTests(unittest.TestCase):
             dispersed["wallet_flow"]["sniper_wallets_first_3_slots"], ["a", "b", "c"]
         )
         self.assertEqual(assess_token(dispersed)["trade_action"], "可考虑买入")
+
+        # Four distinct buyers packed into the first three actual launch slots
+        # out of eight observed first-five-minute buyers still exceeds 40%.
+        concentrated_rows = [
+            {"timestamp": 1001, "slot": 10, "wallet_address": "a", "side": "buy", "token_delta": 1},
+            {"timestamp": 1002, "slot": 10, "wallet_address": "b", "side": "buy", "token_delta": 1},
+            {"timestamp": 1003, "slot": 11, "wallet_address": "c", "side": "buy", "token_delta": 1},
+            {"timestamp": 1004, "slot": 12, "wallet_address": "d", "side": "buy", "token_delta": 1},
+            *[
+                {"timestamp": 1005 + i, "slot": 13 + i, "wallet_address": wallet, "side": "buy", "token_delta": 1}
+                for i, wallet in enumerate(("e", "f", "g", "h"))
+            ],
+        ]
+        concentrated = strong_candidate()
+        concentrated["wallet_flow"] = analyze_early_wallet_flow(
+            concentrated_rows, 1000, launch_slot=10
+        )
+        self.assertEqual(
+            concentrated["wallet_flow"]["sniper_wallets_first_3_slots"],
+            ["a", "b", "c", "d"],
+        )
+        self.assertEqual(assess_token(concentrated)["trade_action"], "不买")
 
         missing_launch_slot = strong_candidate()
         rows = [
