@@ -77,9 +77,9 @@ class StrictGoldenGateTests(unittest.TestCase):
         self.assertEqual(result["trade_action"], "不买")
         self.assertTrue(any("未完成独立合约风险检查" in item for item in result["objections"]))
 
-    def test_radar_labels_zero_to_three_and_three_to_fifteen_minute_stages(self):
+    def test_radar_labels_zero_to_one_and_one_to_fifteen_minute_stages(self):
         from meme_researcher.decision import classify_radar
-        precheck = classify_radar({"pool_age_hours": 0.02})
+        precheck = classify_radar({"pool_age_hours": 0.01})
         fast = classify_radar({"pool_age_hours": 0.10})
         self.assertEqual(precheck["radar_stage"], "ULTRA_NEW_PRECHECK")
         self.assertEqual(fast["radar_stage"], "FAST_EARLY")
