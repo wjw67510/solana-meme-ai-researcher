@@ -2,10 +2,32 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from datetime import datetime, timezone, timedelta
 from urllib.parse import parse_qs
 from unittest.mock import patch
 
 from meme_researcher.telegram import send_candidate_alerts, send_test_message, _money, _token_links, send_golden_leaderboard, send_growth_alerts
+
+
+
+def _fresh_gecko_pool_fields(age_hours: float) -> dict:
+    now = datetime.now(timezone.utc).timestamp()
+    pool = f"PoolTest{int(age_hours * 1000)}"
+    return {
+        "pair_address": pool,
+        "gecko_pool_identity_verified": True,
+        "gecko_pool_address": pool,
+        "pool_created_at_unix": now - age_hours * 3600,
+        "gecko_observed_at_unix": now,
+    }
+
+
+def _fresh_wallet_flow_observation() -> dict:
+    return {
+        "observation_coverage": {
+            "last_observed_trade_timestamp": datetime.now(timezone.utc).timestamp()
+        }
+    }
 
 
 class TelegramTests(unittest.TestCase):
@@ -510,7 +532,7 @@ class RadarActivityAlertTests(unittest.TestCase):
         from meme_researcher.telegram import send_radar_activity_alerts
 
         row = {
-            "gecko_new_pool": True, "chain": "base", "token_address": "0xearly",
+            "gecko_new_pool": True, **_fresh_gecko_pool_fields(0.08), "chain": "base", "token_address": "0xearly",
             "token_symbol": "EARLY", "token_name": "Early pool",
             "pool_age_hours": 0.08, "token_age_hours": 0.08, "liquidity_usd": 12000,
             "buyers_5m": 8, "buys_5m": 9, "sells_5m": 3,
@@ -536,7 +558,7 @@ class RadarActivityAlertTests(unittest.TestCase):
         from meme_researcher.telegram import send_radar_activity_alerts
 
         row = {
-            "gecko_new_pool": True, "chain": "solana", "token_address": "MintAgeUnknown",
+            "gecko_new_pool": True, **_fresh_gecko_pool_fields(0.5), "chain": "solana", "token_address": "MintAgeUnknown",
             "token_symbol": "AGEUNK", "token_name": "Pool age known",
             "pool_age_hours": 0.5, "token_age_hours": None, "liquidity_usd": 12000,
             "buyers_5m": 5, "buys_5m": 7, "sells_5m": 2,
@@ -561,7 +583,7 @@ class RadarActivityAlertTests(unittest.TestCase):
         from meme_researcher.telegram import send_radar_activity_alerts
 
         row = {
-            "gecko_new_pool": True, "chain": "solana", "token_address": "MintWeak",
+            "gecko_new_pool": True, **_fresh_gecko_pool_fields(0.08), "chain": "solana", "token_address": "MintWeak",
             "token_symbol": "WEAK", "pool_age_hours": 0.0, "token_age_hours": 0.08, "token_age_hours": 0.08, "liquidity_usd": 12000,
             "buyers_5m": 4, "buys_5m": 5, "sells_5m": 4,
         }
@@ -580,7 +602,7 @@ class RadarActivityAlertTests(unittest.TestCase):
         from meme_researcher.telegram import send_radar_activity_alerts
 
         row = {
-            "gecko_new_pool": True, "chain": "bsc", "token_address": "0xabc",
+            "gecko_new_pool": True, **_fresh_gecko_pool_fields(1.0), "chain": "bsc", "token_address": "0xabc",
             "token_symbol": "ALM", "token_name": "Example",
             "pool_age_hours": 1.0, "token_age_hours": 1.0, "liquidity_usd": 12000, "buyers_5m": 2, "buys_5m": 2, "sells_5m": 1,
             "price_change_5m_pct": 12.5, "price_change_15m_pct": 20
@@ -720,8 +742,9 @@ class RadarWalletFlowFallbackTests(unittest.TestCase):
         row = {
             "chain": "solana", "token_address": "MintFromLaunchpad",
             "token_symbol": "FLOW", "token_name": "Launchpad pool",
-            "pool_age_hours": 0.8, "token_age_hours": 0.8, "liquidity_usd": 12000,
-            "wallet_flow": {"windows": {
+            "pool_age_hours": 0.08, "token_age_hours": 0.08, "liquidity_usd": 12000,
+            "pair_address": "LaunchPool", "pool_created_at_unix": datetime.now(timezone.utc).timestamp() - 0.08 * 3600,
+            "wallet_flow": {**_fresh_wallet_flow_observation(), "windows": {
                 "5m": {"independent_buyers": 3, "buy_transactions": 4, "sell_transactions": 1},
                 "15m": {"independent_buyers": 5, "buy_transactions": 8, "sell_transactions": 3},
             }},
@@ -769,6 +792,14 @@ class RadarDataQualityGateTests(unittest.TestCase):
         from unittest.mock import patch
         from meme_researcher.telegram import send_radar_activity_alerts
         env = {"TELEGRAM_BOT_TOKEN": "test", "TELEGRAM_CHAT_ID": "chat"}
+        row = dict(row)
+        flow = row.setdefault("wallet_flow", {})
+        if isinstance(flow, dict):
+            flow.setdefault("observation_coverage", _fresh_wallet_flow_observation()["observation_coverage"])
+        row = dict(row)
+        flow = row.setdefault("wallet_flow", {})
+        if isinstance(flow, dict):
+            flow.setdefault("observation_coverage", _fresh_wallet_flow_observation()["observation_coverage"])
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
             with patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as mocked:
                 result = send_radar_activity_alerts([row], Path(folder) / "radar.json")
@@ -777,7 +808,8 @@ class RadarDataQualityGateTests(unittest.TestCase):
     def _base(self):
         return {
             "chain": "base", "token_address": "0xquality", "token_symbol": "QUALITY",
-            "pool_age_hours": 0.8, "token_age_hours": 0.8, "liquidity_usd": 12000,
+            "pool_age_hours": 0.08, "token_age_hours": 0.08, "liquidity_usd": 12000,
+            "pair_address": "QualityPool", "pool_created_at_unix": datetime.now(timezone.utc).timestamp() - 0.08 * 3600,
             "buyers_5m": 8, "buys_5m": 9, "sells_5m": 3,
             "price_change_5m_pct": 3.0, "price_change_15m_pct": 5.0,
         }
@@ -836,7 +868,8 @@ class RadarIntegratedFlowQualityTests(unittest.TestCase):
     def _base(self):
         return {
             "chain": "base", "token_address": "0xquality-integrated", "token_symbol": "QUALITY",
-            "pool_age_hours": 0.8, "token_age_hours": 0.8, "liquidity_usd": 12000,
+            "pool_age_hours": 0.08, "token_age_hours": 0.08, "liquidity_usd": 12000,
+            "pair_address": "QualityIntegratedPool", "pool_created_at_unix": datetime.now(timezone.utc).timestamp() - 0.08 * 3600,
             "buyers_5m": 8, "buys_5m": 9, "sells_5m": 3,
             "price_change_5m_pct": 3.0, "price_change_15m_pct": 5.0,
             "wallet_flow": {"windows": {"5m": {
