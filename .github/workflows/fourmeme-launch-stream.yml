@@ -13,7 +13,13 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  persistence_safe:
+    if: github.ref_type == 'branch'
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo 'Branch dispatch confirmed'
   scan:
+    if: github.ref_type == 'branch'
     name: Scan TokenManager2 TokenCreate events
     runs-on: ubuntu-latest
     timeout-minutes: 4
