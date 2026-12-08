@@ -32,10 +32,15 @@ class ProviderRateLimitTests(unittest.TestCase):
         self.assertEqual(merged["pool_age_hours"], 0.5)
         self.assertEqual(set(merged["sources"]), {"DexScreener", "GeckoTerminal"})
 
-    def test_gecko_explicit_metrics_can_update_existing_market_data(self):
-        existing = {"sources": ["DexScreener"], "buyers_5m": 4}
-        merged = merge_gecko_market_fields(existing, {"buyers_5m": 9})
-        self.assertEqual(merged["buyers_5m"], 9)
+    def test_gecko_explicit_metrics_require_exact_pair_identity(self):
+        existing = {"chain": "base", "pair_address": "0x" + "2" * 40,
+                    "sources": ["DexScreener"], "buyers_5m": 4}
+        mismatched = merge_gecko_market_fields(existing.copy(), {"chain": "base",
+            "pair_address": "0x" + "3" * 40, "buyers_5m": 9})
+        self.assertEqual(mismatched["buyers_5m"], 4)
+        matched = merge_gecko_market_fields(existing.copy(), {"chain": "base",
+            "pair_address": ("0x" + "2" * 40).upper(), "buyers_5m": 9})
+        self.assertEqual(matched["buyers_5m"], 9)
 
     def test_only_explicit_http_429_opens_gecko_circuit(self):
         rate_limited = HTTPError("https://api.geckoterminal.com", 429, "Too Many Requests", {}, None)
