@@ -60,6 +60,23 @@ class EarlyWalletFlowTests(unittest.TestCase):
         self.assertEqual(result["creator_funded_wallets"], ["A", "B"])
         self.assertEqual(result["shared_funder_clusters"], {"CREATOR": ["A", "B"], "FUNDER": ["C", "D"]})
 
+    def test_creator_funding_evm_case_normalizes_to_buyer_identity_and_later_sell(self):
+        wallet = "0x" + "a" * 40
+        transfer_destination = "0x" + "A" * 40
+        rows = [
+            {"timestamp": 1001, "wallet_address": wallet, "side": "buy", "token_delta": 100,
+             "native_transfers": [{"source": "0x" + "b" * 40,
+                 "destination": transfer_destination, "amount": 0.5,
+                 "timestamp": 1000, "signature": "evm-funding"}]},
+            {"timestamp": 1300, "wallet_address": wallet, "side": "sell", "token_delta": 30},
+        ]
+        creator = "0x" + "B" * 40
+        result = analyze_early_wallet_flow(rows, 1000, creator_wallet=creator)
+        behavior = result["wallet_behavior"]
+        self.assertEqual(result["creator_funded_wallets"], [wallet])
+        self.assertEqual(behavior["creator_funded_early_buyers"], [wallet])
+        self.assertEqual(behavior["creator_funded_early_buyers_that_sold"], [wallet])
+
     def test_creator_funded_early_buyers_who_later_sell_are_identified_by_direct_transfer(self):
         rows = [
             {"timestamp": 1001, "wallet_address": "A", "side": "buy", "token_delta": 100,
@@ -336,7 +353,7 @@ class EarlyWalletFlowTests(unittest.TestCase):
             {"timestamp": 1004, "wallet_address": "D", "side": "sell", "token_delta": 40},
             {"timestamp": 1005, "wallet_address": "E", "side": "sell", "token_delta": 10},
         ]
-        quality = analyze_early_wallet_flow(rows, 1000)["flow_quality"]
+        quality = analyze_early_wallet_flow(rows, 1000, feed_coverage_complete=True)["flow_quality"]
         self.assertEqual(quality["status"], "SELL_PRESSURE")
         self.assertEqual(quality["buy_sell_amount_ratio_5m"], 0.5)
         self.assertTrue(quality["evidence_complete"])
@@ -361,7 +378,7 @@ class EarlyWalletFlowTests(unittest.TestCase):
             {"timestamp": 1003, "wallet_address": "C", "side": "buy", "token_delta": 10},
             {"timestamp": 1004, "wallet_address": "D", "side": "sell", "token_delta": 5},
         ]
-        quality = analyze_early_wallet_flow(rows, 1000)["flow_quality"]
+        quality = analyze_early_wallet_flow(rows, 1000, feed_coverage_complete=True)["flow_quality"]
         self.assertEqual(quality["status"], "CONCENTRATED_BUYS")
         self.assertEqual(quality["top_buyer_token_share_5m_pct"], 81.82)
 
@@ -585,6 +602,29 @@ class SwapEventDeduplicationTests(unittest.TestCase):
         ], 1000)
         self.assertEqual(result["creator_sell_monitoring"]["status"], "creator_wallet_missing")
         self.assertIsNone(result["creator_sell_monitoring"]["first_sell_latency_seconds"])
+
+    def test_recent_two_sided_sample_is_not_claimed_complete_without_provider_attestation(self):
+        rows = [
+            {"timestamp": 1001, "slot": 1, "wallet_address": "A", "side": "buy", "token_delta": 10},
+            {"timestamp": 1002, "slot": 2, "wallet_address": "B", "side": "sell", "token_delta": 2},
+        ]
+        unknown = analyze_early_wallet_flow(rows, 1000)
+        self.assertTrue(unknown["flow_quality"]["two_sided_observed"])
+        self.assertFalse(unknown["flow_quality"]["evidence_complete"])
+        self.assertEqual(unknown["flow_quality"]["feed_coverage_status"], "unknown_recent_feed_may_be_truncated")
+        attested = analyze_early_wallet_flow(rows, 1000, feed_coverage_complete=True)
+        self.assertTrue(attested["flow_quality"]["evidence_complete"])
+
+    def test_creator_sell_matching_normalizes_evm_case_but_not_base58_case(self):
+        evm = analyze_early_wallet_flow([
+            {"timestamp": 1001, "wallet_address": "0x" + "a" * 40, "side": "sell", "token_delta": 1},
+        ], 1000, creator_wallet="0x" + "A" * 40)
+        self.assertEqual(evm["wallet_behavior"]["creator_sell_status"], "observed")
+        solana = analyze_early_wallet_flow([
+            {"timestamp": 1001, "wallet_address": "WalletCase", "side": "sell", "token_delta": 1},
+        ], 1000, creator_wallet="walletcase")
+        self.assertEqual(solana["wallet_behavior"]["creator_sell_status"], "no_creator_sell_in_observed_feed")
+
 
 if __name__ == "__main__":
     unittest.main()
