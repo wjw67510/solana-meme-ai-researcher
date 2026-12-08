@@ -2026,7 +2026,7 @@ def render_markdown(report: dict[str, Any]) -> str:
             lines.append(f"- {horizon}：样本 {stats.get('sample_count', 0)}；平均 {avg if avg is not None else '待积累'}%；中位数 {med if med is not None else '待积累'}%；上涨样本 {rate if rate is not None else '待积累'}%")
         lines.append("")
     review = report.get("historical_review", {})
-    lines.extend(["", "## Historical forward review", "", f"- Valid forward samples: {review.get('sample_count', 0)}", f"- Average next-snapshot price change: {review.get('average_forward_return_pct')}", f"- Positive sample rate: {review.get('positive_rate_pct')}", f"- Note: {review.get('note', '尚无足够连续快照')}"])
+    lines.extend(["", "## Historical forward review", "", f"- Valid forward samples: {review.get('sample_count', 0)}", f"- Raw matched samples: {review.get('raw_sample_count', review.get('sample_count', 0))}", f"- Extreme jumps excluded (>10000%): {review.get('excluded_extreme_count', 0)}", f"- Average next-snapshot price change (filtered): {review.get('average_forward_return_pct')}", f"- Median next-snapshot price change: {review.get('median_forward_return_pct')}", f"- Positive sample rate (filtered): {review.get('positive_rate_pct')}", f"- Note: {review.get('note', '尚无足够连续快照')}"])
     if not report["results"]:
         lines.append("| 暂无可用数据 | - | - | - | - | 请检查数据源或稍后重试 |")
     if report["errors"]:
