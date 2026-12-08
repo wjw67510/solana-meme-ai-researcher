@@ -1,0 +1,48 @@
+import re
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+WORKFLOWS = {
+    ".github/workflows/fourmeme-launch-stream.yml": "data/fourmeme_launch_events.json",
+    ".github/workflows/genius-launch-stream.yml": "data/genius_launch_events.json",
+    ".github/workflows/solana-launch-stream.yml": "data/solana_launch_events.json",
+    ".github/workflows/zora-launch-stream.yml": "data/zora_launch_events.json",
+}
+
+
+class LaunchStreamWorkflowQueueTests(unittest.TestCase):
+    def test_launch_ledgers_have_independent_bounded_queues(self):
+        groups = []
+        for workflow in WORKFLOWS:
+            with self.subTest(workflow=workflow):
+                content = (ROOT / workflow).read_text(encoding="utf-8")
+                match = re.search(r"(?m)^  group: (.+)$", content)
+                self.assertIsNotNone(match)
+                groups.append(match.group(1).strip())
+                self.assertIn("  cancel-in-progress: false", content)
+                self.assertIn("  queue: max", content)
+        self.assertEqual(len(groups), len(set(group.lower() for group in groups)))
+
+    def test_all_launch_ledgers_persist_state_even_after_scan_failure(self):
+        for workflow, state_file in WORKFLOWS.items():
+            with self.subTest(workflow=workflow):
+                content = (ROOT / workflow).read_text(encoding="utf-8")
+                self.assertRegex(content, r"(?m)^      - name: Persist .+\n        if: always\(\)")
+                self.assertIn(".github/scripts/persist-launchpad-state.sh", content)
+                self.assertIn(state_file, content)
+
+    def test_shared_persistence_script_retries_safely_and_rejects_stale_writes(self):
+        script = (ROOT / ".github/scripts/persist-launchpad-state.sh").read_text(encoding="utf-8")
+        self.assertIn("for attempt in 1 2 3; do", script)
+        self.assertIn("git fetch origin", script)
+        self.assertIn("git merge-base --is-ancestor", script)
+        self.assertIn("git rebase", script)
+        self.assertIn("--force-with-lease=", script)
+        self.assertIn("Target branch does not exist", script)
+        self.assertIn("refusing stale state write", script)
+
+
+if __name__ == "__main__":
+    unittest.main()
