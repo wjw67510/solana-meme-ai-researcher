@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import unicodedata
 from datetime import datetime, timezone, timedelta
 from html import escape
 from pathlib import Path
@@ -284,15 +285,38 @@ def send_recommendation_followup_alerts(
     return {"status": "sent" if sent else "already_sent", "sent": sent}
 
 
+def _safe_diagnostic_count(value: Any) -> int:
+    """Convert only finite, non-negative integral counters; malformed values stay zero."""
+    if isinstance(value, bool):
+        return 0
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+    if not math.isfinite(number) or number < 0 or not number.is_integer():
+        return 0
+    return int(number)
+
+
+def _single_line_untrusted(value: Any, limit: int = 180) -> str:
+    """Keep provider-controlled values on one line and strip Unicode control characters."""
+    raw = str(value if value is not None else "")
+    safe = "".join(char for char in raw if not unicodedata.category(char).startswith("C"))
+    return " ".join(safe.split())[:max(1, limit)]
+
+
 def send_no_recommendation_digest(report: dict[str, Any], state_path: Path, cooldown_hours: int = 6) -> dict[str, Any]:
-    """Send a rate-limited explanation when strict recommendation gates produce no picks."""
+    """Send a rate-limited, sanitized explanation when strict gates produce no picks."""
     token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
     if not token or not chat_id:
         return {"status": "not_configured", "sent": 0}
-    summary = report.get("decision_summary") or {}
+    report = report if isinstance(report, dict) else {}
+    summary = report.get("decision_summary")
+    summary = summary if isinstance(summary, dict) else {}
     if summary.get("top_candidates"):
         return {"status": "not_needed", "sent": 0}
+
     try:
         state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
         if not isinstance(state, dict):
@@ -306,14 +330,19 @@ def send_no_recommendation_digest(report: dict[str, Any], state_path: Path, cool
             previous = datetime.fromisoformat(str(last_sent).replace("Z", "+00:00"))
             if previous.tzinfo is None:
                 previous = previous.replace(tzinfo=timezone.utc)
-            if (now - previous).total_seconds() < max(1, cooldown_hours) * 3600:
+            elapsed = (now - previous.astimezone(timezone.utc)).total_seconds()
+            cooldown = max(1, _safe_diagnostic_count(cooldown_hours) or 6)
+            if 0 <= elapsed < cooldown * 3600:
                 return {"status": "cooldown", "sent": 0, "last_sent_at": last_sent}
         except (TypeError, ValueError, OverflowError):
             pass
 
-    by_chain = summary.get("by_chain") or {}
-    diagnostics = summary.get("diagnostics") or {}
-    near = list(summary.get("near_misses") or [])
+    by_chain = summary.get("by_chain")
+    by_chain = by_chain if isinstance(by_chain, dict) else {}
+    diagnostics = summary.get("diagnostics")
+    diagnostics = diagnostics if isinstance(diagnostics, dict) else {}
+    raw_near = summary.get("near_misses")
+    near = [item for item in raw_near if isinstance(item, dict)] if isinstance(raw_near, list) else []
     if not diagnostics and by_chain:
         totals = {
             "analyzed_count": 0, "security_checked_count": 0,
@@ -324,13 +353,20 @@ def send_no_recommendation_digest(report: dict[str, Any], state_path: Path, cool
         for chain_data in by_chain.values():
             if not isinstance(chain_data, dict):
                 continue
-            chain_diag = chain_data.get("diagnostics") or {}
+            chain_diag = chain_data.get("diagnostics")
+            chain_diag = chain_diag if isinstance(chain_diag, dict) else {}
             for key in totals:
-                totals[key] += int(chain_diag.get(key) or 0)
-            for blocker in chain_diag.get("top_blockers") or []:
-                reason = str(blocker.get("reason") or "未知原因")
-                blocker_totals[reason] = blocker_totals.get(reason, 0) + int(blocker.get("count") or 0)
-            near.extend(chain_data.get("near_misses") or [])
+                totals[key] += _safe_diagnostic_count(chain_diag.get(key))
+            raw_blockers = chain_diag.get("top_blockers")
+            if isinstance(raw_blockers, list):
+                for blocker in raw_blockers:
+                    if not isinstance(blocker, dict):
+                        continue
+                    reason = _single_line_untrusted(blocker.get("reason") or "未知原因", 180)
+                    blocker_totals[reason] = blocker_totals.get(reason, 0) + _safe_diagnostic_count(blocker.get("count"))
+            chain_near = chain_data.get("near_misses")
+            if isinstance(chain_near, list):
+                near.extend(item for item in chain_near if isinstance(item, dict))
         diagnostics = {
             **totals,
             "security_complete_count": max(0, totals["security_checked_count"] - totals["security_incomplete_count"]),
@@ -339,47 +375,76 @@ def send_no_recommendation_digest(report: dict[str, Any], state_path: Path, cool
                 for reason, count in sorted(blocker_totals.items(), key=lambda item: item[1], reverse=True)
             ],
         }
-    if "security_complete_count" not in diagnostics:
-        diagnostics["security_complete_count"] = max(
-            0, int(diagnostics.get("security_checked_count") or 0)
-            - int(diagnostics.get("security_incomplete_count") or 0)
-        )
-    near.sort(key=lambda item: (item.get("gem_score") or 0, item.get("research_score") or 0), reverse=True)
+
+    checked = _safe_diagnostic_count(diagnostics.get("security_checked_count"))
+    incomplete = _safe_diagnostic_count(diagnostics.get("security_incomplete_count"))
+    diagnostics.setdefault("security_complete_count", max(0, checked - incomplete))
+    blockers = diagnostics.get("top_blockers")
+    blockers = [item for item in blockers if isinstance(item, dict)] if isinstance(blockers, list) else []
+    near.sort(
+        key=lambda item: (
+            _safe_diagnostic_count(item.get("gem_score")),
+            _safe_diagnostic_count(item.get("research_score")),
+        ),
+        reverse=True,
+    )
     lines = [
         "🧭 扫描诊断｜本轮暂无严格推荐",
-        f"扫描时间：{report.get('generated_at') or now.isoformat()}",
-        f"本轮分析：{diagnostics.get('analyzed_count', report.get('analyzed_tokens', 0))} 个代币",
-        f"安全检查：已检查 {diagnostics.get('security_checked_count', 0)}｜完整 {diagnostics.get('security_complete_count', 0)}｜未检查 {diagnostics.get('security_not_checked_count', 0)}",
-        f"短线买盘数据：{diagnostics.get('short_window_data_count', 0)} 个有数据，{diagnostics.get('short_window_positive_count', 0)} 个达到观察阈值",
+        f"扫描时间：{_single_line_untrusted(report.get('generated_at') or now.isoformat(), 48)}",
+        f"本轮分析：{_safe_diagnostic_count(diagnostics.get('analyzed_count') if diagnostics.get('analyzed_count') is not None else report.get('analyzed_tokens'))} 个代币",
+        f"安全检查：已检查 {_safe_diagnostic_count(diagnostics.get('security_checked_count'))}｜完整 {_safe_diagnostic_count(diagnostics.get('security_complete_count'))}｜未检查 {_safe_diagnostic_count(diagnostics.get('security_not_checked_count'))}",
+        f"短线买盘数据：{_safe_diagnostic_count(diagnostics.get('short_window_data_count'))} 个有数据，{_safe_diagnostic_count(diagnostics.get('short_window_positive_count'))} 个达到观察阈值",
         "",
         "主要拦截原因：",
     ]
-    blockers = diagnostics.get("top_blockers") or []
     if blockers:
-        lines.extend(f"• {item.get('reason', '未知原因')} ×{item.get('count', 0)}" for item in blockers[:5])
+        lines.extend(
+            f"• {_single_line_untrusted(item.get('reason') or '未知原因', 120)} ×{_safe_diagnostic_count(item.get('count'))}"
+            for item in blockers[:5]
+        )
     else:
         lines.append("• 暂无可用拦截统计")
     if near:
         lines.extend(["", "接近观察门槛（仅雷达，不是推荐）："])
         for item in near[:3]:
+            chain = _single_line_untrusted(item.get("chain") or "?", 16)
+            symbol = _single_line_untrusted(item.get("token_symbol") or "N/A", 32)
+            score = _single_line_untrusted(item.get("gem_score", "?"), 16)
+            liquidity_raw = item.get("liquidity_usd")
+            liquidity = _money(liquidity_raw)
+            if isinstance(liquidity_raw, bool):
+                liquidity = "暂无数据"
+            try:
+                liquidity_number = float(liquidity_raw)
+                if not math.isfinite(liquidity_number) or liquidity_number < 0:
+                    liquidity = "暂无数据"
+            except (TypeError, ValueError, OverflowError):
+                liquidity = "暂无数据"
+            raw_reasons = item.get("blockers")
+            reasons = raw_reasons if isinstance(raw_reasons, list) else []
             lines.append(
-                f"• {item.get('chain', '?')} ${item.get('token_symbol', 'N/A')}｜分数 {item.get('gem_score', '?')}｜"
-                f"流动性 {_money(item.get('liquidity_usd'))}｜拦截：{'；'.join(item.get('blockers') or [])[:180]}"
+                f"• {chain} ${symbol}｜分数 {score}｜流动性 {liquidity}｜拦截："
+                f"{_single_line_untrusted('；'.join(str(value) for value in reasons), 180)}"
             )
-            if item.get("token_address"):
-                lines.append(f"  合约：{item['token_address']}")
-    errors = report.get("errors") or []
-    if errors:
-        lines.extend(["", "数据源异常："] + [f"• {str(error)[:180]}" for error in errors[:3]])
+            address = item.get("token_address")
+            if address:
+                lines.append(f"  合约：{_single_line_untrusted(address, 96)}")
+    errors = report.get("errors")
+    if isinstance(errors, list) and errors:
+        lines.extend(["", "数据源异常："] + [f"• {_single_line_untrusted(error, 180)}" for error in errors[:3]])
     lines.extend(["", "说明：未通过完整安全与买盘验证的币不会冒充金狗推荐；观察名单不代表安全或买入建议。"])
     result = _send_text(token, chat_id, "\n".join(lines)[:3900])
     if result.get("status") != "sent":
         return {"status": "send_failed", "sent": 0, "message": result.get("message", "Telegram send failed")}
     state["last_sent_at"] = now.isoformat()
     state["last_status"] = "no_strict_candidates"
-    state_path.parent.mkdir(parents=True, exist_ok=True)
-    state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    try:
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    except OSError:
+        return {"status": "sent_state_persist_failed", "sent": 1}
     return {"status": "sent", "sent": 1}
+
 
 
 def _money(value: Any) -> str:
