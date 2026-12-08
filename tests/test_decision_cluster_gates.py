@@ -79,6 +79,7 @@ class EarlyWalletClusterGateTests(unittest.TestCase):
     def test_shared_funder_cluster_of_three_early_buyers_is_blocked(self):
         candidate = {
             "wallet_flow": {
+                "known_funder_labels": {"funder": "project"},
                 "wallet_behavior": {
                     "early_buyer_wallets_in_first_5m": 10,
                     "shared_funder_early_buyer_clusters": {
@@ -95,6 +96,7 @@ class EarlyWalletClusterGateTests(unittest.TestCase):
     def test_two_wallet_cluster_blocks_only_when_it_is_half_of_early_buyers(self):
         blocked = {
             "wallet_flow": {
+                "known_funder_labels": {"funder": "project"},
                 "wallet_behavior": {
                     "early_buyer_wallets_in_first_5m": 4,
                     "shared_funder_early_buyer_clusters": {"funder": ["a", "b"]},
