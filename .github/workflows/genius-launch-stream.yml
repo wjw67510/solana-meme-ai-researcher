@@ -9,6 +9,7 @@ permissions:
 concurrency:
   group: genius-launch-radar
   cancel-in-progress: false
+  queue: max
 
 jobs:
   scan:
