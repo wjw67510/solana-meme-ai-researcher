@@ -8,16 +8,19 @@ class PipelineTests(unittest.TestCase):
         from meme_researcher.pipeline import select_security_targets
         old_high_volume = {
             "chain": "solana", "token_address": "OLD",
+             "pair_address": "POOL",
             "pool_created_at_unix": 2000000000 - 48 * 3600, "research_score": 99,
             "liquidity_usd": 900000, "volume_24h_usd": 9000000,
         }
         early_lower_volume = {
             "chain": "solana", "token_address": "EARLY",
+             "pair_address": "POOL",
             "pool_created_at_unix": 2000000000 - 1.2 * 3600, "research_score": 20,
             "liquidity_usd": 30000, "volume_24h_usd": 15000,
         }
         very_new = {
             "chain": "solana", "token_address": "TOO_NEW",
+             "pair_address": "POOL",
             "pool_created_at_unix": 2000000000 - 0.05 * 3600, "research_score": 80,
             "liquidity_usd": 200000, "volume_24h_usd": 500000,
         }
@@ -34,7 +37,8 @@ class PipelineTests(unittest.TestCase):
         ]
         now_ts = 2000000000
         rows = [{"chain": "solana", "token_address": name,
-                 "pool_created_at_unix": (now_ts - age * 3600) if age is not None else None,
+                  "pair_address": "POOL",
+            "pool_created_at_unix": (now_ts - age * 3600) if age is not None else None,
                  "research_score": 1, "liquidity_usd": 1, "volume_24h_usd": 1}
                 for name, age in ages]
         selected = select_security_targets(rows, per_chain_limit=20, now_ts=now_ts)
@@ -45,13 +49,17 @@ class PipelineTests(unittest.TestCase):
     def test_security_target_ties_use_research_score_then_liquidity_then_volume(self):
         from meme_researcher.pipeline import select_security_targets
         rows = [
-            {"chain": "solana", "token_address": "LOW_SCORE", "pool_created_at_unix": 2000000000 - 3600,
+            {"chain": "solana", "token_address": "LOW_SCORE",  "pair_address": "POOL",
+            "pool_created_at_unix": 2000000000 - 3600,
              "research_score": 1, "liquidity_usd": 999, "volume_24h_usd": 999},
-            {"chain": "solana", "token_address": "HIGH_SCORE", "pool_created_at_unix": 2000000000 - 3600,
+            {"chain": "solana", "token_address": "HIGH_SCORE",  "pair_address": "POOL",
+            "pool_created_at_unix": 2000000000 - 3600,
              "research_score": 2, "liquidity_usd": 1, "volume_24h_usd": 1},
-            {"chain": "solana", "token_address": "HIGH_LIQ", "pool_created_at_unix": 2000000000 - 3600,
+            {"chain": "solana", "token_address": "HIGH_LIQ",  "pair_address": "POOL",
+            "pool_created_at_unix": 2000000000 - 3600,
              "research_score": 2, "liquidity_usd": 3, "volume_24h_usd": 1},
-            {"chain": "solana", "token_address": "HIGH_VOL", "pool_created_at_unix": 2000000000 - 3600,
+            {"chain": "solana", "token_address": "HIGH_VOL",  "pair_address": "POOL",
+            "pool_created_at_unix": 2000000000 - 3600,
              "research_score": 2, "liquidity_usd": 3, "volume_24h_usd": 4},
         ]
         selected = select_security_targets(rows, per_chain_limit=10, now_ts=2000000000)
@@ -74,11 +82,13 @@ class PipelineTests(unittest.TestCase):
         existing = {
             "chain": "base", "token_address": "0x" + "1" * 40,
             "pair_address": "0x" + "2" * 40, "pool_age_hours": None,
+             "pair_address": "POOL",
             "pool_created_at_unix": None, "sources": ["DexScreener"],
         }
         gecko = {
             "chain": "base", "token_address": "0x" + "1" * 40,
             "pair_address": "0x" + "3" * 40, "pool_age_hours": 0.5,
+             "pair_address": "POOL",
             "pool_created_at_unix": 1790000000, "buyers_5m": 20, "sells_5m": 1,
         }
         merged = merge_gecko_market_fields(existing, gecko)
@@ -94,10 +104,12 @@ class PipelineTests(unittest.TestCase):
         pair = "0x" + "2" * 40
         existing = {"chain": "base", "token_address": "0x" + "1" * 40,
                     "pair_address": pair, "pool_age_hours": None,
-                    "pool_created_at_unix": None, "sources": ["DexScreener"]}
+                     "pair_address": "POOL",
+            "pool_created_at_unix": None, "sources": ["DexScreener"]}
         gecko = {"chain": "base", "token_address": "0x" + "1" * 40,
                  "pair_address": pair.upper(), "pool_age_hours": 0.5,
-                 "pool_created_at_unix": 1790000000, "buyers_5m": 8, "sells_5m": 2}
+                  "pair_address": "POOL",
+            "pool_created_at_unix": 1790000000, "buyers_5m": 8, "sells_5m": 2}
         merged = merge_gecko_market_fields(existing, gecko)
         self.assertEqual(merged["pool_age_hours"], 0.5)
         self.assertEqual(merged["pool_created_at_unix"], 1790000000)
@@ -110,11 +122,14 @@ class PipelineTests(unittest.TestCase):
         now_ts = 2000000000
         rows = [
             {"chain": "solana", "token_address": "IN_WINDOW",
-             "pool_created_at_unix": now_ts - 2 * 3600, "research_score": 1},
+              "pair_address": "POOL",
+            "pool_created_at_unix": now_ts - 2 * 3600, "research_score": 1},
             {"chain": "solana", "token_address": "JUST_OUTSIDE",
-             "pool_created_at_unix": now_ts - (2 * 3600 + 1), "research_score": 999},
+              "pair_address": "POOL",
+            "pool_created_at_unix": now_ts - (2 * 3600 + 1), "research_score": 999},
             {"chain": "solana", "token_address": "FUTURE",
-             "pool_created_at_unix": now_ts + 60, "research_score": 9999},
+              "pair_address": "POOL",
+            "pool_created_at_unix": now_ts + 60, "research_score": 9999},
             {"chain": "solana", "token_address": "NO_TIMESTAMP",
              "pool_age_hours": 0.5, "research_score": 99999},
         ]
@@ -127,10 +142,12 @@ class PipelineTests(unittest.TestCase):
         from meme_researcher.pipeline import select_security_targets
         start = 2000000000
         rows = [
-            {"chain": "solana", "token_address": "A", "pool_created_at_unix": start - 2 * 3600, "research_score": 999},
+            {"chain": "solana", "token_address": "A",  "pair_address": "POOL",
+            "pool_created_at_unix": start - 2 * 3600, "research_score": 999},
             *[
                 {"chain": "solana", "token_address": f"EARLY_{i}",
-                 "pool_created_at_unix": start - (1.5 * 3600) - i}
+                  "pair_address": "POOL",
+            "pool_created_at_unix": start - (1.5 * 3600) - i}
                 for i in range(5)
             ],
         ]
@@ -139,6 +156,25 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("A", [row["token_address"] for row in before])
         self.assertNotIn("A", [row["token_address"] for row in after])
         self.assertEqual(len(after), 5)
+
+    def test_missing_pool_address_does_not_receive_early_age_priority(self):
+        from meme_researcher.pipeline import select_security_targets
+        now_ts = 2000000000
+        rows = [
+            {"chain": "solana", "token_address": "NO_POOL_ID",
+             "pool_created_at_unix": now_ts - 0.5 * 3600, "research_score": 9999,
+             "liquidity_usd": 999999, "volume_24h_usd": 999999},
+            {"chain": "solana", "token_address": "VERIFIED_POOL",
+             "pair_address": "POOL-VERIFIED",
+             "pool_created_at_unix": now_ts - 1.5 * 3600, "research_score": 10,
+             "liquidity_usd": 10000, "volume_24h_usd": 10000},
+            {"chain": "solana", "token_address": "OLDER_VERIFIED_POOL",
+             "pair_address": "POOL-OLDER",
+             "pool_created_at_unix": now_ts - 10 * 3600, "research_score": 500,
+             "liquidity_usd": 100000, "volume_24h_usd": 100000},
+        ]
+        selected = select_security_targets(rows, per_chain_limit=1, now_ts=now_ts)
+        self.assertEqual([row["token_address"] for row in selected], ["VERIFIED_POOL"])
 
     def test_security_target_budget_remains_five_per_chain(self):
         from meme_researcher.pipeline import select_security_targets
