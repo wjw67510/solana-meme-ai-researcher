@@ -2,6 +2,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from meme_researcher.ave import fetch_contract_risk
 from meme_researcher.pipeline import (
     enrich_ave_only_candidates,
     send_research_alert_channels,
@@ -69,6 +70,15 @@ class AveFastTrackTests(unittest.TestCase):
         result = enrich_ave_only_candidates([candidate])
         fetch_pairs.assert_not_called()
         self.assertEqual(result["attempted"], 0)
+
+
+class AveChainAliasTests(unittest.TestCase):
+    @patch("meme_researcher.ave._request")
+    def test_ethereum_contract_lookup_uses_ave_eth_chain_slug(self, request):
+        request.return_value = {"risk_score": 1}
+        address = "0x" + "a" * 40
+        fetch_contract_risk(address, "ethereum")
+        request.assert_called_once_with(f"/contracts/{address}-eth")
 
 
 class SecurityTargetPriorityTests(unittest.TestCase):
