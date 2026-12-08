@@ -25,6 +25,8 @@ on:
       - "data/zora_launch_events.json"
       - "reports/**"
   pull_request:
+  repository_dispatch:
+    types: [meme_research_signal]
   workflow_dispatch:
     inputs:
       telegram_test:
@@ -62,7 +64,7 @@ jobs:
       contents: write
       actions: read
     runs-on: ubuntu-latest
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/strict-golden-only-alerts'))
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'repository_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/strict-golden-only-alerts'))
     steps:
       - uses: actions/checkout@v4
         with:
