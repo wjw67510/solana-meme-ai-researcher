@@ -52,20 +52,44 @@ GECKO_MARKET_FIELDS = (
 )
 
 
-def merge_gecko_market_fields(existing: dict[str, Any], candidate: dict[str, Any]) -> dict[str, Any]:
-    """Merge only observed Gecko metrics; never erase valid fields with missing values."""
+def merge_gecko_market_fields(existing: dict[str, Any], candidate: dict[str, Any]) -> bool:
+    """Merge Gecko metrics only when chain, token and exact pool identity agree."""
+    chain = str(existing.get("chain") or "").lower()
+    candidate_chain = str(candidate.get("chain") or "").lower()
+    token = str(existing.get("token_address") or "").strip()
+    candidate_token = str(candidate.get("token_address") or "").strip()
+    existing_pool = str(existing.get("pair_address") or "").strip()
+    candidate_pool = str(candidate.get("pair_address") or "").strip()
+    if (
+        not chain or chain != candidate_chain or not token or not candidate_token
+        or token_identity(chain, token) != token_identity(candidate_chain, candidate_token)
+        or not existing_pool or not candidate_pool
+        or token_identity(chain, existing_pool) != token_identity(candidate_chain, candidate_pool)
+    ):
+        return False
+    existing_created = _optional_number(existing.get("pool_created_at_unix"))
+    candidate_created = _optional_number(candidate.get("pool_created_at_unix"))
+    if (
+        existing_created is not None and candidate_created is not None
+        and abs(existing_created - candidate_created) > 60
+    ):
+        return False
     sources = existing.get("sources")
     if not isinstance(sources, list):
         sources = [sources] if isinstance(sources, str) and sources else []
     existing["sources"] = sorted(set(str(value) for value in sources if value) | {"GeckoTerminal"})
     existing["gecko_new_pool"] = True
+    existing["gecko_pool_identity_verified"] = True
+    existing["gecko_pool_address"] = candidate_pool
+    existing["gecko_observed_at_unix"] = candidate.get("gecko_observed_at_unix")
     for field in GECKO_MARKET_FIELDS:
         value = candidate.get(field)
         if value is not None:
             existing[field] = value
-    if candidate.get("pool_age_hours") is not None and not existing.get("pool_age_hours"):
-        existing["pool_age_hours"] = candidate["pool_age_hours"]
-    return existing
+    if candidate_created is not None:
+        existing["pool_created_at_unix"] = candidate_created
+        existing["pool_age_hours"] = candidate.get("pool_age_hours")
+    return True
 
 
 def get_json(url: str, timeout: int = 20, headers: dict[str, str] | None = None) -> Any:
@@ -525,21 +549,29 @@ def run_research(limit: int = 30) -> dict[str, Any]:
     # Independent early-pool discovery: retain new pools even when no DexScreener profile exists.
     gecko_discovered_by_chain: dict[str, int] = {}
     gecko_errors: list[str] = []
-    by_identity_gecko = {token_identity(x.get("chain"), x.get("token_address")): x for x in results}
+    by_pool_gecko = {
+        (token_identity(x.get("chain"), x.get("token_address")),
+         token_identity(x.get("chain"), x.get("pair_address"))): x
+        for x in results if x.get("pair_address")
+    }
     for chain in ("solana", "bsc", "base", "ethereum"):
         try:
             gecko_rows = discover_gecko_new_pools(get_json, chain, limit=limit)
             gecko_discovered_by_chain[chain] = len(gecko_rows)
             for candidate in gecko_rows:
-                key = token_identity(chain, candidate.get("token_address"))
-                existing = by_identity_gecko.get(key)
-                if existing:
-                    merge_gecko_market_fields(existing, candidate)
-                else:
-                    candidate.update(summarize_social_presence())
-                    candidate["price_change_24h_pct"] = candidate.get("price_change_24h_pct")
-                    results.append(candidate)
-                    by_identity_gecko[key] = candidate
+                token_key = token_identity(chain, candidate.get("token_address"))
+                pool_address = str(candidate.get("pair_address") or "").strip()
+                pool_key = (token_key, token_identity(chain, pool_address)) if pool_address else None
+                existing = by_pool_gecko.get(pool_key) if pool_key else None
+                if existing and merge_gecko_market_fields(existing, candidate):
+                    continue
+                candidate["gecko_pool_identity_verified"] = bool(pool_address and candidate.get("pool_created_at_unix") is not None)
+                candidate["gecko_pool_evidence_status"] = "standalone_pool" if candidate["gecko_pool_identity_verified"] else "incomplete_pool_identity"
+                candidate.update(summarize_social_presence())
+                candidate["price_change_24h_pct"] = candidate.get("price_change_24h_pct")
+                results.append(candidate)
+                if pool_key:
+                    by_pool_gecko[pool_key] = candidate
         except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError, KeyError, TypeError) as exc:
             gecko_discovered_by_chain[chain] = 0
             gecko_errors.append(f"{chain} GeckoTerminal new-pool discovery failed: {type(exc).__name__}: {exc}")
