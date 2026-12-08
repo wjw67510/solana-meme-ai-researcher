@@ -840,11 +840,11 @@ def classify_radar(x: dict[str, Any]) -> dict[str, Any]:
             reasons = ["发行源时间显示已超过24小时；保留历史记录，不进入早期推荐"]
         return {"radar_stage": stage, "radar_label": label, "radar_reasons": reasons}
     age = pool_age
-    if age < 0.05:
-        stage, label = "ULTRA_NEW_PRECHECK", "刚发射极速预检（0–3分钟）"
-        reasons = ["立即检查合约、初始流动性与创建者；成交样本不足3分钟时不发买入指令"]
+    if age < (1 / 60):
+        stage, label = "ULTRA_NEW_PRECHECK", "刚发射极速预检（0–1分钟）"
+        reasons = ["立即检查合约、初始流动性与创建者；成交样本不足1分钟时不发买入指令"]
     elif age < 0.25:
-        stage, label = "FAST_EARLY", "极速早期候选（3–15分钟）"
+        stage, label = "FAST_EARLY", "极速早期候选（1–15分钟）"
         reasons = ["进入快速安全与强化5分钟买盘筛选：至少8笔成交、5个独立买家、买入占比65%；所有严格门槛通过才可出现买入提示"]
     elif age < 0.5:
         stage, label = "NEW_TOKEN_RADAR", "早期活跃观察（15–30分钟）"
