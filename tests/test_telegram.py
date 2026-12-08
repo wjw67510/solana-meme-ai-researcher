@@ -1094,6 +1094,72 @@ class NotificationCheckpointRegressionTests(unittest.TestCase):
             self.assertEqual(retry.call_count, 1)
             self.assertEqual(retry.call_args.args[2], "MintRetryRadar")
 
+    def test_wallet_flow_fallback_expires_after_first_five_minutes(self):
+        from meme_researcher.telegram import send_radar_activity_alerts
+        now = datetime.now(timezone.utc).timestamp()
+        row = {
+            "chain": "solana", "token_address": "MintSixMinutePool",
+            "pair_address": "PoolSixMinutePool",
+            "pool_created_at_unix": now - 360,
+            "pool_age_hours": 0.1, "token_age_hours": 0.1,
+            "liquidity_usd": 12000, "buyers_5m": 5, "buys_5m": 7, "sells_5m": 2,
+            "wallet_flow": {
+                "observation_coverage": {"last_observed_trade_timestamp": now - 30},
+                "windows": {"5m": {"independent_buyers": 5, "buy_transactions": 7, "sell_transactions": 2}},
+            },
+        }
+        env = {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
+            with patch("meme_researcher.telegram._send_text") as mocked:
+                result = send_radar_activity_alerts([row], Path(folder) / "radar.json")
+        self.assertEqual(result["status"], "no_new_signal")
+        mocked.assert_not_called()
+
+    def test_wallet_flow_fallback_can_alert_inside_first_five_minutes(self):
+        from meme_researcher.telegram import send_radar_activity_alerts
+        now = datetime.now(timezone.utc).timestamp()
+        row = {
+            "chain": "solana", "token_address": "MintFourMinutePool",
+            "pair_address": "PoolFourMinutePool",
+            "pool_created_at_unix": now - 240,
+            "pool_age_hours": 0.0667, "token_age_hours": 0.0667,
+            "liquidity_usd": 12000, "buyers_5m": 5, "buys_5m": 7, "sells_5m": 2,
+            "wallet_flow": {
+                "observation_coverage": {"last_observed_trade_timestamp": now - 30},
+                "windows": {"5m": {"independent_buyers": 5, "buy_transactions": 7, "sell_transactions": 2}},
+            },
+        }
+        env = {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
+            with patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as mocked:
+                result = send_radar_activity_alerts([row], Path(folder) / "radar.json")
+        self.assertEqual(result["status"], "sent")
+        self.assertEqual(mocked.call_count, 2)
+
+    def test_legacy_lowercased_solana_radar_key_is_migrated_before_deduplication(self):
+        import json
+        from meme_researcher.telegram import send_radar_activity_alerts
+        address = "AbCDefMintCaseSensitive"
+        row = {
+            "gecko_new_pool": True, **_fresh_gecko_pool_fields(0.5),
+            "chain": "solana", "token_address": address,
+            "token_age_hours": None, "liquidity_usd": 12000,
+            "buyers_5m": 5, "buys_5m": 7, "sells_5m": 2,
+        }
+        env = {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
+            state = Path(folder) / "radar.json"
+            legacy_key = f"solana:{address.lower()}"
+            current_key = f"solana:{address}"
+            state.write_text(json.dumps({legacy_key: {"first_alerted_at": datetime.now(timezone.utc).isoformat()}}), encoding="utf-8")
+            with patch("meme_researcher.telegram._send_text") as mocked:
+                result = send_radar_activity_alerts([row], state)
+            saved = json.loads(state.read_text(encoding="utf-8"))
+        self.assertEqual(result["status"], "no_new_signal")
+        mocked.assert_not_called()
+        self.assertIn(current_key, saved)
+        self.assertNotIn(legacy_key, saved)
+
     def test_radar_recomputes_pool_age_at_send_time(self):
         from meme_researcher.telegram import send_radar_activity_alerts
         base_now = datetime.now(timezone.utc)
