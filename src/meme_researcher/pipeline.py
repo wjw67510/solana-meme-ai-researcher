@@ -1806,6 +1806,7 @@ def render_markdown(report: dict[str, Any]) -> str:
         f"- Source: {report['source']}",
         f"- Profiles discovered by chain: {report.get('discovered_profiles_by_chain', {})}",
         f"- Tokens analyzed: {report['analyzed_tokens']}",
+        f"- Low-supply watchlist: {len(report.get('supply_scarcity_watchlist') or [])} (at or below 21 million token units; observation only)",
         f"- BNB launch scanner outcomes: Four.Meme={(report.get('launchpad_scanner_status') or {}).get('Four.Meme', 'not_reported')}; Genius.fun={(report.get('launchpad_scanner_status') or {}).get('Genius.fun', 'not_reported')}",
         f"- X public-feed watch: {(report.get('x_social_watch') or {}).get('status', 'not_configured')} (checked={(report.get('x_social_watch') or {}).get('feeds_checked', 0)}, exact-address matches={(report.get('x_social_watch') or {}).get('matched_mentions', 0)})",
         f"- Collection errors: {len(report['errors'])}",
@@ -2030,6 +2031,18 @@ def render_markdown(report: dict[str, Any]) -> str:
                 f"安全完整={item.get('security_complete')}；未通过原因：{blockers}"
             )
         lines.append("")
+    supply_watchlist = report.get("supply_scarcity_watchlist") or []
+    if supply_watchlist:
+        lines.extend(["", "## 低供应量观察名单（仅观察，不自动买入）"])
+        for item in supply_watchlist:
+            lines.append(
+                f"- [{item.get('chain')}] {item.get('token_symbol') or '未知'}：总量 {item.get('total_supply')}；"
+                f"流通量 {item.get('circulating_supply', '未知')}；流通比例 {item.get('circulating_supply_pct', '未知')}%；"
+                f"增发权限={item.get('supply_mintable', '未知')}；市值={item.get('market_cap_usd', '未知')}；"
+                f"FDV={item.get('fdv_usd', '未知')}；合约={item.get('token_address')}"
+            )
+        lines.append("说明：2,100万枚仅作数量级筛查参考；供应单位不可跨项目直接比较，低供应量本身不构成买入理由。")
+    lines.append("")
     for candidate in decisions.get("top_candidates", []):
         mention_quality = candidate.get("x_mention_quality") if isinstance(candidate.get("x_mention_quality"), dict) else {}
         mention_count = candidate.get("x_mention_count")
