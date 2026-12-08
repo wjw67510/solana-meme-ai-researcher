@@ -1306,26 +1306,38 @@ class NotificationCheckpointRegressionTests(unittest.TestCase):
         self.assertEqual(result["status"], "no_new_signal")
         mocked.assert_not_called()
 
-    def test_two_different_pools_cannot_combine_to_create_a_radar_alert(self):
+    def test_pool_b_cannot_use_pool_a_or_ave_liquidity_to_trigger_radar(self):
+        from meme_researcher.pipeline import merge_ave_market_fields
         from meme_researcher.telegram import send_radar_activity_alerts
-        now = datetime.now(timezone.utc).timestamp()
-        dex_pool_a = {
-            "chain": "solana", "token_address": "MintTwoPools",
-            "pair_address": "PoolA", "pool_created_at_unix": now - 0.5 * 3600,
-            "pool_age_hours": 0.5, "liquidity_usd": 12000,
-            "buyers_5m": None, "buys_5m": None, "sells_5m": None,
-        }
-        gecko_pool_b = {
-            "gecko_new_pool": True, **_fresh_gecko_pool_fields(0.01),
+
+        # Pool B is otherwise fully eligible for the early radar. Its only
+        # missing requirement is its own liquidity; Pool A/AVE liquidity must
+        # never be borrowed merely because both pools share the same token.
+        pool_b = {
+            "gecko_new_pool": True, **_fresh_gecko_pool_fields(0.08),
             "chain": "solana", "token_address": "MintTwoPools",
             "pair_address": "PoolB", "gecko_pool_address": "PoolB",
-            "pool_created_at_unix": now - 0.01 * 3600,
-            "token_age_hours": None, "liquidity_usd": 100,
-            "buyers_5m": 2, "buys_5m": 2, "sells_5m": 1,
+            "token_age_hours": None, "liquidity_usd": None,
+            "buyers_5m": 8, "buys_5m": 9, "sells_5m": 3,
+            "price_change_5m_pct": 8.0, "price_change_15m_pct": 12.0,
         }
+        # AVE supplies token-level liquidity only; it cannot fill Pool B.
+        merge_ave_market_fields(pool_b, {"liquidity_usd": 12000})
+        self.assertIsNone(pool_b["liquidity_usd"])
+        self.assertEqual(pool_b["ave_liquidity_usd"], 12000)
+
         env = {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"}
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
             with patch("meme_researcher.telegram._send_text") as mocked:
-                result = send_radar_activity_alerts([dex_pool_a, gecko_pool_b], Path(folder) / "radar.json")
+                result = send_radar_activity_alerts([pool_b], Path(folder) / "radar.json")
         self.assertEqual(result["status"], "no_new_signal")
         mocked.assert_not_called()
+
+        # Positive control: the same exact pool can alert when its own source
+        # explicitly reports sufficient liquidity.
+        same_pool = {**pool_b, "liquidity_usd": 12000}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
+            with patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as mocked:
+                result = send_radar_activity_alerts([same_pool], Path(folder) / "radar.json")
+        self.assertEqual(result["status"], "sent")
+        self.assertEqual(mocked.call_count, 2)
