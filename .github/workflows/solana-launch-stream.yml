@@ -20,7 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ github.ref }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -34,4 +34,5 @@ jobs:
         run: python -m meme_researcher.solana_launch_stream
       - name: Persist launch event ledger
         if: always()
-        run: bash .github/scripts/persist-launchpad-state.sh "data/solana_launch_events.json" "data: persist Solana launchpad creation events"
+        run: |
+          bash .github/scripts/persist-launchpad-state.sh "data/solana_launch_events.json" "data: persist Solana launchpad creation events"
