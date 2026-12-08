@@ -1,9 +1,26 @@
 import unittest
 from datetime import datetime, timezone, timedelta
 
-from meme_researcher.pipeline import analyze_pair, render_markdown
+from meme_researcher.pipeline import analyze_pair, render_markdown, build_launchpad_scanner_status
 
 class PipelineTests(unittest.TestCase):
+    def test_nonfatal_launch_scanner_failures_are_reported_in_research_status(self):
+        statuses, errors = build_launchpad_scanner_status("failure", "success")
+        self.assertEqual(statuses, {"Four.Meme": "failure", "Genius.fun": "success"})
+        self.assertEqual(len(errors), 1)
+        self.assertIn("Four.Meme launch scanner failed", errors[0])
+        self.assertIn("missing newly launched tokens", errors[0])
+
+    def test_skipped_or_unreported_launch_scanners_are_not_marked_as_success(self):
+        statuses, errors = build_launchpad_scanner_status("skipped", None)
+        self.assertEqual(statuses, {"Four.Meme": "skipped", "Genius.fun": "not_reported"})
+        self.assertEqual(errors, [])
+
+    def test_cancelled_launch_scanner_is_reported_as_incomplete(self):
+        statuses, errors = build_launchpad_scanner_status("cancelled", "success")
+        self.assertEqual(statuses["Four.Meme"], "cancelled")
+        self.assertTrue(any("cancelled" in error for error in errors))
+
     def test_ave_metrics_never_fill_canonical_pool_metrics(self):
         from meme_researcher.pipeline import merge_ave_market_fields
         existing = {

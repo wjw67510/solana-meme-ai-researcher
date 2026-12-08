@@ -53,6 +53,38 @@ def send_no_recommendation_diagnostic(
 
 
 
+def build_launchpad_scanner_status(
+    fourmeme_outcome: str | None,
+    genius_outcome: str | None,
+) -> tuple[dict[str, str], list[str]]:
+    """Expose non-fatal launch scanner outcomes so stale discovery is never hidden."""
+    statuses: dict[str, str] = {}
+    errors: list[str] = []
+    for source, raw in (
+        ("Four.Meme", fourmeme_outcome),
+        ("Genius.fun", genius_outcome),
+    ):
+        value = str(raw or "").strip().lower()
+        if not value:
+            status = "not_reported"
+        elif value in {"success", "failure", "cancelled", "skipped"}:
+            status = value
+        else:
+            status = "unknown"
+        statuses[source] = status
+        if status == "failure":
+            errors.append(
+                f"{source} launch scanner failed before market analysis; "
+                "this scan may be missing newly launched tokens"
+            )
+        elif status == "cancelled":
+            errors.append(
+                f"{source} launch scanner was cancelled; "
+                "new launch coverage may be incomplete"
+            )
+    return statuses, errors
+
+
 def _is_http_429(exc: Exception) -> bool:
     """Recognize an explicit provider rate-limit response; do not infer from message text."""
     return isinstance(exc, HTTPError) and exc.code == 429
@@ -594,6 +626,11 @@ def send_research_alert_channels(report: dict[str, Any], state_dir: Path, *, tes
 def run_research(limit: int = 30) -> dict[str, Any]:
     started = datetime.now(timezone.utc)
     errors: list[str] = []
+    launchpad_scanner_status, launchpad_scanner_errors = build_launchpad_scanner_status(
+        os.getenv("FOUR_MEME_SCAN_OUTCOME"),
+        os.getenv("GENIUS_SCAN_OUTCOME"),
+    )
+    errors.extend(launchpad_scanner_errors)
     results: list[dict[str, Any]] = []
     discovered_by_chain: dict[str, int] = {}
     for chain in ("solana", "bsc", "base", "ethereum"):
@@ -1267,6 +1304,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "discovered_profiles_by_chain": discovered_by_chain,
         "gecko_new_pools_by_chain": gecko_discovered_by_chain,
         "discovery_sources": ["Bags public launch feed", "Raydium LaunchLab newest mints + dedicated LetsBonk public index", "Solana on-chain listener: Pump.fun, Raydium LaunchLab, Meteora DBC (brand unconfirmed), Heaven", "Moonshot new-token view", "Pump.fun + Raydium LaunchLab + Meteora DBC (brand unconfirmed) + Heaven on-chain creation events", "Clanker deployed-token ledger (Base/Ethereum)", "Flap live launch stream", "Four.Meme TokenCreate on-chain events", "DexScreener latest token profiles", "GeckoTerminal new pools", "AVE (when configured)", "GMGN trending (when configured)"],
+        "launchpad_scanner_status": launchpad_scanner_status,
         "launchpad_discovered_by_source": launchpad_discovered_by_source,
         "analyzed_tokens": len(results),
         "radar_summary": radar_summary,
@@ -1296,6 +1334,7 @@ def render_markdown(report: dict[str, Any]) -> str:
         f"- Source: {report['source']}",
         f"- Profiles discovered by chain: {report.get('discovered_profiles_by_chain', {})}",
         f"- Tokens analyzed: {report['analyzed_tokens']}",
+        f"- BNB launch scanner outcomes: Four.Meme={(report.get('launchpad_scanner_status') or {}).get('Four.Meme', 'not_reported')}; Genius.fun={(report.get('launchpad_scanner_status') or {}).get('Genius.fun', 'not_reported')}",
         f"- X public-feed watch: {(report.get('x_social_watch') or {}).get('status', 'not_configured')} (checked={(report.get('x_social_watch') or {}).get('feeds_checked', 0)}, exact-address matches={(report.get('x_social_watch') or {}).get('matched_mentions', 0)})",
         f"- Collection errors: {len(report['errors'])}",
         "",
@@ -1754,6 +1793,8 @@ def main() -> int:
 
     # Make every scheduled run auditable from the GitHub Actions log.
     print(f"Analyzed {report['analyzed_tokens']} tokens; errors={len(report['errors'])}")
+    scanner_status = report.get("launchpad_scanner_status") or {}
+    print(f"Launchpad scanners: Four.Meme={scanner_status.get('Four.Meme', 'not_reported')}; Genius.fun={scanner_status.get('Genius.fun', 'not_reported')}")
     print(f"Discovery by chain: {json.dumps(report.get('discovered_profiles_by_chain', {}), ensure_ascii=False, sort_keys=True)}")
     print(f"Gecko new pools by chain: {json.dumps(report.get('gecko_new_pools_by_chain', {}), ensure_ascii=False, sort_keys=True)}")
     print(f"AVE enrichment: {report.get('ave_status')} (contract risk checks={report.get('ave_contract_risk_checks', 0)})")
