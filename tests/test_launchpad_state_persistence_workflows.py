@@ -1,46 +1,112 @@
+import json
+import os
 from pathlib import Path
+import subprocess
+import tempfile
 import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
+HELPER = ROOT / ".github/scripts/persist-launchpad-state.sh"
 WORKFLOWS = {
-    ".github/workflows/zora-launch-stream.yml": "data/zora_launch_events.json",
-    ".github/workflows/fourmeme-launch-stream.yml": "data/fourmeme_launch_events.json",
-    ".github/workflows/solana-launch-stream.yml": "data/solana_launch_events.json",
-    ".github/workflows/genius-launch-stream.yml": "data/genius_launch_events.json",
+    ".github/workflows/zora-launch-stream.yml": ("data/zora_launch_events.json", "data: persist Zora Base launch events"),
+    ".github/workflows/fourmeme-launch-stream.yml": ("data/fourmeme_launch_events.json", "data: persist Four.Meme launch events"),
+    ".github/workflows/solana-launch-stream.yml": ("data/solana_launch_events.json", "data: persist Solana launchpad creation events"),
+    ".github/workflows/genius-launch-stream.yml": ("data/genius_launch_events.json", "data: persist Genius.fun launch events"),
 }
+
+FAKE_GIT = r"""#!/usr/bin/env python3
+import json
+import os
+import sys
+
+path = os.environ["FAKE_GIT_STATE"]
+with open(path, encoding="utf-8") as stream:
+    state = json.load(stream)
+args = sys.argv[1:]
+state.setdefault("calls", []).append(args)
+command = args[0] if args else ""
+code = 0
+if command == "diff":
+    code = 0 if state.get("no_changes") else 1
+elif command == "fetch":
+    if state.get("fetch_failures", 0) > 0:
+        state["fetch_failures"] -= 1
+        code = 1
+elif command == "rebase" and len(args) > 1 and args[1] == "origin/main":
+    if state.get("rebase_failures", 0) > 0:
+        state["rebase_failures"] -= 1
+        code = 1
+elif command == "push":
+    if state.get("push_failures", 0) > 0:
+        state["push_failures"] -= 1
+        code = 1
+with open(path, "w", encoding="utf-8") as stream:
+    json.dump(state, stream)
+raise SystemExit(code)
+"""
 
 
 class LaunchpadStatePersistenceWorkflowTests(unittest.TestCase):
-    def test_state_is_staged_before_any_fetch_or_rebase(self):
-        for relative_path, state_file in WORKFLOWS.items():
-            with self.subTest(workflow=relative_path):
-                content = (ROOT / relative_path).read_text(encoding="utf-8")
-                start = content.index("git config user.name")
-                block = content[start:]
-                stage = block.index(f"git add {state_file}")
-                fetch = block.index("git fetch origin main")
-                rebase = block.index("git rebase origin/main")
-                commit = block.index("git commit -m")
-                self.assertLess(stage, commit)
-                self.assertLess(commit, fetch)
-                self.assertLess(fetch, rebase)
+    def _run_helper(self, config):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            fake_bin = root / "bin"
+            fake_bin.mkdir()
+            fake_git = fake_bin / "git"
+            fake_git.write_text(FAKE_GIT, encoding="utf-8")
+            fake_git.chmod(0o755)
+            state_file = root / "fake-git-state.json"
+            state_file.write_text(json.dumps(config), encoding="utf-8")
+            data_file = root / "data" / "events.json"
+            data_file.parent.mkdir()
+            data_file.write_text("{}", encoding="utf-8")
+            env = os.environ.copy()
+            env["PATH"] = str(fake_bin) + os.pathsep + env.get("PATH", "")
+            env["FAKE_GIT_STATE"] = str(state_file)
+            result = subprocess.run(
+                ["bash", str(HELPER), "data/events.json", "test persist"],
+                cwd=root, env=env, capture_output=True, text=True, check=False,
+            )
+            final_state = json.loads(state_file.read_text(encoding="utf-8"))
+            return result, final_state["calls"]
 
-    def test_persistence_retries_fetch_rebase_and_push_and_aborts_conflicts(self):
-        for relative_path in WORKFLOWS:
+    def test_all_four_scheduled_workflows_use_shared_helper(self):
+        for relative_path, (state_file, message) in WORKFLOWS.items():
             with self.subTest(workflow=relative_path):
                 content = (ROOT / relative_path).read_text(encoding="utf-8")
-                start = content.index("git config user.name")
-                block = content[start:]
-                self.assertIn("for attempt in 1 2 3", block)
-                self.assertIn("if ! git fetch origin main", block)
-                self.assertIn("if ! git rebase origin/main", block)
-                self.assertIn("git rebase --abort || true", block)
-                self.assertIn('git push origin HEAD:main', block)
-                self.assertIn('Failed to persist workflow state after three attempts', block)
-                self.assertEqual(block.count("git fetch origin main"), 1)
-                self.assertEqual(block.count("git rebase origin/main"), 1)
-                self.assertNotIn("git rebase origin/main\\n          if [ -f", block)
+                self.assertIn("if: always()", content)
+                self.assertIn(
+                    f'bash .github/scripts/persist-launchpad-state.sh "{state_file}" "{message}"',
+                    content,
+                )
+
+    def test_no_changes_exits_success_without_fetch_or_push(self):
+        result, calls = self._run_helper({"no_changes": True})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(["diff", "--cached", "--quiet"], calls)
+        self.assertFalse(any(call[0] in {"fetch", "rebase", "push"} for call in calls))
+
+    def test_transient_push_failure_retries_and_then_succeeds(self):
+        result, calls = self._run_helper({"push_failures": 1})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(sum(call[0] == "push" for call in calls), 2)
+        self.assertEqual(sum(call[:2] == ["fetch", "origin"] for call in calls), 2)
+        self.assertEqual(sum(call[:2] == ["rebase", "origin/main"] for call in calls), 2)
+
+    def test_rebase_failure_is_aborted_before_next_attempt(self):
+        result, calls = self._run_helper({"rebase_failures": 1})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        abort_index = calls.index(["rebase", "--abort"])
+        next_fetch = next(i for i, call in enumerate(calls) if i > abort_index and call[:2] == ["fetch", "origin"])
+        self.assertGreater(next_fetch, abort_index)
+        self.assertEqual(sum(call[0] == "push" for call in calls), 1)
+
+    def test_three_push_failures_return_nonzero(self):
+        result, calls = self._run_helper({"push_failures": 3})
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(sum(call[0] == "push" for call in calls), 3)
+        self.assertIn("Failed to persist workflow state after three attempts", result.stderr)
 
 
 if __name__ == "__main__":
