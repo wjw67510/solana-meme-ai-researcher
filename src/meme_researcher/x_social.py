@@ -219,6 +219,12 @@ def collect_x_mentions(
                 feed_errors.append(f"{url}: {type(exc).__name__}: {str(exc)[:100]}")
         if not feed_success:
             errors.append(f"{handle}: all RSS mirrors failed: {' | '.join(feed_errors[:3])[:240]}")
+    feed_quality_status = (
+        "not_configured" if not feeds else
+        "unavailable" if checked and feeds_successful == 0 else
+        "partial" if errors else
+        "active"
+    )
     matched = 0
     for candidate in candidates:
         address = normalize_chain_address(candidate.get("chain"), candidate.get("token_address"))
@@ -232,11 +238,37 @@ def collect_x_mentions(
                 unique[handle] = post
         ordered = sorted(unique.values(), key=lambda x: x.get("published_at") or "", reverse=True)
         matched += len(ordered)
-        candidate["x_mention_count"] = len(ordered)
+        # Account-level disclosure is aggregated across every matching post in
+        # this monitoring window, not only the newest post retained for display.
+        disclosed_accounts = sorted({
+            post["handle"] for post in mentions if post.get("disclosure_flag") is True
+        })
+        latest_unmarked_accounts = [
+            post["handle"] for post in ordered if post.get("disclosure_flag") is not True
+        ]
+        unmarked_accounts = [
+            handle for handle in latest_unmarked_accounts if handle not in set(disclosed_accounts)
+        ]
+        candidate["x_mention_count"] = None if feed_quality_status in {"unavailable", "not_configured"} else len(ordered)
         candidate["x_mention_accounts"] = [post["handle"] for post in ordered]
         candidate["x_mention_posts"] = ordered[:5]
         candidate["x_mention_latest_at"] = ordered[0]["published_at"] if ordered else None
-        candidate["x_mention_status"] = "发现精确合约地址提及，需核验账号与资金行为" if ordered else "未发现可匹配的监控账号合约地址提及"
+        candidate["x_mention_disclosure_accounts"] = disclosed_accounts
+        candidate["x_mention_quality"] = {
+            "status": ("source_unavailable" if feed_quality_status == "unavailable" else "not_configured" if feed_quality_status == "not_configured" else "partial_coverage_with_mentions" if feed_quality_status == "partial" and ordered else "partial_coverage_no_exact_mentions" if feed_quality_status == "partial" else "exact_contract_mentions_observed" if ordered else "no_exact_contract_mention"),
+            "source_status": feed_quality_status,
+            "coverage_note": "全部 RSS 镜像失败或未配置时，提及数量为未知而不是0；部分源失败时只代表成功来源覆盖范围。" if feed_quality_status in {"unavailable", "not_configured", "partial"} else "所有配置的监控源均成功读取。",
+            "matched_watchlist_accounts": None if feed_quality_status in {"unavailable", "not_configured"} else len(ordered),
+            "disclosure_flagged_accounts": len(disclosed_accounts),
+            "accounts_without_detected_disclosure_marker": len(unmarked_accounts),
+            "disclosure_flagged_handles": disclosed_accounts,
+            "unmarked_handles": unmarked_accounts,
+            "latest_post_unmarked_handles": latest_unmarked_accounts,
+            "disclosure_scope": "all_matching_posts_in_current_monitoring_window",
+            "community_activity_verified": False,
+            "note": "只代表配置的公开监控账号发布过精确合约地址提及；未检测到广告标记不等于自然推荐，也不证明项目社区真实活跃或账号与项目方有关。",
+        }
+        candidate["x_mention_status"] = "发现精确合约地址提及，需核验账号身份、披露信息与资金行为" if ordered else "未发现可匹配的监控账号合约地址提及"
     return {
         "status": (
             "not_configured" if not feeds else
