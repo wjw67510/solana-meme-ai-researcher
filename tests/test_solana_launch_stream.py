@@ -382,3 +382,55 @@ class PendingLaunchSignatureRetryTests(unittest.TestCase):
         self.assertTrue(queue_pending_launch_signature(state, PUMP_PROGRAM, "sig"))
         self.assertFalse(queue_pending_launch_signature(state, PUMP_PROGRAM, "sig"))
         self.assertEqual(state["pending_launch_signatures"][PUMP_PROGRAM], ["sig"])
+
+class SolanaV1TransactionCompatibilityTests(unittest.TestCase):
+    def test_launch_and_funding_readers_request_v1_transactions(self):
+        launch_configs = []
+
+        def launch_rpc(method, params):
+            self.assertEqual(method, "getTransaction")
+            launch_configs.append(params[1])
+            return {
+                "slot": 456,
+                "blockTime": 1790000000,
+                "version": 1,
+                "transaction": {"message": {"transactionConfig": {
+                    "computeUnitLimit": 30000, "priorityFee": None
+                }, "instructions": []}},
+                "meta": {
+                    "err": None,
+                    "logMessages": ["Program log: Instruction: CreateV2"],
+                    "preTokenBalances": [],
+                    "postTokenBalances": [{"mint": "MintV1"}],
+                },
+            }
+
+        rows = extract_launches("sig-v1", PUMP_PROGRAM, rpc_call=launch_rpc)
+        self.assertEqual(rows[0]["token_address"], "MintV1")
+        self.assertEqual(launch_configs[0]["maxSupportedTransactionVersion"], 1)
+
+        funding_configs = []
+
+        def funding_rpc(method, params):
+            if method == "getSignaturesForAddress":
+                return [{"signature": "funding-v1", "blockTime": 1500, "err": None}]
+            self.assertEqual(method, "getTransaction")
+            funding_configs.append(params[1])
+            return {
+                "version": 1,
+                "transaction": {"message": {"transactionConfig": {
+                    "computeUnitLimit": 30000, "priorityFee": None
+                }, "instructions": [{
+                    "parsed": {"type": "transfer", "info": {
+                        "source": "FUNDER", "destination": "BUYER", "lamports": 1000000000
+                    }}
+                }]}},
+                "meta": {"err": None, "innerInstructions": []},
+            }
+
+        edges = fetch_direct_funding_edges(
+            ["BUYER"], before_timestamp=2000, rpc_call=funding_rpc,
+            max_wallets=1, max_signatures_per_wallet=10, lookback_seconds=86400,
+        )
+        self.assertEqual(edges["BUYER"][0]["source"], "FUNDER")
+        self.assertEqual(funding_configs[0]["maxSupportedTransactionVersion"], 1)
