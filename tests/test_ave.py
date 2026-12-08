@@ -123,7 +123,7 @@ class AveTests(unittest.TestCase):
         def fake_request(path, params=None):
             calls.append(params["topic"])
             if params["topic"] == "new":
-                return [{"chain":"solana","token":"MintA","name":"Alpha","symbol":"A","price_change_24h":12}]
+                return [{"chain":"solana","token":"MintA","name":"Alpha","symbol":"A","price_change_24h":12,"created_at":1700000000}]
             if params["topic"] == "gainer":
                 return [{"chain":"solana","token":"MintA","name":"Alpha","symbol":"A","price_change_24h":12},
                         {"chain":"bsc","token":"0xBee","name":"Bee","symbol":"B","price_change_24h":18}]
@@ -134,6 +134,8 @@ class AveTests(unittest.TestCase):
         self.assertEqual(set(calls), {"new","hot","meme","gainer","loser","solana","bsc"})
         self.assertEqual(len(rows), 2)
         self.assertEqual(rows[0]["ave_source_topics"], ["new","gainer"])
+        self.assertIsNone(rows[0]["pool_age_hours"])
+        self.assertIsNotNone(rows[0]["ave_listing_age_hours"])
         self.assertEqual(errors, [])
 
 
