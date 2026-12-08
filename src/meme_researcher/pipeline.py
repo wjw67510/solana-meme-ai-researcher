@@ -369,12 +369,13 @@ def select_security_targets(
         ), reverse=True)
         # 3-minute-to-2-hour pools remain ordered by freshness, then observed depth.
         early.sort(key=lambda item: (
-            -(_optional_number(item.get("pool_age_hours")) or float("inf")),
-            _number(item.get("liquidity_usd")),
-            _number(item.get("volume_5m_usd")),
-            _number(item.get("buyers_5m")),
-            _number(item.get("volume_24h_usd")),
-        ), reverse=True)
+            _optional_number(item.get("pool_age_hours"))
+            if _optional_number(item.get("pool_age_hours")) is not None else float("inf"),
+            -_number(item.get("liquidity_usd")),
+            -_number(item.get("volume_5m_usd")),
+            -_number(item.get("buyers_5m")),
+            -_number(item.get("volume_24h_usd")),
+        ))
 
         picked_newborn = newborn[:newborn_budget]
         remaining = max(0, budget - len(picked_newborn))
