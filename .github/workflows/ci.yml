@@ -97,6 +97,7 @@ jobs:
           SOLANA_LAUNCH_STREAM_SECONDS: "30"
           SOLANA_LAUNCH_STATE: data/solana_launch_events.json
         run: python -m meme_researcher.solana_launch_stream
+      - id: fourmeme_launch_scan
       - name: Refresh Four.Meme BNB launch events before market analysis
         if: github.ref == 'refs/heads/main'
         continue-on-error: true
@@ -106,6 +107,7 @@ jobs:
           BSC_RPC_HTTP: https://bsc-rpc.publicnode.com
           FOUR_MEME_MAX_BLOCK_SPAN: "30000"
         run: python -m meme_researcher.fourmeme_launch_stream
+      - id: genius_launch_scan
       - name: Refresh Genius.fun BNB factory events before market analysis
         if: github.ref == 'refs/heads/main'
         continue-on-error: true
@@ -125,6 +127,8 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ github.ref == 'refs/heads/main' && secrets.TELEGRAM_BOT_TOKEN || '' }}
           TELEGRAM_CHAT_ID: ${{ github.ref == 'refs/heads/main' && secrets.TELEGRAM_CHAT_ID || '' }}
           TELEGRAM_TEST_MESSAGE: ${{ inputs.telegram_test }}
+          FOUR_MEME_SCAN_OUTCOME: ${{ steps.fourmeme_launch_scan.outcome }}
+          GENIUS_SCAN_OUTCOME: ${{ steps.genius_launch_scan.outcome }}
         run: python -m meme_researcher.pipeline
       - name: Save long-term history
         # Preserve valid state files produced before a later research step fails.
