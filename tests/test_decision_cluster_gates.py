@@ -1,0 +1,99 @@
+import unittest
+
+from meme_researcher.decision import _early_wallet_cluster_blockers, assess_token
+
+
+class EarlyWalletClusterGateTests(unittest.TestCase):
+    def test_creator_funded_multiple_early_buyers_blocks_buy_recommendation(self):
+        candidate = {
+            "wallet_flow": {
+                "wallet_behavior": {
+                    "creator_funded_early_buyers": ["buyer-a", "buyer-b", "buyer-a"],
+                    "early_buyer_wallets_in_first_5m": 8,
+                }
+            }
+        }
+        blockers = _early_wallet_cluster_blockers(candidate)
+        self.assertEqual(len(blockers), 1)
+        self.assertIn("创建者资金关联拦截", blockers[0])
+        result = assess_token(candidate)
+        self.assertTrue(any("创建者资金关联拦截" in item for item in result["objections"]))
+        self.assertEqual(result["trade_action"], "不买")
+
+    def test_shared_funder_cluster_of_three_early_buyers_is_blocked(self):
+        candidate = {
+            "wallet_flow": {
+                "wallet_behavior": {
+                    "early_buyer_wallets_in_first_5m": 10,
+                    "shared_funder_early_buyer_clusters": {
+                        "funder": ["buyer-a", "buyer-b", "buyer-c", "buyer-a"]
+                    },
+                }
+            }
+        }
+        blockers = _early_wallet_cluster_blockers(candidate)
+        self.assertEqual(len(blockers), 1)
+        self.assertIn("共同资金来源拦截", blockers[0])
+        self.assertIn("30%", blockers[0])
+
+    def test_two_wallet_cluster_blocks_only_when_it_is_half_of_early_buyers(self):
+        blocked = {
+            "wallet_flow": {
+                "wallet_behavior": {
+                    "early_buyer_wallets_in_first_5m": 4,
+                    "shared_funder_early_buyer_clusters": {"funder": ["a", "b"]},
+                }
+            }
+        }
+        not_blocked = {
+            "wallet_flow": {
+                "wallet_behavior": {
+                    "early_buyer_wallets_in_first_5m": 8,
+                    "shared_funder_early_buyer_clusters": {"funder": ["a", "b"]},
+                }
+            }
+        }
+        self.assertEqual(len(_early_wallet_cluster_blockers(blocked)), 1)
+        self.assertEqual(_early_wallet_cluster_blockers(not_blocked), [])
+
+    def test_known_exchange_or_bridge_funder_is_not_treated_as_bundle(self):
+        candidate = {
+            "wallet_flow": {
+                "known_funder_labels": {"funder": "exchange"},
+                "wallet_behavior": {
+                    "early_buyer_wallets_in_first_5m": 10,
+                    "shared_funder_early_buyer_clusters": {"funder": ["a", "b", "c"]},
+                },
+            }
+        }
+        self.assertEqual(_early_wallet_cluster_blockers(candidate), [])
+
+    def test_first_observed_slot_is_not_mislabeled_as_launch_sniper_evidence(self):
+        candidate = {
+            "wallet_flow": {
+                "first_three_slot_basis": "first_observed_buy_slot",
+                "sniper_wallets_first_3_slots": ["a", "b", "c"],
+                "early_buyers_first_3_observed_slots": ["a", "b", "c"],
+            }
+        }
+        self.assertEqual(_early_wallet_cluster_blockers(candidate), [])
+
+    def test_actual_launch_slot_concentration_is_blocked(self):
+        candidate = {
+            "wallet_flow": {
+                "first_three_slot_basis": "actual_launch_slot",
+                "sniper_wallets_first_3_slots": ["a", "b", "c"],
+                "early_buyers_first_3_observed_slots": ["a", "b", "c", "d", "e"],
+            }
+        }
+        blockers = _early_wallet_cluster_blockers(candidate)
+        self.assertEqual(len(blockers), 1)
+        self.assertIn("首发狙击集中拦截", blockers[0])
+        self.assertIn("60%", blockers[0])
+
+    def test_missing_funding_and_launch_slot_evidence_does_not_invent_a_cluster(self):
+        self.assertEqual(_early_wallet_cluster_blockers({}), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
