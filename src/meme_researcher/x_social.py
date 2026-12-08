@@ -55,7 +55,7 @@ def _classify_post_signal(text: str) -> str | None:
 _CHAIN_HINTS = {
     "solana": re.compile(r"(?i)\b(?:solana|sol)\b|索拉纳"),
     "bsc": re.compile(r"(?i)\b(?:bsc|bnb\s*chain|binance\s*smart\s*chain)\b|币安链"),
-    "base": re.compile(r"(?i)\bbase(?:\s+chain)?\b"),
+    "base": re.compile(r"(?i)\b(?:on\s+base|base\s+(?:chain|network|mainnet))\b"),
     "ethereum": re.compile(r"(?i)\b(?:ethereum|eth(?:ereum)?\s+mainnet)\b|以太坊"),
 }
 
@@ -140,11 +140,16 @@ def record_x_launch_leads(posts: list[dict[str, Any]], path: Path, now: datetime
             ):
                 post_records.append(post_record)
                 added += 1
+            previous_latest = _parse_published(str(previous.get("last_seen_post_at") or ""))
+            latest_published = max(
+                (value for value in (previous_latest, published) if value is not None),
+                default=published,
+            )
             leads[key] = {
                 "chain": chain,
                 "token_address": address,
                 "first_seen_post_at": previous.get("first_seen_post_at") or published.isoformat(),
-                "last_seen_post_at": published.isoformat(),
+                "last_seen_post_at": latest_published.isoformat(),
                 "posts": post_records[-10:],
             }
     cutoff = now - timedelta(hours=48)
