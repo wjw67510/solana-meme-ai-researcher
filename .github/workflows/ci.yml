@@ -4,7 +4,8 @@ on:
   push:
     branches: ["main", "bootstrap/**", "improve/**", "feature/**"]
     paths-ignore:
-      - "data/snapshots.jsonl"
+      # Generated scan state must not trigger another scan after it is saved.
+      - "data/**"
       - "reports/**"
   pull_request:
   workflow_dispatch:
