@@ -214,6 +214,98 @@ def build_ave_only_radar_candidate(candidate: dict[str, Any]) -> dict[str, Any]:
     return item
 
 
+def enrich_ave_only_candidates(
+    results: list[dict[str, Any]],
+    *,
+    per_chain_limit: int = 5,
+) -> dict[str, Any]:
+    """Attach pool-level metrics to AVE discoveries only after exact live-pool matching."""
+    if isinstance(per_chain_limit, bool) or not isinstance(per_chain_limit, int) or not 1 <= per_chain_limit <= 10:
+        raise ValueError("per_chain_limit must be an integer between 1 and 10")
+    summary: dict[str, Any] = {"attempted": 0, "matched": 0, "unmatched": 0, "errors": []}
+    token_metric_fields = (
+        ("price_usd", "ave_price_usd"),
+        ("liquidity_usd", "ave_liquidity_usd"),
+        ("volume_24h_usd", "ave_volume_24h_usd"),
+        ("buys_24h", "ave_buys_24h"),
+        ("sells_24h", "ave_sells_24h"),
+        ("price_change_1h_pct", "ave_price_change_1h_pct"),
+        ("price_change_24h_pct", "ave_price_change_24h_pct"),
+        ("fdv_usd", "ave_fdv_usd"),
+        ("market_cap_usd", "ave_market_cap_usd"),
+    )
+    for chain in ("solana", "bsc", "base", "ethereum"):
+        candidates = [
+            row for row in results
+            if str(row.get("chain") or "").strip().lower() == chain
+            and row.get("token_address")
+            and "AVE" in (row.get("sources") or [])
+            and not row.get("pair_address")
+        ]
+        candidates.sort(
+            key=lambda row: (
+                "new" in (row.get("ave_source_topics") or []),
+                _number(row.get("ave_volume_24h_usd")),
+                _number(row.get("ave_liquidity_usd")),
+            ),
+            reverse=True,
+        )
+        for candidate in candidates[:per_chain_limit]:
+            address = str(candidate.get("token_address") or "").strip()
+            identity = token_identity(chain, address)
+            summary["attempted"] += 1
+            # The original AVE fields are token-level context only. Move any
+            # remaining canonical values aside before live-pool enrichment.
+            for field, ave_field in token_metric_fields:
+                if candidate.get(ave_field) is None and candidate.get(field) is not None:
+                    candidate[ave_field] = candidate.get(field)
+                candidate[field] = None
+            try:
+                pairs = fetch_token_pairs(address, chain)
+                matching = []
+                for pair in pairs:
+                    base_address = _mapping(pair.get("baseToken")).get("address")
+                    if token_identity(chain, base_address) != identity:
+                        continue
+                    analyzed = analyze_pair(pair, chain)
+                    if token_identity(analyzed.get("chain"), analyzed.get("token_address")) != identity:
+                        continue
+                    if not str(analyzed.get("pair_address") or "").strip():
+                        continue
+                    matching.append(analyzed)
+                if not matching:
+                    candidate["ave_market_crosscheck_status"] = "no_matching_live_pool"
+                    candidate["ave_market_crosscheck_checked_at"] = datetime.now(timezone.utc).isoformat()
+                    summary["unmatched"] += 1
+                    continue
+                best = max(matching, key=_pair_rank_key)
+                for field in (
+                    "pair_address", "dex", "url", "price_usd", "liquidity_usd",
+                    "volume_24h_usd", "buys_24h", "sells_24h", "buys_1h",
+                    "sells_1h", "price_change_1h_pct", "price_change_24h_pct",
+                    "fdv_usd", "market_cap_usd", "pool_age_hours",
+                    "pool_created_at_unix", "research_score",
+                ):
+                    candidate[field] = best.get(field)
+                candidate["sources"] = sorted(set(candidate.get("sources") or []) | {"DexScreener"})
+                candidate["ave_market_crosscheck_status"] = "matched_exact_token_pool"
+                candidate["ave_market_crosscheck_checked_at"] = datetime.now(timezone.utc).isoformat()
+                placeholder = "仅由 AVE 新币榜发现；尚无 DexScreener 交易池交叉数据"
+                prior_flags = [
+                    flag for flag in (candidate.get("risk_flags") or [])
+                    if flag != placeholder
+                ]
+                candidate["risk_flags"] = sorted(set(prior_flags + (best.get("risk_flags") or [])))
+                summary["matched"] += 1
+            except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError, KeyError, TypeError) as exc:
+                candidate["ave_market_crosscheck_status"] = "provider_error"
+                candidate["ave_market_crosscheck_checked_at"] = datetime.now(timezone.utc).isoformat()
+                summary["errors"].append(
+                    f"{chain}:{address[:8]}… AVE pool cross-check: {type(exc).__name__}: {str(exc)[:140]}"
+                )
+    return summary
+
+
 def get_json(url: str, timeout: int = 20, headers: dict[str, str] | None = None) -> Any:
     request_headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
     if headers:
@@ -847,7 +939,13 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             candidate['community_takeover'] = key in takeover_map
             results.append(candidate)
             by_identity[key] = candidate
-    # Inspect up to three genuinely new pools per chain. This expands early-wallet
+        try:
+        ave_pair_limit = max(1, min(10, int(os.getenv("AVE_PAIR_ENRICH_LIMIT_PER_CHAIN", "5"))))
+    except (TypeError, ValueError):
+        ave_pair_limit = 5
+    ave_pair_enrichment = enrich_ave_only_candidates(results, per_chain_limit=ave_pair_limit)
+    errors.extend(ave_pair_enrichment.get("errors") or [])
+# Inspect up to three genuinely new pools per chain. This expands early-wallet
     # coverage beyond the single highest-liquidity pool while keeping the public
     # GeckoTerminal request budget explicit and bounded (12 calls per scan).
     wallet_flow_errors = []
@@ -1296,6 +1394,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "x_post_performance": x_post_performance_summary,
         "ave_connected": bool(os.getenv("AVE_API_KEY", "").strip()),
         "ave_discovered_tokens": len(ave_tokens),
+        "ave_pair_enrichment": ave_pair_enrichment,
         "ave_contract_risk_checks": security_checks_by_provider.get("AVE", 0),
         "security_checks_total": total_security_checks,
         "security_checks_by_provider": security_checks_by_provider,
