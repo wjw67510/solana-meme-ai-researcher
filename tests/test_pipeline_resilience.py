@@ -93,6 +93,19 @@ class ProviderRateLimitTests(unittest.TestCase):
         self.assertEqual(existing["buyers_5m"], 1)
         self.assertNotIn("gecko_new_pool", existing)
 
+    def test_missing_pool_address_cannot_merge_market_evidence(self):
+        existing = {
+            "chain": "base", "token_address": "0xMint",
+            "pool_created_at_unix": 1790000000, "liquidity_usd": 12000,
+        }
+        candidate = {
+            "chain": "base", "token_address": "0xMint",
+            "pool_created_at_unix": 1790000000, "buyers_5m": 20,
+        }
+        self.assertIsNone(merge_gecko_market_fields(existing, candidate))
+        self.assertNotIn("buyers_5m", existing)
+        self.assertNotIn("gecko_new_pool", existing)
+
     def test_same_pool_merge_rejects_conflicting_creation_timestamps(self):
         existing = {
             "chain": "base", "token_address": "0xMint", "pair_address": "0xPool",
