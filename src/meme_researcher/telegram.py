@@ -178,7 +178,7 @@ def send_supply_scarcity_alerts(
             "",
         ])
     lines.append("提醒：不同代币的发行单位不同，不能只按枚数比较稀缺程度。")
-    result = _send_text(token, chat_id, "\\n".join(lines)[:3900])
+    result = _send_text(token, chat_id, "\n".join(lines)[:3900])
     if result.get("status") == "sent":
         stamp = datetime.now(timezone.utc).isoformat()
         for key, row, supply in pending[:8]:
