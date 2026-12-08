@@ -24,6 +24,80 @@ class PipelineTests(unittest.TestCase):
         selected = select_security_targets([old_high_volume, very_new, early_lower_volume])
         self.assertEqual([row["token_address"] for row in selected], ["EARLY", "TOO_NEW", "OLD"])
 
+    def test_security_target_age_boundaries_and_invalid_ages(self):
+        from meme_researcher.pipeline import select_security_targets
+        ages = [
+            ("AGE_025", 0.25), ("AGE_2", 2), ("AGE_015", 0.15),
+            ("AGE_6", 6), ("AGE_0", 0), ("AGE_6_PLUS", 6.01),
+            ("AGE_UNKNOWN", None), ("AGE_NEGATIVE", -0.1),
+            ("AGE_NAN", float("nan")),
+        ]
+        rows = [{"chain": "solana", "token_address": name, "pool_age_hours": age,
+                 "research_score": 1, "liquidity_usd": 1, "volume_24h_usd": 1}
+                for name, age in ages]
+        selected = select_security_targets(rows, per_chain_limit=20)
+        order = [row["token_address"] for row in selected]
+        self.assertEqual(order[:5], ["AGE_025", "AGE_2", "AGE_015", "AGE_0", "AGE_6"])
+        self.assertEqual(set(order[5:]), {"AGE_6_PLUS", "AGE_UNKNOWN", "AGE_NEGATIVE", "AGE_NAN"})
+
+    def test_security_target_ties_use_research_score_then_liquidity_then_volume(self):
+        from meme_researcher.pipeline import select_security_targets
+        rows = [
+            {"chain": "solana", "token_address": "LOW_SCORE", "pool_age_hours": 1,
+             "research_score": 1, "liquidity_usd": 999, "volume_24h_usd": 999},
+            {"chain": "solana", "token_address": "HIGH_SCORE", "pool_age_hours": 1,
+             "research_score": 2, "liquidity_usd": 1, "volume_24h_usd": 1},
+            {"chain": "solana", "token_address": "HIGH_LIQ", "pool_age_hours": 1,
+             "research_score": 2, "liquidity_usd": 3, "volume_24h_usd": 1},
+            {"chain": "solana", "token_address": "HIGH_VOL", "pool_age_hours": 1,
+             "research_score": 2, "liquidity_usd": 3, "volume_24h_usd": 4},
+        ]
+        selected = select_security_targets(rows, per_chain_limit=10)
+        self.assertEqual([row["token_address"] for row in selected],
+                         ["HIGH_VOL", "HIGH_LIQ", "HIGH_SCORE", "LOW_SCORE"])
+
+    def test_security_target_selection_ignores_unsupported_chains_and_missing_addresses(self):
+        from meme_researcher.pipeline import select_security_targets
+        rows = [
+            {"chain": "ethereum", "token_address": "ETH", "pool_age_hours": 1},
+            {"chain": "base", "token_address": "BASE", "pool_age_hours": 1},
+            {"chain": "arbitrum", "token_address": "OTHER", "pool_age_hours": 1},
+            {"chain": "solana", "token_address": "", "pool_age_hours": 1},
+        ]
+        selected = select_security_targets(rows, per_chain_limit=10)
+        self.assertEqual({row["token_address"] for row in selected}, {"ETH", "BASE"})
+
+    def test_gecko_pool_age_is_not_borrowed_from_a_different_pool_of_same_token(self):
+        from meme_researcher.pipeline import merge_gecko_market_fields
+        existing = {
+            "chain": "base", "token_address": "0x" + "1" * 40,
+            "pair_address": "0x" + "2" * 40, "pool_age_hours": None,
+            "pool_created_at_unix": None, "sources": ["DexScreener"],
+        }
+        gecko = {
+            "chain": "base", "token_address": "0x" + "1" * 40,
+            "pair_address": "0x" + "3" * 40, "pool_age_hours": 0.5,
+            "pool_created_at_unix": 1790000000, "liquidity_usd": 30000,
+        }
+        merged = merge_gecko_market_fields(existing, gecko)
+        self.assertIsNone(merged["pool_age_hours"])
+        self.assertIsNone(merged["pool_created_at_unix"])
+        self.assertEqual(merged["gecko_pool_age_match_status"], "different_pool_not_merged")
+        self.assertEqual(merged["liquidity_usd"], 30000)
+
+    def test_gecko_pool_age_merges_when_pair_identity_matches(self):
+        from meme_researcher.pipeline import merge_gecko_market_fields
+        pair = "0x" + "2" * 40
+        existing = {"chain": "base", "token_address": "0x" + "1" * 40,
+                    "pair_address": pair, "pool_age_hours": None,
+                    "pool_created_at_unix": None, "sources": ["DexScreener"]}
+        gecko = {"chain": "base", "token_address": "0x" + "1" * 40,
+                 "pair_address": pair.upper(), "pool_age_hours": 0.5,
+                 "pool_created_at_unix": 1790000000}
+        merged = merge_gecko_market_fields(existing, gecko)
+        self.assertEqual(merged["pool_age_hours"], 0.5)
+        self.assertEqual(merged["pool_created_at_unix"], 1790000000)
+
     def test_security_target_budget_remains_five_per_chain(self):
         from meme_researcher.pipeline import select_security_targets
         rows = [
