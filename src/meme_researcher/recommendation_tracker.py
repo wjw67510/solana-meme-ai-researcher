@@ -802,9 +802,10 @@ def update_recommendation_tracker(
                         if old_pct is None or old_pct < 1.0:
                             continue
                         new_pct = new_by_address.get(address)
-                        if new_pct is None:
-                            material_exits.append((address, old_pct, 0.0))
-                        elif old_pct - new_pct >= max(1.0, old_pct * 0.50):
+                        # A holder missing from the provider's top-20 list may
+                        # simply have fallen in rank; that is not proof of selling.
+                        # Only compare the same address when it is present in both snapshots.
+                        if new_pct is not None and old_pct - new_pct >= max(1.0, old_pct * 0.50):
                             material_exits.append((address, old_pct, new_pct))
                     exit_weight = sum(old_pct - new_pct for _, old_pct, new_pct in material_exits)
                     if len(material_exits) >= 2 and exit_weight >= 5.0:

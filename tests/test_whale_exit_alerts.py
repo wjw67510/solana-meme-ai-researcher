@@ -50,6 +50,25 @@ class WhaleExitAlertTests(unittest.TestCase):
             self.assertTrue(row["security_alert_pending"])
             self.assertTrue(any("疑似多名大户集中减仓" in reason for reason in row["security_alert_pending_reasons"]))
 
+    def test_holder_falling_out_of_top20_is_not_misreported_as_selling(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            original = self._holders()
+            first = self._security_row(original, "2026-12-08T00:00:00+00:00")
+            update_recommendation_tracker(path, [], [first], observed_at="2026-12-08T00:00:00+00:00")
+            # Same concentration, but two previous holders are no longer in the
+            # provider's top-20 response and two new addresses occupy those ranks.
+            reranked = self._holders()
+            reranked[0] = {"owner": "NewWallet00", "percent": reranked[0]["percent"]}
+            reranked[1] = {"owner": "NewWallet01", "percent": reranked[1]["percent"]}
+            changed = self._security_row(reranked, "2026-12-08T00:05:00+00:00")
+            result = update_recommendation_tracker(
+                path, [changed], [], observed_at="2026-12-08T00:05:00+00:00"
+            )
+            reasons = result["records"][0]["security_alert_pending_reasons"]
+            self.assertFalse(any("疑似多名大户集中减仓" in reason for reason in reasons))
+            self.assertFalse(any("单一大户持仓占比显著下降" in reason for reason in reasons))
+
     def test_incomplete_holder_snapshots_do_not_create_whale_exit_alert(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "recommendations.json"
