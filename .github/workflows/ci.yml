@@ -106,6 +106,7 @@ jobs:
           FOUR_MEME_STATE_PATH: data/fourmeme_launch_events.json
           BSC_RPC_HTTP: https://bsc-rpc.publicnode.com
           FOUR_MEME_MAX_BLOCK_SPAN: "30000"
+          FOUR_MEME_RECENT_WINDOW_BLOCKS: "50000"
         run: python -m meme_researcher.fourmeme_launch_stream
       - id: genius_launch_scan
         name: Refresh Genius.fun BNB factory events before market analysis
