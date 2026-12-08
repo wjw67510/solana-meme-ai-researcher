@@ -7,6 +7,8 @@ from meme_researcher.pipeline import _is_http_429, merge_gecko_market_fields
 class ProviderRateLimitTests(unittest.TestCase):
     def test_gecko_missing_metrics_do_not_erase_existing_dex_data(self):
         existing = {
+            "chain": "base",
+            "pair_address": "0x" + "2" * 40,
             "sources": ["DexScreener"],
             "buyers_5m": 12,
             "sells_5m": 2,
@@ -14,6 +16,8 @@ class ProviderRateLimitTests(unittest.TestCase):
             "price_change_24h_pct": 44.0,
         }
         candidate = {
+            "chain": "base",
+            "pair_address": "0x" + "2" * 40,
             "buyers_5m": None,
             "sells_5m": None,
             "price_change_5m_pct": None,
