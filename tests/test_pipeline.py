@@ -1,4 +1,5 @@
 import unittest
+import os
 from datetime import datetime, timezone, timedelta
 
 from meme_researcher.telegram import send_candidate_alerts
