@@ -445,7 +445,11 @@ def send_growth_alerts(tracker: dict[str, Any], state_path: Path) -> dict[str, A
     if snapshot_age < -300 or snapshot_age > 30 * 60:
         return {"status": "stale_data", "sent": 0, "reason": "tracker_snapshot_outside_30m_freshness_window"}
 
-    messages = []
+    def checkpoint() -> None:
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    messages: list[tuple[str, str, dict[str, Any]]] = []
     stale_rows = 0
     for key, row in (tracker.get("tokens") or {}).items():
         first_seen = _dt(row.get("first_seen_at")) if isinstance(row, dict) else None
@@ -468,6 +472,7 @@ def send_growth_alerts(tracker: dict[str, Any], state_path: Path) -> dict[str, A
         last_milestone = float(item_state.get("last_milestone") or 1.0)
         crossed = [level for level in (1.2, 1.5, 2, 3, 5, 10) if current >= level and last_milestone < level]
         alert_lines = []
+        updates: dict[str, Any] = {}
         if crossed:
             level = max(crossed)
             alert_lines.extend([
@@ -479,7 +484,7 @@ def send_growth_alerts(tracker: dict[str, Any], state_path: Path) -> dict[str, A
             pool_age = row.get("pool_age_hours_at_first_observation")
             if isinstance(pool_age, (int, float)) and not isinstance(pool_age, bool) and math.isfinite(float(pool_age)):
                 alert_lines.append(f"首次观测时池龄：{float(pool_age):.2f}小时｜发现滞后：{float(row.get('discovery_lag_seconds') or 0)/60:.1f}分钟")
-            item_state["last_milestone"] = level
+            updates["last_milestone"] = level
         h1 = row.get("price_change_1h_pct")
         try:
             h1 = float(h1)
@@ -490,10 +495,10 @@ def send_growth_alerts(tracker: dict[str, Any], state_path: Path) -> dict[str, A
             now = _dt(tracker.get("updated_at")) or datetime.now(timezone.utc)
             if last_accel is None or now - last_accel >= timedelta(hours=1):
                 alert_lines.append(f"⚡ 短时加速：近1小时涨幅 {h1:.1f}%")
-                item_state["last_acceleration_at"] = now.isoformat()
+                updates["last_acceleration_at"] = now.isoformat()
         if drawdown <= -25 and item_state.get("risk_peak_at") != row.get("peak_at"):
             alert_lines.append(f"⚠️ 高点回撤风险：已从观察最高点回落 {abs(drawdown):.1f}%")
-            item_state["risk_peak_at"] = row.get("peak_at")
+            updates["risk_peak_at"] = row.get("peak_at")
         if not alert_lines:
             continue
         chart, explorer = _token_links(chain, address)
@@ -509,19 +514,19 @@ def send_growth_alerts(tracker: dict[str, Any], state_path: Path) -> dict[str, A
             f"链上查询：{explorer}",
             "提示：这是行情监控警报，不代表可成交收益；必须另行通过严格合约安全与买盘审核，才可能进入候选。",
         ])
-        messages.append("\n".join(alert_lines))
+        messages.append((key, "\n".join(alert_lines), updates))
 
     if not messages:
         return {"status": "stale_data" if stale_rows else "no_new_signal",
                 "sent": 0, "stale_rows_skipped": stale_rows}
     sent = 0
-    for message in messages:
+    for key, message, updates in messages:
         result = _send_text(token, chat_id, message, parse_mode="HTML")
         if result.get("status") != "sent":
             return {"status": "partial_or_failed", "sent": sent, "message": result.get("message", "Telegram send failed")}
+        state.setdefault(key, {}).update(updates)
+        checkpoint()
         sent += 1
-    state_path.parent.mkdir(parents=True, exist_ok=True)
-    state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
     return {"status": "sent", "sent": sent}
 
 
@@ -549,6 +554,20 @@ def send_golden_leaderboard(tracker: dict[str, Any], state_path: Path | None = N
 
     rows = tracker.get("top_10_24h") or []
     if not rows:
+        empty_state: dict[str, Any] = {}
+        if state_path is not None and state_path.exists():
+            try:
+                loaded = json.loads(state_path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    empty_state = loaded
+            except (OSError, ValueError):
+                empty_state = {}
+        now = datetime.now(timezone.utc)
+        last_empty = _dt(empty_state.get("empty_last_sent_at"))
+        if last_empty is not None:
+            elapsed = (now - last_empty).total_seconds()
+            if 0 <= elapsed < 6 * 3600:
+                return {"status": "cooldown", "sent": 0, "reason": "empty_leaderboard_cooldown"}
         message = (
             "🟡 历史观察榜｜过去24小时｜非买入推荐\n"
             f"统计截止：{_display_time(tracker.get('updated_at'))}（北京时间 UTC+8）\n"
@@ -557,7 +576,12 @@ def send_golden_leaderboard(tracker: dict[str, Any], state_path: Path | None = N
             f"{tracker.get('awaiting_followup_count_24h', 0)} 个等待复查。\n"
             "目前没有足够的复查数据，暂不排名。"
         )
-        return _send_text(token, chat_id, message)
+        result = _send_text(token, chat_id, message)
+        if result.get("status") == "sent" and state_path is not None:
+            empty_state["empty_last_sent_at"] = now.isoformat()
+            state_path.parent.mkdir(parents=True, exist_ok=True)
+            state_path.write_text(json.dumps(empty_state, ensure_ascii=False, indent=2), encoding="utf-8")
+        return result
 
     stamp = tracker.get("updated_at")
     try:
