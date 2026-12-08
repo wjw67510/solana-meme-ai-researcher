@@ -63,8 +63,17 @@ def merge_gecko_market_fields(existing: dict[str, Any], candidate: dict[str, Any
         value = candidate.get(field)
         if value is not None:
             existing[field] = value
-    if candidate.get("pool_age_hours") is not None and not existing.get("pool_age_hours"):
+    # Pool age belongs to a specific pool, not merely a token. Never borrow
+    # GeckoTerminal's age for a different DexScreener pair of the same token.
+    existing_pair = normalize_chain_address(existing.get("chain"), existing.get("pair_address"))
+    candidate_pair = normalize_chain_address(candidate.get("chain"), candidate.get("pair_address"))
+    same_pool = bool(existing_pair and candidate_pair and existing_pair == candidate_pair)
+    if same_pool and candidate.get("pool_age_hours") is not None and not existing.get("pool_age_hours"):
         existing["pool_age_hours"] = candidate["pool_age_hours"]
+    if same_pool and candidate.get("pool_created_at_unix") is not None and not existing.get("pool_created_at_unix"):
+        existing["pool_created_at_unix"] = candidate["pool_created_at_unix"]
+    if candidate_pair and existing_pair and not same_pool:
+        existing["gecko_pool_age_match_status"] = "different_pool_not_merged"
     return existing
 
 
@@ -233,6 +242,8 @@ def _pair_rank_key(item: dict[str, Any]) -> tuple[float, float]:
 def _security_target_rank(item: dict[str, Any]) -> tuple[int, float, float, float]:
     """Prioritize pools in the actual early-entry window for scarce security checks."""
     age = _optional_number(item.get("pool_age_hours"))
+    if age is not None and age < 0:
+        age = None
     if age is not None and 0.25 <= age <= 2:
         age_priority = 4
     elif age is not None and 0 <= age < 0.25:
