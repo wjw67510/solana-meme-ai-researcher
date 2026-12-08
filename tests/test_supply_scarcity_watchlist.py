@@ -1,0 +1,56 @@
+import unittest
+
+from meme_researcher.pipeline import build_supply_scarcity_watchlist
+
+
+class SupplyScarcityWatchlistTests(unittest.TestCase):
+    def test_ranks_low_human_unit_supply_and_preserves_risk_context(self):
+        rows = [
+            {
+                "chain": "solana", "token_symbol": "HIGH", "token_address": "H",
+                "total_supply": 50_000_000, "supply_decimals": 6,
+            },
+            {
+                "chain": "solana", "token_symbol": "LOW", "token_address": "L",
+                "ave_total_supply": 1_000_000, "ave_supply_decimals": 9,
+                "ave_circulating_supply": 700_000,
+                "ave_circulating_supply_pct": 70,
+                "ave_supply_mintable": True, "ave_supply_source": "AVE",
+            },
+            {
+                "chain": "base", "token_symbol": "MID", "token_address": "M",
+                "total_supply": 21_000_000, "supply_decimals": 18,
+                "supply_mintable": False,
+            },
+            {"chain": "base", "token_symbol": "UNKNOWN", "token_address": "U"},
+        ]
+
+        result = build_supply_scarcity_watchlist(rows)
+
+        self.assertEqual([item["token_symbol"] for item in result], ["LOW", "MID"])
+        self.assertEqual(result[0]["supply_unit_basis"], "provider_human_units")
+        self.assertEqual(result[0]["supply_decimals"], 9)
+        self.assertTrue(result[0]["supply_mintable"])
+        self.assertIn("继续增发", result[0]["watch_status"])
+        self.assertEqual(result[1]["supply_mintable"], False)
+
+    def test_limit_is_bounded_and_invalid_supply_is_ignored(self):
+        rows = [
+            {"chain": "solana", "token_address": "ZERO", "total_supply": 0},
+            {"chain": "solana", "token_address": "NEG", "total_supply": -1},
+            {"chain": "solana", "token_address": "BAD", "total_supply": "unknown"},
+            {"chain": "solana", "token_address": "OK", "total_supply": 1},
+        ]
+        self.assertEqual(len(build_supply_scarcity_watchlist(rows, limit=0)), 0)
+        self.assertEqual(len(build_supply_scarcity_watchlist(rows, limit=500)), 1)
+
+    def test_supply_alone_is_explicitly_only_an_observation(self):
+        result = build_supply_scarcity_watchlist([
+            {"chain": "solana", "token_symbol": "SCARCE", "token_address": "S", "total_supply": 100}
+        ])
+        self.assertEqual(len(result), 1)
+        self.assertIn("仍须通过全部安全与买盘门槛", result[0]["watch_status"])
+
+
+if __name__ == "__main__":
+    unittest.main()
