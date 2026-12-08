@@ -42,6 +42,35 @@ class ProviderRateLimitTests(unittest.TestCase):
             "pair_address": ("0x" + "2" * 40).upper(), "buyers_5m": 9})
         self.assertEqual(matched["buyers_5m"], 9)
 
+    def test_gecko_metrics_are_not_merged_when_pool_identity_is_missing_or_blank(self):
+        valid_pair = "0x" + "2" * 40
+        cases = [
+            ("missing_existing", None, valid_pair),
+            ("missing_candidate", valid_pair, None),
+            ("both_missing", None, None),
+            ("blank_addresses", "   ", " "),
+        ]
+        for name, existing_pair, candidate_pair in cases:
+            with self.subTest(case=name):
+                existing = {
+                    "chain": "base", "pair_address": existing_pair,
+                    "sources": ["DexScreener"], "buyers_5m": 4,
+                    "pool_age_hours": None, "pool_created_at_unix": None,
+                }
+                candidate = {
+                    "chain": "base", "pair_address": candidate_pair,
+                    "buyers_5m": 9, "pool_age_hours": 0.5,
+                    "pool_created_at_unix": 1790000000,
+                }
+                merged = merge_gecko_market_fields(existing, candidate)
+                self.assertEqual(merged["buyers_5m"], 4)
+                self.assertIsNone(merged["pool_age_hours"])
+                self.assertIsNone(merged["pool_created_at_unix"])
+                self.assertEqual(
+                    merged["gecko_pool_match_status"],
+                    "pool_identity_unavailable_not_merged",
+                )
+
     def test_only_explicit_http_429_opens_gecko_circuit(self):
         rate_limited = HTTPError("https://api.geckoterminal.com", 429, "Too Many Requests", {}, None)
         unavailable = HTTPError("https://api.geckoterminal.com", 503, "Unavailable", {}, None)
