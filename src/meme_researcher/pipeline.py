@@ -235,7 +235,12 @@ def merge_gecko_market_fields(existing: dict[str, Any], candidate: dict[str, Any
 
 
 def build_supply_scarcity_watchlist(results: list[dict[str, Any]], *, limit: int = 30) -> list[dict[str, Any]]:
-    """Surface low nominal token supply as a watch signal, never as a BUY verdict."""
+    """Rank provider-reported human-unit supply for observation; scarcity never bypasses BUY gates.
+
+    21 million is only a familiar reference point from Bitcoin's protocol cap. Token
+    denominations are arbitrary, so this threshold is a discovery filter—not a
+    cross-token valuation, a max-supply claim, or evidence of future appreciation.
+    """
     watchlist = []
     for row in results:
         if not isinstance(row, dict):
@@ -243,19 +248,29 @@ def build_supply_scarcity_watchlist(results: list[dict[str, Any]], *, limit: int
         total = _optional_number(row.get("ave_total_supply", row.get("total_supply")))
         if total is None or total <= 0 or total > 21_000_000:
             continue
+        decimals = _optional_number(row.get("ave_supply_decimals", row.get("supply_decimals")))
+        circulating = row.get("ave_circulating_supply", row.get("circulating_supply"))
+        circulating_pct = row.get("ave_circulating_supply_pct", row.get("circulating_supply_pct"))
+        mintable = row.get("ave_supply_mintable", row.get("supply_mintable"))
         watchlist.append({
             "chain": row.get("chain"),
             "token_symbol": row.get("token_symbol"),
             "token_name": row.get("token_name"),
             "token_address": row.get("token_address"),
             "total_supply": total,
-            "circulating_supply": row.get("ave_circulating_supply", row.get("circulating_supply")),
-            "circulating_supply_pct": row.get("ave_circulating_supply_pct", row.get("circulating_supply_pct")),
-            "supply_mintable": row.get("ave_supply_mintable", row.get("supply_mintable")),
+            "supply_decimals": int(decimals) if decimals is not None and decimals >= 0 else None,
+            "supply_unit_basis": "provider_human_units",
+            "max_supply": row.get("ave_max_supply", row.get("max_supply")),
+            "circulating_supply": circulating,
+            "circulating_supply_pct": circulating_pct,
+            "supply_mintable": mintable,
             "supply_source": row.get("ave_supply_source", row.get("supply_source")),
             "market_cap_usd": row.get("ave_market_cap_usd", row.get("market_cap_usd")),
             "fdv_usd": row.get("ave_fdv_usd", row.get("fdv_usd")),
-            "watch_status": "低供应量观察；仍须通过全部安全与买盘门槛",
+            "watch_status": (
+                "低名义发行量观察；仍须通过全部安全与买盘门槛"
+                + ("；存在继续增发标记，不能视为固定总量" if mintable is True else "")
+            ),
         })
     watchlist.sort(key=lambda item: (item["total_supply"], str(item.get("chain") or ""), str(item.get("token_address") or "")))
     return watchlist[:max(0, min(int(limit), 100))]
