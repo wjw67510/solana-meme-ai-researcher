@@ -137,65 +137,65 @@ class DurableGitHubCheckpointTests(unittest.TestCase):
     def test_checkpoint_uses_main_contents_api_and_stores_exact_state(self):
         path = Path.cwd() / "data" / "recommendation_tracker.json"
         state = {"recommendations": [{"token_address": "MintA", "pending": True}]}
-            get_body = json.dumps({"sha": "existing-file-sha"}).encode("utf-8")
-            with patch.dict(os.environ, {
-                "GITHUB_REPOSITORY": "wjw67510/solana-meme-ai-researcher",
-                "GITHUB_TOKEN": "test-token",
-                "GITHUB_REF": "refs/heads/main",
-            }), patch(
-                "meme_researcher.pipeline.urlopen",
-                side_effect=[_FakeResponse(get_body), _FakeResponse(b"{}")],
-            ) as opener:
-                result = _checkpoint_json_to_github(path, state)
+        get_body = json.dumps({"sha": "existing-file-sha"}).encode("utf-8")
+        with patch.dict(os.environ, {
+            "GITHUB_REPOSITORY": "wjw67510/solana-meme-ai-researcher",
+            "GITHUB_TOKEN": "test-token",
+            "GITHUB_REF": "refs/heads/main",
+        }), patch(
+            "meme_researcher.pipeline.urlopen",
+            side_effect=[_FakeResponse(get_body), _FakeResponse(b"{}")],
+        ) as opener:
+            result = _checkpoint_json_to_github(path, state)
 
-            self.assertTrue(result)
-            self.assertEqual(opener.call_count, 2)
-            get_request = opener.call_args_list[0].args[0]
-            put_request = opener.call_args_list[1].args[0]
-            self.assertIn("/contents/", get_request.full_url)
-            self.assertIn("?ref=main", get_request.full_url)
-            self.assertEqual(put_request.method, "PUT")
-            payload = json.loads(put_request.data.decode("utf-8"))
-            self.assertEqual(payload["branch"], "main")
-            self.assertEqual(payload["sha"], "existing-file-sha")
-            restored = json.loads(base64.b64decode(payload["content"]).decode("utf-8"))
-            self.assertEqual(restored, state)
+        self.assertTrue(result)
+        self.assertEqual(opener.call_count, 2)
+        get_request = opener.call_args_list[0].args[0]
+        put_request = opener.call_args_list[1].args[0]
+        self.assertIn("/contents/", get_request.full_url)
+        self.assertIn("?ref=main", get_request.full_url)
+        self.assertEqual(put_request.method, "PUT")
+        payload = json.loads(put_request.data.decode("utf-8"))
+        self.assertEqual(payload["branch"], "main")
+        self.assertEqual(payload["sha"], "existing-file-sha")
+        restored = json.loads(base64.b64decode(payload["content"]).decode("utf-8"))
+        self.assertEqual(restored, state)
 
     def test_checkpoint_retries_content_conflict_with_fresh_sha(self):
         path = Path.cwd() / "data" / "recommendation_tracker.json"
         state = {"pending": ["risk-a"]}
-            conflict = HTTPError("https://api.github.com", 409, "conflict", {}, None)
-            get_old = _FakeResponse(json.dumps({"sha": "old-sha"}).encode("utf-8"))
-            get_new = _FakeResponse(json.dumps({"sha": "new-sha"}).encode("utf-8"))
-            with patch.dict(os.environ, {
-                "GITHUB_REPOSITORY": "wjw67510/solana-meme-ai-researcher",
-                "GITHUB_TOKEN": "test-token",
-                "GITHUB_REF": "refs/heads/main",
-            }), patch(
-                "meme_researcher.pipeline.urlopen",
-                side_effect=[get_old, conflict, get_new, _FakeResponse(b"{}")],
-            ) as opener:
-                result = _checkpoint_json_to_github(path, state)
+        conflict = HTTPError("https://api.github.com", 409, "conflict", {}, None)
+        get_old = _FakeResponse(json.dumps({"sha": "old-sha"}).encode("utf-8"))
+        get_new = _FakeResponse(json.dumps({"sha": "new-sha"}).encode("utf-8"))
+        with patch.dict(os.environ, {
+            "GITHUB_REPOSITORY": "wjw67510/solana-meme-ai-researcher",
+            "GITHUB_TOKEN": "test-token",
+            "GITHUB_REF": "refs/heads/main",
+        }), patch(
+            "meme_researcher.pipeline.urlopen",
+            side_effect=[get_old, conflict, get_new, _FakeResponse(b"{}")],
+        ) as opener:
+            result = _checkpoint_json_to_github(path, state)
 
-            self.assertTrue(result)
-            self.assertEqual(opener.call_count, 4)
-            second_put = opener.call_args_list[3].args[0]
-            self.assertEqual(json.loads(second_put.data.decode("utf-8"))["sha"], "new-sha")
+        self.assertTrue(result)
+        self.assertEqual(opener.call_count, 4)
+        second_put = opener.call_args_list[3].args[0]
+        self.assertEqual(json.loads(second_put.data.decode("utf-8"))["sha"], "new-sha")
 
     def test_checkpoint_refuses_non_main_or_missing_credentials(self):
         path = Path.cwd() / "data" / "state.json"
         with patch.dict(os.environ, {
-                "GITHUB_REPOSITORY": "wjw67510/solana-meme-ai-researcher",
-                "GITHUB_TOKEN": "test-token",
-                "GITHUB_REF": "refs/heads/feature/test",
-            }):
-                self.assertFalse(_checkpoint_json_to_github(path, {"pending": True}))
-            with patch.dict(os.environ, {
-                "GITHUB_REPOSITORY": "wjw67510/solana-meme-ai-researcher",
-                "GITHUB_TOKEN": "",
-                "GITHUB_REF": "refs/heads/main",
-            }):
-                self.assertFalse(_checkpoint_json_to_github(path, {"pending": True}))
+            "GITHUB_REPOSITORY": "wjw67510/solana-meme-ai-researcher",
+            "GITHUB_TOKEN": "test-token",
+            "GITHUB_REF": "refs/heads/feature/test",
+        }):
+            self.assertFalse(_checkpoint_json_to_github(path, {"pending": True}))
+        with patch.dict(os.environ, {
+            "GITHUB_REPOSITORY": "wjw67510/solana-meme-ai-researcher",
+            "GITHUB_TOKEN": "",
+            "GITHUB_REF": "refs/heads/main",
+        }):
+            self.assertFalse(_checkpoint_json_to_github(path, {"pending": True}))
 
 
 if __name__ == "__main__":
