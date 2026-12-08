@@ -167,5 +167,19 @@ class AveTests(unittest.TestCase):
         self.assertFalse(result["ave_security_complete"])
 
 
+    def test_boolean_or_impossible_aggregate_holder_percentages_fail_closed(self):
+        boolean_rows = [{"percent": 0.01, "address": f"wallet-{i}"} for i in range(10)]
+        boolean_rows[0]["percent"] = True
+        boolean_result = summarize_contract_risk({"token_holders_rank": boolean_rows, "err_code": "0"})
+        self.assertEqual(boolean_result["ave_holder_rows_invalid"], 1)
+        self.assertFalse(boolean_result["ave_security_complete"])
+
+        oversized_rows = [{"percent": 0.20, "address": f"wallet-{i}"} for i in range(10)]
+        oversized_result = summarize_contract_risk({"token_holders_rank": oversized_rows, "err_code": "0"})
+        self.assertIsNone(oversized_result["ave_top10_holder_percent"])
+        self.assertEqual(oversized_result["ave_holder_distribution_status"], "partial_invalid_rows")
+        self.assertFalse(oversized_result["ave_security_complete"])
+
+
 if __name__ == "__main__":
     unittest.main()
