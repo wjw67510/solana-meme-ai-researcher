@@ -287,6 +287,53 @@ def _creator_funding_blockers(x: dict[str, Any]) -> list[str]:
     ]
 
 
+def _shared_project_funder_cluster_blockers(x: dict[str, Any]) -> list[str]:
+    """Block only positively labelled project-controlled funders linked to early buyers.
+
+    Shared funding alone is not proof of common control. Unknown services, exchanges,
+    bridges, routers and market makers remain observation-only unless independently
+    labelled as project/creator/developer-controlled.
+    """
+    flow = x.get("wallet_flow") if isinstance(x.get("wallet_flow"), dict) else {}
+    if flow.get("status") != "observed":
+        return []
+    behavior = flow.get("wallet_behavior") if isinstance(flow.get("wallet_behavior"), dict) else {}
+    clusters = behavior.get("shared_funder_early_buyer_clusters")
+    if not isinstance(clusters, dict):
+        return []
+    labels = flow.get("known_funder_labels")
+    if not isinstance(labels, dict):
+        labels = x.get("known_funder_labels") if isinstance(x.get("known_funder_labels"), dict) else {}
+    try:
+        early_count = _finite_number(behavior.get("early_buyer_wallets_in_first_5m"))
+    except (TypeError, ValueError, OverflowError):
+        early_count = None
+    trusted_project_labels = {
+        "creator", "project", "project_wallet", "developer",
+        "team", "launch_wallet", "insider",
+    }
+    blockers: list[str] = []
+    for funder, raw_wallets in clusters.items():
+        if not isinstance(raw_wallets, list):
+            continue
+        wallets = {
+            str(value).strip()
+            for value in raw_wallets
+            if isinstance(value, str) and value.strip()
+        }
+        label = str(labels.get(str(funder)) or "").strip().lower().replace("-", "_").replace(" ", "_")
+        if label not in trusted_project_labels:
+            continue
+        share = len(wallets) / early_count if early_count is not None and early_count > 0 else None
+        if len(wallets) >= 3 or (len(wallets) >= 2 and share is not None and share >= 0.5):
+            suffix = f"（占已观察首5分钟买家{share:.0%}）" if share is not None else ""
+            blockers.append(
+                f"共同资金来源拦截：已标记为项目相关的资金钱包关联{len(wallets)}个早期买家{suffix}；"
+                "资金关联不等于同一控制人，需人工核验"
+            )
+    return blockers
+
+
 def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     """Research shortlist: verified 15m–2h pool age plus liquidity/activity and transparent momentum evidence."""
     age_raw = x.get("pool_age_hours")
@@ -302,6 +349,7 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         + _critical_security_blockers(x)
         + _liquidity_exit_control_blockers(x)
         + _creator_funding_blockers(x)
+        + _shared_project_funder_cluster_blockers(x)
     )
     if x.get("creator_history_hard_block") is True:
         reason = str(x.get("creator_history_block_reason") or "创建者历史出现重复严重回撤模式")
