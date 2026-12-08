@@ -126,6 +126,9 @@ jobs:
             git add data/recommendation_tracker.json
           elif [ -f data/recommendation_tracker.json ]; then
             echo "Skipping recommendation tracker after failed scan; keep prior alert baseline"
+            # The scan may have modified this tracked file before failing. Restore it
+            # so the remaining allowed state can be committed and rebased cleanly.
+            git restore --source=HEAD --staged --worktree -- data/recommendation_tracker.json
           fi
           if [ -f data/recommendation_followup_alerts.json ]; then git add data/recommendation_followup_alerts.json; fi
           if [ -f data/flap_launch_seen.json ]; then git add data/flap_launch_seen.json; fi
