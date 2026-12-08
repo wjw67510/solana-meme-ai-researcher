@@ -95,14 +95,14 @@ class GeckoPoolIdentityAlertTests(unittest.TestCase):
         now = datetime.now(timezone.utc).timestamp()
         dex_pool = {
             "chain": "solana", "token_address": "MintTwoPools",
-            "pair_address": "PoolA", "pool_created_at_unix": now - 60,
-            "pool_age_hours": 1 / 60, "liquidity_usd": 12000,
+            "pair_address": "PoolA", "pool_created_at_unix": now - 180,
+            "pool_age_hours": 0.05, "liquidity_usd": 12000,
             "token_age_hours": None, "buyers_5m": None, "buys_5m": None, "sells_5m": None,
         }
         gecko_other_pool = {
             "chain": "solana", "token_address": "MintTwoPools",
-            "pair_address": "PoolB", "pool_created_at_unix": now - 60,
-            "pool_age_hours": 1 / 60, "gecko_observed_at_unix": now,
+            "pair_address": "PoolB", "pool_created_at_unix": now - 180,
+            "pool_age_hours": 0.05, "gecko_observed_at_unix": now,
             "gecko_new_pool": True, "token_age_hours": None,
             "liquidity_usd": 100, "buyers_5m": 5, "buys_5m": 7, "sells_5m": 2,
         }
