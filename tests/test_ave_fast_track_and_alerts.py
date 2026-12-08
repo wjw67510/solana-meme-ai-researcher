@@ -72,6 +72,16 @@ class AveFastTrackTests(unittest.TestCase):
         self.assertEqual(result["attempted"], 0)
 
 
+class WorkflowStateOwnershipTests(unittest.TestCase):
+    def test_main_research_job_checks_out_latest_main_after_queue_delay(self):
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        self.assertIn("ref: ${{ github.ref == 'refs/heads/main' && 'main' || github.sha }}", workflow)
+
+    def test_main_research_job_does_not_commit_flap_stream_owned_state(self):
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        self.assertNotIn("git add data/flap_launch_seen.json", workflow)
+
+
 class AveChainAliasTests(unittest.TestCase):
     @patch("meme_researcher.ave._request")
     def test_ethereum_contract_lookup_uses_ave_eth_chain_slug(self, request):
