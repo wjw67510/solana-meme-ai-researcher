@@ -474,6 +474,10 @@ def enrich_ave_only_candidates(
                     summary["unmatched"] += 1
                     continue
                 best = max(matching, key=_pair_rank_key)
+                # Keep AVE rank metrics as source-specific context, but never let
+                # them fill missing metrics for this exact live pool.
+                for field in ("liquidity_usd", "volume_24h_usd", "buys_24h", "sells_24h"):
+                    candidate[f"ave_{field}"] = candidate.get(field)
                 for field in (
                     "pair_address", "dex", "url", "price_usd", "liquidity_usd",
                     "volume_24h_usd", "buys_24h", "sells_24h", "buys_1h",
@@ -481,9 +485,9 @@ def enrich_ave_only_candidates(
                     "fdv_usd", "market_cap_usd", "pool_age_hours",
                     "pool_created_at_unix", "research_score",
                 ):
-                    value = best.get(field)
-                    if value is not None:
-                        candidate[field] = value
+                    # A missing pool metric stays unknown; do not retain AVE's
+                    # older token-level estimate as if it belonged to this pool.
+                    candidate[field] = best.get(field)
                 candidate["sources"] = sorted(set(candidate.get("sources") or []) | {"DexScreener"})
                 candidate["ave_market_crosscheck_status"] = "matched_exact_token_pool"
                 candidate["ave_market_crosscheck_checked_at"] = datetime.now(timezone.utc).isoformat()
