@@ -26,6 +26,19 @@ class AveTests(unittest.TestCase):
         self.assertEqual({x["token_address"] for x in rows}, {"So111", "0xabc", "0xdef", "0xbase"})
         self.assertEqual(errors, [])
 
+    def test_ave_listing_timestamp_is_not_mislabeled_as_pool_age(self):
+        payload = [{
+            "chain": "solana", "token": "MintAge", "name": "Age", "symbol": "AGE",
+            "created_at": 1700000000,
+        }]
+        with patch.dict(os.environ, {"AVE_API_KEY": "test-key"}):
+            with patch("meme_researcher.ave._request", side_effect=lambda path, params=None: payload if params and params.get("topic") == "new" else []):
+                rows, errors = discover_market_tokens()
+        self.assertEqual(len(rows), 1)
+        self.assertIsNone(rows[0]["pool_age_hours"])
+        self.assertIsNotNone(rows[0]["ave_listing_age_hours"])
+        self.assertEqual(errors, [])
+
     def test_contract_risk_flags_honeypot_and_mint(self):
         result = summarize_contract_risk({"is_honeypot": 1, "has_mint_method": True, "buy_tax": 15, "err_code": "0"})
         self.assertTrue(result["ave_risk_checked"])
