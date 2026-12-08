@@ -156,6 +156,48 @@ class TelegramTests(unittest.TestCase):
         self.assertEqual(result["status"], "sent")
         self.assertEqual(mocked.call_count, 1)
 
+
+    def test_candidate_alert_reports_missing_or_unsupported_identity(self):
+        from datetime import datetime, timezone
+        report = {
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "decision_summary": {"top_candidates": [
+                {"chain": "solana", "token_address": "", "gem_grade": "STRONG_WATCH",
+                 "trade_action": "可考虑买入", "security_checked": True,
+                 "security_complete": True, "security_fresh": True},
+                {"chain": "unknown-chain", "token_address": "0xabc", "gem_grade": "STRONG_WATCH",
+                 "trade_action": "可考虑买入", "security_checked": True,
+                 "security_complete": True, "security_fresh": True},
+            ]},
+        }
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"
+        }), patch("meme_researcher.telegram._send_text") as mocked:
+            result = send_candidate_alerts(report, Path(folder) / "sent.json")
+        self.assertEqual(result["status"], "invalid_candidate_identity")
+        self.assertEqual(result["invalid_identity_count"], 2)
+        mocked.assert_not_called()
+
+    def test_candidate_alert_skips_invalid_identity_but_sends_valid_candidate(self):
+        from datetime import datetime, timezone
+        valid = {
+            "chain": "base", "token_address": "0xabc", "gem_grade": "STRONG_WATCH",
+            "trade_action": "可考虑买入", "security_checked": True,
+            "security_complete": True, "security_fresh": True,
+        }
+        invalid = {**valid, "chain": "not-a-chain", "token_address": "0xdef"}
+        report = {"generated_at": datetime.now(timezone.utc).isoformat(),
+                  "decision_summary": {"top_candidates": [invalid, valid]}}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"
+        }), patch("meme_researcher.telegram._send_text", return_value={"status": "sent"}) as mocked:
+            result = send_candidate_alerts(report, Path(folder) / "sent.json")
+        self.assertEqual(result["status"], "sent")
+        self.assertEqual(result["sent"], 1)
+        self.assertEqual(result["invalid_identity_count"], 1)
+        self.assertEqual(mocked.call_count, 2)
+
+
     def test_success_sends_and_deduplicates(self):
         from datetime import datetime, timezone
         report = {
