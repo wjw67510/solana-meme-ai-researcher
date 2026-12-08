@@ -9,6 +9,7 @@ permissions:
 concurrency:
   group: fourmeme-launch-stream-persistence
   cancel-in-progress: false
+  queue: max
 
 jobs:
   scan:
