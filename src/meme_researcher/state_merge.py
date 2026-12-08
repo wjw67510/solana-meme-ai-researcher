@@ -61,7 +61,7 @@ def _merge_record(left: dict[str, Any], right: dict[str, Any]) -> dict[str, Any]
             merged[key] = deepcopy(value)
 
     # Preserve the earliest observation and initial baseline.
-    for key in ("first_seen_at", "created_at", "launch_time"):
+    for key in ("first_seen_at", "first_seen_post_at", "created_at", "launch_time"):
         if left.get(key) not in (None, "", 0) and right.get(key) not in (None, "", 0):
             merged[key] = min((left[key], right[key]), key=_time_value) if key.endswith("_at") else (
                 left[key] if _time_value(left[key]) <= _time_value(right[key]) else right[key]
