@@ -65,7 +65,7 @@ class LaunchpadStatePersistenceWorkflowTests(unittest.TestCase):
             env["PATH"] = str(fake_bin) + os.pathsep + env.get("PATH", "")
             env["FAKE_GIT_STATE"] = str(state_file)
             result = subprocess.run(
-                ["bash", str(HELPER), "data/events.json", "test persist"],
+                ["bash", str(HELPER), "data/events.json", "test persist", "feature/dispatch-check"],
                 cwd=root, env=env, capture_output=True, text=True, check=False,
             )
             final_state = json.loads(state_file.read_text(encoding="utf-8"))
@@ -76,6 +76,7 @@ class LaunchpadStatePersistenceWorkflowTests(unittest.TestCase):
             with self.subTest(workflow=relative_path):
                 content = (ROOT / relative_path).read_text(encoding="utf-8")
                 self.assertIn("if: always()", content)
+                self.assertIn('"${GITHUB_REF_NAME}"', content)
                 self.assertIn(
                     f'bash .github/scripts/persist-launchpad-state.sh "{state_file}" "{message}"',
                     content,
@@ -91,8 +92,9 @@ class LaunchpadStatePersistenceWorkflowTests(unittest.TestCase):
         result, calls = self._run_helper({"push_failures": 1})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(sum(call[0] == "push" for call in calls), 2)
+        self.assertIn(["push", "origin", "HEAD:feature/dispatch-check"], calls)
         self.assertEqual(sum(call[:2] == ["fetch", "origin"] for call in calls), 2)
-        self.assertEqual(sum(call[:2] == ["rebase", "origin/main"] for call in calls), 2)
+        self.assertEqual(sum(call[:2] == ["rebase", "origin/feature/dispatch-check"] for call in calls), 2)
 
     def test_rebase_failure_is_aborted_before_next_attempt(self):
         result, calls = self._run_helper({"rebase_failures": 1})
@@ -101,11 +103,13 @@ class LaunchpadStatePersistenceWorkflowTests(unittest.TestCase):
         next_fetch = next(i for i, call in enumerate(calls) if i > abort_index and call[:2] == ["fetch", "origin"])
         self.assertGreater(next_fetch, abort_index)
         self.assertEqual(sum(call[0] == "push" for call in calls), 1)
+        self.assertIn(["push", "origin", "HEAD:feature/dispatch-check"], calls)
 
     def test_three_push_failures_return_nonzero(self):
         result, calls = self._run_helper({"push_failures": 3})
         self.assertEqual(result.returncode, 1)
         self.assertEqual(sum(call[0] == "push" for call in calls), 3)
+        self.assertIn(["push", "origin", "HEAD:feature/dispatch-check"], calls)
         self.assertIn("Failed to persist workflow state after three attempts", result.stderr)
 
 
