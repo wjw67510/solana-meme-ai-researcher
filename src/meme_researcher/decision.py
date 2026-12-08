@@ -709,6 +709,8 @@ def build_decisions(results: list[dict[str, Any]]) -> dict[str, Any]:
             "token_address": item.get("token_address"),
             "gem_score": item.get("gem_score"),
             "gem_grade": item.get("gem_grade"),
+            "trade_action": item.get("trade_action") or "不买",
+            "trade_action_reason": item.get("trade_action_reason") or "未通过严格推荐门槛",
             "pool_age_hours": item.get("pool_age_hours"),
             "liquidity_usd": item.get("liquidity_usd"),
             "volume_24h_usd": item.get("volume_24h_usd"),
