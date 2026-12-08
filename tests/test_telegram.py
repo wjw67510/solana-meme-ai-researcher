@@ -1012,7 +1012,7 @@ class NotificationCheckpointRegressionTests(unittest.TestCase):
             self.assertEqual(first["status"], "partial_or_failed")
             saved = __import__("json").loads(state.read_text(encoding="utf-8"))
             self.assertEqual(saved["solana:first"]["last_milestone"], 1.5)
-            self.assertNotIn("solana:second", saved)
+            self.assertNotIn("last_milestone", saved["solana:second"])
             with patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as retry:
                 second = send_growth_alerts(tracker, state)
             self.assertEqual(second["status"], "sent")
