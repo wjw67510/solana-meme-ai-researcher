@@ -39,13 +39,31 @@ def _rpc_ws_endpoints() -> list[str]:
     return list(dict.fromkeys(value for value in candidates if value))
 
 
-def _rpc(method: str, params: list[Any], timeout: int = 12) -> Any:
+def _rpc(method: str, params: list[Any], timeout: int = 12, request_budget: dict[str, Any] | None = None) -> Any:
     body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode()
     errors = []
     for endpoint in _rpc_http_endpoints():
+        request_timeout = float(timeout)
+        if request_budget is not None:
+            remaining = request_budget.get("remaining")
+            if isinstance(remaining, bool) or not isinstance(remaining, int) or remaining <= 0:
+                break
+            deadline = request_budget.get("deadline_monotonic")
+            if deadline is not None:
+                if isinstance(deadline, bool) or not isinstance(deadline, (int, float)) or not math.isfinite(float(deadline)):
+                    request_budget["remaining"] = 0
+                    break
+                remaining_seconds = float(deadline) - time.monotonic()
+                if not math.isfinite(remaining_seconds) or remaining_seconds <= 0:
+                    request_budget["remaining"] = 0
+                    break
+                request_timeout = min(request_timeout, remaining_seconds)
+            request_budget["remaining"] = remaining - 1
+            used = request_budget.get("used", 0)
+            request_budget["used"] = (used if isinstance(used, int) and not isinstance(used, bool) and used >= 0 else 0) + 1
         try:
             request = Request(endpoint, data=body, headers={"Content-Type": "application/json", "User-Agent": "meme-researcher/1.0"})
-            with urlopen(request, timeout=timeout) as response:
+            with urlopen(request, timeout=request_timeout) as response:
                 payload = json.loads(response.read().decode("utf-8"))
             if not isinstance(payload, dict):
                 raise RuntimeError("RPC returned a non-object response")
@@ -101,6 +119,7 @@ def fetch_direct_funding_edges(
     max_signatures_per_wallet: int = 12,
     lookback_seconds: int = 86400,
     diagnostics: dict[str, Any] | None = None,
+    rpc_request_budget: dict[str, Any] | None = None,
 ) -> dict[str, list[dict[str, Any]]]:
     """Find explicit inbound SOL transfers; report bounded-sample gaps, never infer absence."""
     stats = diagnostics if diagnostics is not None else {}
@@ -133,8 +152,17 @@ def fetch_direct_funding_edges(
     stats["wallets_requested"] += len(wallets)
     result: dict[str, list[dict[str, Any]]] = {}
     for wallet in wallets:
+        if rpc_request_budget is not None:
+            remaining_requests = rpc_request_budget.get("remaining")
+            if isinstance(remaining_requests, bool) or not isinstance(remaining_requests, int) or remaining_requests <= 0:
+                stats["request_budget_exhausted"] = stats.get("request_budget_exhausted", 0) + 1
+                break
+        def call_rpc(method: str, params: list[Any]) -> Any:
+            if rpc_request_budget is not None and rpc_call is _rpc:
+                return _rpc(method, params, request_budget=rpc_request_budget)
+            return rpc_call(method, params)
         try:
-            signatures = rpc_call("getSignaturesForAddress", [
+            signatures = call_rpc("getSignaturesForAddress", [
                 wallet, {"limit": signature_cap, "before": None, "until": None, "commitment": "confirmed"},
             ])
         except Exception as exc:
@@ -171,7 +199,7 @@ def fetch_direct_funding_edges(
                 continue
             stats["transactions_requested"] += 1
             try:
-                tx = rpc_call("getTransaction", [
+                tx = call_rpc("getTransaction", [
                     signature,
                     {"encoding": "jsonParsed", "commitment": "confirmed", "maxSupportedTransactionVersion": 1},
                 ])

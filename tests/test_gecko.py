@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 from meme_researcher.decision import _short_window_signal
 from meme_researcher.gecko import discover_gecko_new_pools, fetch_gecko_pool_trades
@@ -138,6 +139,67 @@ class GeckoNewPoolTests(unittest.TestCase):
         self.assertEqual(len(rows), 2)
         self.assertEqual({row["token_address"] for row in rows}, {"A" * 32, "a" * 32})
 
+
+
+    @patch("meme_researcher.solana_swap_events.attach_raydium_clmm_event_ids")
+    def test_solana_trade_fetch_attaches_bounded_rpc_verified_event_ids(self, attach):
+        from datetime import datetime, timezone
+
+        now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        payload = {"data": [{
+            "id": "sig-rpc-verified",
+            "attributes": {
+                "kind": "buy",
+                "tx_from_address": "BuyerWallet",
+                "block_timestamp": now,
+                "to_token_amount": "12.5",
+                "tx_hash": "sig-rpc-verified",
+            },
+        }]}
+        attach.side_effect = lambda rows, *_args, **_kwargs: [
+            {**rows[0], "signature": "sig-rpc-verified",
+             "event_id": "sig-rpc-verified:raydium-clmm:0", "event_index": 0}
+        ]
+        post_json = lambda *_args, **_kwargs: {}
+        budget = {"remaining": 8, "used": 0, "signatures_attempted": 0}
+        rows = fetch_gecko_pool_trades(
+            lambda _url: payload,
+            "solana",
+            "PoolA",
+            post_json=post_json,
+            rpc_urls=["https://rpc.example"],
+            max_rpc_signatures=7,
+            rpc_request_budget=budget,
+        )
+        self.assertEqual(rows[0]["event_id"], "sig-rpc-verified:raydium-clmm:0")
+        attach.assert_called_once()
+        args, kwargs = attach.call_args
+        self.assertEqual(len(args[0]), 1)
+        self.assertEqual(args[0][0]["tx_hash"], "sig-rpc-verified")
+        self.assertEqual(args[1], "PoolA")
+        self.assertIs(args[2], post_json)
+        self.assertEqual(kwargs["rpc_urls"], ["https://rpc.example"])
+        self.assertEqual(kwargs["max_signatures"], 7)
+        self.assertIs(kwargs["request_budget"], budget)
+
+    @patch("meme_researcher.solana_swap_events.attach_raydium_clmm_event_ids")
+    def test_non_solana_trade_fetch_does_not_use_solana_rpc_enrichment(self, attach):
+        from datetime import datetime, timezone
+
+        now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        payload = {"data": [{
+            "id": "evm-tx",
+            "attributes": {
+                "kind": "buy", "tx_from_address": "0xBuyer",
+                "block_timestamp": now, "to_token_amount": "2",
+            },
+        }]}
+        rows = fetch_gecko_pool_trades(
+            lambda _url: payload, "base", "PoolB",
+            post_json=lambda *_args, **_kwargs: {},
+        )
+        self.assertEqual(len(rows), 1)
+        attach.assert_not_called()
 
 if __name__ == "__main__":
     unittest.main()
