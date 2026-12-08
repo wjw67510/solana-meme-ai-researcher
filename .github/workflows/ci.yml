@@ -92,22 +92,25 @@ jobs:
           TELEGRAM_TEST_MESSAGE: ${{ inputs.telegram_test }}
         run: python -m meme_researcher.pipeline
       - name: Save long-term history
-        if: success() && github.ref == 'refs/heads/main'
+        if: always() && github.ref == 'refs/heads/main'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/snapshots.jsonl
-          if [ -f data/golden_tracker.json ]; then git add data/golden_tracker.json; fi
-          if [ -f data/telegram_sent.json ]; then git add data/telegram_sent.json; fi
-          if [ -f data/growth_alert_state.json ]; then git add data/growth_alert_state.json; fi
-          if [ -f data/golden_telegram_state.json ]; then git add data/golden_telegram_state.json; fi
-          if [ -f data/radar_activity_alert_state.json ]; then git add data/radar_activity_alert_state.json; fi
-          if [ -f data/no_recommendation_digest_state.json ]; then git add data/no_recommendation_digest_state.json; fi
-          if [ -f data/recommendation_tracker.json ]; then git add data/recommendation_tracker.json; fi
-          if [ -f data/recommendation_followup_alerts.json ]; then git add data/recommendation_followup_alerts.json; fi
-          if [ -f data/wallets.jsonl ]; then git add data/wallets.jsonl; fi
-          if [ -f data/public_wallets_history.jsonl ]; then git add data/public_wallets_history.jsonl; fi
-          if [ -f data/x_post_performance.json ]; then git add data/x_post_performance.json; fi
+          for state_file in \
+            data/snapshots.jsonl \
+            data/golden_tracker.json \
+            data/telegram_sent.json \
+            data/growth_alert_state.json \
+            data/golden_telegram_state.json \
+            data/radar_activity_alert_state.json \
+            data/no_recommendation_digest_state.json \
+            data/recommendation_tracker.json \
+            data/recommendation_followup_alerts.json \
+            data/wallets.jsonl \
+            data/public_wallets_history.jsonl \
+            data/x_post_performance.json; do
+            if [ -f "$state_file" ]; then git add "$state_file"; fi
+          done
           if ! git diff --cached --quiet; then
             # Commit generated state before rebasing. Rebasing with these files
             # unstaged fails with "cannot rebase: You have unstaged changes".
