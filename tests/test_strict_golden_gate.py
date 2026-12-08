@@ -69,6 +69,18 @@ class StrictGoldenGateTests(unittest.TestCase):
         self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
         self.assertTrue(any("价格波动过热" in item for item in result["objections"]))
 
+    def test_fast_early_gate_rejects_malformed_trade_counts(self):
+        malformed = ("not-a-number", True, float("nan"), 1.5, -1)
+        for value in malformed:
+            with self.subTest(value=repr(value)):
+                candidate = strong_candidate(security_checked=True)
+                candidate["pool_age_hours"] = 0.10
+                candidate["buys_5m"] = value
+                result = assess_token(candidate)
+                self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+                self.assertEqual(result["trade_action"], "不买")
+                self.assertTrue(any("5分钟买入笔数数值无效" in item for item in result["objections"]))
+
     def test_fast_early_path_does_not_relax_security_or_liquidity_gates(self):
         candidate = strong_candidate(security_checked=False)
         candidate["pool_age_hours"] = 0.10
