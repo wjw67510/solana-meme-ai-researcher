@@ -247,6 +247,59 @@ def _blocker_categories(objections: list[str]) -> list[str]:
     return sorted(found)
 
 
+def _early_wallet_cluster_blockers(x: dict[str, Any]) -> list[str]:
+    """Flag concentrated launch funding patterns without claiming common ownership.
+
+    Only explicit decoded native-transfer edges and an actual launch slot count.
+    Known exchange/bridge/market-maker funding sources are not treated as suspicious.
+    """
+    flow = x.get("wallet_flow") if isinstance(x.get("wallet_flow"), dict) else {}
+    behavior = flow.get("wallet_behavior") if isinstance(flow.get("wallet_behavior"), dict) else {}
+    blockers: list[str] = []
+
+    def unique_wallets(values: Any) -> list[str]:
+        if not isinstance(values, list):
+            return []
+        return sorted({str(value).strip() for value in values if str(value or "").strip()})
+
+    creator_funded = unique_wallets(behavior.get("creator_funded_early_buyers"))
+    if len(creator_funded) >= 2:
+        blockers.append(
+            f"创建者资金关联拦截：已观察到创建者直接向{len(creator_funded)}个早期买家钱包转账；需人工核验，不能单凭转账认定同一控制人"
+        )
+
+    clusters = behavior.get("shared_funder_early_buyer_clusters")
+    clusters = clusters if isinstance(clusters, dict) else {}
+    labels = flow.get("known_funder_labels")
+    if not isinstance(labels, dict):
+        labels = x.get("known_funder_labels") if isinstance(x.get("known_funder_labels"), dict) else {}
+    early_count = _finite_number(behavior.get("early_buyer_wallets_in_first_5m"))
+    for funder, raw_wallets in clusters.items():
+        wallets = unique_wallets(raw_wallets)
+        label = str(labels.get(str(funder)) or "").strip().lower()
+        if label in {"exchange", "cex", "bridge", "market_maker", "market-maker", "router", "known_service"}:
+            continue
+        share = len(wallets) / early_count if early_count and early_count > 0 else None
+        if len(wallets) >= 3 or (len(wallets) >= 2 and share is not None and share >= 0.5):
+            blockers.append(
+                f"共同资金来源拦截：同一直接资金来源关联{len(wallets)}个早期买家钱包"
+                + (f"（占已观察早期买家{share:.0%}）" if share is not None else "")
+                + "；资金关联不等于同一控制人，资金来源身份未核实前不作买入推荐"
+            )
+
+    if flow.get("first_three_slot_basis") == "actual_launch_slot":
+        sniper_wallets = unique_wallets(flow.get("sniper_wallets_first_3_slots"))
+        early_slot_wallets = unique_wallets(flow.get("early_buyers_first_3_observed_slots"))
+        if len(sniper_wallets) >= 3 and early_slot_wallets:
+            share = len(sniper_wallets) / len(early_slot_wallets)
+            if share >= 0.4:
+                blockers.append(
+                    f"首发狙击集中拦截：前3个真实区块内买家{len(sniper_wallets)}个"
+                    f"（占同期已观察买家{share:.0%}）；需继续核验钱包关联与卖出行为"
+                )
+    return blockers
+
+
 def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     """Research shortlist: verified 15m–2h pool age plus liquidity/activity and transparent momentum evidence."""
     age_raw = x.get("pool_age_hours")
@@ -257,7 +310,7 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     change_1h = abs(_num(x.get("price_change_1h_pct")))
     flags = list(x.get("risk_flags") or [])
     reasons: list[str] = []
-    objections: list[str] = _invalid_numeric_observations(x) + _critical_security_blockers(x) + _liquidity_exit_control_blockers(x)
+    objections: list[str] = _invalid_numeric_observations(x) + _critical_security_blockers(x) + _liquidity_exit_control_blockers(x) + _early_wallet_cluster_blockers(x)
     if x.get("creator_history_hard_block") is True:
         reason = str(x.get("creator_history_block_reason") or "创建者历史出现重复严重回撤模式")
         objections.append(reason)
