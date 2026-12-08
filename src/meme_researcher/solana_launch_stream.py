@@ -105,7 +105,8 @@ def fetch_direct_funding_edges(
     stats = diagnostics if diagnostics is not None else {}
     for key in (
         "wallets_requested", "wallets_checked", "signature_lookup_failures",
-        "invalid_signature_responses", "signatures_returned", "truncated_signature_pages",
+        "invalid_signature_responses", "invalid_signature_rows", "failed_signature_rows",
+        "signatures_returned", "signature_rows_examined", "truncated_signature_pages",
         "transactions_requested", "transaction_lookup_failures",
         "invalid_transaction_responses", "failed_onchain_transactions",
         "inbound_transfer_edges", "errors",
@@ -148,13 +149,23 @@ def fetch_direct_funding_edges(
             stats["truncated_signature_pages"] += 1
         edges = []
         for signature_row in signatures:
-            if not isinstance(signature_row, dict) or signature_row.get("err") is not None:
+            stats["signature_rows_examined"] += 1
+            if not isinstance(signature_row, dict):
+                stats["invalid_signature_rows"] += 1
+                continue
+            if signature_row.get("err") is not None:
+                stats["failed_signature_rows"] += 1
                 continue
             block_time = signature_row.get("blockTime")
-            if not isinstance(block_time, (int, float)) or not (cutoff - lookback <= block_time < cutoff):
-                continue
             signature = signature_row.get("signature")
-            if not isinstance(signature, str) or not signature.strip():
+            if (
+                isinstance(block_time, bool) or not isinstance(block_time, (int, float))
+                or not math.isfinite(float(block_time))
+                or not isinstance(signature, str) or not signature.strip()
+            ):
+                stats["invalid_signature_rows"] += 1
+                continue
+            if not (cutoff - lookback <= block_time < cutoff):
                 continue
             stats["transactions_requested"] += 1
             try:
@@ -171,6 +182,12 @@ def fetch_direct_funding_edges(
                 continue
             if tx["meta"].get("err") is not None:
                 stats["failed_onchain_transactions"] += 1
+                continue
+            transaction = tx.get("transaction")
+            message = transaction.get("message") if isinstance(transaction, dict) else None
+            instructions = message.get("instructions") if isinstance(message, dict) else None
+            if not isinstance(instructions, list):
+                stats["invalid_transaction_responses"] += 1
                 continue
             for transfer in extract_native_transfers(tx):
                 if transfer["destination"] == wallet:
