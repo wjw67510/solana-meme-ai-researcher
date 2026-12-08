@@ -541,6 +541,7 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     creator_sell_status = behavior.get("creator_sell_status", "unknown_no_creator_wallet")
     creator_funded_sellers = behavior.get("creator_funded_early_buyers_that_sold") or []
     shared_funder_seller_clusters = behavior.get("shared_funder_early_seller_clusters") or {}
+    synchronized_shared_funder_seller_clusters = behavior.get("shared_funder_early_seller_sync_clusters") or []
     creator_sell_amount = _num(behavior.get("creator_sell_token_amount")) if creator_sell_status == "observed" else None
     rapid_liquidity_drop = flow.get("rapid_liquidity_drop") is True
     # Treat synchronized price + pool-liquidity collapses as a distinct exit-risk event.
@@ -585,6 +586,10 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         "shared_funder_early_seller_clusters": {
             funder: list(wallets) for funder, wallets in shared_funder_seller_clusters.items()
         },
+        "synchronized_shared_funder_sell_clusters": [
+            dict(cluster) for cluster in synchronized_shared_funder_seller_clusters
+            if isinstance(cluster, dict)
+        ],
         "net_sell_pressure_5m": net_sell_pressure,
         "rapid_liquidity_drop": rapid_liquidity_drop,
         "synchronized_price_liquidity_collapse": synchronized_price_liquidity_collapse,
@@ -622,6 +627,19 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
             f"发现共同资金来源簇内早期买家后续卖出：涉及{cluster_wallet_count}个钱包；仅为直接转账关联证据"
         )
         points -= 10
+    if synchronized_shared_funder_seller_clusters:
+        synchronized_wallet_count = sum(
+            int(cluster.get("seller_count") or 0)
+            for cluster in synchronized_shared_funder_seller_clusters
+            if isinstance(cluster, dict)
+        )
+        wallet_risk["signals"].append(
+            f"{len(synchronized_shared_funder_seller_clusters)}个共同资金来源簇出现120秒内接近时间的早期买家卖出"
+        )
+        objections.append(
+            f"发现共同资金来源关联的早期买家集中卖出：涉及{synchronized_wallet_count}个钱包，首次卖出时间差不超过120秒；属于风险复核线索，不证明同一控制人"
+        )
+        points -= 8
     if net_sell_pressure:
         wallet_risk["signals"].append("近5分钟卖出量高于买入量，且独立卖家不少于买家")
         objections.append("近5分钟出现净卖压：卖出代币量高于买入量，且独立卖家不少于买家")

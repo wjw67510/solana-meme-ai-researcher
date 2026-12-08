@@ -827,6 +827,35 @@ def analyze_early_wallet_flow(
         for funder, wallets in shared_funder_early_buyer_clusters.items()
         if len(set(wallets) & early_buyer_seller_addresses) >= 2
     }
+    # Detect close-together first sells among early buyers with the same
+    # directly observed funder. This is a review signal, not proof of control.
+    first_sell_by_wallet = {
+        item["wallet_address"]: item["first_sell_timestamp"]
+        for item in early_buyer_later_sells
+        if item.get("wallet_address") and item.get("first_sell_timestamp") is not None
+    }
+    shared_funder_early_seller_sync_clusters = []
+    for funder, wallets in shared_funder_early_seller_clusters.items():
+        observed = sorted(
+            [
+                (wallet, first_sell_by_wallet[wallet])
+                for wallet in wallets if wallet in first_sell_by_wallet
+            ],
+            key=lambda item: item[1],
+        )
+        if len(observed) < 2:
+            continue
+        spread_seconds = observed[-1][1] - observed[0][1]
+        if 0 <= spread_seconds <= 120:
+            shared_funder_early_seller_sync_clusters.append({
+                "funder_wallet": funder,
+                "seller_wallets": [wallet for wallet, _ in observed],
+                "seller_count": len(observed),
+                "first_sell_timestamps": [timestamp for _, timestamp in observed],
+                "first_to_last_sell_spread_seconds": round(spread_seconds, 2),
+                "window_seconds": 120,
+                "interpretation": "共同资金来源下的早期买家出现接近时间的卖出；仅为关联线索，不证明同一控制人",
+            })
     native_transfer_rows = len(seen_native_transfer_edges)
     early_buyer_count = len(first_five_minute_buys)
     early_buyer_seller_count = len(early_buyer_later_sells)
@@ -903,6 +932,7 @@ def analyze_early_wallet_flow(
         "creator_funded_early_buyers_that_sold": creator_funded_early_buyers_that_sold,
         "shared_funder_early_buyer_clusters": shared_funder_early_buyer_clusters,
         "shared_funder_early_seller_clusters": shared_funder_early_seller_clusters,
+        "shared_funder_early_seller_sync_clusters": shared_funder_early_seller_sync_clusters,
         "decoded_native_transfer_rows": native_transfer_rows,
         "funding_link_status": "observed" if native_transfer_rows else "unknown_no_decoded_native_transfers",
         "note": "只将前5分钟实际买入的钱包与后续同地址卖出匹配；统计范围受数据源返回的近期成交记录限制。创建者卖出仅在明确创建者地址与卖家地址完全一致时计入。",
