@@ -16,12 +16,40 @@ from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
 USER_AGENT = "solana-meme-ai-researcher/0.3 (+https://github.com/wjw67510/solana-meme-ai-researcher)"
-DEFAULT_X_WATCH_HANDLES = (
-    "elonmusk", "cz_binance", "VitalikButerin", "lookonchain",
-    "zachxbt", "JupiterExchange", "pumpdotfun", "solana",
+DEFAULT_X_WATCH_ACCOUNTS = (
+    {"handle": "elonmusk", "source_group": "public_figure", "source_role": "公众人物/科技企业家"},
+    {"handle": "cz_binance", "source_group": "public_figure", "source_role": "加密行业公众人物"},
+    {"handle": "vitalikbuterin", "source_group": "public_figure", "source_role": "以太坊联合创始人"},
+    {"handle": "toly", "source_group": "public_figure", "source_role": "Solana 联合创始人"},
+    {"handle": "a1lon9", "source_group": "public_figure", "source_role": "Pump.fun 联合创始人"},
+    {"handle": "lookonchain", "source_group": "onchain_research", "source_role": "链上数据研究"},
+    {"handle": "zachxbt", "source_group": "onchain_research", "source_role": "链上安全调查"},
+    {"handle": "jupiterexchange", "source_group": "ecosystem_official", "source_role": "Solana 生态平台"},
+    {"handle": "pumpdotfun", "source_group": "ecosystem_official", "source_role": "Solana 发射平台"},
+    {"handle": "solana", "source_group": "ecosystem_official", "source_role": "Solana 生态官方账号"},
+    {"handle": "solanafndn", "source_group": "ecosystem_official", "source_role": "Solana Foundation"},
+    {"handle": "raydium", "source_group": "ecosystem_official", "source_role": "Solana DEX"},
+    {"handle": "base", "source_group": "ecosystem_official", "source_role": "Base 生态官方账号"},
+    {"handle": "bnbchain", "source_group": "ecosystem_official", "source_role": "BNB Chain 官方账号"},
+    {"handle": "four_meme_", "source_group": "ecosystem_official", "source_role": "BNB Chain 发射平台"},
 )
+DEFAULT_X_WATCH_HANDLES = tuple(item["handle"] for item in DEFAULT_X_WATCH_ACCOUNTS)
 _SOLANA_ADDRESS = re.compile(r"(?<![1-9A-HJ-NP-Za-km-z])[1-9A-HJ-NP-Za-km-z]{32,44}(?![1-9A-HJ-NP-Za-km-z])")
 _EVM_ADDRESS = re.compile(r"(?i)(?<![0-9a-f])0x[0-9a-f]{40}(?![0-9a-f])")
+_CASHTAG = re.compile(r"(?<![A-Za-z0-9_])\$([A-Za-z][A-Za-z0-9_]{1,14})\b")
+_SIGNAL_PATTERNS = (
+    ("warning", re.compile(r"(?i)\b(?:scam|rug(?:pull)?|fraud|avoid|sell|exit|dump|warning|exploit|hacked)\b|跑路|诈骗|避开|卖出|出货|警告")),
+    ("new_launch", re.compile(r"(?i)\b(?:new\s+(?:token|coin)|token\s+launch|just\s+launched|launch(?:ed|ing)?|now\s+live|live\s+now|debut(?:ed)?|mint(?:ed)?|deploy(?:ed)?)\b|新币|发行|上线|发射")),
+    ("bullish", re.compile(r"(?i)\b(?:bullish|back(?:ing)?|support(?:ing)?|favorite|favourite|buy(?:ing)?|long(?:ing)?|accumulate|holding|gem|undervalued|high.conviction)\b|看好|支持|买入|持有|潜力")),
+)
+
+
+def _classify_post_signal(text: str) -> str | None:
+    """Classify only explicit launch, endorsement or warning language."""
+    for signal_kind, pattern in _SIGNAL_PATTERNS:
+        if pattern.search(str(text or "")):
+            return signal_kind
+    return None
 
 
 def _safe_feed_url(value: Any) -> str | None:
@@ -46,20 +74,20 @@ def _safe_feed_url(value: Any) -> str | None:
 
 
 def load_x_watch_feeds(raw: str | None = None) -> list[dict[str, Any]]:
-    """Load a small, explicit allowlist of public RSS mirror feeds; no X credentials."""
+    """Load an explicit public-feed allowlist with account roles; no X credentials."""
     if raw is None or not str(raw).strip():
         raw = os.getenv("X_WATCH_FEEDS_JSON")
         if not raw:
             rows = [
                 {
-                    "handle": handle,
-                    "feed_url": f"https://hub.slarker.me/twitter/user/{handle}",
+                    **account,
+                    "feed_url": f"https://hub.slarker.me/twitter/user/{account['handle']}",
                     "fallback_urls": [
-                        f"https://rsshub.stsecurity.moe/twitter/user/{handle}",
-                        f"https://rsshub.rssforever.com/twitter/user/{handle}",
+                        f"https://rsshub.stsecurity.moe/twitter/user/{account['handle']}",
+                        f"https://rsshub.rssforever.com/twitter/user/{account['handle']}",
                     ],
                 }
-                for handle in DEFAULT_X_WATCH_HANDLES
+                for account in DEFAULT_X_WATCH_ACCOUNTS
             ]
         else:
             try:
@@ -75,6 +103,7 @@ def load_x_watch_feeds(raw: str | None = None) -> list[dict[str, Any]]:
         return []
     feeds: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
+    allowed_groups = {"ecosystem_official", "public_figure", "onchain_research"}
     for row in rows[:30]:
         if not isinstance(row, dict):
             continue
@@ -91,7 +120,18 @@ def load_x_watch_feeds(raw: str | None = None) -> list[dict[str, Any]]:
             safe_fallback = _safe_feed_url(fallback)
             if safe_fallback and safe_fallback != feed_url and safe_fallback not in fallback_urls:
                 fallback_urls.append(safe_fallback)
-        feed_row = {"handle": handle, "feed_url": feed_url}
+        group = str(row.get("source_group") or "custom_watchlist").strip().lower()
+        if group not in allowed_groups:
+            group = "custom_watchlist"
+        role = re.sub(r"\s+", " ", str(row.get("source_role") or "自定义观察账号").strip())[:100]
+        feed_row = {
+            "handle": handle,
+            "feed_url": feed_url,
+            "source_group": group,
+            "source_role": role,
+            # This only describes local watchlist classification, not X identity verification.
+            "identity_status": "watchlist_only_not_verified",
+        }
         if fallback_urls:
             feed_row["fallback_urls"] = fallback_urls
         feeds.append(feed_row)
@@ -127,8 +167,14 @@ def _parse_published(value: str) -> datetime | None:
             return None
 
 
-def parse_x_rss_feed(xml_text: str, handle: str, now: datetime | None = None, max_age_hours: int = 24) -> list[dict[str, Any]]:
-    """Parse RSS/Atom posts. Exact contract-address matching only; ticker mentions are not enough."""
+def parse_x_rss_feed(
+    xml_text: str,
+    handle: str,
+    now: datetime | None = None,
+    max_age_hours: int = 24,
+    include_text_signals: bool = False,
+) -> list[dict[str, Any]]:
+    """Parse recent public posts; text-only signals are opt-in and need a cashtag plus explicit intent."""
     try:
         root = ET.fromstring(xml_text)
     except ET.ParseError:
@@ -150,13 +196,17 @@ def parse_x_rss_feed(xml_text: str, handle: str, now: datetime | None = None, ma
             continue
         seen.add(identity)
         addresses = sorted(set(_SOLANA_ADDRESS.findall(body)) | set(_EVM_ADDRESS.findall(body)))
-        if not addresses:
+        cashtags = sorted({item.upper() for item in _CASHTAG.findall(body)})
+        signal_kind = _classify_post_signal(body)
+        if not addresses and not (include_text_signals and cashtags and signal_kind):
             continue
         posts.append({
             "handle": handle.lstrip("@").lower(),
             "url": link,
             "published_at": published.isoformat(),
             "contract_addresses": addresses,
+            "cashtags": cashtags,
+            "signal_kind": signal_kind or "contract_mention",
             "text_excerpt": re.sub(r"\s+", " ", body)[:500],
             "disclosure_flag": bool(re.search(r"(?i)\b(ad|sponsored|paid promotion|partner|affiliate)\b|广告|赞助|付费推广|合作推广", body)),
         })
@@ -174,16 +224,26 @@ def _fetch_feed(url: str, timeout: int = 8) -> str:
 
 def collect_x_mentions(
     candidates: list[dict[str, Any]],
-    feeds: list[dict[str, str]] | None = None,
+    feeds: list[dict[str, Any]] | None = None,
     fetcher: Callable[[str], str] | None = None,
     now: datetime | None = None,
 ) -> dict[str, Any]:
-    """Attach observed X-post references to candidates; never changes recommendation scores."""
+    """Attach exact-address mentions and isolated public-post signals without changing scores."""
     feeds = load_x_watch_feeds() if feeds is None else feeds
     fetcher = fetcher or _fetch_feed
     by_address: dict[str, list[dict[str, Any]]] = {}
+    posts_by_symbol: dict[str, list[dict[str, Any]]] = {}
+    symbol_candidates: dict[str, list[dict[str, Any]]] = {}
+    reserved_symbols = {"USD", "USDT", "USDC", "BTC", "ETH", "SOL", "BNB", "WETH", "WBTC", "DAI"}
+    for candidate in candidates:
+        if not isinstance(candidate, dict):
+            continue
+        symbol = str(candidate.get("token_symbol") or candidate.get("symbol") or "").strip().upper()
+        if re.fullmatch(r"[A-Z0-9]{2,15}", symbol) and symbol not in reserved_symbols:
+            symbol_candidates.setdefault(symbol, []).append(candidate)
     errors: list[str] = []
     posts_seen = 0
+    posts_with_intent = 0
     checked = 0
     feeds_successful = 0
     feed_requests_attempted = 0
@@ -204,12 +264,29 @@ def collect_x_mentions(
         for index, url in enumerate(urls):
             feed_requests_attempted += 1
             try:
-                posts = parse_x_rss_feed(fetcher(url), handle, now=now)
-                posts_seen += len(posts)
-                for post in posts:
+                parsed_posts = parse_x_rss_feed(
+                    fetcher(url), handle, now=now, include_text_signals=True
+                )
+                feed_posts = []
+                for raw_post in parsed_posts:
+                    post = {
+                        **raw_post,
+                        "source_group": feed.get("source_group") or "custom_watchlist",
+                        "source_role": feed.get("source_role") or "自定义观察账号",
+                        "identity_status": "watchlist_only_not_verified",
+                    }
+                    feed_posts.append(post)
+                    if post.get("contract_addresses"):
+                        posts_seen += 1
+                    if post.get("signal_kind") in {"new_launch", "bullish", "warning"}:
+                        posts_with_intent += 1
                     for address in post["contract_addresses"]:
                         address_key = address.lower() if address.lower().startswith("0x") else address
                         by_address.setdefault(address_key, []).append(post)
+                    if post.get("signal_kind") in {"new_launch", "bullish", "warning"}:
+                        for cashtag in post.get("cashtags") or []:
+                            if cashtag in symbol_candidates:
+                                posts_by_symbol.setdefault(cashtag, []).append(post)
                 feed_success = True
                 feeds_successful += 1
                 if index > 0:
@@ -226,39 +303,40 @@ def collect_x_mentions(
         "active"
     )
     matched = 0
+    public_signal_matches = 0
+    cashtag_signal_matches = 0
+    intent_counts = {"new_launch": 0, "bullish": 0, "warning": 0}
     for candidate in candidates:
         address = normalize_chain_address(candidate.get("chain"), candidate.get("token_address"))
-        mentions = by_address.get(address, [])
-        # RSS entry order is provider-dependent: explicitly retain the newest post.
-        unique: dict[str, dict[str, Any]] = {}
-        for post in mentions:
+        exact_mentions = by_address.get(address, [])
+        exact_unique: dict[str, dict[str, Any]] = {}
+        for post in exact_mentions:
+            enriched = {**post, "match_method": "exact_contract_address", "match_confidence": "exact_address_match"}
             handle = post["handle"]
-            previous = unique.get(handle)
+            previous = exact_unique.get(handle)
             if previous is None or str(post.get("published_at") or "") > str(previous.get("published_at") or ""):
-                unique[handle] = post
-        ordered = sorted(unique.values(), key=lambda x: x.get("published_at") or "", reverse=True)
-        matched += len(ordered)
-        # Account-level disclosure is aggregated across every matching post in
-        # this monitoring window, not only the newest post retained for display.
+                exact_unique[handle] = enriched
+        ordered_exact = sorted(exact_unique.values(), key=lambda x: x.get("published_at") or "", reverse=True)
+        matched += len(ordered_exact)
         disclosed_accounts = sorted({
-            post["handle"] for post in mentions if post.get("disclosure_flag") is True
+            post["handle"] for post in exact_mentions if post.get("disclosure_flag") is True
         })
         latest_unmarked_accounts = [
-            post["handle"] for post in ordered if post.get("disclosure_flag") is not True
+            post["handle"] for post in ordered_exact if post.get("disclosure_flag") is not True
         ]
         unmarked_accounts = [
             handle for handle in latest_unmarked_accounts if handle not in set(disclosed_accounts)
         ]
-        candidate["x_mention_count"] = None if feed_quality_status in {"unavailable", "not_configured"} else len(ordered)
-        candidate["x_mention_accounts"] = [post["handle"] for post in ordered]
-        candidate["x_mention_posts"] = ordered[:5]
-        candidate["x_mention_latest_at"] = ordered[0]["published_at"] if ordered else None
+        candidate["x_mention_count"] = None if feed_quality_status in {"unavailable", "not_configured"} else len(ordered_exact)
+        candidate["x_mention_accounts"] = [post["handle"] for post in ordered_exact]
+        candidate["x_mention_posts"] = ordered_exact[:5]
+        candidate["x_mention_latest_at"] = ordered_exact[0]["published_at"] if ordered_exact else None
         candidate["x_mention_disclosure_accounts"] = disclosed_accounts
         candidate["x_mention_quality"] = {
-            "status": ("source_unavailable" if feed_quality_status == "unavailable" else "not_configured" if feed_quality_status == "not_configured" else "partial_coverage_with_mentions" if feed_quality_status == "partial" and ordered else "partial_coverage_no_exact_mentions" if feed_quality_status == "partial" else "exact_contract_mentions_observed" if ordered else "no_exact_contract_mention"),
+            "status": ("source_unavailable" if feed_quality_status == "unavailable" else "not_configured" if feed_quality_status == "not_configured" else "partial_coverage_with_mentions" if feed_quality_status == "partial" and ordered_exact else "partial_coverage_no_exact_mentions" if feed_quality_status == "partial" else "exact_contract_mentions_observed" if ordered_exact else "no_exact_contract_mention"),
             "source_status": feed_quality_status,
             "coverage_note": "全部 RSS 镜像失败或未配置时，提及数量为未知而不是0；部分源失败时只代表成功来源覆盖范围。" if feed_quality_status in {"unavailable", "not_configured", "partial"} else "所有配置的监控源均成功读取。",
-            "matched_watchlist_accounts": None if feed_quality_status in {"unavailable", "not_configured"} else len(ordered),
+            "matched_watchlist_accounts": None if feed_quality_status in {"unavailable", "not_configured"} else len(ordered_exact),
             "disclosure_flagged_accounts": len(disclosed_accounts),
             "accounts_without_detected_disclosure_marker": len(unmarked_accounts),
             "disclosure_flagged_handles": disclosed_accounts,
@@ -268,7 +346,42 @@ def collect_x_mentions(
             "community_activity_verified": False,
             "note": "只代表配置的公开监控账号发布过精确合约地址提及；未检测到广告标记不等于自然推荐，也不证明项目社区真实活跃或账号与项目方有关。",
         }
-        candidate["x_mention_status"] = "发现精确合约地址提及，需核验账号身份、披露信息与资金行为" if ordered else "未发现可匹配的监控账号合约地址提及"
+        candidate["x_mention_status"] = "发现精确合约地址提及，需核验账号身份、披露信息与资金行为" if ordered_exact else "未发现可匹配的监控账号合约地址提及"
+
+        symbol = str(candidate.get("token_symbol") or candidate.get("symbol") or "").strip().upper()
+        symbol_rows = symbol_candidates.get(symbol, [])
+        symbol_posts = posts_by_symbol.get(symbol, []) if len(symbol_rows) == 1 else []
+        signal_by_url: dict[str, dict[str, Any]] = {}
+        for post in exact_mentions:
+            if post.get("signal_kind") in {"new_launch", "bullish", "warning"}:
+                enriched = {**post, "match_method": "exact_contract_address", "match_confidence": "exact_address_match"}
+                identity = str(post.get("url") or f"{post.get('handle')}:{post.get('published_at')}")
+                signal_by_url[identity] = enriched
+        for post in symbol_posts:
+            enriched = {
+                **post,
+                "matched_symbol": symbol,
+                "match_method": "unique_cashtag_plus_explicit_language",
+                "match_confidence": "medium_cashtag_match",
+            }
+            identity = str(post.get("url") or f"{post.get('handle')}:{post.get('published_at')}")
+            signal_by_url.setdefault(identity, enriched)
+        signal_posts = sorted(signal_by_url.values(), key=lambda x: x.get("published_at") or "", reverse=True)
+        public_signal_matches += len(signal_posts)
+        cashtag_signal_matches += sum(
+            1 for post in signal_posts if post.get("match_method") == "unique_cashtag_plus_explicit_language"
+        )
+        for post in signal_posts:
+            if post.get("signal_kind") in intent_counts:
+                intent_counts[post["signal_kind"]] += 1
+        candidate["x_public_signal_count"] = None if feed_quality_status in {"unavailable", "not_configured"} else len(signal_posts)
+        candidate["x_public_signal_posts"] = signal_posts[:8]
+        candidate["x_public_signal_accounts"] = sorted({post["handle"] for post in signal_posts})
+        candidate["x_public_signal_status"] = (
+            "source_unavailable" if feed_quality_status in {"unavailable", "not_configured"} else
+            "发现公开账号明确发行/看好/风险动态，需独立核实" if signal_posts else
+            "本轮未发现可匹配的明确发行/看好/风险动态"
+        )
     return {
         "status": (
             "not_configured" if not feeds else
@@ -284,11 +397,24 @@ def collect_x_mentions(
         "feed_requests_attempted": feed_requests_attempted,
         "fallbacks_used": fallbacks_used,
         "posts_with_contract_addresses": posts_seen,
+        "posts_with_action_language": posts_with_intent,
         "matched_mentions": matched,
+        "public_signal_matches": public_signal_matches,
+        "cashtag_signal_matches": cashtag_signal_matches,
+        "signal_counts": intent_counts,
+        "watchlist_groups": {
+            group: sum(1 for feed in feeds if feed.get("source_group") == group)
+            for group in ("ecosystem_official", "public_figure", "onchain_research", "custom_watchlist")
+        },
+        "watchlist_accounts": [
+            {"handle": feed.get("handle"), "source_group": feed.get("source_group", "custom_watchlist"),
+             "source_role": feed.get("source_role", "自定义观察账号"),
+             "identity_status": "watchlist_only_not_verified"}
+            for feed in feeds
+        ],
         "errors": errors[:20],
-        "note": "按主源与备用公开 RSSHub 镜像顺序尝试；只按完整合约地址匹配，不按币名/代号猜测；不增加推荐分、不构成买入信号。公开镜像可能延迟、限流或漏报；未连接 X 官方 API。" if feeds else "没有可用 X RSS 监控源；未连接 X 官方 API。",
+        "note": "旧版完整合约地址提及统计与推荐评分保持不变。新增动态线索仅接受完整合约地址，或唯一候选代号的$CASHTAG加明确发行/看好/风险措辞；不按普通币名猜测，不增加推荐分，不构成买入信号。名单分类不是X认证，RSS镜像可能延迟、限流或漏报；未连接X官方API。" if feeds else "没有可用 X RSS 监控源；未连接 X 官方 API。",
     }
-
 
 
 def _valid_price(value: Any) -> float | None:
