@@ -46,8 +46,6 @@ class WalletFlowSamplingIdentityRegressionTests(unittest.TestCase):
         self.assertEqual(selected[0]["token_address"], "valid-number")
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
     def test_global_wallet_flow_budget_rotates_fairly_across_chains_and_tokens(self):
@@ -102,3 +100,7 @@ if __name__ == "__main__":
             select_wallet_flow_scan_targets({}, request_limit=3, scan_slot=-1)
         with self.assertRaises(ValueError):
             select_wallet_flow_scan_targets({}, request_limit=True, scan_slot=0)
+
+
+if __name__ == "__main__":
+    unittest.main()
