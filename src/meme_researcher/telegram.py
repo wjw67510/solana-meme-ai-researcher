@@ -696,6 +696,12 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
         state = {}
 
     sent = 0
+    now_unix = datetime.now(timezone.utc).timestamp()
+
+    def checkpoint() -> None:
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+
     for row in results:
         token_age = row.get("token_age_hours")
         token_age_known = True
@@ -710,17 +716,47 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
                 continue
         if token_age_known and (not math.isfinite(token_age) or token_age < 0 or token_age > 2):
             continue
-        age = row.get("pool_age_hours")
+        # Recompute pool age from this exact pool's creation timestamp at send time.
+        # Never trust a cached age for the unknown-issuance-age Gecko exception.
+        pair_address = str(row.get("pair_address") or "").strip()
+        created_raw = row.get("pool_created_at_unix")
         try:
-            age = float(age)
+            created_at = float(created_raw)
         except (TypeError, ValueError, OverflowError):
             continue
-        if not math.isfinite(age) or age < 0.03 or age > 2:
+        if not pair_address or not math.isfinite(created_at) or created_at <= 0 or created_at > now_unix + 60:
+            continue
+        age = max(0.0, (now_unix - created_at) / 3600)
+        if age < 0.03 or age > 2:
             continue
 
-        # Prefer explicit GeckoTerminal short-window fields; fall back only to
-        # already-normalized, provider-classified pool swaps (never transfers).
+        # Bind every market signal to one pool and a fresh observation.
         flow = row.get("wallet_flow") if isinstance(row.get("wallet_flow"), dict) else {}
+        if row.get("gecko_new_pool") is True:
+            gecko_pool = str(row.get("gecko_pool_address") or "").strip()
+            if row.get("gecko_pool_identity_verified") is not True or gecko_pool != pair_address:
+                continue
+            try:
+                observed_at = float(row.get("gecko_observed_at_unix"))
+            except (TypeError, ValueError, OverflowError):
+                continue
+            observation_age = now_unix - observed_at
+            if not math.isfinite(observed_at) or observation_age < -60 or observation_age > 300:
+                continue
+        else:
+            # Wallet-flow windows are launch-relative, not rolling windows. Only
+            # use them for a genuinely fresh pool while the first-five-minute
+            # observation window is still live.
+            if age > 0.25:
+                continue
+            coverage = flow.get("observation_coverage") if isinstance(flow.get("observation_coverage"), dict) else {}
+            try:
+                last_trade_at = float(coverage.get("last_observed_trade_timestamp"))
+            except (TypeError, ValueError, OverflowError):
+                continue
+            trade_age = now_unix - last_trade_at
+            if not math.isfinite(last_trade_at) or trade_age < -60 or trade_age > 300:
+                continue
         windows = flow.get("windows") if isinstance(flow.get("windows"), dict) else {}
         five = windows.get("5m") if isinstance(windows.get("5m"), dict) else {}
         fifteen = windows.get("15m") if isinstance(windows.get("15m"), dict) else {}
@@ -788,9 +824,17 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
         address = str(row.get("token_address") or "").strip()
         if not chain or not address:
             continue
-        key = f"{chain}:{address.lower()}"
-        if key in state:
+        key = f"{chain}:{normalize_chain_address(chain, address)}"
+        progress = state.get(key)
+        if isinstance(progress, dict) and progress.get("first_alerted_at") and "detail" not in progress:
+            # Migrate legacy all-or-nothing radar checkpoints.
+            progress["detail"] = True
+            progress["address"] = True
+        if isinstance(progress, dict) and progress.get("detail") and progress.get("address"):
             continue
+        if not isinstance(progress, dict):
+            progress = {"detail": False, "address": False}
+            state[key] = progress
 
         if age < 0.25:
             # For pools younger than 15 minutes, require a stronger first-5m signal.
@@ -863,15 +907,22 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
             f"链上查询：{explorer}",
             "说明：这是早期活跃观察提醒，不代表安全、持续上涨或买入建议。",
         ])
-        result = _send_text(token, chat_id, message)
-        if result.get("status") != "sent":
-            return {"status": "partial_or_failed", "sent": sent, "message": result.get("message", "Telegram send failed")}
-        result = _send_text(token, chat_id, address)
-        if result.get("status") != "sent":
-            return {"status": "partial_or_failed", "sent": sent + 1, "message": result.get("message", "Telegram address send failed")}
-        state[key] = {"first_alerted_at": datetime.now(timezone.utc).isoformat(), "window": window}
-        sent += 2
-    if sent:
-        state_path.parent.mkdir(parents=True, exist_ok=True)
-        state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+        if not progress.get("detail"):
+            result = _send_text(token, chat_id, message)
+            if result.get("status") != "sent":
+                return {"status": "partial_or_failed", "sent": sent, "message": result.get("message", "Telegram send failed")}
+            progress["detail"] = True
+            progress["window"] = window
+            checkpoint()
+            sent += 1
+        if not progress.get("address"):
+            result = _send_text(token, chat_id, address)
+            if result.get("status") != "sent":
+                return {"status": "partial_or_failed", "sent": sent, "message": result.get("message", "Telegram address send failed")}
+            progress["address"] = True
+            checkpoint()
+            sent += 1
+        progress["first_alerted_at"] = progress.get("first_alerted_at") or datetime.now(timezone.utc).isoformat()
+        progress["window"] = window
+        checkpoint()
     return {"status": "sent" if sent else "no_new_signal", "sent": sent}
