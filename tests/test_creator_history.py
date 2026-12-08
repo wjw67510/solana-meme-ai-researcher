@@ -91,8 +91,64 @@ class CreatorHistoryTests(unittest.TestCase):
             ]})
             rows = [{"chain": "solana", "token_address": "NEW", "creator_address": "CREATOR"}]
             summary = analyze_creator_history(rows, path)
+            self.assertEqual(rows[0]["creator_history"]["prior_observed_token_count"], 0)
             self.assertEqual(rows[0]["creator_history"]["prior_tokens_with_multiple_price_observations"], 0)
+            self.assertEqual(summary["conflicting_snapshot_observations"], 1)
             self.assertEqual(summary["deduplicated_snapshot_observations"], 1)
+
+
+    def test_conflicting_same_snapshot_prices_are_order_independent(self):
+        summaries = []
+        for prices in ((1.0, 10.0), (10.0, 1.0)):
+            with tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "snapshots.jsonl"
+                append_snapshot(path, {"generated_at": "t1", "results": [
+                    {"chain": "solana", "token_address": "OLD", "creator_address": "CREATOR", "price_usd": prices[0]},
+                    {"chain": "solana", "token_address": "OLD", "creator_address": "CREATOR", "price_usd": prices[1]},
+                ]})
+                append_snapshot(path, {"generated_at": "t2", "results": [
+                    {"chain": "solana", "token_address": "OLD", "creator_address": "CREATOR", "price_usd": 1.0},
+                ]})
+                rows = [{"chain": "solana", "token_address": "NEW", "creator_address": "CREATOR"}]
+                summary = analyze_creator_history(rows, path)
+                summaries.append((
+                    rows[0]["creator_history"]["prior_observed_token_count"],
+                    rows[0]["creator_history"]["prior_tokens_with_multiple_price_observations"],
+                    summary["conflicting_snapshot_observations"],
+                ))
+        self.assertEqual(summaries[0], summaries[1])
+        self.assertEqual(summaries[0], (1, 0, 1))
+
+    def test_distinct_generated_snapshots_preserve_creator_drawdown_evidence_when_republished(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "snapshots.jsonl"
+            snapshots = [
+                {"generated_at": "t1", "results": [
+                    {"chain": "solana", "token_address": "OLD1", "creator_address": "CREATOR", "price_usd": 10.0},
+                    {"chain": "solana", "token_address": "OLD2", "creator_address": "CREATOR", "price_usd": 20.0},
+                    {"chain": "solana", "token_address": "OLD3", "creator_address": "CREATOR", "price_usd": 5.0},
+                ]},
+                {"generated_at": "t2", "results": [
+                    {"chain": "solana", "token_address": "OLD1", "creator_address": "CREATOR", "price_usd": 1.0},
+                    {"chain": "solana", "token_address": "OLD2", "creator_address": "CREATOR", "price_usd": 2.0},
+                    {"chain": "solana", "token_address": "OLD3", "creator_address": "CREATOR", "price_usd": 6.0},
+                ]},
+            ]
+            for snapshot in snapshots:
+                append_snapshot(path, snapshot)
+            rows = [{"chain": "solana", "token_address": "NEW", "creator_address": "CREATOR"}]
+            analyze_creator_history(rows, path)
+            before = rows[0]["creator_history"]
+            self.assertTrue(rows[0]["creator_history_hard_block"])
+            append_snapshot(path, snapshots[0])
+            append_snapshot(path, snapshots[1])
+            rows = [{"chain": "solana", "token_address": "NEW", "creator_address": "CREATOR"}]
+            summary = analyze_creator_history(rows, path)
+            after = rows[0]["creator_history"]
+            self.assertTrue(rows[0]["creator_history_hard_block"])
+            self.assertEqual(after["drawdown_sample_count"], before["drawdown_sample_count"])
+            self.assertEqual(after["prior_tokens_with_80pct_observed_drawdown"], 2)
+            self.assertEqual(summary["deduplicated_snapshot_observations"], 6)
 
     def test_unreadable_snapshot_history_is_reported_as_unavailable(self):
         with tempfile.TemporaryDirectory() as directory:
