@@ -312,6 +312,8 @@ def send_candidate_alerts(
             f"短线买盘：{signal.get('window', '暂无')}｜买入/卖出：{signal.get('buys', '未知')}/{signal.get('sells', '未知')}",
             f"独立买家/卖家：{signal.get('buyers', '未知')}/{signal.get('sellers', '未知')}｜买入占比：{signal.get('buy_pressure_pct', '未知')}%",
             f"5分钟/15分钟成交额：{_money(item.get('volume_5m_usd'))}/{_money(item.get('volume_15m_usd'))}｜5m占15m：{item.get('volume_acceleration_ratio', '未知')}",
+            f"发行量：总量={item.get('ave_total_supply', '未知')}｜流通量={item.get('ave_circulating_supply', '未知')}｜流通比例={item.get('ave_circulating_supply_pct', '未知')}%｜小数位={item.get('ave_supply_decimals', '未知')}",
+            f"增发权限：{'可继续增发' if item.get('ave_supply_mintable') is True else '已报告不可增发' if item.get('ave_supply_mintable') is False else '未知'}｜供应量来源：{item.get('ave_supply_source') or '未核实'}",
             f"数据来源数：{item.get('source_count', 0)}｜来源：{', '.join(item.get('sources') or []) or '未注明'}",
             f"入选依据：{'；'.join(item.get('reasons') or []) or '暂无'}",
             f"风险与待核实：{'；'.join(item.get('objections') or []) or '仍需人工复核'}",
