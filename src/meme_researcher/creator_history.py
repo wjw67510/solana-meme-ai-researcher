@@ -32,7 +32,6 @@ def analyze_creator_history(results: list[dict[str, Any]], snapshot_path: Path) 
             snapshot_lines = []
             history_source_status = "unavailable"
         snapshot_groups: dict[tuple[str, str, str, str], set[float]] = {}
-        snapshot_order: list[tuple[str, str, str, str]] = []
         observation_events: list[tuple[Any, ...]] = []
         seen_snapshot_keys: set[tuple[str, str, str, str]] = set()
         for line in snapshot_lines:
@@ -67,7 +66,6 @@ def analyze_creator_history(results: list[dict[str, Any]], snapshot_path: Path) 
                 snapshot_groups.setdefault(observation_key, set()).add(price)
                 if observation_key not in seen_snapshot_keys:
                     seen_snapshot_keys.add(observation_key)
-                    snapshot_order.append(observation_key)
                     observation_events.append(("snapshot_ref", observation_key))
                 else:
                     deduplicated_snapshot_observations += 1
