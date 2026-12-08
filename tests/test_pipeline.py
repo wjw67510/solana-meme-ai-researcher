@@ -8,20 +8,20 @@ class PipelineTests(unittest.TestCase):
         from meme_researcher.pipeline import select_security_targets
         old_high_volume = {
             "chain": "solana", "token_address": "OLD",
-            "pool_age_hours": 48, "research_score": 99,
+            "pool_created_at_unix": 2000000000 - 48 * 3600, "research_score": 99,
             "liquidity_usd": 900000, "volume_24h_usd": 9000000,
         }
         early_lower_volume = {
             "chain": "solana", "token_address": "EARLY",
-            "pool_age_hours": 1.2, "research_score": 20,
+            "pool_created_at_unix": 2000000000 - 1.2 * 3600, "research_score": 20,
             "liquidity_usd": 30000, "volume_24h_usd": 15000,
         }
         very_new = {
             "chain": "solana", "token_address": "TOO_NEW",
-            "pool_age_hours": 0.05, "research_score": 80,
+            "pool_created_at_unix": 2000000000 - 0.05 * 3600, "research_score": 80,
             "liquidity_usd": 200000, "volume_24h_usd": 500000,
         }
-        selected = select_security_targets([old_high_volume, very_new, early_lower_volume])
+        selected = select_security_targets([old_high_volume, very_new, early_lower_volume], now_ts=2000000000)
         self.assertEqual([row["token_address"] for row in selected], ["EARLY", "TOO_NEW", "OLD"])
 
     def test_security_target_age_boundaries_and_invalid_ages(self):
@@ -32,10 +32,12 @@ class PipelineTests(unittest.TestCase):
             ("AGE_UNKNOWN", None), ("AGE_NEGATIVE", -0.1),
             ("AGE_NAN", float("nan")),
         ]
-        rows = [{"chain": "solana", "token_address": name, "pool_age_hours": age,
+        now_ts = 2000000000
+        rows = [{"chain": "solana", "token_address": name,
+                 "pool_created_at_unix": (now_ts - age * 3600) if age is not None else None,
                  "research_score": 1, "liquidity_usd": 1, "volume_24h_usd": 1}
                 for name, age in ages]
-        selected = select_security_targets(rows, per_chain_limit=20)
+        selected = select_security_targets(rows, per_chain_limit=20, now_ts=now_ts)
         order = [row["token_address"] for row in selected]
         self.assertEqual(order[:5], ["AGE_025", "AGE_2", "AGE_015", "AGE_0", "AGE_6"])
         self.assertEqual(set(order[5:]), {"AGE_6_PLUS", "AGE_UNKNOWN", "AGE_NEGATIVE", "AGE_NAN"})
@@ -43,7 +45,7 @@ class PipelineTests(unittest.TestCase):
     def test_security_target_ties_use_research_score_then_liquidity_then_volume(self):
         from meme_researcher.pipeline import select_security_targets
         rows = [
-            {"chain": "solana", "token_address": "LOW_SCORE", "pool_age_hours": 1,
+            {"chain": "solana", "token_address": "LOW_SCORE", "pool_created_at_unix": 2000000000 - 3600,
              "research_score": 1, "liquidity_usd": 999, "volume_24h_usd": 999},
             {"chain": "solana", "token_address": "HIGH_SCORE", "pool_age_hours": 1,
              "research_score": 2, "liquidity_usd": 1, "volume_24h_usd": 1},
@@ -52,7 +54,7 @@ class PipelineTests(unittest.TestCase):
             {"chain": "solana", "token_address": "HIGH_VOL", "pool_age_hours": 1,
              "research_score": 2, "liquidity_usd": 3, "volume_24h_usd": 4},
         ]
-        selected = select_security_targets(rows, per_chain_limit=10)
+        selected = select_security_targets(rows, per_chain_limit=10, now_ts=2000000000)
         self.assertEqual([row["token_address"] for row in selected],
                          ["HIGH_VOL", "HIGH_LIQ", "HIGH_SCORE", "LOW_SCORE"])
 
@@ -77,12 +79,15 @@ class PipelineTests(unittest.TestCase):
         gecko = {
             "chain": "base", "token_address": "0x" + "1" * 40,
             "pair_address": "0x" + "3" * 40, "pool_age_hours": 0.5,
-            "pool_created_at_unix": 1790000000, "liquidity_usd": 30000,
+            "pool_created_at_unix": 1790000000, "buyers_5m": 20, "sells_5m": 1,
         }
         merged = merge_gecko_market_fields(existing, gecko)
         self.assertIsNone(merged["pool_age_hours"])
         self.assertIsNone(merged["pool_created_at_unix"])
-        self.assertEqual(merged["gecko_pool_age_match_status"], "different_pool_not_merged")
+        self.assertEqual(merged["gecko_pool_match_status"], "different_pool_not_merged")
+        self.assertNotIn("buyers_5m", merged)
+        self.assertNotIn("sells_5m", merged)
+        self.assertNotIn("gecko_new_pool", merged)
 
     def test_gecko_pool_age_merges_when_pair_identity_matches(self):
         from meme_researcher.pipeline import merge_gecko_market_fields
@@ -92,10 +97,47 @@ class PipelineTests(unittest.TestCase):
                     "pool_created_at_unix": None, "sources": ["DexScreener"]}
         gecko = {"chain": "base", "token_address": "0x" + "1" * 40,
                  "pair_address": pair.upper(), "pool_age_hours": 0.5,
-                 "pool_created_at_unix": 1790000000}
+                 "pool_created_at_unix": 1790000000, "buyers_5m": 8, "sells_5m": 2}
         merged = merge_gecko_market_fields(existing, gecko)
         self.assertEqual(merged["pool_age_hours"], 0.5)
         self.assertEqual(merged["pool_created_at_unix"], 1790000000)
+        self.assertEqual(merged["buyers_5m"], 8)
+        self.assertEqual(merged["sells_5m"], 2)
+        self.assertEqual(merged["gecko_pool_match_status"], "matched")
+
+    def test_security_priority_uses_exact_creation_time_not_rounded_age(self):
+        from meme_researcher.pipeline import select_security_targets
+        now_ts = 2000000000
+        rows = [
+            {"chain": "solana", "token_address": "IN_WINDOW",
+             "pool_created_at_unix": now_ts - 2 * 3600, "research_score": 1},
+            {"chain": "solana", "token_address": "JUST_OUTSIDE",
+             "pool_created_at_unix": now_ts - (2 * 3600 + 1), "research_score": 999},
+            {"chain": "solana", "token_address": "FUTURE",
+             "pool_created_at_unix": now_ts + 60, "research_score": 9999},
+            {"chain": "solana", "token_address": "NO_TIMESTAMP",
+             "pool_age_hours": 0.5, "research_score": 99999},
+        ]
+        selected = select_security_targets(rows, per_chain_limit=10, now_ts=now_ts)
+        self.assertEqual([row["token_address"] for row in selected],
+                         ["IN_WINDOW", "JUST_OUTSIDE", "FUTURE", "NO_TIMESTAMP"])
+
+    def test_old_candidate_does_not_displace_current_early_pools_as_clock_advances(self):
+        from meme_researcher.pipeline import select_security_targets
+        start = 2000000000
+        rows = [
+            {"chain": "solana", "token_address": "A", "pool_created_at_unix": start - 2 * 3600},
+            *[
+                {"chain": "solana", "token_address": f"EARLY_{i}",
+                 "pool_created_at_unix": start - (1.5 * 3600) - i}
+                for i in range(5)
+            ],
+        ]
+        before = select_security_targets(rows, per_chain_limit=5, now_ts=start)
+        after = select_security_targets(rows, per_chain_limit=5, now_ts=start + 120)
+        self.assertNotIn("A", [row["token_address"] for row in before])
+        self.assertNotIn("A", [row["token_address"] for row in after])
+        self.assertEqual(len(after), 5)
 
     def test_security_target_budget_remains_five_per_chain(self):
         from meme_researcher.pipeline import select_security_targets
@@ -108,7 +150,7 @@ class PipelineTests(unittest.TestCase):
              "research_score": i, "liquidity_usd": 30000, "volume_24h_usd": 15000}
             for i in range(7)
         ]
-        selected = select_security_targets(rows, per_chain_limit=5)
+        selected = select_security_targets(rows, per_chain_limit=5, now_ts=2000000000)
         self.assertEqual(sum(row["chain"] == "solana" for row in selected), 5)
         self.assertEqual(sum(row["chain"] == "bsc" for row in selected), 5)
 
