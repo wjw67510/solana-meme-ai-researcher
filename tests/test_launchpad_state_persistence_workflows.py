@@ -80,6 +80,7 @@ class LaunchpadStatePersistenceWorkflowTests(unittest.TestCase):
         for relative_path, (state_file, message) in WORKFLOWS.items():
             with self.subTest(workflow=relative_path):
                 content = (ROOT / relative_path).read_text(encoding="utf-8")
+                self.assertIn("if: github.ref_type == 'branch'", content)
                 self.assertIn("if: always()", content)
                 self.assertIn('"${GITHUB_REF_NAME}"', content)
                 self.assertIn(
