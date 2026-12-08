@@ -2,8 +2,35 @@ import unittest
 from datetime import datetime, timezone, timedelta
 
 from meme_researcher.pipeline import analyze_pair, render_markdown
+from pathlib import Path
+from unittest.mock import patch
 
 class PipelineTests(unittest.TestCase):
+    def test_no_recommendation_diagnostic_is_sent_for_empty_strict_shortlist(self):
+        from meme_researcher.pipeline import send_no_recommendation_diagnostic
+        report = {"decision_summary": {"top_candidates": [], "near_misses": [{"token_symbol": "WATCH"}]}}
+        with patch("meme_researcher.pipeline.send_no_recommendation_digest",
+                   return_value={"status": "sent", "sent": 1}) as send:
+            result = send_no_recommendation_diagnostic(report, Path("digest.json"))
+        self.assertEqual(result, {"status": "sent", "sent": 1})
+        send.assert_called_once_with(report, Path("digest.json"))
+
+    def test_no_recommendation_diagnostic_never_sends_in_test_mode(self):
+        from meme_researcher.pipeline import send_no_recommendation_diagnostic
+        report = {"decision_summary": {"top_candidates": []}}
+        with patch("meme_researcher.pipeline.send_no_recommendation_digest") as send:
+            result = send_no_recommendation_diagnostic(report, Path("digest.json"), test_mode=True)
+        self.assertEqual(result, {"status": "test_mode", "sent": 0})
+        send.assert_not_called()
+
+    def test_no_recommendation_diagnostic_skips_when_strict_candidates_exist(self):
+        from meme_researcher.pipeline import send_no_recommendation_diagnostic
+        report = {"decision_summary": {"top_candidates": [{"token_symbol": "GEM"}]}}
+        with patch("meme_researcher.pipeline.send_no_recommendation_digest") as send:
+            result = send_no_recommendation_diagnostic(report, Path("digest.json"))
+        self.assertEqual(result, {"status": "not_needed", "sent": 0})
+        send.assert_not_called()
+
     def test_boolean_market_fields_are_not_accepted_as_numeric_evidence(self):
         result = analyze_pair({
             "baseToken": {"address": "MINT", "name": "Bool", "symbol": "BOOL"},
