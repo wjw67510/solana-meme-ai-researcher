@@ -33,7 +33,7 @@ elif command == "fetch":
     if state.get("fetch_failures", 0) > 0:
         state["fetch_failures"] -= 1
         code = 1
-elif command == "rebase" and len(args) > 1 and args[1] == "origin/main":
+elif command == "rebase" and len(args) > 1 and args[1].startswith("origin/"):
     if state.get("rebase_failures", 0) > 0:
         state["rebase_failures"] -= 1
         code = 1
