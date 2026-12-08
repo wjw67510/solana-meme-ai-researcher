@@ -403,6 +403,17 @@ def attach_wallet_track_records(
     return enriched
 
 
+def _valid_association_address(chain: str, address: Any) -> bool:
+    """Accept only canonical-looking public wallet/token addresses for supported chains."""
+    value = str(address or "").strip()
+    if chain in {"ethereum", "eth", "bsc", "base"}:
+        return len(value) == 42 and value[:2].lower() == "0x" and all(ch in "0123456789abcdefABCDEF" for ch in value[2:])
+    if chain == "solana":
+        alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+        return 32 <= len(value) <= 44 and all(ch in alphabet for ch in value)
+    return False
+
+
 def build_cross_token_association_graph(
     observations: list[dict[str, Any]],
     *,
@@ -427,14 +438,14 @@ def build_cross_token_association_graph(
         chain = str(row.get("chain") or "").strip().lower()
         token = normalize_chain_address(chain, row.get("token_address"))
         wallet = _wallet_identity(chain, row.get("wallet_address"))
-        if not chain or not token or not wallet:
+        if not _valid_association_address(chain, token) or not _valid_association_address(chain, wallet):
             continue
         direct_funders = row.get("direct_funders")
         if not isinstance(direct_funders, list):
             continue
         for raw_funder in direct_funders:
             funder = normalize_chain_address(chain, raw_funder)
-            if not funder or funder == wallet:
+            if not _valid_association_address(chain, funder) or funder == wallet:
                 continue
             by_funder.setdefault((chain, funder), set()).add(wallet)
             token_funders.setdefault((chain, token), {}).setdefault(funder, set()).add(wallet)
