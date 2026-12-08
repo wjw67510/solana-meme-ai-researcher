@@ -1,9 +1,11 @@
 import unittest
+from pathlib import Path
 
 from meme_researcher.flap_stream import (
     format_launch_event,
     record_trade_event,
     prune_state,
+    mark_trade_alert_delivered,
 )
 
 
@@ -88,6 +90,48 @@ class FlapStatePruningTests(unittest.TestCase):
         self.assertNotIn("old_alert", state)
         self.assertIn("fresh_alert", state)
 
+
+
+    def test_activity_cooldown_starts_only_after_delivery_is_confirmed(self):
+        state = {}
+        base = {
+            "type": "buy", "protocol": "FLAP", "launchpad": "FLAP",
+            "token": "0xabc", "symbol": "EARLY", "name": "Early Token",
+            "timestamp": 1000
+        }
+        record_trade_event(state, {**base, "trader": "0xwallet-a", "txHash": "tx1"}, now=1000)
+        record_trade_event(state, {**base, "trader": "0xwallet-a", "txHash": "tx2"}, now=1001)
+        result = record_trade_event(state, {**base, "trader": "0xwallet-b", "txHash": "tx3"}, now=1002)
+        self.assertIsNotNone(result)
+        token_state = state["_trade_windows"]["0xabc"]
+        self.assertEqual(token_state["last_alert"], 0)
+        # A timeout or failed second Telegram message leaves the alert retryable.
+        retry = record_trade_event(state, {**base, "trader": "0xwallet-c", "txHash": "tx4"}, now=1003)
+        self.assertIsNotNone(retry)
+        self.assertEqual(token_state["last_alert"], 0)
+        self.assertTrue(mark_trade_alert_delivered(state, "0xabc", now=1004))
+        self.assertEqual(token_state["last_alert"], 1004)
+        # Once both messages were delivered, the cooldown suppresses repeats.
+        self.assertIsNone(record_trade_event(state, {**base, "trader": "0xwallet-d", "txHash": "tx5"}, now=1005))
+
+    def test_delivery_marker_requires_existing_token_state(self):
+        self.assertFalse(mark_trade_alert_delivered({}, "0xmissing", now=1000))
+
+
+class FlapWorkflowPersistenceTests(unittest.TestCase):
+    def test_state_is_committed_before_rebase_and_push(self):
+        workflow = (Path(__file__).resolve().parents[1] / ".github" / "workflows" / "flap-stream.yml").read_text(encoding="utf-8")
+        persist = workflow.split("      - name: Persist deduplication and rolling buy-flow state", 1)[1]
+        self.assertIn("if: always()", persist)
+        self.assertLess(persist.index("git add data/flap_launch_seen.json"), persist.index("git commit -m"))
+        self.assertLess(persist.index("git commit -m"), persist.index("git fetch origin main"))
+        self.assertLess(persist.index("git fetch origin main"), persist.index("git rebase origin/main"))
+        self.assertLess(persist.index("git rebase origin/main"), persist.index("git push origin HEAD:main"))
+        self.assertIn("for attempt in 1 2 3", persist)
+        self.assertIn("if ! git fetch origin main", persist)
+        self.assertIn("if ! git rebase origin/main", persist)
+        self.assertIn("git rebase --abort || true", persist)
+        self.assertIn("Failed to push workflow state after three rebase attempts", persist)
 
 if __name__ == "__main__":
     unittest.main()

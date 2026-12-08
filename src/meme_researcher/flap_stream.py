@@ -95,7 +95,8 @@ def record_trade_event(state: dict[str, Any], event: dict[str, Any], now: float 
     buyers = {item["trader"] for item in buys}
     if len(buys) < 3 or len(buyers) < 2 or (float(token_state.get("last_alert") or 0) > 0 and current - float(token_state.get("last_alert") or 0) < 1800):
         return None
-    token_state["last_alert"] = current
+    # Do not start the cooldown until both Telegram messages are acknowledged.
+    # A timeout or partial delivery must remain retryable on the next stream run.
     chart = f"https://dexscreener.com/bsc/{address}"
     explorer = f"https://bscscan.com/token/{address}"
     detail = "\n".join([
@@ -108,6 +109,18 @@ def record_trade_event(state: dict[str, Any], event: dict[str, Any], now: float 
         "说明：按公开交易流统计，不代表钱包是聪明钱，也不代表安全或建议买入。",
     ])
     return detail, address
+
+
+def mark_trade_alert_delivered(state: dict[str, Any], address: str, now: float | None = None) -> bool:
+    """Start the 30-minute cooldown only after both alert messages were delivered."""
+    windows = state.get("_trade_windows")
+    if not isinstance(windows, dict):
+        return False
+    token_state = windows.get(str(address or "").lower())
+    if not isinstance(token_state, dict):
+        return False
+    token_state["last_alert"] = float(now if now is not None else time.time())
+    return True
 
 
 def prune_state(state: dict[str, Any], now: float | None = None) -> None:
@@ -207,9 +220,7 @@ async def run_stream(state_path: Path, duration_seconds: int = 480) -> dict[str,
                     first = _send_text(token, chat_id, detail)
                     if first.get("status") != "sent":
                         last_error = first.get("message", "Telegram detail message failed")
-                        if key.startswith("activity:"):
-                            state.get("_trade_windows", {}).get(address.lower(), {})["last_alert"] = 0
-                            _save_state(state_path, state)
+                        # No cooldown is recorded for an incomplete Telegram delivery.
                         continue
                     second = _send_text(token, chat_id, address)
                     if second.get("status") != "sent":
@@ -218,6 +229,8 @@ async def run_stream(state_path: Path, duration_seconds: int = 480) -> dict[str,
                             state.get("_trade_windows", {}).get(address.lower(), {})["last_alert"] = 0
                             _save_state(state_path, state)
                         continue
+                    if key.startswith("activity:"):
+                        mark_trade_alert_delivered(state, address)
                     state[key] = {
                         "protocol": protocol,
                         "type": event.get("type", "activity"),

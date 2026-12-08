@@ -39,21 +39,32 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git fetch origin main
-          git rebase origin/main
           if [ -f data/flap_launch_seen.json ]; then
             git add data/flap_launch_seen.json
           fi
+          # Commit the runner's state changes before rebasing. Rebasing a dirty
+          # checkout fails with "You have unstaged changes" and loses persistence.
           if ! git diff --cached --quiet; then
             git commit -m "data: persist Flap stream activity state"
             pushed=false
             for attempt in 1 2 3; do
+              if ! git fetch origin main; then
+                echo "Fetch failed on attempt $attempt"
+                sleep "$attempt"
+                continue
+              fi
+              if ! git rebase origin/main; then
+                echo "Rebase failed on attempt $attempt; aborting this attempt"
+                git rebase --abort || true
+                sleep "$attempt"
+                continue
+              fi
               if git push origin HEAD:main; then
                 pushed=true
                 break
               fi
-              git fetch origin main
-              git rebase origin/main
+              echo "Push failed on attempt $attempt"
+              sleep "$attempt"
             done
             if [ "$pushed" != "true" ]; then
               echo "Failed to push workflow state after three rebase attempts"
