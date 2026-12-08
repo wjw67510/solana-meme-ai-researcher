@@ -155,5 +155,17 @@ class AveTests(unittest.TestCase):
         self.assertEqual(result["ave_holder_rows_excluded"], 1)
 
 
+    def test_string_lp_flag_is_excluded_and_not_counted_as_economic_holder(self):
+        rows = [
+            {"percent": 0.80, "is_lp": "true"},
+            *[{"percent": 0.01, "address": f"wallet-{i}"} for i in range(9)],
+        ]
+        result = summarize_contract_risk({"token_holders_rank": rows, "err_code": "0"})
+        self.assertEqual(result["ave_holder_rows_excluded"], 1)
+        self.assertEqual(result["ave_holder_rows_checked"], 9)
+        self.assertIsNone(result["ave_top10_holder_percent"])
+        self.assertFalse(result["ave_security_complete"])
+
+
 if __name__ == "__main__":
     unittest.main()
