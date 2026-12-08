@@ -40,7 +40,7 @@ def strong_candidate(security_checked=True):
 
 class StrictGoldenGateTests(unittest.TestCase):
 
-    def test_clean_three_to_fifteen_minute_pool_can_pass_fast_early_gate(self):
+    def test_clean_one_to_fifteen_minute_pool_can_pass_fast_early_gate(self):
         candidate = strong_candidate(security_checked=True)
         candidate["pool_age_hours"] = 0.10
         candidate["price_change_24h_pct"] = 950
@@ -49,17 +49,17 @@ class StrictGoldenGateTests(unittest.TestCase):
         result = assess_token(candidate)
         self.assertEqual(result["gem_grade"], "STRONG_WATCH")
         self.assertEqual(result["trade_action"], "可考虑买入")
-        self.assertTrue(any("3至15分钟极速早期筛选" in item for item in result["reasons"]))
+        self.assertTrue(any("1至15分钟极速早期筛选" in item for item in result["reasons"]))
         self.assertFalse(any("24小时价格波动过大" in item for item in result["objections"]))
         self.assertFalse(any("1小时价格波动过大" in item for item in result["objections"]))
 
-    def test_pool_younger_than_three_minutes_is_prechecked_but_never_buy_recommended(self):
+    def test_pool_younger_than_one_minute_is_prechecked_but_never_buy_recommended(self):
         candidate = strong_candidate(security_checked=True)
-        candidate["pool_age_hours"] = 0.04
+        candidate["pool_age_hours"] = 0.01
         result = assess_token(candidate)
         self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
         self.assertEqual(result["trade_action"], "不买")
-        self.assertTrue(any("不足3分钟" in item for item in result["objections"]))
+        self.assertTrue(any("不足1分钟" in item for item in result["objections"]))
 
     def test_fast_early_path_still_blocks_excessive_five_minute_blowoff(self):
         candidate = strong_candidate(security_checked=True)
@@ -69,6 +69,18 @@ class StrictGoldenGateTests(unittest.TestCase):
         self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
         self.assertTrue(any("价格波动过热" in item for item in result["objections"]))
 
+    def test_fast_early_gate_rejects_malformed_trade_counts(self):
+        malformed = ("not-a-number", True, float("nan"), 1.5, -1)
+        for value in malformed:
+            with self.subTest(value=repr(value)):
+                candidate = strong_candidate(security_checked=True)
+                candidate["pool_age_hours"] = 0.10
+                candidate["buys_5m"] = value
+                result = assess_token(candidate)
+                self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+                self.assertEqual(result["trade_action"], "不买")
+                self.assertTrue(any("5分钟买入笔数数值无效" in item for item in result["objections"]))
+
     def test_fast_early_path_does_not_relax_security_or_liquidity_gates(self):
         candidate = strong_candidate(security_checked=False)
         candidate["pool_age_hours"] = 0.10
@@ -77,9 +89,9 @@ class StrictGoldenGateTests(unittest.TestCase):
         self.assertEqual(result["trade_action"], "不买")
         self.assertTrue(any("未完成独立合约风险检查" in item for item in result["objections"]))
 
-    def test_radar_labels_zero_to_three_and_three_to_fifteen_minute_stages(self):
+    def test_radar_labels_zero_to_one_and_one_to_fifteen_minute_stages(self):
         from meme_researcher.decision import classify_radar
-        precheck = classify_radar({"pool_age_hours": 0.02})
+        precheck = classify_radar({"pool_age_hours": 0.01})
         fast = classify_radar({"pool_age_hours": 0.10})
         self.assertEqual(precheck["radar_stage"], "ULTRA_NEW_PRECHECK")
         self.assertEqual(fast["radar_stage"], "FAST_EARLY")

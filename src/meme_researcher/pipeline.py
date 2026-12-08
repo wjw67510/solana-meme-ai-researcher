@@ -336,9 +336,9 @@ def select_security_targets(
 ) -> list[dict[str, Any]]:
     """Security-check newborn pools immediately while preserving a budget for active early pools.
 
-    Pools under 3 minutes enter a security precheck but cannot receive a BUY-style
+    Pools under 1 minute enter a security precheck but cannot receive a BUY-style
     decision yet. Up to two newborns per chain reserve early audit capacity; the
-    remaining slots cover 3-minute-to-2-hour candidates. Unknown and stale ages
+    remaining slots cover 1-minute-to-2-hour candidates. Unknown and stale ages
     are never guessed or promoted.
     """
     selected: list[dict[str, Any]] = []
@@ -353,7 +353,7 @@ def select_security_targets(
             age = _optional_number(item.get("pool_age_hours"))
             if age is None or age < 0 or age > 2.0:
                 continue
-            if age < 0.05:
+            if age < (1 / 60):
                 newborn.append(item)
             else:
                 early.append(item)
@@ -367,7 +367,7 @@ def select_security_targets(
             _number(item.get("buys_5m")),
             -(_optional_number(item.get("pool_age_hours")) or 0.0),
         ), reverse=True)
-        # 3-minute-to-2-hour pools remain ordered by freshness, then observed depth.
+        # 1-minute-to-2-hour pools remain ordered by freshness, then observed depth.
         early.sort(key=lambda item: (
             _optional_number(item.get("pool_age_hours"))
             if _optional_number(item.get("pool_age_hours")) is not None else float("inf"),

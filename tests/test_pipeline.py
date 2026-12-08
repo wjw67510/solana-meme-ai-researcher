@@ -76,7 +76,7 @@ class PipelineTests(unittest.TestCase):
              "liquidity_usd": 9_000_000, "volume_24h_usd": 90_000_000},
             {"chain": "solana", "token_address": "UNKNOWN", "pool_age_hours": None,
              "liquidity_usd": 8_000_000, "volume_24h_usd": 80_000_000},
-            {"chain": "solana", "token_address": "NEWBORN", "pool_age_hours": 0.02,
+            {"chain": "solana", "token_address": "NEWBORN", "pool_age_hours": 0.01,
              "liquidity_usd": 7_000_000, "volume_5m_usd": 20_000, "buyers_5m": 20,
              "buys_5m": 40, "volume_24h_usd": 70_000_000},
             {"chain": "solana", "token_address": "FAST_EARLY", "pool_age_hours": 0.1,
@@ -614,19 +614,19 @@ class EarlyTokenDecisionTests(unittest.TestCase):
         x["pool_age_hours"] = None
         self.assertNotEqual(assess_token(x)["decision"], "SHORTLIST")
 
-    def test_three_to_fifteen_minute_pool_can_be_strictly_recommended(self):
+    def test_one_to_fifteen_minute_pool_can_be_strictly_recommended(self):
         from meme_researcher.decision import assess_token
         result = assess_token(self.candidate(0.1))
         self.assertEqual(result["decision"], "SHORTLIST")
         self.assertEqual(result["trade_action"], "可考虑买入")
-        self.assertTrue(any("3至15分钟极速早期筛选" in item for item in result["reasons"]))
+        self.assertTrue(any("1至15分钟极速早期筛选" in item for item in result["reasons"]))
 
-    def test_under_three_minute_pool_stays_in_precheck_only(self):
+    def test_under_one_minute_pool_stays_in_precheck_only(self):
         from meme_researcher.decision import assess_token
-        result = assess_token(self.candidate(0.04))
+        result = assess_token(self.candidate(0.01))
         self.assertNotEqual(result["decision"], "SHORTLIST")
         self.assertEqual(result["trade_action"], "不买")
-        self.assertTrue(any("不足3分钟" in item for item in result["objections"]))
+        self.assertTrue(any("不足1分钟" in item for item in result["objections"]))
 
     def test_old_or_risky_token_is_rejected(self):
         from meme_researcher.decision import assess_token
@@ -686,7 +686,7 @@ class EarlyTokenDecisionTests(unittest.TestCase):
 
 
 class EarlyRadarTests(unittest.TestCase):
-    def test_three_to_fifteen_minute_token_is_in_fast_early_radar(self):
+    def test_one_to_fifteen_minute_token_is_in_fast_early_radar(self):
         from meme_researcher.decision import classify_radar
         result = classify_radar({"pool_age_hours": 0.2, "liquidity_usd": 900, "volume_24h_usd": 100})
         self.assertEqual(result["radar_stage"], "FAST_EARLY")
