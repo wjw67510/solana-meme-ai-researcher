@@ -77,6 +77,34 @@ class StrictGoldenGateTests(unittest.TestCase):
         self.assertIn(alert["status"], {"no_strict_golden_candidates", "no_candidates"})
         mocked.assert_not_called()
 
+    def test_conflicting_creator_history_blocks_recommendation_and_telegram(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from datetime import datetime, timezone
+        from meme_researcher.telegram import send_candidate_alerts
+
+        candidate = strong_candidate(security_checked=True)
+        candidate["creator_history_status"] = "history_conflicted"
+        candidate["creator_history"] = {"history_conflicted": True}
+        result = assess_token(candidate)
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+        self.assertEqual(result["trade_action"], "不买")
+        self.assertTrue(any("同快照价格冲突" in reason for reason in result["objections"]))
+
+        summary = build_decisions([candidate])
+        self.assertEqual(summary["top_candidates"], [])
+        self.assertTrue(any("同快照价格冲突" in reason for reason in summary["near_misses"][0]["blockers"]))
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "test", "TELEGRAM_CHAT_ID": "chat"
+        }), patch("meme_researcher.telegram._send_text") as mocked:
+            alert = send_candidate_alerts({
+                "generated_at": datetime.now(timezone.utc).isoformat(),
+                "decision_summary": summary,
+            }, Path(folder) / "sent.json")
+        self.assertIn(alert["status"], {"no_strict_golden_candidates", "no_candidates"})
+        mocked.assert_not_called()
+
     def test_readable_creator_history_without_hard_block_remains_eligible(self):
         candidate = strong_candidate(security_checked=True)
         candidate["creator_history_status"] = "observed"
