@@ -139,7 +139,7 @@ def fetch_direct_funding_edges(
             ])
         except Exception as exc:
             stats["signature_lookup_failures"] += 1
-            stats["errors"].append(f"getSignaturesForAddress: {type(exc).__name__}: {str(exc)[:120]}")
+            stats["errors"].append(f"getSignaturesForAddress:{type(exc).__name__}")
             continue
         if not isinstance(signatures, list):
             stats["invalid_signature_responses"] += 1
@@ -177,7 +177,7 @@ def fetch_direct_funding_edges(
                 ])
             except Exception as exc:
                 stats["transaction_lookup_failures"] += 1
-                stats["errors"].append(f"getTransaction: {type(exc).__name__}: {str(exc)[:120]}")
+                stats["errors"].append(f"getTransaction:{type(exc).__name__}")
                 continue
             if not isinstance(tx, dict) or not isinstance(tx.get("meta"), dict):
                 stats["invalid_transaction_responses"] += 1
