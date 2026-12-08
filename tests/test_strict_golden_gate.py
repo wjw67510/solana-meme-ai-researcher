@@ -39,6 +39,7 @@ def strong_candidate(security_checked=True):
             "flow_quality": {
                 "status": "BUY_SIDE_BUILDING",
                 "evidence_complete": True,
+                "feed_coverage_status": "provider_attested_complete",
                 "unique_buyers_5m": 8,
                 "buy_sell_amount_ratio_5m": 2.5,
                 "top_buyer_token_share_5m_pct": 20,
