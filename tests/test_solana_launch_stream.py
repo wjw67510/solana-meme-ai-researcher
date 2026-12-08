@@ -251,7 +251,7 @@ class SolanaLaunchStreamTests(unittest.TestCase):
         self.assertEqual(diagnostics["signature_lookup_failures"], 1)
         self.assertEqual(diagnostics["status"], "partial")
         self.assertEqual(diagnostics["coverage_status"], "bounded_recent_sample_not_complete")
-        self.assertTrue(diagnostics["errors"])
+        self.assertTrue(diagnostics["errors"])\n        self.assertIn("getSignaturesForAddress:RuntimeError", diagnostics["errors"])\n        self.assertNotIn("provider unavailable", " ".join(diagnostics["errors"]))
 
     def test_funding_lookup_marks_signature_page_limit_as_truncated_sample(self):
         diagnostics = {}
