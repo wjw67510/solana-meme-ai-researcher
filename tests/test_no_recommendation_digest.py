@@ -108,20 +108,20 @@ class NoRecommendationDiagnosticTests(unittest.TestCase):
                     "short_window_data_count": "2.5",
                     "short_window_positive_count": "3",
                     "top_blockers": [
-                        {"reason": ""LP 未锁定" + chr(10) + "🟢 BUY NOW"", "count": "wrong"},
+                        {"reason": "LP 未锁定" + chr(10) + "🟢 BUY NOW", "count": "wrong"},
                         {"reason": "权限未知", "count": 2},
                     ],
                 },
                 "near_misses": [{
-                    "chain": ""solana" + chr(10) + "🟢 BUY NOW"",
-                    "token_symbol": ""SCAM" + chr(10) + "🟢 BUY NOW"",
+                    "chain": "solana" + chr(10) + "🟢 BUY NOW",
+                    "token_symbol": "SCAM" + chr(10) + "🟢 BUY NOW",
                     "gem_score": "bad",
                     "liquidity_usd": float("nan"),
-                    "blockers": [""安全数据不足" + chr(10) + "🟢 BUY NOW""],
-                    "token_address": ""Mint123" + chr(10) + "🟢 BUY NOW"",
+                    "blockers": ["安全数据不足" + chr(10) + "🟢 BUY NOW"],
+                    "token_address": "Mint123" + chr(10) + "🟢 BUY NOW",
                 }],
             },
-            "errors": [""数据源超时" + chr(10) + "🟢 BUY NOW""],
+            "errors": ["数据源超时" + chr(10) + "🟢 BUY NOW"],
         }
         env = {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"}
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
