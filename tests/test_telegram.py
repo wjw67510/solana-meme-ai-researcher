@@ -125,6 +125,43 @@ class TelegramTests(unittest.TestCase):
             self.assertNotIn("\n🟢 BUY NOW", message)
             self.assertFalse(any(line.startswith("🟢 BUY NOW") for line in message.splitlines()))
 
+    def test_no_recommendation_digest_cooldown_expires_at_exact_six_hour_boundary(self):
+        from datetime import datetime, timezone, timedelta
+        from meme_researcher.telegram import send_no_recommendation_digest
+
+        report = {"generated_at": "2026-12-08T00:00:00+00:00",
+                  "decision_summary": {"top_candidates": [], "diagnostics": {}}}
+        env = {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"}
+        base = datetime(2026, 12, 8, 0, 0, tzinfo=timezone.utc)
+        clock = {"now": base}
+
+        class FrozenDateTime:
+            @staticmethod
+            def now(tz=None):
+                return clock["now"].astimezone(tz) if tz else clock["now"].replace(tzinfo=None)
+
+            @staticmethod
+            def fromisoformat(value):
+                return datetime.fromisoformat(value)
+
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
+            state = Path(folder) / "no-recommendation.json"
+            with patch("meme_researcher.telegram.datetime", FrozenDateTime):
+                with patch("meme_researcher.telegram._send_text",
+                           return_value={"status": "sent", "sent": 1}) as send:
+                    first = send_no_recommendation_digest(report, state)
+                    clock["now"] = base + timedelta(hours=5, minutes=59, seconds=59)
+                    before_expiry = send_no_recommendation_digest(report, state)
+                    self.assertEqual(before_expiry["status"], "cooldown")
+                    clock["now"] = base + timedelta(hours=6)
+                    at_expiry = send_no_recommendation_digest(report, state)
+
+            self.assertEqual(first["status"], "sent")
+            self.assertEqual(at_expiry["status"], "sent")
+            self.assertEqual(send.call_count, 2)
+            persisted = json.loads(state.read_text(encoding="utf-8"))
+            self.assertEqual(persisted["last_sent_at"], (base + timedelta(hours=6)).isoformat())
+
     def test_no_recommendation_digest_reports_state_write_failure_without_crashing(self):
         from meme_researcher.telegram import send_no_recommendation_digest
 
