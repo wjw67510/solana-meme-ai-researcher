@@ -52,7 +52,7 @@ GECKO_MARKET_FIELDS = (
 )
 
 
-def merge_gecko_market_fields(existing: dict[str, Any], candidate: dict[str, Any]) -> bool:
+def merge_gecko_market_fields(existing: dict[str, Any], candidate: dict[str, Any]) -> dict[str, Any] | None:
     """Merge Gecko metrics only when chain, token and exact pool identity agree."""
     chain = str(existing.get("chain") or "").lower()
     candidate_chain = str(candidate.get("chain") or "").lower()
@@ -66,14 +66,14 @@ def merge_gecko_market_fields(existing: dict[str, Any], candidate: dict[str, Any
         or not existing_pool or not candidate_pool
         or token_identity(chain, existing_pool) != token_identity(candidate_chain, candidate_pool)
     ):
-        return False
+        return None
     existing_created = _optional_number(existing.get("pool_created_at_unix"))
     candidate_created = _optional_number(candidate.get("pool_created_at_unix"))
     if (
         existing_created is not None and candidate_created is not None
         and abs(existing_created - candidate_created) > 60
     ):
-        return False
+        return None
     sources = existing.get("sources")
     if not isinstance(sources, list):
         sources = [sources] if isinstance(sources, str) and sources else []
