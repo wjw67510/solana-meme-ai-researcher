@@ -34,6 +34,21 @@ def strong_candidate(security_checked=True):
         "ave_risk_flags": [],
         "rugcheck_lp_locked_pct": 100,
         "goplus_lp_holder_analysis": {"lock_coverage_complete": True, "locked_lp_share_pct": 100},
+        "wallet_flow": {
+            "status": "observed",
+            "flow_quality": {
+                "status": "BUY_SIDE_BUILDING",
+                "evidence_complete": True,
+                "feed_coverage_status": "provider_attested_complete",
+                "unique_buyers_5m": 8,
+                "buy_sell_amount_ratio_5m": 2.5,
+                "top_buyer_token_share_5m_pct": 20,
+            },
+            "wallet_behavior": {
+                "creator_wallet": "VerifiedCreatorWallet",
+                "creator_sell_status": "no_creator_sell_in_observed_feed",
+            },
+        },
         "research_score": 80,
     }
 
@@ -414,6 +429,19 @@ class StrictGoldenGateTests(unittest.TestCase):
         self.assertTrue(summary["near_misses"][0]["blockers"])
         self.assertEqual(summary["diagnostics"]["short_window_positive_count"], 1)
         self.assertTrue(summary["diagnostics"]["top_blockers"])
+
+
+    def test_wallet_only_blockers_appear_in_near_miss_and_top_diagnostics(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate.pop("wallet_flow")
+        summary = build_decisions([candidate])
+        self.assertEqual(summary["shortlist_count"], 0)
+        self.assertEqual(summary["top_candidates"], [])
+        wallet_reasons = summary["near_misses"][0]["blockers"]
+        self.assertTrue(any("独立钱包成交尚未核验" in reason for reason in wallet_reasons))
+        top_reasons = [item["reason"] for item in summary["diagnostics"]["top_blockers"]]
+        self.assertTrue(any("独立钱包成交尚未核验" in reason for reason in top_reasons))
+        self.assertFalse(any("合约安全尚未验证" in reason for reason in wallet_reasons))
 
 
     def test_non_finite_market_values_cannot_inflate_recommendation_score(self):
