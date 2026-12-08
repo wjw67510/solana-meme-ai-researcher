@@ -53,27 +53,30 @@ GECKO_MARKET_FIELDS = (
 
 
 def merge_gecko_market_fields(existing: dict[str, Any], candidate: dict[str, Any]) -> dict[str, Any]:
-    """Merge only observed Gecko metrics; never erase valid fields with missing values."""
+    """Merge pool-specific Gecko metrics only when both sources identify the same pool."""
     sources = existing.get("sources")
     if not isinstance(sources, list):
         sources = [sources] if isinstance(sources, str) and sources else []
     existing["sources"] = sorted(set(str(value) for value in sources if value) | {"GeckoTerminal"})
+    existing_pair = normalize_chain_address(existing.get("chain"), existing.get("pair_address"))
+    candidate_pair = normalize_chain_address(candidate.get("chain"), candidate.get("pair_address"))
+    same_pool = bool(existing_pair and candidate_pair and existing_pair == candidate_pair)
+    if not same_pool:
+        existing["gecko_pool_match_status"] = (
+            "different_pool_not_merged" if existing_pair and candidate_pair
+            else "pool_identity_unavailable_not_merged"
+        )
+        return existing
     existing["gecko_new_pool"] = True
+    existing["gecko_pool_match_status"] = "matched"
     for field in GECKO_MARKET_FIELDS:
         value = candidate.get(field)
         if value is not None:
             existing[field] = value
-    # Pool age belongs to a specific pool, not merely a token. Never borrow
-    # GeckoTerminal's age for a different DexScreener pair of the same token.
-    existing_pair = normalize_chain_address(existing.get("chain"), existing.get("pair_address"))
-    candidate_pair = normalize_chain_address(candidate.get("chain"), candidate.get("pair_address"))
-    same_pool = bool(existing_pair and candidate_pair and existing_pair == candidate_pair)
-    if same_pool and candidate.get("pool_age_hours") is not None and not existing.get("pool_age_hours"):
+    if candidate.get("pool_age_hours") is not None and not existing.get("pool_age_hours"):
         existing["pool_age_hours"] = candidate["pool_age_hours"]
-    if same_pool and candidate.get("pool_created_at_unix") is not None and not existing.get("pool_created_at_unix"):
+    if candidate.get("pool_created_at_unix") is not None and not existing.get("pool_created_at_unix"):
         existing["pool_created_at_unix"] = candidate["pool_created_at_unix"]
-    if candidate_pair and existing_pair and not same_pool:
-        existing["gecko_pool_age_match_status"] = "different_pool_not_merged"
     return existing
 
 
@@ -239,11 +242,10 @@ def _pair_rank_key(item: dict[str, Any]) -> tuple[float, float]:
     return (_number(item.get("liquidity_usd")), _number(item.get("volume_24h_usd")))
 
 
-def _security_target_rank(item: dict[str, Any]) -> tuple[int, float, float, float]:
-    """Prioritize pools in the actual early-entry window for scarce security checks."""
-    age = _optional_number(item.get("pool_age_hours"))
-    if age is not None and age < 0:
-        age = None
+def _security_target_rank(item: dict[str, Any], now_ts: float) -> tuple[int, float, float, float]:
+    """Rank using an exact, validated pool creation timestamp, never a rounded age field."""
+    created_at = _optional_number(item.get("pool_created_at_unix"))
+    age = (now_ts - created_at) / 3600 if created_at is not None and 0 < created_at <= now_ts else None
     if age is not None and 0.25 <= age <= 2:
         age_priority = 4
     elif age is not None and 0 <= age < 0.25:
@@ -262,15 +264,18 @@ def _security_target_rank(item: dict[str, Any]) -> tuple[int, float, float, floa
     )
 
 
-def select_security_targets(results: list[dict[str, Any]], per_chain_limit: int = 5) -> list[dict[str, Any]]:
-    """Bound security API usage while screening early pools before old high-volume tokens."""
+def select_security_targets(
+    results: list[dict[str, Any]], per_chain_limit: int = 5, now_ts: float | None = None
+) -> list[dict[str, Any]]:
+    """Bound security API usage; unknown or future pool creation times never gain early priority."""
+    now = datetime.now(timezone.utc).timestamp() if now_ts is None else float(now_ts)
     selected: list[dict[str, Any]] = []
     for chain in ("solana", "bsc", "base", "ethereum"):
         chain_rows = [
             item for item in results
             if item.get("chain") == chain and item.get("token_address")
         ]
-        selected.extend(sorted(chain_rows, key=_security_target_rank, reverse=True)[:max(0, per_chain_limit)])
+        selected.extend(sorted(chain_rows, key=lambda item: _security_target_rank(item, now), reverse=True)[:max(0, per_chain_limit)])
     return selected
 
 
