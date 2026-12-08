@@ -94,12 +94,31 @@ class EarlyWalletClusterGateTests(unittest.TestCase):
         )
         self.assertEqual(assess_token(concentrated)["trade_action"], "不买")
 
+        boundary = strong_candidate()
+        boundary["wallet_flow"] = make_flow(["a", "b", "c", "d", "e", "f", "g"])
+        self.assertEqual(assess_token(boundary)["trade_action"], "不买")
+
         dispersed = strong_candidate()
         dispersed["wallet_flow"] = make_flow(["a", "b", "c", "d", "e", "f", "g", "h"])
         self.assertEqual(
             dispersed["wallet_flow"]["sniper_wallets_first_3_slots"], ["a", "b", "c"]
         )
         self.assertEqual(assess_token(dispersed)["trade_action"], "可考虑买入")
+
+        missing_launch_slot = strong_candidate()
+        rows = [
+            {"timestamp": 1001 + i, "slot": 10 + i, "wallet_address": wallet,
+             "side": "buy", "token_delta": 1}
+            for i, wallet in enumerate(["a", "b", "c"])
+        ]
+        missing_launch_slot["wallet_flow"] = analyze_early_wallet_flow(
+            rows, 1000, launch_slot=None
+        )
+        self.assertEqual(
+            missing_launch_slot["wallet_flow"]["first_three_slot_basis"],
+            "first_observed_buy_slot",
+        )
+        self.assertEqual(assess_token(missing_launch_slot)["trade_action"], "可考虑买入")
 
     def test_unclassified_shared_funder_does_not_false_block_an_otherwise_buy_eligible_candidate(self):
         candidate = strong_candidate()
