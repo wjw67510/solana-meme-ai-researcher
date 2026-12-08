@@ -115,7 +115,7 @@ def _get_logs_adaptive(rpc_call, factory: str, start: int, end: int) -> list[dic
         return [row for row in rows if isinstance(row, dict)]
     except RuntimeError as exc:
         message = str(exc).lower()
-        retryable_limit = any(term in message for term in ("limit exceeded", "too many results", "query returned more than"))
+        retryable_limit = any(term in message for term in ("limit exceeded", "too many results", "query returned more than", "exceeds max block range", "max block range exceeded")) or ("block range" in message and ("exceed" in message or "maximum" in message))
         if not retryable_limit or start >= end:
             raise
         middle = (start + end) // 2
@@ -131,55 +131,124 @@ def scan_genius_launches(
     max_block_span: int = 1000,
     initial_lookback_blocks: int = 1000,
 ) -> dict[str, Any]:
-    """Scan bounded recent blocks on both official factories, retaining an independent cursor per factory."""
+    """Prioritize the chain tip while independently catching up each factory's old cursor."""
     state = _load(state_path)
-    cursors = state.setdefault("next_block_by_factory", {})
+    cursors = state.get("next_block_by_factory")
+    if not isinstance(cursors, dict):
+        cursors = {}
+        state["next_block_by_factory"] = cursors
+    events = state.get("events")
+    if not isinstance(events, dict):
+        events = {}
+        state["events"] = events
+
     latest = int(rpc_call("eth_blockNumber", []), 16)
-    events = state.setdefault("events", {})
     logs_seen = 0
     added = 0
-    scanned: dict[str, dict[str, int]] = {}
-    span = max(1, min(int(max_block_span), 1500))
-    lookback = max(1, min(int(initial_lookback_blocks), 5000))
+    scanned: dict[str, dict[str, Any]] = {}
+    errors: list[str] = []
+    span = max(1, min(int(max_block_span), 50000))
+    lookback = max(1, min(int(initial_lookback_blocks), 50000))
+
     for factory, deployment_block in GENIUS_FACTORIES.items():
-        start = int(cursors.get(factory) or max(deployment_block, latest - lookback + 1))
-        end = min(latest, start + span - 1)
-        if start > latest:
-            scanned[factory] = {"from_block": start, "to_block": latest, "new_tokens": 0}
-            continue
-        logs = _get_logs_adaptive(rpc_call, factory, start, end)
-        logs_seen += len(logs)
+        raw_cursor = cursors.get(factory)
+        try:
+            cursor = int(raw_cursor) if raw_cursor is not None else None
+        except (TypeError, ValueError, OverflowError):
+            cursor = None
+
+        recent_start = max(deployment_block, latest - lookback + 1)
+        ranges: list[tuple[str, int, int]] = []
+        next_cursor = cursor
+        if cursor is None:
+            ranges.append(("recent", recent_start, latest))
+            next_cursor = latest + 1
+        elif cursor < recent_start:
+            # Historical backfill is bounded; the latest window is still scanned every cycle.
+            backfill_end = min(latest, cursor + span - 1, recent_start - 1)
+            if cursor <= backfill_end:
+                ranges.append(("backfill", cursor, backfill_end))
+                next_cursor = backfill_end + 1
+            ranges.append(("recent", recent_start, latest))
+        elif cursor <= latest:
+            # Once the cursor reaches the recent window, catch it up directly to the tip.
+            ranges.append(("incremental", cursor, latest))
+            next_cursor = latest + 1
+
+        range_summaries: list[dict[str, Any]] = []
         factory_added = 0
-        for log in logs:
-            if not isinstance(log, dict):
+        factory_errors: list[str] = []
+        for kind, start, end in ranges:
+            try:
+                logs = _get_logs_adaptive(rpc_call, factory, start, end)
+            except Exception as exc:
+                error = f"{factory} {kind} blocks {start}-{end}: {type(exc).__name__}: {str(exc)[:140]}"
+                errors.append(error)
+                factory_errors.append(error)
                 continue
-            row = decode_token_launched_log(log)
-            if not row:
-                continue
-            key = f"{row['factory_address']}:{row['token_address'].lower()}:{row.get('transaction_hash')}:{row.get('log_index')}"
-            if key in events:
-                continue
-            events[key] = row
-            added += 1
-            factory_added += 1
-        cursors[factory] = end + 1
-        scanned[factory] = {"from_block": start, "to_block": end, "new_tokens": factory_added}
+
+            logs_seen += len(logs)
+            range_added = 0
+            for log in logs:
+                if not isinstance(log, dict):
+                    continue
+                row = decode_token_launched_log(log)
+                if not row:
+                    continue
+                key = f"{row['factory_address']}:{row['token_address'].lower()}:{row.get('transaction_hash')}:{row.get('log_index')}"
+                if key in events:
+                    continue
+                events[key] = row
+                added += 1
+                factory_added += 1
+                range_added += 1
+            range_summaries.append({
+                "kind": kind,
+                "from_block": start,
+                "to_block": end,
+                "logs_seen": len(logs),
+                "new_tokens": range_added,
+            })
+
+        # Never advance a cursor past a failed range; the next run retries it.
+        if ranges and not factory_errors and next_cursor is not None:
+            cursors[factory] = next_cursor
+        elif cursor is not None:
+            cursors[factory] = cursor
+
+        backfill_range = next((item for item in range_summaries if item["kind"] == "backfill"), None)
+        recent_range = next((item for item in range_summaries if item["kind"] == "recent"), None)
+        primary_range = backfill_range or (range_summaries[0] if range_summaries else None)
+        current_cursor = cursors.get(factory)
+        scanned[factory] = {
+            "from_block": primary_range["from_block"] if primary_range else None,
+            "to_block": primary_range["to_block"] if primary_range else None,
+            "recent_from_block": recent_range["from_block"] if recent_range else None,
+            "recent_to_block": recent_range["to_block"] if recent_range else None,
+            "ranges": range_summaries,
+            "new_tokens": factory_added,
+            "backfill_pending": (
+                current_cursor is not None
+                and int(current_cursor) < recent_start
+            ),
+        }
+
     if len(events) > 5000:
         ordered = sorted(events.items(), key=lambda pair: int(pair[1].get("discovered_at") or 0), reverse=True)
         state["events"] = dict(ordered[:5000])
     state["last_scan_at"] = int(time.time())
     _save(state_path, state)
+
     return {
-        "status": "completed",
+        "status": "completed" if not errors else "completed_with_warnings",
         "latest_block": latest,
         "factories_scanned": len(scanned),
         "scanned": scanned,
         "logs_seen": logs_seen,
         "new_tokens": added,
         "stored_tokens": len(state.get("events") or {}),
-        "errors": [],
+        "errors": errors[:10],
     }
-
 
 def load_recent_genius_launches(state_path: Path, cutoff_timestamp: float) -> list[dict[str, Any]]:
     """Expose recent exact factory launches to the common BNB market/security pipeline."""
@@ -215,9 +284,21 @@ def load_recent_genius_launches(state_path: Path, cutoff_timestamp: float) -> li
 
 def main() -> int:
     path = Path(os.getenv("GENIUS_STATE_PATH", "data/genius_launch_events.json"))
-    result = scan_genius_launches(path)
+    try:
+        max_block_span = int(os.getenv("GENIUS_MAX_BLOCK_SPAN", "30000"))
+    except (TypeError, ValueError):
+        max_block_span = 30000
+    try:
+        recent_window = int(os.getenv("GENIUS_RECENT_WINDOW_BLOCKS", "20000"))
+    except (TypeError, ValueError):
+        recent_window = 20000
+    result = scan_genius_launches(
+        path,
+        max_block_span=max_block_span,
+        initial_lookback_blocks=recent_window,
+    )
     print(json.dumps(result, ensure_ascii=False))
-    return 0
+    return 1 if result.get("errors") else 0
 
 
 if __name__ == "__main__":

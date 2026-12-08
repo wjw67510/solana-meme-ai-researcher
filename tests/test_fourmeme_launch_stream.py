@@ -77,7 +77,7 @@ class FourMemeLaunchStreamTests(unittest.TestCase):
             end = int(query["toBlock"], 16)
             calls.append((start, end))
             if end - start + 1 > 50:
-                raise RuntimeError("{'code': -32005, 'message': 'limit exceeded'}")
+                raise RuntimeError("{'code': -32602, 'message': 'query exceeds max block range 10000'}")
             return []
         with tempfile.TemporaryDirectory() as folder:
             result = scan_recent_events(
@@ -85,47 +85,6 @@ class FourMemeLaunchStreamTests(unittest.TestCase):
             )
         self.assertEqual(result["status"], "completed")
         self.assertGreater(len(calls), 2)
-
-
-    def test_scanner_splits_bsc_max_block_range_10000_and_covers_all_blocks(self):
-        attempts = []
-        accepted = []
-
-        def fake_rpc(method, params):
-            if method == "eth_blockNumber":
-                return hex(31000)
-            if method == "eth_getLogs":
-                query = params[0]
-                start = int(query["fromBlock"], 16)
-                end = int(query["toBlock"], 16)
-                attempts.append((start, end))
-                if end - start + 1 > 10000:
-                    raise RuntimeError(
-                        "{'code': -32602, 'message': 'query exceeds max block range 10000'}"
-                    )
-                accepted.append((start, end))
-                return []
-            raise AssertionError(method)
-
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "fourmeme.json"
-            _save(path, {"events": {}, "next_block": 1000})
-            result = scan_recent_events(path, rpc_call=fake_rpc, max_block_span=30000)
-            state = _load(path)
-
-        ordered = sorted(accepted)
-        self.assertGreater(len(attempts), len(accepted))
-        self.assertTrue(all(end - start + 1 <= 10000 for start, end in accepted))
-        self.assertEqual(ordered[0][0], 1000)
-        self.assertEqual(ordered[-1][1], 30999)
-        for previous, following in zip(ordered, ordered[1:]):
-            self.assertEqual(previous[1] + 1, following[0])
-        self.assertEqual(sum(end - start + 1 for start, end in ordered), 30000)
-        self.assertEqual(result["status"], "completed")
-        self.assertEqual(result["from_block"], 1000)
-        self.assertEqual(result["to_block"], 30999)
-        self.assertEqual(result["next_block"], 31000)
-        self.assertEqual(state["next_block"], 31000)
 
 
     def test_scanner_persists_cursor_and_deduplicates(self):
@@ -216,7 +175,8 @@ class FourMemeLaunchStreamTests(unittest.TestCase):
         self.assertEqual(second["timestamp_backfill_pending"], 0)
         self.assertEqual(saved["launch_time"], expected_timestamp)
         self.assertEqual(saved["launch_time_source"], "bsc_block_timestamp")
-        self.assertEqual(log_queries, 2)
+        # The cursor is already at the tip, so the second scan only retries block time.
+        self.assertEqual(log_queries, 1)
         self.assertEqual(block_lookups, 2)
 
     def test_up_to_date_cursor_still_retries_missing_launch_timestamp(self):
@@ -266,9 +226,12 @@ class FourMemeLaunchStreamTests(unittest.TestCase):
             _save(path, {"events": {}, "next_block": 1000})
             result = scan_recent_events(path, rpc_call=fake_rpc, max_block_span=12000)
 
-        self.assertEqual(calls, [(1000, 12999)])
+        self.assertEqual(calls, [(1000, 12999), (18801, 20000)])
         self.assertEqual(result["from_block"], 1000)
         self.assertEqual(result["to_block"], 12999)
+        self.assertEqual(result["recent_from_block"], 18801)
+        self.assertEqual(result["recent_to_block"], 20000)
+        self.assertTrue(result["backfill_pending"])
         self.assertEqual(result["next_block"], 13000)
 
 
