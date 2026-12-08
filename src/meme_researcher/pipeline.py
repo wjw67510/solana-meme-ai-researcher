@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 import math
 import os
@@ -30,7 +31,7 @@ from meme_researcher.wallets import monitor_smart_wallets, append_wallet_snapsho
 from meme_researcher.team import run_team_review
 from meme_researcher.public_wallets import monitor_public_wallets, append_public_wallet_snapshot
 from meme_researcher.cross_token_wallets import record_cross_token_early_buyers, update_wallet_forward_performance, build_cross_token_association_graph, load_cross_token_wallet_history, attach_wallet_track_records
-from meme_researcher.recommendation_tracker import exclude_revoked_from_decision_summary, load_recommendation_targets, update_recommendation_tracker
+from meme_researcher.recommendation_tracker import acknowledge_security_alerts, exclude_revoked_from_decision_summary, load_recommendation_targets, update_recommendation_tracker
 from meme_researcher.identity import normalize_chain_address, token_identity
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -85,6 +86,81 @@ def build_launchpad_scanner_status(
             )
     return statuses, errors
 
+
+def _checkpoint_json_to_github(path: Path, state: dict[str, Any]) -> bool:
+    """Commit critical alert state immediately so runner loss cannot erase delivery progress."""
+    repository = os.getenv("GITHUB_REPOSITORY", "").strip()
+    token = (os.getenv("GITHUB_TOKEN") or os.getenv("GH_TOKEN") or "").strip()
+    ref = os.getenv("GITHUB_REF", "")
+    if not repository or not token or ref != "refs/heads/main":
+        return False
+    try:
+        relative_path = path.resolve().relative_to(Path.cwd().resolve()).as_posix()
+    except (OSError, ValueError):
+        return False
+    api_url = f"https://api.github.com/repos/{repository}/contents/{relative_path}"
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "Authorization": f"Bearer {token}",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "solana-meme-ai-researcher",
+    }
+    encoded = base64.b64encode(
+        json.dumps(state, ensure_ascii=False, indent=2).encode("utf-8")
+    ).decode("ascii")
+    for _ in range(3):
+        sha = None
+        try:
+            get_request = Request(api_url + "?ref=main", headers=headers)
+            with urlopen(get_request, timeout=15) as response:
+                existing = json.loads(response.read().decode("utf-8"))
+                sha = existing.get("sha") if isinstance(existing, dict) else None
+        except HTTPError as exc:
+            if exc.code != 404:
+                if exc.code in (409, 422):
+                    continue
+                return False
+        except (URLError, TimeoutError, ValueError, OSError):
+            return False
+
+        payload = {
+            "message": f"data: checkpoint {relative_path} after alert state transition",
+            "content": encoded,
+            "branch": "main",
+        }
+        if isinstance(sha, str) and sha:
+            payload["sha"] = sha
+        try:
+            put_request = Request(
+                api_url,
+                data=json.dumps(payload).encode("utf-8"),
+                headers={**headers, "Content-Type": "application/json"},
+                method="PUT",
+            )
+            with urlopen(put_request, timeout=20) as response:
+                response.read()
+            return True
+        except HTTPError as exc:
+            if exc.code in (409, 422):
+                continue
+            return False
+        except (URLError, TimeoutError, ValueError, OSError):
+            return False
+    return False
+
+def merge_security_invalid_fields(ave: dict[str, Any], goplus_normalized: dict[str, Any]) -> list[str]:
+    """Preserve explicit invalid evidence from every provider; completeness fallback cannot erase it."""
+    invalid_sets = (
+        ave.get("ave_security_invalid_fields") or [],
+        goplus_normalized.get("invalid_fields") or [],
+    )
+    return sorted({
+        str(field)
+        for fields in invalid_sets
+        if isinstance(fields, (list, tuple, set))
+        for field in fields
+        if isinstance(field, str) and field.strip()
+    })
 
 def _is_http_429(exc: Exception) -> bool:
     """Recognize an explicit provider rate-limit response; do not infer from message text."""
@@ -1287,6 +1363,9 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             candidate["ave_security_missing_fields"] = sorted(set(
                 field for group in missing_sets for field in group
             ))
+            candidate["ave_security_invalid_fields"] = merge_security_invalid_fields(
+                ave, gp_normalized
+            )
             risk_flags = []
             for source_summary in (ave, gp_summary):
                 risk_flags.extend(source_summary.get("ave_risk_flags") or [])
@@ -1926,14 +2005,58 @@ def main() -> int:
     report["wallet_watch_history"] = compare_wallet_history(wallet_history_path, report.get("wallet_watch") or {})
     append_wallet_snapshot(wallet_history_path, report.get("wallet_watch") or {})
     sent_path = history_path.parent / "telegram_sent.json"
-    if os.getenv('TELEGRAM_TEST_MESSAGE', '').strip().lower() != 'true':
-        # Only send risk follow-ups for tokens that were previously recommended.
-        # New discoveries, growth milestones and radar activity are not recommendations.
-        report["recommendation_followup_alerts"] = send_recommendation_followup_alerts(
-            report.get("recommendation_followup") or {},
-            history_path.parent / "recommendation_followup_alerts.json",
-            include_all=False,
+    if os.getenv("TELEGRAM_TEST_MESSAGE", "").strip().lower() != "true":
+        # On scheduled main scans, persist pending alert intent before delivery,
+        # then checkpoint each delivered chunk and acknowledge only the exact event.
+        checkpoint_required = (
+            os.getenv("GITHUB_ACTIONS", "").lower() == "true"
+            and os.getenv("GITHUB_REF") == "refs/heads/main"
         )
+        checkpoint_callback = (
+            _checkpoint_json_to_github
+            if checkpoint_required and (os.getenv("GITHUB_TOKEN") or os.getenv("GH_TOKEN"))
+            else None
+        )
+        if checkpoint_required and checkpoint_callback is None:
+            report["recommendation_followup_alerts"] = {
+                "status": "checkpoint_unavailable", "sent": 0,
+                "message": "缺少 GitHub 写入凭据，已停止发送，避免丢失待发告警",
+            }
+        else:
+            try:
+                tracker_state = json.loads(recommendation_tracker_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                tracker_state = {}
+            tracker_checkpoint_ok = (
+                checkpoint_callback(recommendation_tracker_path, tracker_state)
+                if checkpoint_callback else True
+            )
+            if not tracker_checkpoint_ok:
+                report["recommendation_followup_alerts"] = {
+                    "status": "checkpoint_failed", "sent": 0,
+                    "message": "待发告警未能写入远程检查点，已停止发送",
+                }
+            else:
+                report["recommendation_followup_alerts"] = send_recommendation_followup_alerts(
+                    report.get("recommendation_followup") or {},
+                    history_path.parent / "recommendation_followup_alerts.json",
+                    include_all=False,
+                    checkpoint_callback=checkpoint_callback,
+                )
+                sent_security_events = report["recommendation_followup_alerts"].get("sent_events") or []
+                if sent_security_events:
+                    acknowledged = acknowledge_security_alerts(
+                        recommendation_tracker_path, sent_security_events
+                    )
+                    report["recommendation_followup_alerts"]["pending_security_alerts_acknowledged"] = acknowledged
+                    if checkpoint_callback:
+                        try:
+                            tracker_state = json.loads(recommendation_tracker_path.read_text(encoding="utf-8"))
+                        except (OSError, ValueError):
+                            tracker_state = {}
+                        report["recommendation_followup_alerts"]["tracker_ack_checkpointed"] = (
+                            checkpoint_callback(recommendation_tracker_path, tracker_state)
+                        )
     else:
         report["recommendation_followup_alerts"] = {"status": "test_mode", "sent": 0}
     notification = send_test_message() if os.getenv('TELEGRAM_TEST_MESSAGE', '').strip().lower() == 'true' else send_candidate_alerts(report, sent_path)
