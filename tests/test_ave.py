@@ -76,6 +76,48 @@ class AveTests(unittest.TestCase):
         self.assertEqual(result["ave_top10_holder_percent"], 20.0)
         self.assertEqual(result["ave_creator_percent"], 1.2)
 
+
+    def test_malformed_creator_percentage_keeps_ave_security_incomplete(self):
+        payload = {
+            "is_honeypot": False, "cannot_buy": False, "cannot_sell_all": False,
+            "has_black_method": False, "has_mint_method": False,
+            "hidden_owner": False, "can_take_back_ownership": False,
+            "creator_percent": "not-a-number",
+            "token_holders_rank": [{"percent": 0.02, "is_lp": False} for _ in range(10)],
+            "err_code": "0",
+        }
+        result = summarize_contract_risk(payload)
+        self.assertFalse(result["ave_security_complete"])
+        self.assertIsNone(result["ave_creator_percent"])
+        self.assertTrue(any("creator_percent" in field for field in result["ave_security_missing_fields"]))
+
+    def test_malformed_holder_percentage_keeps_ave_security_incomplete(self):
+        payload = {
+            "is_honeypot": False, "cannot_buy": False, "cannot_sell_all": False,
+            "has_black_method": False, "has_mint_method": False,
+            "hidden_owner": False, "can_take_back_ownership": False,
+            "creator_percent": 1.2,
+            "token_holders_rank": [{"percent": 0.02, "is_lp": False} for _ in range(9)]
+                + [{"percent": "NaN", "is_lp": False}],
+            "err_code": "0",
+        }
+        result = summarize_contract_risk(payload)
+        self.assertFalse(result["ave_security_complete"])
+        self.assertTrue(any("token_holders_rank.percent" in field for field in result["ave_security_missing_fields"]))
+
+    def test_out_of_range_holder_percentage_keeps_ave_security_incomplete(self):
+        payload = {
+            "is_honeypot": False, "cannot_buy": False, "cannot_sell_all": False,
+            "has_black_method": False, "has_mint_method": False,
+            "hidden_owner": False, "can_take_back_ownership": False,
+            "creator_percent": 1.2,
+            "token_holders_rank": [{"percent": 0.02, "is_lp": False} for _ in range(9)]
+                + [{"percent": 1.5, "is_lp": False}],
+            "err_code": "0",
+        }
+        result = summarize_contract_risk(payload)
+        self.assertFalse(result["ave_security_complete"])
+
     def test_market_discovery_sweeps_and_deduplicates_topics(self):
         calls = []
         def fake_request(path, params=None):

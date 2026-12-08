@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 from typing import Any
 
@@ -180,12 +181,27 @@ def summarize_contract_risk(data: dict[str, Any]) -> dict[str, Any]:
         flags.append(f"买入税偏高：{buy_tax:g}%")
     if sell_tax > 10:
         flags.append(f"卖出税偏高：{sell_tax:g}%")
-    creator_pct = _num(data.get("creator_percent"))
-    if creator_pct > 5:
+    def finite_percent(value: Any, *, fraction: bool = False) -> float | None:
+        if isinstance(value, bool) or value in (None, ""):
+            return None
+        try:
+            number = float(value)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        upper = 1.0 if fraction else 100.0
+        return number if math.isfinite(number) and 0 <= number <= upper else None
+
+    creator_pct = finite_percent(data.get("creator_percent"))
+    if creator_pct is not None and creator_pct > 5:
         flags.append(f"创建者持仓比例偏高：{creator_pct:g}%")
     holders = data.get("token_holders_rank") or []
     if isinstance(holders, list):
-        top10 = sum(_num(x.get("percent")) * 100 for x in holders[:10] if isinstance(x, dict) and not x.get("is_lp"))
+        valid_holder_rows = [
+            (row, finite_percent(row.get("percent"), fraction=True))
+            for row in holders[:10] if isinstance(row, dict)
+        ]
+        top10 = sum(percent * 100 for row, percent in valid_holder_rows
+                    if percent is not None and not row.get("is_lp"))
         if top10 > 40:
             flags.append(f"前十持有人集中度偏高：约{top10:.1f}%")
     # AVE can use -1 (and other non-binary sentinels) for "not checked".
@@ -198,9 +214,11 @@ def summarize_contract_risk(data: dict[str, Any]) -> dict[str, Any]:
         key for key in required_binary_fields
         if key not in data or not known_binary(data.get(key))
     ]
-    for key in ("creator_percent", "token_holders_rank"):
-        if key not in data or data.get(key) is None:
-            missing_fields.append(key)
+    if finite_percent(data.get("creator_percent")) is None:
+        missing_fields.append("creator_percent（缺失、非数值或超出0-100%范围）")
+    if not isinstance(data.get("token_holders_rank"), list):
+        missing_fields.append("token_holders_rank")
+
 
     # Apply an explicit project policy to AVE's numeric risk score as well as
     # its categorical label. This is OUR conservative shortlist cutoff, not an
@@ -249,8 +267,11 @@ def summarize_contract_risk(data: dict[str, Any]) -> dict[str, Any]:
     holder_rows = data.get("token_holders_rank")
     if not isinstance(holder_rows, list) or len(holder_rows) < 10:
         missing_fields.append("token_holders_rank（不足10条持有人记录）")
-    elif any(not isinstance(row, dict) or row.get("percent") is None for row in holder_rows[:10]):
-        missing_fields.append("token_holders_rank.percent（前10持有人比例不完整）")
+    elif any(
+        not isinstance(row, dict) or finite_percent(row.get("percent"), fraction=True) is None
+        for row in holder_rows[:10]
+    ):
+        missing_fields.append("token_holders_rank.percent（前10持有人比例缺失、无效或超出0-1范围）")
     top10_holder_percent = None
     if isinstance(holder_rows, list):
         top10_holder_percent = round(sum(
@@ -276,7 +297,7 @@ def summarize_contract_risk(data: dict[str, Any]) -> dict[str, Any]:
         "ave_risk_level": data.get("risk_level", data.get("ave_risk_level")),
         "ave_risk_info": data.get("risk_info"),
         "ave_honeypot": data.get("is_honeypot"),
-        "ave_creator_percent": creator_pct if "creator_percent" in data else None,
+        "ave_creator_percent": creator_pct,
         "ave_top10_holder_percent": top10_holder_percent,
         "ave_holder_rows_checked": len(holder_rows) if isinstance(holder_rows, list) else 0,
         "ave_permissions": {key: data.get(key) for key in (
