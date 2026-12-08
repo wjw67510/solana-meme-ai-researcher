@@ -154,9 +154,9 @@ class GoldenTrackerTests(unittest.TestCase):
                     "metric": "market_cap",
                     "observations": 2,
                     "forward_checkpoints": {
-                        "1h": {"return_pct": True},
-                        "6h": {"return_pct": "nan"},
-                        "24h": {"return_pct": -100}
+                        "1h": {"observed_at": "2026-12-06T02:00:00Z", "return_pct": True},
+                        "6h": {"observed_at": "2026-12-06T02:00:00Z", "return_pct": "nan"},
+                        "24h": {"observed_at": "2026-12-06T02:00:00Z", "return_pct": -100}
                     }
                 }
             }}), encoding="utf-8")
