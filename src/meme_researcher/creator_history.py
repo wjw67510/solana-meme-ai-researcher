@@ -21,6 +21,7 @@ def analyze_creator_history(results: list[dict[str, Any]], snapshot_path: Path) 
     history: dict[tuple[str, str], dict[str, dict[str, Any]]] = {}
     malformed_snapshot_rows = 0
     deduplicated_snapshot_observations = 0
+    conflicting_snapshot_observations = 0
     seen_snapshot_observations: set[tuple[str, str, str, str]] = set()
     history_source_status = "missing"
     if snapshot_path.exists():
@@ -30,6 +31,10 @@ def analyze_creator_history(results: list[dict[str, Any]], snapshot_path: Path) 
         except (OSError, UnicodeError):
             snapshot_lines = []
             history_source_status = "unavailable"
+        snapshot_groups: dict[tuple[str, str, str, str], set[float]] = {}
+        snapshot_order: list[tuple[str, str, str, str]] = []
+        observation_events: list[tuple[Any, ...]] = []
+        seen_snapshot_keys: set[tuple[str, str, str, str]] = set()
         for line in snapshot_lines:
             try:
                 row = json.loads(line)
@@ -46,6 +51,7 @@ def analyze_creator_history(results: list[dict[str, Any]], snapshot_path: Path) 
                 continue
             for token in tokens:
                 if not isinstance(token, dict):
+                    malformed_snapshot_rows += 1
                     continue
                 chain = str(token.get("chain") or "").strip().lower()
                 creator = normalize_chain_address(chain, token.get("creator_address"))
@@ -53,29 +59,45 @@ def analyze_creator_history(results: list[dict[str, Any]], snapshot_path: Path) 
                 price = _positive(token.get("price_usd"))
                 if not creator or not chain or not address or price is None:
                     continue
-                creator_key = (chain, creator)
-                # A repeated publication of the same scheduled snapshot must not
-                # manufacture extra observations or satisfy the multi-observation
-                # creator-risk rule. Legacy snapshots without generated_at retain
-                # their historical line-order behavior.
-                if snapshot_id:
-                    observation_key = (snapshot_id, chain, creator, address)
-                    if observation_key in seen_snapshot_observations:
-                        deduplicated_snapshot_observations += 1
-                        continue
-                    seen_snapshot_observations.add(observation_key)
-                entry = history.setdefault(creator_key, {}).setdefault(address, {
-                    "first_price": price,
-                    "last_price": price,
-                    "peak_price": price,
-                    "max_drawdown_pct": 0.0,
-                    "observations": 0,
-                })
-                entry["last_price"] = price
-                entry["peak_price"] = max(entry["peak_price"], price)
-                drawdown_pct = (price / entry["peak_price"] - 1) * 100 if entry["peak_price"] > 0 else 0.0
-                entry["max_drawdown_pct"] = min(entry["max_drawdown_pct"], drawdown_pct)
-                entry["observations"] += 1
+                if not snapshot_id:
+                    # Preserve historical line-order behavior for legacy snapshots.
+                    observation_events.append(("legacy", chain, creator, address, price))
+                    continue
+                observation_key = (snapshot_id, chain, creator, address)
+                snapshot_groups.setdefault(observation_key, set()).add(price)
+                if observation_key not in seen_snapshot_keys:
+                    seen_snapshot_keys.add(observation_key)
+                    snapshot_order.append(observation_key)
+                else:
+                    deduplicated_snapshot_observations += 1
+
+        # Apply snapshot observations only after the whole file is read. If the
+        # same token has conflicting prices inside one generated_at snapshot,
+        # discard that ambiguous observation rather than letting row order pick
+        # the price that shapes a later creator drawdown.
+        for observation_key in snapshot_order:
+            prices = snapshot_groups[observation_key]
+            if len(prices) != 1:
+                conflicting_snapshot_observations += 1
+                malformed_snapshot_rows += 1
+                continue
+            snapshot_id, chain, creator, address = observation_key
+            observation_events.append(("snapshot", chain, creator, address, next(iter(prices))))
+
+        for _kind, chain, creator, address, price in observation_events:
+            creator_key = (chain, creator)
+            entry = history.setdefault(creator_key, {}).setdefault(address, {
+                "first_price": price,
+                "last_price": price,
+                "peak_price": price,
+                "max_drawdown_pct": 0.0,
+                "observations": 0,
+            })
+            entry["last_price"] = price
+            entry["peak_price"] = max(entry["peak_price"], price)
+            drawdown_pct = (price / entry["peak_price"] - 1) * 100 if entry["peak_price"] > 0 else 0.0
+            entry["max_drawdown_pct"] = min(entry["max_drawdown_pct"], drawdown_pct)
+            entry["observations"] += 1
 
     by_creator: dict[str, dict[str, Any]] = {}
     for item in results:
@@ -135,6 +157,7 @@ def analyze_creator_history(results: list[dict[str, Any]], snapshot_path: Path) 
         "history_source_status": history_source_status,
         "malformed_snapshot_rows_skipped": malformed_snapshot_rows,
         "deduplicated_snapshot_observations": deduplicated_snapshot_observations,
+        "conflicting_snapshot_observations": conflicting_snapshot_observations,
         "creators_checked": len(by_creator),
         "creators_with_prior_observed_tokens": sum(1 for value in by_creator.values() if value["prior_observed_token_count"] > 0),
         "creators_hard_blocked": sum(1 for value in by_creator.values() if value.get("creator_rug_pattern_hard_block")),
