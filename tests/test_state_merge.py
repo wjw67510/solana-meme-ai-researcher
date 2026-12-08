@@ -127,5 +127,44 @@ class ResearchStateMergeTests(unittest.TestCase):
         self.assertEqual(merged["updated_at"], incoming["updated_at"])
 
 
+    def test_social_launch_lead_state_merges_posts_and_keeps_latest_post_time(self):
+        upstream = {
+            "schema_version": 1,
+            "leads": {
+                "solana:MintA": {
+                    "chain": "solana", "token_address": "MintA",
+                    "first_seen_post_at": "2026-12-08T09:00:00+00:00",
+                    "last_seen_post_at": "2026-12-08T09:00:00+00:00",
+                    "posts": [{"handle": "founder", "post_url": "https://x.com/founder/1",
+                               "published_at": "2026-12-08T09:00:00+00:00"}],
+                }
+            },
+        }
+        incoming = {
+            "schema_version": 1,
+            "leads": {
+                "solana:MintA": {
+                    "chain": "solana", "token_address": "MintA",
+                    "first_seen_post_at": "2026-12-08T09:02:00+00:00",
+                    "last_seen_post_at": "2026-12-08T09:05:00+00:00",
+                    "posts": [{"handle": "observer", "post_url": "https://x.com/observer/2",
+                               "published_at": "2026-12-08T09:05:00+00:00"}],
+                },
+                "base:0xabc": {"chain": "base", "token_address": "0xabc",
+                               "last_seen_post_at": "2026-12-08T09:04:00+00:00", "posts": []},
+            },
+        }
+        merged = json.loads(merge_state_contents(
+            "data/x_public_launch_leads.json",
+            json.dumps(upstream).encode(),
+            json.dumps(incoming).encode(),
+        ))
+        lead = merged["leads"]["solana:MintA"]
+        self.assertEqual(lead["last_seen_post_at"], "2026-12-08T09:05:00+00:00")
+        self.assertEqual({row["handle"] for row in lead["posts"]}, {"founder", "observer"})
+        self.assertEqual(lead["first_seen_post_at"], "2026-12-08T09:00:00+00:00")
+        self.assertIn("base:0xabc", merged["leads"])
+
+
 if __name__ == "__main__":
     unittest.main()
