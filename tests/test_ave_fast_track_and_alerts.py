@@ -5,6 +5,7 @@ from unittest.mock import patch
 from meme_researcher.ave import fetch_contract_risk
 from meme_researcher.pipeline import (
     enrich_ave_only_candidates,
+    merge_gecko_market_fields,
     send_research_alert_channels,
     select_security_targets,
 )
@@ -83,6 +84,44 @@ class AveFastTrackTests(unittest.TestCase):
         result = enrich_ave_only_candidates([candidate])
         fetch_pairs.assert_not_called()
         self.assertEqual(result["attempted"], 0)
+
+
+class GeckoPoolIdentityAlertTests(unittest.TestCase):
+    def test_cross_pool_metrics_cannot_trigger_alert_but_same_pool_control_can(self):
+        from datetime import datetime, timezone
+        from meme_researcher.telegram import send_radar_activity_alerts
+
+        now = datetime.now(timezone.utc).timestamp()
+        dex_pool = {
+            "chain": "solana", "token_address": "MintTwoPools",
+            "pair_address": "PoolA", "pool_created_at_unix": now - 60,
+            "pool_age_hours": 1 / 60, "liquidity_usd": 12000,
+            "token_age_hours": None, "buyers_5m": None, "buys_5m": None, "sells_5m": None,
+        }
+        gecko_other_pool = {
+            "chain": "solana", "token_address": "MintTwoPools",
+            "pair_address": "PoolB", "pool_created_at_unix": now - 60,
+            "pool_age_hours": 1 / 60, "gecko_observed_at_unix": now,
+            "gecko_new_pool": True, "token_age_hours": None,
+            "liquidity_usd": 100, "buyers_5m": 5, "buys_5m": 7, "sells_5m": 2,
+        }
+        self.assertIsNone(merge_gecko_market_fields(dict(dex_pool), gecko_other_pool))
+
+        env = {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"}
+        with patch.dict("os.environ", env), patch("meme_researcher.telegram._send_text") as mocked:
+            blocked = send_radar_activity_alerts([dict(dex_pool), dict(gecko_other_pool)], Path("unused-cross-pool.json"))
+        self.assertEqual(blocked["status"], "no_new_signal")
+        mocked.assert_not_called()
+
+        same_pool_gecko = dict(gecko_other_pool, pair_address="PoolA")
+        merged = merge_gecko_market_fields(dict(dex_pool), same_pool_gecko)
+        self.assertIsNotNone(merged)
+        with patch.dict("os.environ", env), patch(
+            "meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}
+        ) as mocked:
+            allowed = send_radar_activity_alerts([merged], Path("unused-same-pool.json"))
+        self.assertEqual(allowed["status"], "sent")
+        self.assertEqual(mocked.call_count, 2)
 
 
 class WorkflowStateOwnershipTests(unittest.TestCase):
