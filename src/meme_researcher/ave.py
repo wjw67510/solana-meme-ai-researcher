@@ -311,7 +311,7 @@ def _holder_distribution(rows: Any) -> dict[str, Any]:
     """Measure economic-holder concentration without trusting provider order or labels."""
     if not isinstance(rows, list):
         return {
-            "top10_holder_percent": None, "eligible_rows": 0,
+            "top10_holder_percent": None, "top_holders": [], "eligible_rows": 0,
             "excluded_rows": 0, "invalid_rows": 0,
             "status": "unknown_missing_holder_rows",
         }
