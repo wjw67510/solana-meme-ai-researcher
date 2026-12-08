@@ -89,7 +89,7 @@ def merge_gecko_market_fields(existing: dict[str, Any], candidate: dict[str, Any
     if candidate_created is not None:
         existing["pool_created_at_unix"] = candidate_created
         existing["pool_age_hours"] = candidate.get("pool_age_hours")
-    return True
+    return existing
 
 
 def get_json(url: str, timeout: int = 20, headers: dict[str, str] | None = None) -> Any:
