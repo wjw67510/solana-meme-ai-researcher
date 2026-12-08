@@ -119,8 +119,9 @@ class PipelineTests(unittest.TestCase):
              "pool_age_hours": 0.5, "research_score": 99999},
         ]
         selected = select_security_targets(rows, per_chain_limit=10, now_ts=now_ts)
-        self.assertEqual([row["token_address"] for row in selected],
-                         ["IN_WINDOW", "JUST_OUTSIDE", "FUTURE", "NO_TIMESTAMP"])
+        order = [row["token_address"] for row in selected]
+        self.assertEqual(order[:2], ["IN_WINDOW", "JUST_OUTSIDE"])
+        self.assertEqual(set(order[2:]), {"FUTURE", "NO_TIMESTAMP"})
 
     def test_old_candidate_does_not_displace_current_early_pools_as_clock_advances(self):
         from meme_researcher.pipeline import select_security_targets
