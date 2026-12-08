@@ -112,6 +112,31 @@ class TelegramTests(unittest.TestCase):
         self.assertEqual(result["status"], "stale_data")
         mocked.assert_not_called()
 
+    def test_growth_acceleration_cooldown_uses_token_observation_not_tracker_refresh(self):
+        now = datetime.now(timezone.utc)
+        tracker = {"updated_at": now.isoformat(), "tokens": {
+            "solana:unchanged": {
+                "chain": "solana", "symbol": "UNCHANGED", "address": "MintUnchanged",
+                "current_multiple": 1.6, "peak_multiple": 1.6, "drawdown_from_peak_pct": 0,
+                "first_seen_at": (now - timedelta(hours=2)).isoformat(),
+                "last_seen_at": (now - timedelta(minutes=20)).isoformat(),
+                "peak_at": now.isoformat(), "price_change_1h_pct": 45,
+            }
+        }}
+        env = {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
+            state = Path(folder) / "growth.json"
+            state.write_text(json.dumps({
+                "solana:unchanged": {
+                    "last_milestone": 1.5,
+                    "last_acceleration_at": (now - timedelta(minutes=70)).isoformat(),
+                }
+            }))
+            with patch("meme_researcher.telegram._send_text", return_value={"status": "sent"}) as mocked:
+                result = send_growth_alerts(tracker, state)
+        self.assertEqual(result["status"], "no_new_signal")
+        mocked.assert_not_called()
+
     def test_missing_secrets_does_not_send(self):
         report = {"decision_summary": {"top_candidates": [{"chain": "solana", "token_address": "abc"}]}}
         with tempfile.TemporaryDirectory() as folder:
