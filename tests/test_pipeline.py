@@ -4,6 +4,41 @@ from datetime import datetime, timezone, timedelta
 from meme_researcher.pipeline import analyze_pair, render_markdown
 
 class PipelineTests(unittest.TestCase):
+    def test_security_targets_prioritize_real_early_entry_window(self):
+        from meme_researcher.pipeline import select_security_targets
+        old_high_volume = {
+            "chain": "solana", "token_address": "OLD",
+            "pool_age_hours": 48, "research_score": 99,
+            "liquidity_usd": 900000, "volume_24h_usd": 9000000,
+        }
+        early_lower_volume = {
+            "chain": "solana", "token_address": "EARLY",
+            "pool_age_hours": 1.2, "research_score": 20,
+            "liquidity_usd": 30000, "volume_24h_usd": 15000,
+        }
+        very_new = {
+            "chain": "solana", "token_address": "TOO_NEW",
+            "pool_age_hours": 0.05, "research_score": 80,
+            "liquidity_usd": 200000, "volume_24h_usd": 500000,
+        }
+        selected = select_security_targets([old_high_volume, very_new, early_lower_volume])
+        self.assertEqual([row["token_address"] for row in selected], ["EARLY", "TOO_NEW", "OLD"])
+
+    def test_security_target_budget_remains_five_per_chain(self):
+        from meme_researcher.pipeline import select_security_targets
+        rows = [
+            {"chain": "solana", "token_address": f"S{i}", "pool_age_hours": 1,
+             "research_score": i, "liquidity_usd": 30000, "volume_24h_usd": 15000}
+            for i in range(9)
+        ] + [
+            {"chain": "bsc", "token_address": f"B{i}", "pool_age_hours": 1,
+             "research_score": i, "liquidity_usd": 30000, "volume_24h_usd": 15000}
+            for i in range(7)
+        ]
+        selected = select_security_targets(rows, per_chain_limit=5)
+        self.assertEqual(sum(row["chain"] == "solana" for row in selected), 5)
+        self.assertEqual(sum(row["chain"] == "bsc" for row in selected), 5)
+
     def test_boolean_market_fields_are_not_accepted_as_numeric_evidence(self):
         result = analyze_pair({
             "baseToken": {"address": "MINT", "name": "Bool", "symbol": "BOOL"},
