@@ -208,16 +208,22 @@ def scan_recent_events(state_path: Path, rpc_call=_rpc, max_block_span: int = 12
             event["launch_time_source"] = "bsc_block_timestamp"
             timestamps_resolved += 1
 
-    pending_count = sum(
-        1 for event in events.values()
-        if isinstance(event, dict) and int(event.get("launch_time") or 0) <= 0
-    )
+    pending_count = 0
+    for event in events.values():
+        if not isinstance(event, dict):
+            continue
+        try:
+            remaining_launch_time = int(event.get("launch_time") or 0)
+        except (TypeError, ValueError, OverflowError):
+            remaining_launch_time = 0
+        if remaining_launch_time <= 0:
+            pending_count += 1
     if scanned_range:
         state["next_block"] = to_block + 1
     state["last_scan_at"] = int(time.time())
     _save(state_path, state)
     return {
-        "status": "completed" if not timestamp_lookup_errors else "completed_with_warnings",
+        "status": "completed" if not timestamp_lookup_errors and pending_count == 0 else "completed_with_warnings",
         "from_block": from_block if scanned_range else None,
         "to_block": to_block if scanned_range else None,
         "logs_seen": len(logs),
