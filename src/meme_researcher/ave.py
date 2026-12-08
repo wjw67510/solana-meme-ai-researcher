@@ -95,6 +95,7 @@ def discover_market_tokens(limit_per_chain: int = 50) -> tuple[list[dict[str, An
                     "fdv_usd": _num(row.get("fdv")),
                     "market_cap_usd": _num(row.get("market_cap") or row.get("market_cap_usd")),
                     "pool_age_hours": _age_hours(created),
+                    "ave_listing_age_hours": _age_hours(created),
                     "holders": int(_num(row.get("holders"))),
                     "ave_created_at": created,
                     "ave_source_topics": [],
