@@ -1058,24 +1058,47 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             hp = next((value for name, value in provider_results if name == "Honeypot.is"), {})
             gp_normalized = gp.get("normalized") or {}
             gp_summary = summarize_contract_risk(gp_normalized) if gp_normalized else {}
+            # GoPlus' raw "complete" flag is not sufficient after normalization:
+            # LP/pool/burn exclusions can leave fewer than ten economic holders.
+            gp_holder_complete = bool(gp_normalized) and _provider_bool(gp_summary.get("ave_security_complete"))
+            gp_complete = _provider_bool(gp.get("complete")) and gp_holder_complete
+            ave_complete = _provider_bool(ave.get("ave_security_complete"))
+            holder_summary = gp_summary if gp_holder_complete else ave
             candidate["security_provider"] = " + ".join(name for name, _ in provider_results) or "无可用安全源"
             candidate["security_provider_results"] = {
-                name: {"status": value.get("status") or value.get("ave_security_status") or ("complete" if _provider_bool(value.get("ave_security_complete")) else "partial"), "complete": _provider_bool(value.get("complete")) or _provider_bool(value.get("ave_security_complete")),
-                       "missing_fields": value.get("missing_fields") or value.get("ave_security_missing_fields") or []}
+                name: {
+                    "status": (
+                        "complete" if (gp_complete if name == "GoPlus" else _provider_bool(value.get("ave_security_complete")) or _provider_bool(value.get("complete")))
+                        else "partial_holder_distribution" if name == "GoPlus" and gp_normalized
+                        else value.get("status") or value.get("ave_security_status") or "partial"
+                    ),
+                    "complete": gp_complete if name == "GoPlus" else (
+                        _provider_bool(value.get("ave_security_complete")) or _provider_bool(value.get("complete"))
+                    ),
+                    "missing_fields": (
+                        sorted(set((value.get("missing_fields") or []) + (
+                            gp_summary.get("ave_security_missing_fields") or []
+                            if name == "GoPlus" and not gp_holder_complete else []
+                        )))
+                        if name == "GoPlus" else value.get("missing_fields") or value.get("ave_security_missing_fields") or []
+                    ),
+                }
                 for name, value in provider_results
             }
             candidate["ave_risk_checked"] = any(
                 _provider_bool(value.get("checked")) or _provider_bool(value.get("ave_risk_checked"))
                 for _, value in provider_results
             )
-            candidate["ave_security_complete"] = (
-                _provider_bool(ave.get("ave_security_complete")) or _provider_bool(gp.get("complete"))
-            )
+            candidate["ave_security_complete"] = ave_complete or gp_complete
             missing_sets = []
             if ave:
                 missing_sets.append(ave.get("ave_security_missing_fields") or [])
             if gp:
                 missing_sets.append(gp.get("missing_fields") or [])
+                if gp_normalized and not gp_holder_complete:
+                    missing_sets.append(gp_summary.get("ave_security_missing_fields") or [
+                        "GoPlus 持有人分布排除非经济账户后覆盖不足或数据无效"
+                    ])
             if not ave and not gp:
                 missing_sets.append(["AVE/GoPlus 均未取得完整合约权限与持有人报告"])
             candidate["ave_security_missing_fields"] = sorted(set(
