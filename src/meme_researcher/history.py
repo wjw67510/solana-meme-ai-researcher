@@ -427,12 +427,35 @@ def review_history(path: Path, now: datetime | None = None) -> dict[str, Any]:
             if new_price is not None and old_price > 0:
                 returns.append((new_price / old_price - 1.0) * 100.0)
 
-    if not returns:
-        return {"sample_count": 0, "average_forward_return_pct": None, "positive_rate_pct": None, "note": "连续不同时间的快照组尚未匹配到相同代币；继续积累数据"}
+    # Extreme positive jumps often come from pair/price discontinuities or
+    # decimal/provider mismatches. Keep their count visible, but exclude them
+    # from summary averages so one bad quote cannot create absurd returns.
+    extreme_threshold_pct = 10_000.0
+    filtered_returns = [value for value in returns if math.isfinite(value) and value <= extreme_threshold_pct]
+    excluded_extreme_count = len(returns) - len(filtered_returns)
+    if not filtered_returns:
+        return {
+            "sample_count": 0,
+            "raw_sample_count": len(returns),
+            "excluded_extreme_count": excluded_extreme_count,
+            "average_forward_return_pct": None,
+            "median_forward_return_pct": None,
+            "positive_rate_pct": None,
+            "note": "所有匹配样本均超过异常涨幅阈值，暂不计算收益汇总；需核验价格/交易池连续性",
+        }
+    ordered_returns = sorted(filtered_returns)
+    middle = len(ordered_returns) // 2
+    median_return = (
+        ordered_returns[middle] if len(ordered_returns) % 2
+        else (ordered_returns[middle - 1] + ordered_returns[middle]) / 2
+    )
     return {
-        "sample_count": len(returns),
-        "average_forward_return_pct": round(sum(returns) / len(returns), 4),
-        "positive_rate_pct": round(sum(1 for value in returns if value > 0) / len(returns) * 100, 2),
-        "note": "仅为相邻不同采集时点快照组的观察结果；同一时点重复记录按最后写入值处理，不代表可交易收益；样本可能存在幸存者偏差",
+        "sample_count": len(filtered_returns),
+        "raw_sample_count": len(returns),
+        "excluded_extreme_count": excluded_extreme_count,
+        "average_forward_return_pct": round(sum(filtered_returns) / len(filtered_returns), 4),
+        "median_forward_return_pct": round(median_return, 4),
+        "positive_rate_pct": round(sum(1 for value in filtered_returns if value > 0) / len(filtered_returns) * 100, 2),
+        "note": "仅为相邻不同采集时点的池价代理观察；超过+10000%的极端跳变从均值/中位数/正收益率汇总中排除并单独计数，以减少价格源/交易池断层污染；不代表可交易收益，仍可能存在幸存者偏差",
     }
 
