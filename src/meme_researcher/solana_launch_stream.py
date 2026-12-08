@@ -173,7 +173,7 @@ def fetch_direct_funding_edges(
             try:
                 tx = rpc_call("getTransaction", [
                     signature,
-                    {"encoding": "jsonParsed", "commitment": "confirmed", "maxSupportedTransactionVersion": 0},
+                    {"encoding": "jsonParsed", "commitment": "confirmed", "maxSupportedTransactionVersion": 1},
                 ])
             except Exception as exc:
                 stats["transaction_lookup_failures"] += 1
