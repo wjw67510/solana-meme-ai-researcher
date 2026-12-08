@@ -85,6 +85,7 @@ class WorkflowStateOwnershipTests(unittest.TestCase):
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text(encoding="utf-8")
         save_step = workflow.split("- name: Save long-term history", 1)[1].split("- name: Upload research report", 1)[0]
         self.assertIn("if: always() && github.ref == 'refs/heads/main'", save_step)
+        self.assertNotIn("if: success() && github.ref == 'refs/heads/main'", save_step)
         self.assertIn('if [ -f "$state_file" ]; then git add "$state_file"; fi', save_step)
         self.assertIn("data/radar_activity_alert_state.json", save_step)
         self.assertIn("data/growth_alert_state.json", save_step)
