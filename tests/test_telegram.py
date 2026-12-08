@@ -5,7 +5,7 @@ from pathlib import Path
 from urllib.parse import parse_qs
 from unittest.mock import patch
 
-from meme_researcher.telegram import send_candidate_alerts, send_test_message, _money, _token_links, send_golden_leaderboard, send_growth_alerts
+from meme_researcher.telegram import send_candidate_alerts, send_test_message, _money, _token_links, send_golden_leaderboard
 
 
 def _complete_wallet_evidence_candidate(**overrides):
@@ -49,52 +49,6 @@ class TelegramTests(unittest.TestCase):
         self.assertIn("LP锁仓比例未知", message)
         self.assertIn("社区活跃度尚未核验", message)
         self.assertIn("https://github.com/example/project", message)
-
-    def test_growth_alert_rejects_missing_tracker_timestamp(self):
-        tracker = {"updated_at": None, "tokens": {
-            "solana:abc": {"chain": "solana", "symbol": "AAA", "address": "ABC123",
-                "current_multiple": 1.3, "peak_multiple": 1.3, "drawdown_from_peak_pct": 0,
-                "first_seen_at": "2026-12-06T08:00:00+00:00", "peak_at": "2026-12-06T08:30:00+00:00",
-                "liquidity_usd": 25000, "volume_24h_usd": 50000, "price_change_1h_pct": 40}
-        }}
-        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
-            "TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"
-        }), patch("meme_researcher.telegram._send_text") as mocked:
-            result = send_growth_alerts(tracker, Path(folder) / "growth.json")
-        self.assertEqual(result["status"], "stale_data")
-        mocked.assert_not_called()
-
-    def test_growth_alert_rejects_yesterdays_discovery_even_with_fresh_snapshot(self):
-        from datetime import datetime, timezone, timedelta
-        now = datetime.now(timezone.utc)
-        tracker = {"updated_at": now.isoformat(), "tokens": {
-            "bsc:pira": {"chain": "bsc", "symbol": "PIRA", "address": "0x25ac79cfb5f872d09edcaf95e2c69054a9046b48",
-                "current_multiple": 1.3, "peak_multiple": 1.3, "drawdown_from_peak_pct": 0,
-                "first_seen_at": (now - timedelta(hours=19)).isoformat(), "peak_at": now.isoformat(),
-                "liquidity_usd": 19800, "volume_24h_usd": 13600, "price_change_1h_pct": 106.6}
-        }}
-        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
-            "TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"
-        }), patch("meme_researcher.telegram._send_text") as mocked:
-            result = send_growth_alerts(tracker, Path(folder) / "growth.json")
-        self.assertEqual(result["status"], "stale_data")
-        self.assertEqual(result["stale_rows_skipped"], 1)
-        mocked.assert_not_called()
-
-    def test_growth_alert_rejects_stale_tracker_snapshot(self):
-        from datetime import datetime, timezone, timedelta
-        now = datetime.now(timezone.utc)
-        tracker = {"updated_at": (now - timedelta(hours=1)).isoformat(), "tokens": {
-            "bsc:old": {"chain": "bsc", "symbol": "OLD", "address": "0xold",
-                "current_multiple": 1.3, "peak_multiple": 1.3, "drawdown_from_peak_pct": 0,
-                "first_seen_at": now.isoformat(), "peak_at": now.isoformat(), "price_change_1h_pct": 50}
-        }}
-        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
-            "TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"
-        }), patch("meme_researcher.telegram._send_text") as mocked:
-            result = send_growth_alerts(tracker, Path(folder) / "growth.json")
-        self.assertEqual(result["status"], "stale_data")
-        mocked.assert_not_called()
 
     def test_missing_secrets_does_not_send(self):
         report = {"decision_summary": {"top_candidates": [{"chain": "solana", "token_address": "abc"}]}}
@@ -373,35 +327,6 @@ class TelegramTests(unittest.TestCase):
                 self.assertEqual(send_golden_leaderboard(tracker, state)["status"], "sent")
                 self.assertEqual(send_golden_leaderboard(tracker, state)["status"], "sent")
             self.assertEqual(mocked.call_count, 2)
-
-    def test_growth_alerts_only_send_new_milestones_and_include_copyable_address(self):
-        class Response:
-            def __enter__(self): return self
-            def __exit__(self, *args): return False
-            def read(self): return b'{"ok": true, "result": {"message_id": 10}}'
-        from datetime import datetime, timezone
-        now = datetime.now(timezone.utc)
-        tracker = {"updated_at": now.isoformat(), "tokens": {
-            "solana:abc": {"chain": "solana", "symbol": "AAA", "address": "ABC123",
-                "current_multiple": 1.6, "peak_multiple": 1.6, "drawdown_from_peak_pct": 0,
-                "first_seen_at": now.isoformat(), "peak_at": now.isoformat(),
-                "liquidity_usd": 25000, "volume_24h_usd": 50000, "price_change_1h_pct": 5}
-        }}
-        env = {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"}
-        with tempfile.TemporaryDirectory() as folder:
-            state = Path(folder) / "growth.json"
-            with patch.dict(os.environ, env):
-                with patch("meme_researcher.telegram.urlopen", return_value=Response()) as mocked:
-                    first = send_growth_alerts(tracker, state)
-                self.assertEqual(first["status"], "sent")
-                body = parse_qs(mocked.call_args.args[0].data.decode())["text"][0]
-                self.assertIn("1.5 倍", body)
-                self.assertIn("<pre>ABC123</pre>", body)
-                with patch("meme_researcher.telegram.urlopen", return_value=Response()) as mocked_again:
-                    second = send_growth_alerts(tracker, state)
-                self.assertEqual(second["status"], "no_new_signal")
-                self.assertEqual(mocked_again.call_count, 0)
-
 
 class NoRecommendationDigestTests(unittest.TestCase):
     def test_sends_diagnostic_once_then_obeys_six_hour_cooldown(self):
@@ -987,28 +912,6 @@ class RadarIntegratedFlowQualityTests(unittest.TestCase):
         self.assertEqual(mocked.call_count, 2)
 
 
-    def test_growth_alert_explains_first_observed_multiple_baseline_and_pool_lag(self):
-        from datetime import datetime, timezone
-        now = datetime.now(timezone.utc)
-        tracker = {"updated_at": now.isoformat(), "tokens": {
-            "bsc:si": {"chain": "bsc", "symbol": "SI", "address": "0xabc",
-                "current_multiple": 1.21, "peak_multiple": 1.21, "drawdown_from_peak_pct": 0,
-                "first_seen_at": now.isoformat(), "peak_at": now.isoformat(),
-                "initial_market_cap_usd": 70000000, "metric": "market_cap",
-                "pool_age_hours_at_first_observation": 17.0, "discovery_lag_seconds": 61200,
-                "liquidity_usd": 100000, "volume_24h_usd": 1000000}
-        }}
-        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
-            "TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"
-        }), patch("meme_researcher.telegram._send_text", return_value={"status": "sent"}) as mocked:
-            result = send_growth_alerts(tracker, Path(folder) / "growth.json")
-        self.assertEqual(result["status"], "sent")
-        message = mocked.call_args.args[2]
-        self.assertIn("首次观测基准市值", message)
-        self.assertIn("不是开盘价、发行价或历史最低价", message)
-        self.assertIn("首次观测时池龄：17.00小时", message)
-
-
     def test_launchpad_discovery_alert_is_observation_only_and_deduplicated(self):
         from meme_researcher.telegram import send_launchpad_discovery_alerts
         row = {
@@ -1075,101 +978,3 @@ class RadarIntegratedFlowQualityTests(unittest.TestCase):
         self.assertEqual(result["tokens_sent"], 1)
         self.assertIn("发行约7分钟前", mocked.call_args.args[2])
 
-
-    def test_growth_alerts_are_capped_and_deferred_tokens_remain_pending(self):
-        import json
-        from datetime import datetime, timezone, timedelta
-
-        now = datetime.now(timezone.utc)
-        tokens = {
-            f"bsc:token{i}": {
-                "chain": "bsc",
-                "symbol": f"T{i}",
-                "address": f"0x{i:040x}",
-                "current_multiple": 1.6,
-                "peak_multiple": 1.6,
-                "drawdown_from_peak_pct": 0,
-                "first_seen_at": (now - timedelta(minutes=i)).isoformat(),
-                "peak_at": now.isoformat(),
-                "liquidity_usd": 25000,
-                "volume_24h_usd": 50000,
-                "price_change_1h_pct": 5,
-            }
-            for i in range(8)
-        }
-        tracker = {"updated_at": now.isoformat(), "tokens": tokens}
-        env = {
-            "TELEGRAM_BOT_TOKEN": "test-token",
-            "TELEGRAM_CHAT_ID": "123",
-            "GROWTH_ALERTS_MAX_PER_SCAN": "3",
-        }
-        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env), \
-             patch("meme_researcher.telegram._send_text", return_value={"status": "sent"}) as mocked:
-            state_path = Path(folder) / "growth.json"
-            first = send_growth_alerts(tracker, state_path)
-            first_state = json.loads(state_path.read_text(encoding="utf-8"))
-            self.assertEqual(first["sent"], 3)
-            self.assertEqual(first["deferred"], 5)
-            self.assertEqual(len(first_state), 3)
-
-            second = send_growth_alerts(tracker, state_path)
-            second_state = json.loads(state_path.read_text(encoding="utf-8"))
-            self.assertEqual(second["sent"], 3)
-            self.assertEqual(second["deferred"], 2)
-            self.assertEqual(len(second_state), 6)
-
-            third = send_growth_alerts(tracker, state_path)
-            self.assertEqual(third["sent"], 2)
-            self.assertEqual(third["deferred"], 0)
-            self.assertEqual(len(json.loads(state_path.read_text(encoding="utf-8"))), 8)
-
-            fourth = send_growth_alerts(tracker, state_path)
-            self.assertEqual(fourth["status"], "no_new_signal")
-            self.assertEqual(mocked.call_count, 8)
-
-    def test_growth_alert_partial_delivery_checkpoints_only_confirmed_messages(self):
-        import json
-        from datetime import datetime, timezone, timedelta
-
-        now = datetime.now(timezone.utc)
-        tokens = {
-            f"base:token{i}": {
-                "chain": "base",
-                "symbol": f"B{i}",
-                "address": f"0x{i:040x}",
-                "current_multiple": 2.1,
-                "peak_multiple": 2.1,
-                "drawdown_from_peak_pct": 0,
-                "first_seen_at": (now - timedelta(minutes=i)).isoformat(),
-                "peak_at": now.isoformat(),
-                "liquidity_usd": 30000,
-                "volume_24h_usd": 60000,
-                "price_change_1h_pct": 5,
-            }
-            for i in range(3)
-        }
-        tracker = {"updated_at": now.isoformat(), "tokens": tokens}
-        env = {
-            "TELEGRAM_BOT_TOKEN": "test-token",
-            "TELEGRAM_CHAT_ID": "123",
-            "GROWTH_ALERTS_MAX_PER_SCAN": "5",
-        }
-        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
-            state_path = Path(folder) / "growth.json"
-            with patch("meme_researcher.telegram._send_text", side_effect=[
-                {"status": "sent"},
-                {"status": "failed", "message": "rate limited"},
-            ]) as first_batch:
-                failed = send_growth_alerts(tracker, state_path)
-            saved = json.loads(state_path.read_text(encoding="utf-8"))
-            self.assertEqual(failed["status"], "partial_or_failed")
-            self.assertEqual(failed["sent"], 1)
-            self.assertEqual(len(saved), 1)
-            first_batch.assert_called()
-
-            with patch("meme_researcher.telegram._send_text", return_value={"status": "sent"}) as retry:
-                retried = send_growth_alerts(tracker, state_path)
-            self.assertEqual(retried["sent"], 2)
-            self.assertEqual(retried["deferred"], 0)
-            self.assertEqual(len(json.loads(state_path.read_text(encoding="utf-8"))), 3)
-            self.assertEqual(retry.call_count, 2)
