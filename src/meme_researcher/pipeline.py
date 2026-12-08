@@ -507,6 +507,118 @@ def build_unindexed_launchpad_candidate(launch: dict[str, Any]) -> dict[str, Any
     }
 
 
+def prioritize_launchpad_enrichment(
+    launchpad_rows: list[dict[str, Any]],
+    existing_results: list[dict[str, Any]],
+    per_chain_limit: int = 12,
+    max_age_seconds: int = 2 * 3600,
+    now_unix: float | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Bound market lookups to fresh, newest launchpad leads before public APIs rate-limit.
+
+    Existing market-indexed tokens receive provenance updates without spending a lookup.
+    Older launch records stay in their source ledgers but are not repeatedly re-queried
+    after the strict two-hour early-discovery window.
+    """
+    now = float(now_unix if now_unix is not None else datetime.now(timezone.utc).timestamp())
+    if not math.isfinite(now) or now <= 0:
+        now = datetime.now(timezone.utc).timestamp()
+    try:
+        budget = max(0, min(50, int(per_chain_limit)))
+    except (TypeError, ValueError, OverflowError):
+        budget = 12
+    try:
+        max_age = max(60, min(48 * 3600, int(max_age_seconds)))
+    except (TypeError, ValueError, OverflowError):
+        max_age = 2 * 3600
+
+    known = {
+        token_identity(row.get("chain"), row.get("token_address")): row
+        for row in existing_results
+        if isinstance(row, dict) and row.get("chain") and row.get("token_address")
+    }
+    deduplicated: dict[tuple[str, str], dict[str, Any]] = {}
+    stats: dict[str, Any] = {
+        "input_rows": len(launchpad_rows),
+        "unique_tokens": 0,
+        "already_indexed_merged": 0,
+        "duplicate_sources_merged": 0,
+        "eligible_unindexed": 0,
+        "selected_for_market_lookup": 0,
+        "deferred_by_budget": 0,
+        "expired_or_invalid_timestamp": 0,
+        "per_chain_limit": budget,
+        "max_age_seconds": max_age,
+        "by_chain": {},
+    }
+
+    for launch in launchpad_rows:
+        if not isinstance(launch, dict):
+            continue
+        chain = str(launch.get("chain") or "").strip().lower()
+        address = str(launch.get("token_address") or "").strip()
+        if chain not in {"solana", "bsc", "base", "ethereum"} or not address:
+            continue
+        identity = token_identity(chain, address)
+        if not identity[0] or not identity[1]:
+            continue
+        if identity in known:
+            merge_launch_metadata(known[identity], launch)
+            stats["already_indexed_merged"] += 1
+            continue
+        if identity in deduplicated:
+            merge_launch_metadata(deduplicated[identity], launch)
+            stats["duplicate_sources_merged"] += 1
+            continue
+        deduplicated[identity] = dict(launch)
+
+    stats["unique_tokens"] = len(deduplicated)
+    by_chain: dict[str, list[tuple[float, tuple[str, str], dict[str, Any]]]] = {
+        chain: [] for chain in ("solana", "bsc", "base", "ethereum")
+    }
+    for identity, launch in deduplicated.items():
+        chain = identity[0]
+        created = _launch_timestamp_unix(
+            launch.get("launchpad_created_at", launch.get("timestamp", launch.get("created_at")))
+        )
+        discovered = _launch_timestamp_unix(
+            launch.get("launchpad_discovered_at", launch.get("discovered_at"))
+        )
+        event_time = created if created is not None else discovered
+        if event_time is None:
+            stats["expired_or_invalid_timestamp"] += 1
+            chain_stats = stats["by_chain"].setdefault(chain, {})
+            chain_stats["missing_timestamp"] = chain_stats.get("missing_timestamp", 0) + 1
+            continue
+        age = now - event_time
+        if age < -300 or age > max_age:
+            stats["expired_or_invalid_timestamp"] += 1
+            chain_stats = stats["by_chain"].setdefault(chain, {})
+            chain_stats["outside_freshness_window"] = chain_stats.get("outside_freshness_window", 0) + 1
+            continue
+        by_chain[chain].append((event_time, identity, launch))
+
+    selected: list[dict[str, Any]] = []
+    for chain, rows in by_chain.items():
+        rows.sort(key=lambda item: (item[0], item[1][1]), reverse=True)
+        chosen = rows[:budget]
+        deferred = max(0, len(rows) - len(chosen))
+        selected.extend(item[2] for item in chosen)
+        stats["eligible_unindexed"] += len(rows)
+        stats["selected_for_market_lookup"] += len(chosen)
+        stats["deferred_by_budget"] += deferred
+        chain_stats = stats["by_chain"].setdefault(chain, {})
+        chain_stats.update({
+            "eligible_unindexed": len(rows),
+            "selected_for_market_lookup": len(chosen),
+            "deferred_by_budget": deferred,
+            "already_indexed_merged": chain_stats.get("already_indexed_merged", 0),
+            "duplicate_sources_merged": chain_stats.get("duplicate_sources_merged", 0),
+        })
+
+    return selected, stats
+
+
 def discover_tokens(chain: str, limit: int = 30) -> list[dict[str, Any]]:
     """Discover recently surfaced token profiles for one supported chain; public endpoint, no key."""
     payload = get_json(f"{DEX_BASE}/token-profiles/latest/v1")
@@ -852,6 +964,11 @@ def run_research(limit: int = 30) -> dict[str, Any]:
     # First-party launchpad discovery: distinct Raydium LaunchLab and LetsBonk indexes, Bags, Moonshot, Clanker and Flaunch feeds.
     # A launch event is only an early radar lead; market and security gates still decide eligibility.
     launchpad_rows, launchpad_counts, launchpad_errors = discover_launchpad_tokens(get_json, limit=limit)
+    # These public feed rows were observed during this scan. Persisted event-ledger
+    # rows below carry their original discovered_at instead of being made "new" again.
+    for launch in launchpad_rows:
+        if isinstance(launch, dict):
+            launch.setdefault("launchpad_discovered_at", started.isoformat())
     errors.extend(launchpad_errors)
     # Merge the independently persisted Solana on-chain launch ledger (Pump.fun + LaunchLab).
     # Only recent events are replayed into the radar; security and market gates remain unchanged.
@@ -877,6 +994,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
                     "token_symbol": "N/A",
                     "launchpad": str(event.get("launchpad") or "Solana launchpad"),
                     "launchpad_created_at": event.get("timestamp"),
+                    "launchpad_discovered_at": event.get("discovered_at"),
                     "launchpad_discovered": True,
                     "sources": [str(event.get("launchpad") or "Solana launchpad")],
                 })
@@ -914,6 +1032,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
                         and _optional_number(event.get("launch_time")) > 0
                         else None
                     ),
+                    "launchpad_discovered_at": event.get("discovered_at"),
                     "launchpad_block_number": event.get("block_number"),
                     "launchpad_created_at_source": event.get("launch_time_source") or "four.meme TokenCreate event",
                     "launchpad_discovered": True,
@@ -952,26 +1071,27 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         errors.append(f"Genius.fun launch event ledger unavailable: {type(exc).__name__}: {str(exc)[:160]}")
         launchpad_counts["genius_fun_bsc_onchain_recent"] = 0
 
-    by_identity_launchpad = {
-        token_identity(x.get("chain"), x.get("token_address")): x
-        for x in results
-    }
-    for launch in launchpad_rows:
+    try:
+        launchpad_market_limit = max(1, min(50, int(os.getenv("LAUNCHPAD_ENRICH_LIMIT_PER_CHAIN", "12"))))
+    except (TypeError, ValueError, OverflowError):
+        launchpad_market_limit = 12
+    launchpad_enrichment_rows, launchpad_market_enrichment = prioritize_launchpad_enrichment(
+        launchpad_rows,
+        results,
+        per_chain_limit=launchpad_market_limit,
+        max_age_seconds=2 * 3600,
+        now_unix=started.timestamp(),
+    )
+    for launch in launchpad_enrichment_rows:
         chain = str(launch.get("chain") or "").lower()
         address = str(launch.get("token_address") or "").strip()
-        if not chain or not address:
-            continue
         key = token_identity(chain, address)
-        existing = by_identity_launchpad.get(key)
-        if existing:
-            merge_launch_metadata(existing, launch)
-            continue
         try:
             pairs = fetch_token_pairs(address, chain)
             analyzed = [analyze_pair(pair, chain) for pair in pairs]
             if analyzed:
                 candidate = max(analyzed, key=_pair_rank_key)
-                candidate["sources"] = sorted(set(candidate.get("sources", []) + [launch["launchpad"]]))
+                candidate["sources"] = sorted(set(candidate.get("sources", []) + [launch.get("launchpad", "launchpad")]))
             else:
                 candidate = build_unindexed_launchpad_candidate(launch)
             merge_launch_metadata(candidate, launch)
@@ -979,7 +1099,6 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             candidate["dexscreener_boosted"] = False
             candidate["community_takeover"] = False
             results.append(candidate)
-            by_identity_launchpad[key] = candidate
         except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError) as exc:
             errors.append(f"{chain}:{address[:8]}… launchpad token market lookup failed: {type(exc).__name__}: {exc}")
 
@@ -1546,6 +1665,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "discovery_sources": ["Bags public launch feed", "Raydium LaunchLab newest mints + dedicated LetsBonk public index", "Solana on-chain listener: Pump.fun, Raydium LaunchLab, Meteora DBC (brand unconfirmed), Heaven", "Moonshot new-token view", "Pump.fun + Raydium LaunchLab + Meteora DBC (brand unconfirmed) + Heaven on-chain creation events", "Clanker deployed-token ledger (Base/Ethereum)", "Flap live launch stream", "Four.Meme TokenCreate on-chain events", "DexScreener latest token profiles", "GeckoTerminal new pools", "AVE (when configured)", "GMGN trending (when configured)"],
         "launchpad_scanner_status": launchpad_scanner_status,
         "launchpad_discovered_by_source": launchpad_discovered_by_source,
+        "launchpad_market_enrichment": launchpad_market_enrichment,
         "analyzed_tokens": len(results),
         "radar_summary": radar_summary,
         "scan_audit": {"profiles_discovered": sum(discovered_by_chain.values()) + sum(gecko_discovered_by_chain.values()), "dexscreener_profiles_discovered": sum(discovered_by_chain.values()), "gecko_new_pools_discovered": sum(gecko_discovered_by_chain.values()), "tokens_analyzed": len(results), "provider_errors": len(errors), "provider_error_details": errors[:20], "security_checks_total": total_security_checks, "security_checks_by_provider": security_checks_by_provider, "security_check_errors": security_check_errors[:20], "recommendation_count": sum(int((part or {}).get("shortlist_count") or 0) for part in ({chain: build_decisions([x for x in results if x.get("chain") == chain]) for chain in ("solana", "bsc", "base", "ethereum")}).values())},
