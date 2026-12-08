@@ -20,6 +20,17 @@ class EarlyWalletClusterGateTests(unittest.TestCase):
         self.assertTrue(any("创建者资金关联拦截" in item for item in result["objections"]))
         self.assertEqual(result["trade_action"], "不买")
 
+    def test_single_creator_funded_wallet_is_observation_only(self):
+        candidate = {
+            "wallet_flow": {
+                "wallet_behavior": {
+                    "creator_funded_early_buyers": ["buyer-a"],
+                    "early_buyer_wallets_in_first_5m": 8,
+                }
+            }
+        }
+        self.assertEqual(_early_wallet_cluster_blockers(candidate), [])
+
     def test_shared_funder_cluster_of_three_early_buyers_is_blocked(self):
         candidate = {
             "wallet_flow": {
