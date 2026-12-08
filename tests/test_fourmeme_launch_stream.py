@@ -88,6 +88,47 @@ class FourMemeLaunchStreamTests(unittest.TestCase):
         self.assertGreater(len(calls), 2)
 
 
+    def test_recent_launch_window_covers_last_50000_blocks_while_backfill_runs(self):
+        calls = []
+        target = 99900
+        log = _token_create_log()
+        log["blockNumber"] = hex(target)
+        raw = bytearray(bytes.fromhex(log["data"].removeprefix("0x")))
+        # Keep TokenCreate's on-chain launchTime explicitly valid, so this test
+        # isolates event discovery rather than block-timestamp backfill.
+        raw[6 * 32:7 * 32] = _abi_word(1_790_000_000)
+        log["data"] = "0x" + raw.hex()
+
+        def fake_rpc(method, params):
+            if method == "eth_blockNumber":
+                return hex(100000)
+            if method == "eth_getLogs":
+                query = params[0]
+                start = int(query["fromBlock"], 16)
+                end = int(query["toBlock"], 16)
+                calls.append((start, end))
+                if end - start + 1 > 10000:
+                    raise RuntimeError("query exceeds max block range 10000")
+                return [log] if start <= target <= end else []
+            raise AssertionError(method)
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "fourmeme.json"
+            _save(path, {"events": {}, "next_block": 100})
+            result = scan_recent_events(
+                path, rpc_call=fake_rpc, max_block_span=30000,
+                recent_window_blocks=50000,
+            )
+            saved = _load(path)
+
+        self.assertTrue(result["backfill_pending"])
+        self.assertEqual(result["recent_from_block"], 50001)
+        self.assertEqual(result["recent_to_block"], 100000)
+        self.assertEqual(result["new_tokens"], 1)
+        self.assertEqual(len(saved["events"]), 1)
+        self.assertGreater(len(calls), 1)
+        self.assertTrue(all(end - start + 1 <= 10000 for start, end in calls if end >= start))
+
     def test_scanner_persists_cursor_and_deduplicates(self):
         calls = []
         def fake_rpc(method, params):
