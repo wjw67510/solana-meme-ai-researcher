@@ -2,7 +2,7 @@ import os
 import unittest
 from unittest.mock import patch
 
-from meme_researcher.ave import discover_market_tokens, discover_new_tokens, summarize_contract_risk
+from meme_researcher.ave import discover_market_tokens, discover_new_tokens, fetch_pair_swap_transactions, summarize_contract_risk
 
 
 class AveTests(unittest.TestCase):
@@ -14,6 +14,60 @@ class AveTests(unittest.TestCase):
             "hidden_owner": False, "can_take_back_ownership": False,
             "creator_percent": 1.2, "token_holders_rank": holder_rows, "err_code": "0",
         }
+
+    def test_ave_pair_swap_feed_normalizes_buys_and_sells_and_attests_complete_window(self):
+        from_time, to_time = 1_700_000_000, 1_700_000_900
+        payload = {
+            "txs": [
+                {
+                    "from_token_address": "0xquote", "to_token_address": "0xToken",
+                    "to_token_amount": "1250", "amount_usd": "25.5",
+                    "tx_time": to_time - 10, "wallet_address": "0xBuyer",
+                    "tx_hash": "buy-hash", "block_number": 123,
+                },
+                {
+                    "from_token_address": "0xToken", "to_token_address": "0xquote",
+                    "from_token_amount": "400", "amount_usd": "8.2",
+                    "tx_time": to_time - 5, "sender_address": "0xSeller",
+                    "tx_hash": "sell-hash", "block_number": 124,
+                },
+            ],
+            "total_count": 2,
+        }
+        with patch.dict(os.environ, {"AVE_API_KEY": "test-key"}):
+            with patch("meme_researcher.ave._request", return_value=payload) as request:
+                rows, coverage = fetch_pair_swap_transactions(
+                    "0xPair", "ethereum", "0xToken",
+                    from_time=from_time, to_time=to_time, limit=300,
+                )
+        request.assert_called_once_with(
+            "/txs/0xPair-eth",
+            {"limit": 300, "from_time": from_time, "to_time": to_time, "sort": "desc"},
+        )
+        self.assertEqual([row["side"] for row in rows], ["buy", "sell"])
+        self.assertEqual([row["wallet_address"] for row in rows], ["0xBuyer", "0xSeller"])
+        self.assertEqual([row["token_delta"] for row in rows], [1250.0, 400.0])
+        self.assertTrue(coverage["complete"])
+        self.assertEqual(coverage["accepted_rows"], 2)
+
+    def test_ave_pair_swap_feed_does_not_attest_truncated_or_malformed_rows(self):
+        from_time, to_time = 1_700_000_000, 1_700_000_900
+        payload = {
+            "txs": [{
+                "from_token_address": "0xquote", "to_token_address": "0xToken",
+                "to_token_amount": "1", "amount_usd": "1",
+                "tx_time": to_time - 1, "wallet_address": "0xBuyer",
+            }],
+            "total_count": 301,
+        }
+        with patch.dict(os.environ, {"AVE_API_KEY": "test-key"}):
+            with patch("meme_researcher.ave._request", return_value=payload):
+                rows, coverage = fetch_pair_swap_transactions(
+                    "0xPair", "ethereum", "0xToken",
+                    from_time=from_time, to_time=to_time, limit=300,
+                )
+        self.assertFalse(coverage["complete"])
+        self.assertEqual(coverage["status"], "partial_or_unattested")
 
     def test_missing_key_skips_ave_without_network_call(self):
         with patch.dict(os.environ, {}, clear=True):

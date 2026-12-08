@@ -13,7 +13,7 @@ from typing import Any
 from meme_researcher.history import append_snapshot, load_liquidity_observations, load_price_observations, review_history, compare_candidate_rechecks
 from meme_researcher.creator_history import analyze_creator_history
 from meme_researcher.golden import update_golden_tracker
-from meme_researcher.ave import discover_market_tokens, fetch_contract_risk, summarize_contract_risk
+from meme_researcher.ave import discover_market_tokens, fetch_contract_risk, fetch_pair_swap_transactions, summarize_contract_risk
 from meme_researcher.security_fallbacks import fetch_goplus_security, fetch_goplus_solana_security, fetch_rugcheck_security, fetch_honeypot_is_security, fetch_solana_mint_authority_rpc
 from meme_researcher.gmgn import enrich_with_gmgn
 from meme_researcher.gecko import discover_gecko_new_pools, fetch_gecko_pool_trades
@@ -1208,23 +1208,14 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         target["wallet_flow_source"] = "GeckoTerminal fair-rotation request budget"
         target["wallet_flow_trade_rows"] = 0
 
+    wallet_flow_ave_fallback_requests = 0
+    wallet_flow_ave_fallback_successes = 0
     for request_index, target in enumerate(wallet_flow_scan_targets):
         chain = str(target.get("chain") or "").lower()
-        if gecko_trade_rate_limited:
-            gecko_trade_skipped_after_limit += 1
-            target["wallet_flow"] = {
-                "status": "rate_limited",
-                "missing": ["GeckoTerminal 本轮已触发 HTTP 429，后续池请求已熔断跳过"],
-                "creator_funded_wallets": [],
-                "sniper_wallets_first_3_slots": None,
-                "early_buyers_first_3_observed_slots": [],
-            }
-            target["wallet_flow_source"] = "GeckoTerminal rate-limit circuit breaker"
-            target["wallet_flow_trade_rows"] = 0
-            continue
-
         wallet_flow_requests += 1
         address = str(target.get("token_address") or "")
+        feed_coverage_complete = False
+        feed_source = "GeckoTerminal"
         try:
             remaining_signature_budget = max(
                 0, rpc_signature_lookup_cap - rpc_signature_lookups_attempted
@@ -1235,15 +1226,39 @@ def run_research(limit: int = 30) -> dict[str, Any]:
                 and signatures_for_pool > 0
                 and rpc_http_request_budget["remaining"] > 0
             )
-            trades = fetch_gecko_pool_trades(
-                get_json,
-                chain,
-                str(target.get("pair_address")),
-                post_json=post_json if rpc_lookup_enabled else None,
-                rpc_urls=_rpc_http_endpoints() if rpc_lookup_enabled else None,
-                max_rpc_signatures=max(1, signatures_for_pool),
-                rpc_request_budget=rpc_http_request_budget if rpc_lookup_enabled else None,
-            )
+            trades = []
+            use_ave_fallback = gecko_trade_rate_limited
+            if not use_ave_fallback:
+                try:
+                    trades = fetch_gecko_pool_trades(
+                        get_json,
+                        chain,
+                        str(target.get("pair_address")),
+                        post_json=post_json if rpc_lookup_enabled else None,
+                        rpc_urls=_rpc_http_endpoints() if rpc_lookup_enabled else None,
+                        max_rpc_signatures=max(1, signatures_for_pool),
+                        rpc_request_budget=rpc_http_request_budget if rpc_lookup_enabled else None,
+                    )
+                except HTTPError as trade_error:
+                    if not _is_http_429(trade_error):
+                        raise
+                    gecko_trade_rate_limited = True
+                    use_ave_fallback = True
+                    wallet_flow_errors.append("GeckoTerminal trades reached HTTP 429; switched this and subsequent pools to AVE pair-swap fallback")
+            if use_ave_fallback:
+                wallet_flow_ave_fallback_requests += 1
+                now_unix = int(datetime.now(timezone.utc).timestamp())
+                trades, ave_feed = fetch_pair_swap_transactions(
+                    str(target.get("pair_address") or ""),
+                    chain,
+                    address,
+                    from_time=max(1, now_unix - 900),
+                    to_time=now_unix,
+                    limit=300,
+                )
+                feed_coverage_complete = ave_feed.get("complete") is True
+                feed_source = "AVE Cloud pair swaps fallback"
+                wallet_flow_ave_fallback_successes += int(bool(trades) and ave_feed.get("status") == "complete")
             rpc_signature_lookups_attempted = (
                 rpc_http_request_budget["signatures_attempted"]
             )
@@ -1308,8 +1323,9 @@ def run_research(limit: int = 30) -> dict[str, Any]:
                 creator_wallet=target.get("creator_address"),
                 liquidity_observations=liquidity_observations,
                 price_observations=price_observations,
+                feed_coverage_complete=feed_coverage_complete,
             )
-            target["wallet_flow_source"] = "GeckoTerminal public recent-pool-trades"
+            target["wallet_flow_source"] = feed_source
             target["wallet_flow_trade_rows"] = len(trades)
             target["_wallet_flow_trades"] = trades
             wallet_flow_checked += 1
@@ -1319,9 +1335,9 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             rate_limited = _is_http_429(exc)
             if rate_limited:
                 gecko_trade_rate_limited = True
-                wallet_flow_errors.append("GeckoTerminal trades returned HTTP 429; fair-rotation circuit breaker skipped the remaining pool-trade requests this scan")
+                wallet_flow_errors.append(f"{chain}:{address[:8]}… trade feed HTTP 429: {type(exc).__name__}")
             else:
-                wallet_flow_errors.append(f"{chain}:{address[:8]}… GeckoTerminal trades: {type(exc).__name__}: {str(exc)[:160]}")
+                wallet_flow_errors.append(f"{chain}:{address[:8]}… trade feed: {type(exc).__name__}: {str(exc)[:160]}")
             target["wallet_flow"] = {
                 "status": "rate_limited" if rate_limited else "unavailable",
                 "missing": ["provider_http_429_rate_limited" if rate_limited else "public_recent_trades_unavailable"],
@@ -1329,18 +1345,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
                 "sniper_wallets_first_3_slots": None,
                 "early_buyers_first_3_observed_slots": [],
             }
-            if rate_limited:
-                for skipped_target in wallet_flow_scan_targets[request_index + 1:]:
-                    gecko_trade_skipped_after_limit += 1
-                    skipped_target["wallet_flow"] = {
-                        "status": "rate_limited",
-                        "missing": ["GeckoTerminal 本轮已触发 HTTP 429，后续池请求已熔断跳过"],
-                        "creator_funded_wallets": [],
-                        "sniper_wallets_first_3_slots": None,
-                        "early_buyers_first_3_observed_slots": [],
-                    }
-                    skipped_target["wallet_flow_source"] = "GeckoTerminal rate-limit circuit breaker"
-                    skipped_target["wallet_flow_trade_rows"] = 0
+
 
     errors.extend(wallet_flow_errors)
     # Build a cross-token early-buyer cohort from the actual provider-classified
@@ -1417,7 +1422,10 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         }
     wallet_flow_status = (
         "no_eligible_recent_pools" if wallet_flow_eligible == 0 else
-        "rate_limited" if gecko_trade_rate_limited else
+        "fallback_used" if gecko_trade_rate_limited and wallet_flow_ave_fallback_requests > 0
+            and wallet_flow_ave_fallback_successes == wallet_flow_ave_fallback_requests
+            and wallet_flow_failed == 0 else
+        "rate_limited" if gecko_trade_rate_limited and wallet_flow_ave_fallback_successes < wallet_flow_ave_fallback_requests else
         "unavailable" if wallet_flow_requests and wallet_flow_checked == 0 else
         "partial" if wallet_flow_failed or gecko_trade_skipped_after_limit or wallet_flow_budget_skipped else
         "checked" if wallet_flow_checked else "unavailable"
@@ -1435,6 +1443,8 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "selection_policy": "round_robin_across_chains_and_top_three_recent_pools",
         "pool_trade_feeds_requested": wallet_flow_requests,
         "pool_trade_feeds_skipped_by_request_budget": wallet_flow_budget_skipped,
+        "ave_fallback_requests": wallet_flow_ave_fallback_requests,
+        "ave_fallback_complete_feeds": wallet_flow_ave_fallback_successes,
         "gecko_terminal_rate_limited": gecko_trade_rate_limited,
         "pool_trade_feeds_skipped_after_rate_limit": gecko_trade_skipped_after_limit,
         "max_pools_per_chain": 3,
@@ -1446,8 +1456,12 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "rpc_http_requests_attempted": rpc_http_request_budget["used"],
         "rpc_http_request_budget": 40,
         "rpc_request_budget_remaining": rpc_http_request_budget["remaining"],
-        "coverage_attestation_status": "unattested_recent_trades_sample" if wallet_flow_checked else "not_observed",
-        "note": "每条链先选流动性、池龄和买盘活跃度三个维度的候选，再按五分钟轮转槽交错检查全链候选，单轮共享请求上限默认3；未检查候选明确标记为预算暂缓。GeckoTerminal近期成交接口未提供完整五分钟窗口覆盖证明，因此即使同时观察到买卖，也只标记为样本，不作为完整成交覆盖或放行严格推荐的依据。每轮最多追查10个Solana早期买家钱包的直接SOL转账；首批观察买家不是恶意狙击证明。",
+        "coverage_attestation_status": (
+            "provider_attested_complete" if wallet_flow_checked > 0 and wallet_flow_ave_fallback_successes == wallet_flow_checked
+            else "partially_provider_attested" if wallet_flow_ave_fallback_successes > 0
+            else "unattested_recent_trades_sample" if wallet_flow_checked else "not_observed"
+        ),
+        "note": "每条链先按五分钟轮转槽交错检查候选，单轮共享请求上限默认3。GeckoTerminal触发429时切换AVE Cloud池内成交接口；只有AVE返回总记录数与有效记录逐条吻合时才标记该池覆盖完整。未检查候选仍明确标记为预算暂缓。每轮最多追查10个Solana早期买家钱包的直接SOL转账；首批观察买家不是恶意狙击证明。",
     }
 
     # Multi-provider security pass: AVE is optional enrichment, never a single point of failure.
