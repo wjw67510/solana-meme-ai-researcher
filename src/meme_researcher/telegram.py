@@ -674,12 +674,17 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
     sent = 0
     for row in results:
         token_age = row.get("token_age_hours")
+        token_age_known = True
         try:
             token_age = float(token_age)
         except (TypeError, ValueError, OverflowError):
-            # A young pool does not prove a newly issued token.
-            continue
-        if not math.isfinite(token_age) or token_age < 0 or token_age > 2:
+            # A GeckoTerminal new-pool record can still qualify for a *new-pool*
+            # activity alert, but must not be described as a newly issued token.
+            token_age_known = False
+            token_age = None
+            if row.get("gecko_new_pool") is not True:
+                continue
+        if token_age_known and (not math.isfinite(token_age) or token_age < 0 or token_age > 2):
             continue
         age = row.get("pool_age_hours")
         try:
@@ -825,7 +830,7 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
             f"🟠 新币活跃雷达｜{window}首次达到早期观察门槛",
             f"${symbol}（{name}）｜{chain.upper()}",
             f"流动性：{_money(liquidity)}",
-            f"代币年龄：{token_age * 60:.1f} 分钟（发行时间已核实）",
+            (f"代币年龄：{token_age * 60:.1f} 分钟（发行时间已核实）" if token_age_known else "代币发行年龄：未知（仅确认新交易池，不代表新发行代币）"),
             f"交易池年龄：{age * 60:.1f} 分钟",
             f"{window}独立买家：{buyers}｜买卖笔数：{trades}",
             f"近5分钟涨跌：{row.get('price_change_5m_pct', '暂无')}%",
