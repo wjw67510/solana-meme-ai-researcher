@@ -18,6 +18,8 @@ jobs:
     if: github.ref_type == 'branch'
     name: Pump.fun, Raydium LaunchLab and Meteora DBC creation events
     runs-on: ubuntu-latest
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
     timeout-minutes: 6
     steps:
       - uses: actions/checkout@v4

@@ -694,6 +694,9 @@ async def run_listener(state_path: Path, seconds: int = 210) -> dict[str, Any]:
 
     pending_retry = refresh_pending_launch_retry_summary(state)
     _save(state_path, state)
+    if added > 0:
+        from meme_researcher.event_dispatch import dispatch_research_signal
+        dispatch_research_signal("solana_launch_stream", f"{added} new launch event(s)")
     return {
         "status": "completed_with_warnings" if errors else "completed",
         "subscriptions": len(subscriptions),

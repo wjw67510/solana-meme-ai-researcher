@@ -130,6 +130,9 @@ def scan_zora_events(state_path: Path, rpc_call=rpc, max_block_span: int = 1500)
     state["next_block"] = end + 1
     state["last_scan_at"] = int(time.time())
     _save(state_path, state)
+    if added > 0:
+        from meme_researcher.event_dispatch import dispatch_research_signal
+        dispatch_research_signal("zora_factory", f"{added} new token creation event(s)")
     return {
         "status": "completed",
         "from_block": start,

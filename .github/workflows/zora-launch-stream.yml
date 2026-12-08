@@ -17,6 +17,8 @@ jobs:
   scan:
     if: github.ref_type == 'branch'
     runs-on: ubuntu-latest
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4

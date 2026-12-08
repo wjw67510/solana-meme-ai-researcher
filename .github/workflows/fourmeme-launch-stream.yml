@@ -16,6 +16,8 @@ jobs:
     if: github.ref_type == 'branch'
     name: Scan TokenManager2 TokenCreate events
     runs-on: ubuntu-latest
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
     timeout-minutes: 4
     steps:
       - uses: actions/checkout@v4
