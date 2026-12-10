@@ -1463,7 +1463,10 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
                     selected = candidate_window(label, source)
                     if selected:
                         break
-            if selected is None:
+            if selected is None and not windows:
+                # Legacy market aggregates are a fallback only when the wallet
+                # flow provider supplied no window at all. Never let them
+                # override a rejected whale-dominated or sell-heavy swap sample.
                 aggregate = {
                     "independent_buyers": row.get("buyers_5m"),
                     "buy_transactions": row.get("buys_5m"),
@@ -1493,6 +1496,15 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
         quality = flow.get("flow_quality") if isinstance(flow.get("flow_quality"), dict) else {}
         quality_status = str(quality.get("status") or "").upper()
         if quality_status in {"SELL_PRESSURE", "CONCENTRATED_BUYS"}:
+            continue
+        quality_top_share = quality.get("top_buyer_token_share_5m_pct")
+        try:
+            quality_top_share = float(quality_top_share) if quality_top_share is not None else None
+        except (TypeError, ValueError, OverflowError):
+            quality_top_share = None
+        if quality_top_share is not None and (
+            not math.isfinite(quality_top_share) or quality_top_share >= 50
+        ):
             continue
         invalid_rows = metric(quality.get("invalid_trade_rows_rejected"))
         if invalid_rows is not None and invalid_rows > 0:
