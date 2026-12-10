@@ -123,3 +123,15 @@ class WhaleSellMonitorTests(unittest.TestCase):
             trades, None, chain="base", feed_complete=True,
         )
         self.assertEqual(unknown["status"], "creator_wallet_unknown")
+
+    def test_material_top_holder_sell_is_detected_on_small_launch_pool(self):
+        trades = [{
+            "side": "sell", "wallet_address": "Wallet0",
+            "volume_usd": 250, "tx_hash": "small-pool-sell",
+        }]
+        result = evaluate_whale_sell_pressure(
+            trades, self.holders, chain="solana", liquidity_usd=5000,
+            feed_complete=True, holder_snapshot_complete=True,
+        )
+        self.assertTrue(result["alert"])
+        self.assertTrue(any("前3大持有人" in reason for reason in result["reasons"]))
