@@ -1247,22 +1247,40 @@ def classify_radar(x: dict[str, Any]) -> dict[str, Any]:
         return {"radar_stage": stage, "radar_label": label, "radar_reasons": reasons}
     age = pool_age
     if age < 2:
-        if early_entry_signal.get("confirmed"):
-            stage, label = "EARLY_ENTRY_SIGNAL", "最早期买盘已出现（进入安全入场复核）"
-            reasons = [
-                f"{early_entry_signal.get('window')}已出现{early_entry_signal.get('independent_buyers')}个独立买家，"
-                f"买入占比{early_entry_signal.get('buy_share_pct')}%，需继续通过完整安全与数据覆盖硬门槛"
-            ]
-        elif age < (1 / 60):
-            stage, label = "ULTRA_NEW_PRECHECK", "刚发射极速预检（0–1分钟）"
-            reasons = list(early_entry_signal.get("blockers") or []) + [
-                "立即检查合约、初始流动性与创建者；有第一批真实独立买家时立即升级早期信号"
-            ]
+        if age < (5 / 60):
+            if early_entry_signal.get("confirmed"):
+                stage, label = "EARLY_ENTRY_SIGNAL", "发射初期买盘刚出现（进入安全入场复核）"
+                reasons = [
+                    f"{early_entry_signal.get('window')}已出现{early_entry_signal.get('independent_buyers')}个独立买家，"
+                    f"买入占比{early_entry_signal.get('buy_share_pct')}%；这是发射初期样本，不代表安全或买入指令"
+                ]
+            elif age < (1 / 60):
+                stage, label = "ULTRA_NEW_PRECHECK", "刚发射极速预检（0–1分钟）"
+                reasons = list(early_entry_signal.get("blockers") or []) + [
+                    "立即检查合约、初始流动性与创建者；出现第一批真实独立买家时升级早期信号"
+                ]
+            else:
+                stage, label = "FAST_EARLY", "发射初期观察（等待第一批买盘）"
+                reasons = list(early_entry_signal.get("blockers") or []) + [
+                    "持续检查发射后1/3/5分钟池内 swap；不等待价格大涨或成交量堆高"
+                ]
         else:
-            stage, label = "FAST_EARLY", "新币最早期观察（不等待涨幅）"
-            reasons = list(early_entry_signal.get("blockers") or []) + [
-                "持续跟踪1分钟/3分钟/5分钟真实池内买卖；没有安全证据前不发买入提示"
-            ]
+            current_short = _short_window_signal(x)
+            if (
+                current_short.get("positive") is True
+                and (current_short.get("buyers") or 0) >= 2
+                and (current_short.get("buy_pressure_pct") or 0) >= 60
+            ):
+                stage, label = "CURRENT_5M_ENTRY_SIGNAL", "当前滚动买盘出现（进入安全复核）"
+                reasons = [
+                    f"当前{current_short.get('window')}观察到{current_short.get('buyers')}个独立买家，"
+                    f"买入占比{current_short.get('buy_pressure_pct')}%；不是发射时的旧累计数据"
+                ]
+            else:
+                stage, label = "FAST_EARLY", "早期观察（等待当前买盘）"
+                reasons = [
+                    "发射初期统计已过时，只使用当前滚动5分钟交易数据；买盘未达标时不发入场信号"
+                ]
     elif age <= 6:
         stage, label = "WATCH_ONLY", "观察区（2–6小时，不作早期推荐）"
         reasons = ["超过早期推荐窗口，只保留观察，不发送早期推荐"]
@@ -1278,7 +1296,7 @@ def classify_radar(x: dict[str, Any]) -> dict[str, Any]:
 def build_radar_summary(results: list[dict[str, Any]]) -> dict[str, Any]:
     stages = (
         "ULTRA_NEW_PRECHECK", "LAUNCH_PENDING_POOL", "FAST_EARLY",
-        "NEW_TOKEN_RADAR", "EARLY_ENTRY_SIGNAL", "EARLY_ACTIVE", "WATCH_NEEDS_DATA",
+        "NEW_TOKEN_RADAR", "EARLY_ENTRY_SIGNAL", "CURRENT_5M_ENTRY_SIGNAL", "EARLY_ACTIVE", "WATCH_NEEDS_DATA",
         "WATCH_ONLY", "DATA_PENDING", "OUT_OF_RECOMMENDATION", "OUT_OF_WINDOW",
     )
     by_chain: dict[str, dict[str, int]] = {}
