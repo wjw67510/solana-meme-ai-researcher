@@ -2494,7 +2494,14 @@ def main() -> int:
         (report.get("decision_summary") or {}).get("top_candidates") or [],
         observed_at=report.get("generated_at"),
         attempted_identities=[
-            token_identity(item.get("chain"), item.get("token_address"))
+            (
+                token_identity(item.get("chain"), item.get("token_address"))[0],
+                token_identity(item.get("chain"), item.get("token_address"))[1],
+                normalize_chain_address(
+                    str(item.get("chain") or ""),
+                    item.get("pool_address") or item.get("pair_address") or "",
+                ) if (item.get("pool_address") or item.get("pair_address")) else "",
+            )
             for item in tracked_targets
         ],
     )
