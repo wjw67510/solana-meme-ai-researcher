@@ -1472,22 +1472,36 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
                 }
                 selected = candidate_window("近5分钟·早期买盘", aggregate)
         else:
-            current_5m = {
-                "independent_buyers": row.get("buyers_5m"),
-                "buy_transactions": row.get("buys_5m"),
-                "sell_transactions": row.get("sells_5m"),
-            }
-            selected = candidate_window("近5分钟", current_5m)
-            if selected is None:
-                current_15m = {
-                    "independent_buyers": row.get("buyers_15m"),
-                    "buy_transactions": row.get("buys_15m"),
-                    "sell_transactions": row.get("sells_15m"),
+            rolling_windows = flow.get("rolling_windows") if isinstance(flow.get("rolling_windows"), dict) else {}
+            for window_key, label in (
+                ("1m", "当前滚动近1分钟买盘"),
+                ("3m", "当前滚动近3分钟买盘"),
+                ("5m", "当前滚动近5分钟买盘"),
+            ):
+                source = rolling_windows.get(window_key)
+                if isinstance(source, dict):
+                    selected = candidate_window(label, source)
+                    if selected:
+                        break
+            if selected is None and not rolling_windows:
+                # Compatibility fallback for feeds that have not yet emitted
+                # wallet-level rolling windows; this remains observation-only.
+                current_5m = {
+                    "independent_buyers": row.get("buyers_5m"),
+                    "buy_transactions": row.get("buys_5m"),
+                    "sell_transactions": row.get("sells_5m"),
                 }
-                selected = candidate_window(
-                    "近15分钟", current_15m,
-                    minimum_buyers=4, minimum_trades=8, minimum_buy_share=0.55,
-                )
+                selected = candidate_window("当前近5分钟", current_5m)
+                if selected is None:
+                    current_15m = {
+                        "independent_buyers": row.get("buyers_15m"),
+                        "buy_transactions": row.get("buys_15m"),
+                        "sell_transactions": row.get("sells_15m"),
+                    }
+                    selected = candidate_window(
+                        "当前近15分钟", current_15m,
+                        minimum_buyers=4, minimum_trades=8, minimum_buy_share=0.55,
+                    )
         if selected is None:
             continue
 
