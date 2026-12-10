@@ -48,7 +48,7 @@ class AIAdversarialReviewTests(unittest.TestCase):
             result = _call_cloudflare("token", "account", "@cf/qwen/qwen3-30b-a3b-fp8", "prompt")
         self.assertEqual(result, '{\"reviews\":[]}')
         args = mocked.call_args.args
-        self.assertIn("/accounts/account/ai/run/@cf/qwen/qwen3.8-27b", args[0])
+        self.assertIn("/accounts/account/ai/run/@cf/qwen/qwen3-30b-a3b-fp8", args[0])
         self.assertEqual(args[1]["Authorization"], "Bearer token")
 
     def test_response_parser_accepts_json_fence_and_rejects_invalid(self):
