@@ -1506,18 +1506,22 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
             continue
 
         quality = flow.get("flow_quality") if isinstance(flow.get("flow_quality"), dict) else {}
-        quality_status = str(quality.get("status") or "").upper()
-        if quality_status in {"SELL_PRESSURE", "CONCENTRATED_BUYS"}:
-            continue
-        quality_top_share = quality.get("top_buyer_token_share_5m_pct")
-        try:
-            quality_top_share = float(quality_top_share) if quality_top_share is not None else None
-        except (TypeError, ValueError, OverflowError):
-            quality_top_share = None
-        if quality_top_share is not None and (
-            not math.isfinite(quality_top_share) or quality_top_share >= 50
-        ):
-            continue
+        # flow_quality is launch-relative; only apply its status/concentration
+        # to the first five minutes. Later alerts are gated by current rolling
+        # windows above, never by stale launch-time sell pressure.
+        if age < (5 / 60):
+            quality_status = str(quality.get("status") or "").upper()
+            if quality_status in {"SELL_PRESSURE", "CONCENTRATED_BUYS"}:
+                continue
+            quality_top_share = quality.get("top_buyer_token_share_5m_pct")
+            try:
+                quality_top_share = float(quality_top_share) if quality_top_share is not None else None
+            except (TypeError, ValueError, OverflowError):
+                quality_top_share = None
+            if quality_top_share is not None and (
+                not math.isfinite(quality_top_share) or quality_top_share >= 50
+            ):
+                continue
         invalid_rows = metric(quality.get("invalid_trade_rows_rejected"))
         if invalid_rows is not None and invalid_rows > 0:
             continue
