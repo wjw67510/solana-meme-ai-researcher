@@ -592,8 +592,13 @@ def analyze_early_wallet_flow(
         "coverage_note": "仅说明本次接口返回并被识别的成交记录；近期成交接口可能截断或漏掉早期事件，不能据此证明完整覆盖整个1/3/5分钟窗口。",
     }
 
-    def window(seconds: int) -> dict[str, Any]:
-        rows = [row for row in valid if row["_ts"] - launch_ts <= seconds]
+    def window(seconds: int, end_timestamp: float | None = None) -> dict[str, Any]:
+        if end_timestamp is None:
+            rows = [row for row in valid if 0 <= row["_ts"] - launch_ts <= seconds]
+        else:
+            # Rolling windows end at the latest observed swap; callers must also
+            # check observation freshness and provider coverage before acting.
+            rows = [row for row in valid if end_timestamp - seconds <= row["_ts"] <= end_timestamp]
         buy_rows = [row for row in rows if row["_side"] == "buy"]
         sell_rows = [row for row in rows if row["_side"] == "sell"]
 
@@ -1007,6 +1012,15 @@ def analyze_early_wallet_flow(
     risk_timeline = _build_risk_timeline(valid, liquidity, price_observations or [], launch_ts, creator_wallet, set(first_five_minute_buys))
 
     windows = {"1m": window(60), "3m": window(180), "5m": window(300)}
+    latest_observed_trade_timestamp = max(observed_timestamps) if observed_timestamps else None
+    rolling_windows = (
+        {
+            "1m": window(60, latest_observed_trade_timestamp),
+            "3m": window(180, latest_observed_trade_timestamp),
+            "5m": window(300, latest_observed_trade_timestamp),
+        }
+        if latest_observed_trade_timestamp is not None else {}
+    )
     one, three, five = windows["1m"], windows["3m"], windows["5m"]
     def _share(value: Any) -> float | None:
         parsed = _number(value)
@@ -1094,6 +1108,8 @@ def analyze_early_wallet_flow(
         "creator_sell_monitoring": creator_sell_monitoring,
         "wash_trade_diagnostics": wash_trade_diagnostics,
         "windows": windows,
+        "rolling_windows": rolling_windows,
+        "latest_observed_trade_timestamp": latest_observed_trade_timestamp,
         "unique_buyers_5m": window(300)["independent_buyers"],
         "unique_sellers_5m": window(300)["independent_sellers"],
         "sniper_wallets_first_3_slots": sniper_slots,
