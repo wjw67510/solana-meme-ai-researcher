@@ -618,6 +618,7 @@ def send_recommendation_followup_alerts(
             f"历史最高倍数：{row.get('max_multiple') if row.get('max_multiple') is not None else '未知'}x",
             f"最大回撤：{row.get('max_drawdown_pct') if row.get('max_drawdown_pct') is not None else '未知'}%",
             f"流动性变化：{row.get('liquidity_change_pct') if row.get('liquidity_change_pct') is not None else '未知'}%",
+        ]
         paper = row.get("paper_trade") if isinstance(row.get("paper_trade"), dict) else None
         if paper:
             lines.extend([
@@ -627,7 +628,6 @@ def send_recommendation_followup_alerts(
                 f"模拟已实现盈亏：{paper.get('realized_pnl_usd') if paper.get('realized_pnl_usd') is not None else '尚未平仓'} USD",
                 f"模拟退出原因：{paper.get('exit_reason') or '持仓中'}",
             ])
-        ]
         if not row.get("checked_this_run"):
             lines.append("本轮行情未取得；以上仅为最近一次已保存的回验结果。")
         else:
