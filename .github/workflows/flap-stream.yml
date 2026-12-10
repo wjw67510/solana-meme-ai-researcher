@@ -72,4 +72,11 @@ jobs:
               echo "Failed to push workflow state after three rebase attempts"
               exit 1
             fi
+            if [ -n "${GITHUB_TOKEN:-}" ]; then
+              gh api --method POST "repos/${GITHUB_REPOSITORY}/dispatches" \
+                -f event_type=meme_research_signal \
+                -f client_payload[source]=flap_fourmeme_live_stream \
+                -f client_payload[reason]="Flap launch and buy-flow state persisted to main" \
+                >/dev/null || echo "Immediate research dispatch failed; scheduled scan remains fallback" >&2
+            fi
           fi

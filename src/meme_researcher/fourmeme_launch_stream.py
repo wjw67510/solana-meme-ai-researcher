@@ -259,9 +259,6 @@ def scan_recent_events(
         state["next_block"] = next_cursor
     state["last_scan_at"] = int(time.time())
     _save(state_path, state)
-    if added > 0:
-        from meme_researcher.event_dispatch import dispatch_research_signal
-        dispatch_research_signal("fourmeme_factory", f"{added} new token creation event(s)")
 
     primary_range = next((item for item in range_summaries if item["kind"] == "backfill"), None)
     if primary_range is None and range_summaries:

@@ -61,6 +61,13 @@ for attempt in 1 2 3; do
   # after fetch, rather than silently recreating or clobbering it.
   if git push "--force-with-lease=$remote_ref:$expected_remote_sha" origin "HEAD:$remote_ref"; then
     echo "Workflow state persisted to $target_branch"
+    if [[ "$target_branch" == "main" && -n "${GITHUB_TOKEN:-}" && -n "${GITHUB_REPOSITORY:-}" ]]; then
+      gh api --method POST "repos/${GITHUB_REPOSITORY}/dispatches" \
+        -f event_type=meme_research_signal \
+        -f client_payload[source]=launchpad_state_persisted \
+        -f client_payload[reason]="New launchpad events persisted to main" \
+        >/dev/null || echo "Immediate research dispatch failed; scheduled scan remains fallback" >&2
+    fi
     exit 0
   fi
   echo "Push failed on persistence attempt $attempt; retrying" >&2

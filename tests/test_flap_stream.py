@@ -150,6 +150,9 @@ class FlapWorkflowPersistenceTests(unittest.TestCase):
         self.assertIn("if ! git rebase origin/main", persist)
         self.assertIn("git rebase --abort || true", persist)
         self.assertIn("Failed to push workflow state after three rebase attempts", persist)
+        self.assertLess(persist.index("git push origin HEAD:main"), persist.index("gh api --method POST"))
+        stream = (Path(__file__).resolve().parents[1] / "src" / "meme_researcher" / "flap_stream.py").read_text(encoding="utf-8")
+        self.assertNotIn("dispatch_research_signal", stream)
 
 class FlapRunStreamDeliveryTests(unittest.TestCase):
     @staticmethod
