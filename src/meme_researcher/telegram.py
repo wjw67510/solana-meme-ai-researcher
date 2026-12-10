@@ -445,7 +445,9 @@ def send_recommendation_followup_alerts(
     def _pool_state_key(row: dict[str, Any]) -> str:
         identity = _identity(row)
         raw_pool = str(row.get("pool_address") or row.get("pair_address") or "").strip()
-        pool = normalize_chain_address(identity[0], raw_pool) if raw_pool else "legacy"
+        if not raw_pool:
+            return f"{identity[0]}:{identity[1]}"
+        pool = normalize_chain_address(identity[0], raw_pool)
         return f"{identity[0]}:{identity[1]}:{pool}"
 
     def _last_attempt(saved: Any) -> str:
