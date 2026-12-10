@@ -783,7 +783,7 @@ class RecommendationTrackerTests(unittest.TestCase):
             self.assertEqual(first["records"][0]["creator_address"], "CreatorWallet")
             self.assertEqual(first["records"][0]["pool_address"], "PoolA")
             flagged = update_recommendation_tracker(path, [{
-                "chain": "solana", "token_address": "MintCreatorExit",
+                "chain": "solana", "token_address": "MintCreatorExit", "pair_address": "PoolA",
                 "price_usd": 0.009, "liquidity_usd": 49000,
                 "creator_sell_alert_reasons": ["已确认创建者地址卖出1笔"],
             }], [], observed_at="2026-12-10T00:05:00+00:00")
@@ -792,7 +792,7 @@ class RecommendationTrackerTests(unittest.TestCase):
             self.assertTrue(row["security_alert_pending"])
             self.assertIn("已确认创建者地址卖出1笔", row["security_alert_pending_reasons"])
             clean = update_recommendation_tracker(path, [{
-                "chain": "solana", "token_address": "MintCreatorExit",
+                "chain": "solana", "token_address": "MintCreatorExit", "pair_address": "PoolA",
                 "price_usd": 0.008, "liquidity_usd": 48000,
             }], [], observed_at="2026-12-10T00:10:00+00:00")
             self.assertFalse(clean["records"][0]["creator_sell_this_run"])
