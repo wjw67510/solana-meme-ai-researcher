@@ -562,7 +562,7 @@ def update_recommendation_tracker(
     current_rows: list[dict[str, Any]],
     new_recommendations: list[dict[str, Any]],
     observed_at: str | None = None,
-    attempted_identities: list[tuple[str, str]] | None = None,
+    attempted_identities: list[tuple[str, ...]] | None = None,
 ) -> dict[str, Any]:
     """Recheck prior recommendations before registering this scan's new recommendations.
 
@@ -631,7 +631,12 @@ def update_recommendation_tracker(
             # has exactly one pool for the mint. Ambiguous pools must not lend
             # each other's price, security, creator-sell or whale evidence.
             row = pool_rows[0] if len(pool_rows) == 1 else None
-        item["attempted_this_run"] = row is not None or identity in attempted
+        pool_identity = _pool_identity(item)
+        # Live callers provide exact chain+mint+pool attempts. Legacy two-part
+        # tuples remain supported for compatibility with older integrations.
+        item["attempted_this_run"] = (
+            row is not None or pool_identity in attempted or identity in attempted
+        )
         if item["attempted_this_run"]:
             item["last_attempt_at"] = timestamp
         item["security_alert_this_run"] = False
