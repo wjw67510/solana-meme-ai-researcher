@@ -2212,6 +2212,16 @@ def main() -> int:
         "top_candidates": top_candidates,
         "creator_history_hard_blocked_count": creator_history_blocked,
     }
+    # Review only after creator-history hard blocks and final chain decisions are applied.
+    total_shortlist = sum(int((part or {}).get("shortlist_count") or 0) for part in by_chain.values())
+    report["team_review"] = run_team_review(
+        report.get("results", []),
+        {"shortlist_count": total_shortlist},
+        report.get("historical_review") or {},
+        report.get("wallet_watch") or {},
+    )
+    # Optional model-based adversarial review; never changes deterministic decisions.
+    report["ai_adversarial_review"] = run_ai_adversarial_review(report)
     if isinstance(report.get("scan_audit"), dict):
         report["scan_audit"]["recommendation_count"] = sum(int(item.get("shortlist_count") or 0) for item in by_chain.values())
     report["candidate_rechecks"] = compare_candidate_rechecks(history_path, report.get("results", []))
@@ -2336,15 +2346,6 @@ def main() -> int:
     report["historical_review"] = review_history(history_path)
     report["golden_tracker"] = update_golden_tracker(history_path.parent / "golden_tracker.json", report.get("results", []), report.get("generated_at"))
     report["golden_tracker"]["ave_connected"] = report.get("ave_connected", False)
-    total_shortlist = sum(int((part or {}).get("shortlist_count") or 0) for part in (report.get("decision_summary", {}).get("by_chain") or {}).values())
-    report["team_review"] = run_team_review(
-        report.get("results", []),
-        {"shortlist_count": total_shortlist},
-        report["historical_review"],
-        report.get("wallet_watch") or {},
-    )
-    # Optional model-based adversarial review; never changes deterministic decisions.
-    report["ai_adversarial_review"] = run_ai_adversarial_review(report)
     public_wallet_watch_path = history_path.parent / "public_wallets.json"
     report["public_wallet_watch"] = monitor_public_wallets(public_wallet_watch_path, report.get("results", []))
     if report["public_wallet_watch"].get("wallet_count"):
