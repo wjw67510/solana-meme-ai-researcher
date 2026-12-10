@@ -123,7 +123,7 @@ def _compact_candidate(row: dict[str, Any]) -> dict[str, Any]:
         elif key == "wallet_flow" and isinstance(value, dict):
             quality = value.get("flow_quality") if isinstance(value.get("flow_quality"), dict) else {}
             behavior = value.get("wallet_behavior") if isinstance(value.get("wallet_behavior"), dict) else {}
-            result[key] = {
+            result[key] = _bounded_value({
                 "status": value.get("status"),
                 "flow_quality": {name: quality.get(name) for name in (
                     "status", "evidence_complete", "feed_coverage_status",
@@ -132,7 +132,7 @@ def _compact_candidate(row: dict[str, Any]) -> dict[str, Any]:
                 "wallet_behavior": {name: behavior.get(name) for name in (
                     "creator_wallet", "creator_sell_status",
                 ) if name in behavior},
-            }
+            })
         elif key == "goplus_lp_holder_analysis" and isinstance(value, dict):
             result[key] = {name: value.get(name) for name in (
                 "lock_coverage_complete", "locked_lp_share_pct", "lp_holder_count",
