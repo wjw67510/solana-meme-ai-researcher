@@ -682,7 +682,57 @@ def prioritize_launchpad_enrichment(
     selected: list[dict[str, Any]] = []
     for chain, rows in by_chain.items():
         rows.sort(key=lambda item: (item[0], item[1][1]), reverse=True)
-        chosen = rows[:budget]
+        rotation_offset = 0
+        rotated_backlog_count = 0
+        if len(rows) <= budget:
+            chosen = rows[:]
+        elif budget < 3:
+            chosen = rows[:budget]
+        else:
+            # Keep most slots for the newest launches, but rotate one-third of
+            # the budget through the remaining queue every five-minute scan.
+            # This prevents a permanent newest-first queue from starving older
+            # launches before their two-hour discovery window expires.
+            backlog_slots = min(max(1, budget // 3), len(rows) - 1)
+            fresh_slots = budget - backlog_slots
+            fresh_cutoff = now - 15 * 60
+            fresh = [item for item in rows if item[0] >= fresh_cutoff]
+            chosen = fresh[:fresh_slots]
+            chosen_identities = {item[1] for item in chosen}
+            remaining = [item for item in rows if item[1] not in chosen_identities]
+
+            # If fewer than the reserved fresh slots are available, fill those
+            # slots from the next-newest leads before applying backlog rotation.
+            fill_count = max(0, fresh_slots - len(chosen))
+            if fill_count:
+                fill = remaining[:fill_count]
+                chosen.extend(fill)
+                chosen_identities.update(item[1] for item in fill)
+                remaining = [item for item in remaining if item[1] not in chosen_identities]
+
+            # Oldest unprocessed leads are most likely to age out, so rotate
+            # this pool in deterministic five-minute buckets (no API or state).
+            rotation_pool = sorted(remaining, key=lambda item: (item[0], item[1][1]))
+            rotated_backlog_count = min(backlog_slots, len(rotation_pool))
+            if rotated_backlog_count:
+                rotation_offset = (
+                    int(now // 300) * rotated_backlog_count
+                ) % len(rotation_pool)
+                end = rotation_offset + rotated_backlog_count
+                rotated = rotation_pool[rotation_offset:end]
+                if len(rotated) < rotated_backlog_count:
+                    rotated += rotation_pool[:rotated_backlog_count - len(rotated)]
+                chosen.extend(rotated)
+
+            chosen_identities = {item[1] for item in chosen}
+            if len(chosen) < budget:
+                for item in rows:
+                    if item[1] not in chosen_identities:
+                        chosen.append(item)
+                        chosen_identities.add(item[1])
+                    if len(chosen) >= budget:
+                        break
+
         deferred = max(0, len(rows) - len(chosen))
         selected.extend(item[2] for item in chosen)
         stats["eligible_unindexed"] += len(rows)
@@ -693,6 +743,8 @@ def prioritize_launchpad_enrichment(
             "eligible_unindexed": len(rows),
             "selected_for_market_lookup": len(chosen),
             "deferred_by_budget": deferred,
+            "rotating_backlog_selected": rotated_backlog_count,
+            "rotation_offset": rotation_offset,
             "already_indexed_merged": chain_stats.get("already_indexed_merged", 0),
             "duplicate_sources_merged": chain_stats.get("duplicate_sources_merged", 0),
         })
