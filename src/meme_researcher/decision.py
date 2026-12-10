@@ -398,34 +398,68 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     else:
         objections.append("流动性不足USD 25,000")
 
-    if x.get("volume_24h_usd") is None:
-        objections.append("24小时成交量数据未知，无法确认是否达到USD 10,000门槛")
-    elif vol >= 100000:
-        reasons.append(f"24小时成交量约USD {vol:,.0f}")
-        points += 10
-    elif vol >= 50000:
-        reasons.append(f"24小时成交量约USD {vol:,.0f}")
-        points += 8
-    elif vol >= 10000:
-        reasons.append(f"24小时成交量约USD {vol:,.0f}")
-        points += 6
+    observed_volume_for_turnover = vol
+    if fast_early_track:
+        # For a 1–15 minute pool, provider "24h" metrics are only the pool's
+        # lifetime-to-date values. Use the actual 5m/15m window instead of
+        # demanding a full-day USD 10k / 80-trade history from a newborn pool.
+        early_window_volume = _finite_number(x.get("volume_5m_usd"))
+        early_window_label = "5分钟"
+        if early_window_volume is None:
+            early_window_volume = _finite_number(x.get("volume_15m_usd"))
+            early_window_label = "15分钟"
+        if early_window_volume is None:
+            objections.append("极速早期成交额数据缺失：需要真实5分钟或15分钟成交额")
+        else:
+            observed_volume_for_turnover = early_window_volume
+            minimum_early_volume = max(500.0, min(liq * 0.02, 5000.0))
+            if early_window_volume < minimum_early_volume:
+                objections.append(
+                    f"极速早期{early_window_label}成交额不足USD {minimum_early_volume:,.0f}，"
+                    f"当前仅USD {early_window_volume:,.0f}"
+                )
+            else:
+                reasons.append(
+                    f"真实{early_window_label}成交额约USD {early_window_volume:,.0f}"
+                )
+                points += 8 if early_window_volume >= minimum_early_volume * 2 else 6
+        # The dedicated 5m trade-count gate below replaces an impossible
+        # 24h minimum for a newly-created pool.
     else:
-        objections.append("24小时成交量低于USD 10,000")
+        if x.get("volume_24h_usd") is None:
+            objections.append("24小时成交量数据未知，无法确认是否达到USD 10,000门槛")
+        elif vol >= 100000:
+            reasons.append(f"24小时成交量约USD {vol:,.0f}")
+            points += 10
+        elif vol >= 50000:
+            reasons.append(f"24小时成交量约USD {vol:,.0f}")
+            points += 8
+        elif vol >= 10000:
+            reasons.append(f"24小时成交量约USD {vol:,.0f}")
+            points += 6
+        else:
+            objections.append("24小时成交量低于USD 10,000")
 
-    total_trades = buys + sells
-    if total_trades >= 200 and buys > 0 and sells > 0:
-        reasons.append(f"24小时买卖共{int(total_trades)}笔")
-        points += 10
-    elif total_trades >= 80 and buys > 0 and sells > 0:
-        reasons.append(f"24小时买卖共{int(total_trades)}笔")
-        points += 8
-    elif x.get("buys_24h") is None or x.get("sells_24h") is None:
-        objections.append("24小时买入/卖出笔数数据未知，无法确认真实双向交易活跃度")
-    else:
-        objections.append("24小时买卖活跃度低于80笔，或缺少买入/卖出一侧")
+        total_trades = buys + sells
+        if total_trades >= 200 and buys > 0 and sells > 0:
+            reasons.append(f"24小时买卖共{int(total_trades)}笔")
+            points += 10
+        elif total_trades >= 80 and buys > 0 and sells > 0:
+            reasons.append(f"24小时买卖共{int(total_trades)}笔")
+            points += 8
+        elif x.get("buys_24h") is None or x.get("sells_24h") is None:
+            objections.append("24小时买入/卖出笔数数据未知，无法确认真实双向交易活跃度")
+        else:
+            objections.append("24小时买卖活跃度低于80笔，或缺少买入/卖出一侧")
 
-    if x.get("price_change_24h_pct") is None and x.get("ave_price_change_24h_pct") is None:
-        objections.append("24小时价格变化数据未知，无法完成波动风险评估")
+        if x.get("price_change_24h_pct") is None and x.get("ave_price_change_24h_pct") is None:
+            objections.append("24小时价格变化数据未知，无法完成波动风险评估")
+
+    if fast_early_track and all(
+        _finite_number(x.get(key)) is None
+        for key in ("price_change_5m_pct", "price_change_15m_pct")
+    ):
+        objections.append("极速早期短线价格变化数据缺失，无法排除刚发射后的快速崩盘")
     # For a pool younger than 15 minutes, provider "1h/24h" changes are
     # effectively since-launch returns, not full-hour/day returns. Do not reject
     # an early breakout solely because its first minutes produced a large gain.
@@ -450,7 +484,7 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
                 objections.append(f"跑路/崩盘风险硬拦截：{label}价格下跌{abs(observed_change):.1f}%，超过观察阈值")
 
     # Extreme turnover relative to pool depth can be wash-trading or bot churn.
-    turnover_ratio = vol / liq if liq > 0 else None
+    turnover_ratio = observed_volume_for_turnover / liq if liq > 0 and observed_volume_for_turnover is not None else None
     if turnover_ratio is not None and turnover_ratio > 20:
         objections.append(f"24小时成交量约为流动性的{turnover_ratio:.1f}倍，异常换手需排查刷量")
 
@@ -479,11 +513,23 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
                 "极速早期买盘未达强确认：前5分钟至少8笔成交、5个独立买家、"
                 "买入占比至少65%，且独立卖家不得多于买家"
             )
+    if fast_early_track:
+        # Evaluate both short windows independently; a strong 5m sample must
+        # not hide a simultaneous 15m blow-off, or vice versa.
+        for label, key, heat_limit in (
+            ("5分钟", "price_change_5m_pct", 80.0),
+            ("15分钟", "price_change_15m_pct", 150.0),
+        ):
+            observed_change = _finite_number(x.get(key))
+            if observed_change is not None and abs(observed_change) > heat_limit:
+                objections.append(
+                    f"{label}价格波动过热（{observed_change:.1f}%），避免追逐瞬时拉升"
+                )
     if short["available"]:
         short_change = short.get("price_change_pct")
-        short_5m_limit = 80 if fast_early_track else 35
-        short_15m_limit = 150 if fast_early_track else 80
-        if short_change is not None and (
+        short_5m_limit = 35
+        short_15m_limit = 80
+        if not fast_early_track and short_change is not None and (
             (short["window"] == "5分钟" and abs(float(short_change)) > short_5m_limit)
             or (short["window"] == "15分钟" and abs(float(short_change)) > short_15m_limit)
         ):
