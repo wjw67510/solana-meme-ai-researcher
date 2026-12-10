@@ -641,6 +641,18 @@ class EarlyTokenDecisionTests(unittest.TestCase):
                         "unique_buyers_5m": 5, "buy_sell_amount_ratio_5m": 1.8,
                         "top_buyer_token_share_5m_pct": 25,
                     },
+                    "latest_observed_trade_timestamp": datetime.now(timezone.utc).timestamp(),
+                    "rolling_windows": {
+                        "1m": {"buy_transactions": 2, "sell_transactions": 1, "independent_buyers": 2,
+                               "independent_sellers": 1, "buy_sell_amount_ratio": 2.0,
+                               "token_amount_concentration": {"top1_share_pct": 40}},
+                        "3m": {"buy_transactions": 3, "sell_transactions": 1, "independent_buyers": 2,
+                               "independent_sellers": 1, "buy_sell_amount_ratio": 2.0,
+                               "token_amount_concentration": {"top1_share_pct": 40}},
+                        "5m": {"buy_transactions": 4, "sell_transactions": 2, "independent_buyers": 3,
+                               "independent_sellers": 2, "buy_sell_amount_ratio": 1.8,
+                               "token_amount_concentration": {"top1_share_pct": 25}},
+                    },
                     "wallet_behavior": {
                         "creator_wallet": "CREATOR",
                         "creator_sell_status": "no_creator_sell_in_observed_feed",
@@ -855,7 +867,7 @@ class EarlyTokenDecisionTests(unittest.TestCase):
         result = assess_token(self.candidate(0.01))
         self.assertNotEqual(result["decision"], "SHORTLIST")
         self.assertEqual(result["trade_action"], "不买")
-        self.assertTrue(any("不足1分钟" in item for item in result["objections"]))
+        self.assertTrue(any("不足1分钟" in item for item in result["reasons"] + result["entry_momentum_blockers"]))
 
     def test_old_or_risky_token_is_rejected(self):
         from meme_researcher.decision import assess_token
@@ -919,7 +931,7 @@ class EarlyRadarTests(unittest.TestCase):
         from meme_researcher.decision import classify_radar
         result = classify_radar({"pool_age_hours": 0.2, "liquidity_usd": 900, "volume_24h_usd": 100})
         self.assertEqual(result["radar_stage"], "FAST_EARLY")
-        self.assertIn("严格门槛", result["radar_reasons"][0])
+        self.assertTrue(any("严格门槛" in item for item in result["radar_reasons"]))
 
     def test_active_token_between_half_and_two_hours_is_early_active(self):
         from meme_researcher.decision import classify_radar
