@@ -106,7 +106,7 @@ class StrictGoldenGateTests(unittest.TestCase):
         result = assess_token(candidate)
         self.assertEqual(result["gem_grade"], "STRONG_WATCH")
         self.assertEqual(result["trade_action"], "可考虑买入")
-        self.assertTrue(any("0至15分钟最早期筛选" in item for item in result["reasons"]))
+        self.assertTrue(any("1至15分钟极速早期筛选" in item for item in result["reasons"]))
         self.assertFalse(any("24小时价格波动过大" in item for item in result["objections"]))
         self.assertFalse(any("1小时价格波动过大" in item for item in result["objections"]))
 
