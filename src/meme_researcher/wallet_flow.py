@@ -47,7 +47,15 @@ def select_wallet_flow_targets(
         address = str(row.get("token_address") or "").strip()
         if not chain or not address:
             continue
-        identity = (chain, normalize_chain_address(chain, address))
+        # Pool swaps and liquidity are pool-scoped. A single token mint may
+        # trade on several independent pools; never let one pool suppress another.
+        raw_pool = str(row.get("pair_address") or row.get("pool_address") or "").strip()
+        pool_identity = (
+            normalize_chain_address(chain, raw_pool)
+            if raw_pool
+            else f"unscoped:{normalize_chain_address(chain, address)}"
+        )
+        identity = (chain, normalize_chain_address(chain, address), pool_identity)
         if identity in seen:
             continue
         seen.add(identity)
@@ -59,7 +67,7 @@ def select_wallet_flow_targets(
             secondary_value = metric(row, secondary) if secondary else None
             primary_rank = (-primary if lower_is_better else primary) if primary is not None else float("-inf")
             secondary_rank = secondary_value if secondary_value is not None else float("-inf")
-            return (primary_rank, secondary_rank, str(row.get("token_address") or "").lower())
+            return (primary_rank, secondary_rank, str(row.get("token_address") or "").lower(), str(row.get("pair_address") or row.get("pool_address") or "").lower())
         return sorted(rows, key=sort_key, reverse=True)
 
     # Reserve one slot for each independent discovery lens before filling the rest.
@@ -73,9 +81,12 @@ def select_wallet_flow_targets(
     for group in ranked_sets:
         for row in group:
             chain = str(row.get("chain") or "").strip().lower()
+            raw_pool = str(row.get("pair_address") or row.get("pool_address") or "").strip()
             identity = (
                 chain,
                 normalize_chain_address(chain, row.get("token_address")),
+                normalize_chain_address(chain, raw_pool) if raw_pool
+                else f"unscoped:{normalize_chain_address(chain, row.get('token_address'))}",
             )
             if identity not in selected_ids:
                 selected.append(row)
