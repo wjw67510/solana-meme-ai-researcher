@@ -176,6 +176,18 @@ class StrictGoldenGateTests(unittest.TestCase):
         self.assertFalse(result["entry_momentum_confirmed"])
         self.assertTrue(any("成交额尚未达到" in item for item in result["entry_momentum_blockers"]))
 
+    def test_buyer_ranking_prefers_accelerating_entry_over_stale_score(self):
+        slower = strong_candidate(security_checked=True)
+        slower["token_address"] = "SlowerMint111"
+        slower["research_score"] = 99
+        slower["volume_5m_usd"] = 8000
+        faster = strong_candidate(security_checked=True)
+        faster["token_address"] = "FasterMint111"
+        faster["research_score"] = 40
+        faster["volume_5m_usd"] = 10000
+        summary = build_decisions([slower, faster])
+        self.assertEqual(summary["top_candidates"][0]["token_address"], "FasterMint111")
+
     def test_buyer_view_never_overrides_security_blockers(self):
         candidate = strong_candidate(security_checked=False)
         result = assess_token(candidate)
