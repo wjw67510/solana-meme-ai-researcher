@@ -336,6 +336,8 @@ def send_candidate_alerts(
         detail_lines = [
             "🚨 早期金狗研究提醒｜四链扫描",
             f"【{chain.upper()}】{item.get('token_name', 'Unknown')}（${item.get('token_symbol', 'N/A')}）",
+            f"买入判断：{item.get('buyer_action') or ('🟢 可考虑买入' if item.get('trade_action') == '可考虑买入' else '🔴 不买')}",
+            f"现在提醒的原因：{item.get('buyer_action_reason') or item.get('trade_action_reason') or '关键证据不足'}",
             f"研究等级：{item.get('decision', '观察')}｜信号分：{item.get('gem_score', '暂无')}/100",
             f"真实池龄：{item.get('pool_age_hours', '未知')} 小时",
             f"流动性：{_money(item.get('liquidity_usd'))}｜24h成交量：{_money(item.get('volume_24h_usd'))}",
