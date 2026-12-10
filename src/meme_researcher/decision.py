@@ -399,7 +399,7 @@ def _early_wallet_entry_signal(wallet_flow: Any) -> dict[str, Any]:
 
 
 def assess_token(x: dict[str, Any]) -> dict[str, Any]:
-    """Research shortlist: verified 15m–2h pool age plus liquidity/activity and transparent momentum evidence."""
+    """Prioritize early 0–2h pools using first verified wallet flow, while retaining strict safety gates."""
     age_raw = x.get("pool_age_hours")
     age = _finite_number(age_raw)
     liq, vol = _num(x.get("liquidity_usd")), _num(x.get("volume_24h_usd"))
@@ -461,9 +461,9 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     observed_volume_for_turnover = vol
     turnover_observation_window = "24小时"
     if fast_early_track:
-        # For a 1–15 minute pool, provider "24h" metrics are only the pool's
-        # lifetime-to-date values. Use the actual 5m/15m window instead of
-        # demanding a full-day USD 10k / 80-trade history from a newborn pool.
+        # For a pool under two hours, provider "24h" metrics are only its
+        # lifetime-to-date values. Never demand a full-day volume/trade history
+        # before acting on the earliest independently verified wallet sample.
         early_window_volume = _finite_number(x.get("volume_5m_usd"))
         early_window_label = "5分钟"
         if early_window_volume is None:
@@ -484,8 +484,7 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
                     f"真实{early_window_label}成交额约USD {early_window_volume:,.0f}"
                 )
                 points += 8 if early_window_volume >= minimum_early_volume * 2 else 6
-        # The dedicated 5m trade-count gate below replaces an impossible
-        # 24h minimum for a newly-created pool.
+        # Old 24h gates are replaced by the early-wallet signal during this window.
     else:
         if x.get("volume_24h_usd") is None:
             objections.append("24小时成交量数据未知，无法确认是否达到USD 10,000门槛")
@@ -551,9 +550,8 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
 
     short = _short_window_signal(x)
     if fast_early_track:
-        # The 5m feed is a partial window during a newborn pool's first minutes.
-        # Require more than the normal 5m signal minimum before allowing a strict
-        # fast-track candidate to pass.
+        # Legacy 5m counts are diagnostic only in the first two hours; the
+        # 1m/3m/5m launch-relative wallet sample is the earliest entry signal.
         raw_fast_counts = [x.get(key) for key in ("buys_5m", "sells_5m", "buyers_5m", "sellers_5m")]
         fast_counts = [_finite_number(value) for value in raw_fast_counts]
         fast_sample_valid = all(
@@ -1211,15 +1209,17 @@ def classify_radar(x: dict[str, Any]) -> dict[str, Any]:
             reasons = ["发行源时间显示已超过24小时；保留历史记录，不进入早期推荐"]
         return {"radar_stage": stage, "radar_label": label, "radar_reasons": reasons}
     age = pool_age
-    if age < (1 / 60):
-        stage, label = "ULTRA_NEW_PRECHECK", "刚发射极速预检（0–1分钟）"
-        reasons = ["立即检查合约、初始流动性与创建者；成交样本不足1分钟时不发买入指令"]
-    elif age < 2:
+    if age < 2:
         if early_entry_signal.get("confirmed"):
             stage, label = "EARLY_ENTRY_SIGNAL", "最早期买盘已出现（进入安全入场复核）"
             reasons = [
                 f"{early_entry_signal.get('window')}已出现{early_entry_signal.get('independent_buyers')}个独立买家，"
                 f"买入占比{early_entry_signal.get('buy_share_pct')}%，需继续通过完整安全与数据覆盖硬门槛"
+            ]
+        elif age < (1 / 60):
+            stage, label = "ULTRA_NEW_PRECHECK", "刚发射极速预检（0–1分钟）"
+            reasons = list(early_entry_signal.get("blockers") or []) + [
+                "立即检查合约、初始流动性与创建者；有第一批真实独立买家时立即升级早期信号"
             ]
         else:
             stage, label = "FAST_EARLY", "新币最早期观察（不等待涨幅）"
@@ -1257,5 +1257,5 @@ def build_radar_summary(results: list[dict[str, Any]]) -> dict[str, Any]:
         "discovered_total": len(results),
         "by_stage": totals,
         "by_chain": by_chain,
-        "note": "池龄0–1分钟只做极速预检；1分钟至15分钟进入强化买盘快速筛选，15分钟至2小时继续严格审查，所有硬门槛通过才进入严格推荐。雷达收录不等于推荐。",
+        "note": "池龄0–2小时持续追踪最早1分钟/3分钟/5分钟独立钱包买盘；出现早期信号即进入安全入场复核，不等待价格大涨或成交量堆高。合约、LP、创建者、持仓和数据覆盖硬门槛仍全部保留；雷达收录不等于买入推荐。",
     }
