@@ -134,9 +134,9 @@ def _compact_candidate(row: dict[str, Any]) -> dict[str, Any]:
                 ) if name in behavior},
             })
         elif key == "goplus_lp_holder_analysis" and isinstance(value, dict):
-            result[key] = {name: value.get(name) for name in (
+            result[key] = _bounded_value({name: value.get(name) for name in (
                 "lock_coverage_complete", "locked_lp_share_pct", "lp_holder_count",
-            ) if name in value}
+            ) if name in value})
         elif key in {"ave_permissions"} and isinstance(value, dict):
             result[key] = _bounded_value({str(name): val for name, val in list(value.items())[:12]})
         else:
