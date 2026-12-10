@@ -249,14 +249,14 @@ def apply_paper_trades(
         )
         if risk_reason is None and row.get("recommendation_revoked") is True:
             risk_reason = "系统已撤销该币推荐"
-        elif risk_reason is None and (row.get("security_alert_pending") is True or row.get("security_alert_this_run") is True):
-            risk_reason = "合约/安全风险警报"
-        elif risk_reason is None and row.get("liquidity_alert_this_run") is True:
-            risk_reason = "短时间流动性骤降"
         elif risk_reason is None and (row.get("creator_sell_this_run") is True or row.get("creator_sell_detected") is True):
             risk_reason = "创建者/部署者出现卖出"
         elif risk_reason is None and (row.get("top_holder_exit_this_run") is True or row.get("whale_exit_alert_this_run") is True):
             risk_reason = "大户/前十大持仓出现集中退出"
+        elif risk_reason is None and row.get("liquidity_alert_this_run") is True:
+            risk_reason = "短时间流动性骤降"
+        elif risk_reason is None and (row.get("security_alert_pending") is True or row.get("security_alert_this_run") is True):
+            risk_reason = "合约/安全风险警报"
         elif risk_reason is None and row.get("status") == "疑似跑路/严重崩盘":
             risk_reason = "价格严重崩盘/疑似跑路"
         if risk_reason and (price is None or price <= 0):
