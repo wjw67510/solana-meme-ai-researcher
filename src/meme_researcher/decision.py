@@ -922,6 +922,12 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     # They do not wait for a 5m price rise or a 5m/15m turnover-share threshold.
     short_price_change = _finite_number(short.get("price_change_pct")) if short.get("available") else None
     early_price_not_falling = short_price_change is None or short_price_change >= 0
+    early_price_rising = (
+        short.get("available") is True
+        and short.get("positive") is True
+        and short_price_change is not None
+        and short_price_change > 0
+    )
     short_price_rising = (
         short["available"]
         and short.get("positive") is True
@@ -930,7 +936,9 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     )
     turnover_accelerating = volume_acceleration is not None and volume_acceleration >= 0.50
     if fast_early_track:
-        entry_momentum_confirmed = bool(early_entry_signal.get("confirmed")) and early_price_not_falling
+        # Early buy flow alone is an orange observation. A green buy-ready
+        # signal also needs current short-window price confirmation.
+        entry_momentum_confirmed = bool(early_entry_signal.get("confirmed")) and early_price_rising
     elif age is not None and age <= 2:
         # Early tokens do not need to wait for 5m/15m turnover acceleration;
         # current price direction and strict wallet-flow evidence are enough.
@@ -941,6 +949,8 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     if fast_early_track:
         if not early_entry_signal.get("confirmed"):
             entry_momentum_blockers.extend(early_entry_signal.get("blockers") or ["当前独立钱包买盘尚未确认"])
+        if not early_price_rising:
+            entry_momentum_blockers.append("当前短线价格尚未明确向上；先发早期观察提醒，不升级为买入就绪")
         if not early_price_not_falling:
             entry_momentum_blockers.append("已有短线价格数据正在走低，先观察，不追")
     else:
