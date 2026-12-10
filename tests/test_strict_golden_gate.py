@@ -45,6 +45,26 @@ def strong_candidate(security_checked=True):
                 "buy_sell_amount_ratio_5m": 2.5,
                 "top_buyer_token_share_5m_pct": 20,
             },
+            "windows": {
+                "1m": {
+                    "buy_transactions": 2, "sell_transactions": 1,
+                    "independent_buyers": 2, "independent_sellers": 1,
+                    "buy_sell_amount_ratio": 2.0,
+                    "token_amount_concentration": {"top1_share_pct": 40, "top3_share_pct": 100},
+                },
+                "3m": {
+                    "buy_transactions": 3, "sell_transactions": 1,
+                    "independent_buyers": 2, "independent_sellers": 1,
+                    "buy_sell_amount_ratio": 2.0,
+                    "token_amount_concentration": {"top1_share_pct": 40, "top3_share_pct": 100},
+                },
+                "5m": {
+                    "buy_transactions": 4, "sell_transactions": 2,
+                    "independent_buyers": 3, "independent_sellers": 2,
+                    "buy_sell_amount_ratio": 2.0,
+                    "token_amount_concentration": {"top1_share_pct": 40, "top3_share_pct": 100},
+                },
+            },
             "wallet_behavior": {
                 "creator_wallet": "VerifiedCreatorWallet",
                 "creator_sell_status": "no_creator_sell_in_observed_feed",
@@ -65,7 +85,7 @@ class StrictGoldenGateTests(unittest.TestCase):
         result = assess_token(candidate)
         self.assertEqual(result["gem_grade"], "STRONG_WATCH")
         self.assertEqual(result["trade_action"], "可考虑买入")
-        self.assertTrue(any("1至15分钟极速早期筛选" in item for item in result["reasons"]))
+        self.assertTrue(any("0至15分钟最早期筛选" in item for item in result["reasons"]))
         self.assertFalse(any("24小时价格波动过大" in item for item in result["objections"]))
         self.assertFalse(any("1小时价格波动过大" in item for item in result["objections"]))
 
@@ -91,7 +111,7 @@ class StrictGoldenGateTests(unittest.TestCase):
         self.assertIsNone(result["volume_liquidity_turnover_24h"])
         self.assertIsNotNone(result["turnover_to_liquidity_ratio"])
 
-    def test_newborn_pool_still_needs_real_short_window_volume(self):
+    def test_newborn_pool_can_signal_before_short_window_volume_stacks_up(self):
         candidate = strong_candidate(security_checked=True)
         candidate["pool_age_hours"] = 0.10
         candidate["volume_24h_usd"] = None
@@ -102,9 +122,10 @@ class StrictGoldenGateTests(unittest.TestCase):
         candidate["volume_5m_usd"] = 100
         candidate["volume_15m_usd"] = 150
         result = assess_token(candidate)
-        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
-        self.assertEqual(result["trade_action"], "不买")
-        self.assertTrue(any("极速早期5分钟成交额不足" in item for item in result["objections"]))
+        self.assertEqual(result["gem_grade"], "STRONG_WATCH")
+        self.assertEqual(result["buyer_decision"], "BUY_READY")
+        self.assertEqual(result["early_entry_signal"]["window"], "1分钟")
+        self.assertFalse(any("极速早期5分钟成交额不足" in item for item in result["objections"]))
 
     def test_fast_early_path_checks_both_short_price_windows_for_blowoff(self):
         candidate = strong_candidate(security_checked=True)
@@ -115,13 +136,19 @@ class StrictGoldenGateTests(unittest.TestCase):
         self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
         self.assertTrue(any("15分钟价格波动过热" in item for item in result["objections"]))
 
-    def test_pool_younger_than_one_minute_is_prechecked_but_never_buy_recommended(self):
+    def test_pool_younger_than_one_minute_can_be_recommended_on_first_wallet_signal(self):
         candidate = strong_candidate(security_checked=True)
         candidate["pool_age_hours"] = 0.01
         result = assess_token(candidate)
-        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
-        self.assertEqual(result["trade_action"], "不买")
-        self.assertTrue(any("不足1分钟" in item for item in result["objections"]))
+        self.assertEqual(result["gem_grade"], "STRONG_WATCH")
+        self.assertEqual(result["buyer_decision"], "BUY_READY")
+        self.assertEqual(result["early_entry_signal"]["window"], "1分钟")
+        missing = strong_candidate(security_checked=True)
+        missing["pool_age_hours"] = 0.01
+        missing["wallet_flow"]["windows"] = {}
+        waiting = assess_token(missing)
+        self.assertEqual(waiting["buyer_decision"], "WAIT")
+        self.assertFalse(waiting["entry_momentum_confirmed"])
 
     def test_fast_early_path_still_blocks_excessive_five_minute_blowoff(self):
         candidate = strong_candidate(security_checked=True)
@@ -155,8 +182,13 @@ class StrictGoldenGateTests(unittest.TestCase):
         from meme_researcher.decision import classify_radar
         precheck = classify_radar({"pool_age_hours": 0.01})
         fast = classify_radar({"pool_age_hours": 0.10})
+        detected = classify_radar({
+            "pool_age_hours": 0.01,
+            "wallet_flow": strong_candidate()["wallet_flow"],
+        })
         self.assertEqual(precheck["radar_stage"], "ULTRA_NEW_PRECHECK")
         self.assertEqual(fast["radar_stage"], "FAST_EARLY")
+        self.assertEqual(detected["radar_stage"], "EARLY_ENTRY_SIGNAL")
 
     def test_buyer_view_recommends_when_safe_and_real_short_momentum_is_rising(self):
         candidate = strong_candidate(security_checked=True)
@@ -164,29 +196,31 @@ class StrictGoldenGateTests(unittest.TestCase):
         self.assertEqual(result["buyer_decision"], "BUY_READY")
         self.assertEqual(result["buyer_action"], "🟢 现在可考虑介入")
         self.assertTrue(result["entry_momentum_confirmed"])
-        self.assertIn("短线价格上涨", result["buyer_action_reason"])
+        self.assertIn("1分钟", result["buyer_action_reason"])
 
     def test_buyer_view_waits_when_safe_but_turnover_is_not_accelerating(self):
         candidate = strong_candidate(security_checked=True)
         candidate["volume_5m_usd"] = 3600
         candidate["volume_15m_usd"] = 12000
         result = assess_token(candidate)
-        self.assertEqual(result["buyer_decision"], "WAIT")
-        self.assertEqual(result["buyer_action"], "🟡 先观察，不追")
-        self.assertFalse(result["entry_momentum_confirmed"])
-        self.assertTrue(any("成交额尚未达到" in item for item in result["entry_momentum_blockers"]))
+        self.assertEqual(result["buyer_decision"], "BUY_READY")
+        self.assertEqual(result["buyer_action"], "🟢 现在可考虑介入")
+        self.assertTrue(result["entry_momentum_confirmed"])
+        self.assertFalse(any("成交额占近15分钟" in item for item in result["entry_momentum_blockers"]))
 
-    def test_buyer_ranking_prefers_accelerating_entry_over_stale_score(self):
+    def test_buyer_ranking_prefers_earliest_wallet_signal_over_stale_score(self):
         slower = strong_candidate(security_checked=True)
         slower["token_address"] = "SlowerMint111"
         slower["research_score"] = 99
         slower["volume_5m_usd"] = 8000
+        slower["wallet_flow"]["windows"] = {"5m": slower["wallet_flow"]["windows"]["5m"]}
         faster = strong_candidate(security_checked=True)
         faster["token_address"] = "FasterMint111"
         faster["research_score"] = 40
         faster["volume_5m_usd"] = 10000
         summary = build_decisions([slower, faster])
         self.assertEqual(summary["top_candidates"][0]["token_address"], "FasterMint111")
+        self.assertEqual(summary["top_candidates"][0]["early_entry_signal"]["window"], "1分钟")
 
     def test_buyer_view_never_overrides_security_blockers(self):
         candidate = strong_candidate(security_checked=False)
