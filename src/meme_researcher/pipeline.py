@@ -1289,9 +1289,9 @@ def run_research(limit: int = 30) -> dict[str, Any]:
     wallet_flow_eligible = 0
     wallet_flow_budget_skipped = 0
     try:
-        wallet_flow_request_cap = max(1, min(12, int(os.getenv("GECKO_POOL_TRADE_LIMIT_PER_SCAN", "3"))))
+        wallet_flow_request_cap = max(1, min(12, int(os.getenv("GECKO_POOL_TRADE_LIMIT_PER_SCAN", "12"))))
     except (TypeError, ValueError, OverflowError):
-        wallet_flow_request_cap = 3
+        wallet_flow_request_cap = 12
     wallet_flow_requests = 0
     gecko_trade_rate_limited = False
     gecko_trade_skipped_after_limit = 0
