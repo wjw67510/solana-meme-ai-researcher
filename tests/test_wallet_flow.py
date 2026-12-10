@@ -669,6 +669,17 @@ class WalletFlowSamplingTests(unittest.TestCase):
             {("solana", "MintA"), ("solana", "minta"), ("bsc", "0xA")},
         )
 
+    def test_sampling_supports_large_rotation_queue_without_dropping_eligible_pools(self):
+        from meme_researcher.wallet_flow import select_wallet_flow_targets
+        rows = [
+            {"chain": "solana", "token_address": f"Mint{i}", "pair_address": f"Pool{i}",
+             "liquidity_usd": i + 1, "pool_age_hours": 0.1 + i / 1000, "buyers_5m": i + 1}
+            for i in range(35)
+        ]
+        selected = select_wallet_flow_targets(rows, limit=len(rows))
+        self.assertEqual(len(selected), 35)
+        self.assertEqual({row["pair_address"] for row in selected}, {f"Pool{i}" for i in range(35)})
+
     def test_sampling_limit_rejects_boolean_and_out_of_range_values(self):
         from meme_researcher.wallet_flow import select_wallet_flow_targets
         for invalid in (True, 0, -1, 1.5):
