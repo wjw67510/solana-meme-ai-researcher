@@ -181,7 +181,9 @@ class StrictGoldenGateTests(unittest.TestCase):
         result = assess_token(candidate)
         self.assertEqual(result["buyer_decision"], "DO_NOT_BUY")
         self.assertEqual(result["buyer_action"], "🔴 不买")
-        self.assertFalse(result["entry_momentum_confirmed"])
+        # Momentum may be positive, but it never overrides a security blocker.
+        self.assertTrue(result["entry_momentum_confirmed"])
+        self.assertTrue(any("未完成独立合约风险检查" in item for item in result["objections"]))
 
     def test_trade_action_is_plain_language_and_never_buy_without_all_strict_gates(self):
         candidate = strong_candidate(security_checked=True)
