@@ -23,8 +23,8 @@ def select_wallet_flow_targets(
     This selects evidence-collection targets only; it never changes recommendation scores.
     Missing/invalid metrics rank below observed values and booleans are not numbers.
     """
-    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 20:
-        raise ValueError("limit must be an integer between 1 and 20")
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+        raise ValueError("limit must be a positive integer")
 
     def metric(row: dict[str, Any], key: str) -> float | None:
         value = row.get(key)
@@ -97,9 +97,12 @@ def select_wallet_flow_targets(
 
     for row in ranked("buyers_5m", secondary="volume_5m_usd"):
         chain = str(row.get("chain") or "").strip().lower()
+        raw_pool = str(row.get("pair_address") or row.get("pool_address") or "").strip()
         identity = (
             chain,
             normalize_chain_address(chain, row.get("token_address")),
+            normalize_chain_address(chain, raw_pool) if raw_pool
+            else f"unscoped:{normalize_chain_address(chain, row.get('token_address'))}",
         )
         if identity not in selected_ids:
             selected.append(row)
