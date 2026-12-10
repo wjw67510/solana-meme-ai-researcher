@@ -2375,6 +2375,24 @@ def main() -> int:
             for item in tracked_targets
         ],
     )
+    paper_summary = apply_paper_trades(
+        recommendation_tracker_path,
+        (report.get("decision_summary") or {}).get("top_candidates") or [],
+        observed_at=report.get("generated_at"),
+    )
+    report["paper_trader"] = {
+        key: value for key, value in paper_summary.items() if key != "records"
+    }
+    report["recommendation_followup"]["records"] = paper_summary.get("records") or []
+    paper_by_identity = {
+        token_identity(item.get("chain"), item.get("token_address")): item.get("paper_trade")
+        for item in (paper_summary.get("records") or [])
+        if isinstance(item, dict) and isinstance(item.get("paper_trade"), dict)
+    }
+    for candidate in (report.get("decision_summary") or {}).get("top_candidates") or []:
+        identity = token_identity(candidate.get("chain"), candidate.get("token_address"))
+        if identity in paper_by_identity:
+            candidate["paper_trade"] = paper_by_identity[identity]
     # A revoked identity is excluded from the actual notification shortlist, not
     # merely labelled in the follow-up tracker. This applies across later scans.
     revoked = {
