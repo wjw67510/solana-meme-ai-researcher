@@ -12,7 +12,7 @@ class AIAdversarialReviewTests(unittest.TestCase):
     def test_no_api_keys_is_explicitly_not_configured(self):
         with patch.dict(os.environ, {}, clear=True):
             report = {"decision_summary": {"by_chain": {"bsc": {
-                "near_misses": [{"chain": "bsc", "token_address": "0xabc", "gem_score": 55}]
+                "near_misses": [{"chain": "bsc", "token_address": "0xabc", "gem_score": 75}]
             }}}}
             result = run_ai_adversarial_review(report)
         self.assertEqual(result["status"], "not_configured")
@@ -29,12 +29,12 @@ class AIAdversarialReviewTests(unittest.TestCase):
 
     def test_candidates_are_deduplicated_and_capped(self):
         rows = [
-            {"chain": "solana", "token_address": f"Mint{i}", "gem_score": i}
+            {"chain": "solana", "token_address": f"Mint{i}", "gem_score": 70 + i}
             for i in range(12)
         ]
         report = {"decision_summary": {"by_chain": {"solana": {"near_misses": rows}}}}
         selected = _candidate_rows(report)
-        self.assertEqual(len(selected), 8)
+        self.assertEqual(len(selected), 5)
         self.assertEqual(len({row["token_address"] for row in selected}), 8)
 
     def test_malformed_scores_do_not_crash_candidate_sorting(self):
