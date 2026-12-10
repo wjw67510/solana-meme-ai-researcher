@@ -607,7 +607,7 @@ class RadarActivityAlertTests(unittest.TestCase):
             with patch("meme_researcher.telegram._send_text", side_effect=fake_send):
                 result = send_radar_activity_alerts([row], Path(folder) / "radar.json")
         self.assertEqual(result["status"], "sent")
-        self.assertIn("新池早期", calls[0])
+        self.assertIn("近5分钟·早期买盘", calls[0])
         self.assertIn("交易池年龄：4.8 分钟", calls[0])
         self.assertEqual(calls[1], "0xearly")
 
@@ -652,7 +652,7 @@ class RadarActivityAlertTests(unittest.TestCase):
             result = send_radar_activity_alerts([row], Path(folder) / "radar.json")
             self.assertEqual(result["status"], "sent")
             self.assertEqual(len(calls), 2)
-            self.assertIn("新币活跃雷达", calls[0])
+            self.assertIn("新币初始买盘提醒", calls[0])
             self.assertEqual(calls[1], "0xabc")
             again = send_radar_activity_alerts([row], Path(folder) / "radar.json")
             self.assertEqual(again["status"], "no_new_signal")
@@ -778,6 +778,7 @@ class RadarWalletFlowFallbackTests(unittest.TestCase):
             "chain": "solana", "token_address": "MintFromLaunchpad",
             "token_symbol": "FLOW", "token_name": "Launchpad pool",
             "pool_age_hours": 0.8, "token_age_hours": 0.8, "liquidity_usd": 12000,
+            "buyers_5m": 3, "buys_5m": 4, "sells_5m": 1,
             "wallet_flow": {"windows": {
                 "5m": {"independent_buyers": 3, "buy_transactions": 4, "sell_transactions": 1},
                 "15m": {"independent_buyers": 5, "buy_transactions": 8, "sell_transactions": 3},
@@ -794,7 +795,7 @@ class RadarWalletFlowFallbackTests(unittest.TestCase):
             result = send_radar_activity_alerts([row], Path(folder) / "radar.json")
 
         self.assertEqual(result["status"], "sent")
-        self.assertIn("新币活跃雷达", calls[0])
+        self.assertIn("新币初始买盘提醒", calls[0])
         self.assertIn("$FLOW", calls[0])
         self.assertEqual(calls[1], "MintFromLaunchpad")
 
@@ -839,6 +840,28 @@ class RadarDataQualityGateTests(unittest.TestCase):
             "price_change_5m_pct": 3.0, "price_change_15m_pct": 5.0,
         }
 
+    def test_radar_alerts_on_first_minute_wallet_signal_without_waiting_for_price(self):
+        row = {
+            "chain": "solana", "token_address": "MintFirstMinute",
+            "token_symbol": "FIRST", "token_name": "First Minute",
+            "pool_age_hours": 0.005, "token_age_hours": 0.005, "liquidity_usd": 12000,
+            "wallet_flow": {
+                "windows": {"1m": {
+                    "independent_buyers": 2, "independent_sellers": 1,
+                    "buy_transactions": 2, "sell_transactions": 1,
+                    "buy_sell_amount_ratio": 2.0,
+                    "token_amount_concentration": {"top1_share_pct": 40},
+                }},
+                "flow_quality": {"status": "INSUFFICIENT_EVIDENCE", "evidence_complete": False},
+            },
+        }
+        result, mocked = self._send(row)
+        self.assertEqual(result["status"], "sent")
+        self.assertEqual(mocked.call_count, 2)
+        message = mocked.call_args_list[0].args[2]
+        self.assertIn("近1分钟", message)
+        self.assertIn("成交覆盖尚未完整验证", message)
+
     def test_radar_rejects_non_finite_pool_age_and_liquidity(self):
         for field, value in (("pool_age_hours", float("nan")),
                              ("pool_age_hours", float("inf")),
@@ -849,8 +872,21 @@ class RadarDataQualityGateTests(unittest.TestCase):
                 self.assertEqual(result["status"], "no_new_signal")
                 mocked.assert_not_called()
 
+    def test_rejected_early_wallet_window_cannot_fall_back_to_looser_aggregate(self):
+        row = {**self._base(), "pool_age_hours": 0.08, "token_age_hours": 0.08}
+        row["wallet_flow"] = {"windows": {"5m": {
+            "independent_buyers": 8, "buy_transactions": 9, "sell_transactions": 3,
+            "buy_sell_amount_ratio": 0.62,
+        }}}
+        # The row-level aggregate looks positive; the more specific verified
+        # swap window is sell-dominated and must win.
+        row.update({"buyers_5m": 20, "buys_5m": 30, "sells_5m": 2})
+        result, mocked = self._send(row)
+        self.assertEqual(result["status"], "no_new_signal")
+        mocked.assert_not_called()
+
     def test_radar_rejects_whale_dominated_buy_amount_concentration(self):
-        row = self._base()
+        row = {**self._base(), "pool_age_hours": 0.08, "token_age_hours": 0.08}
         row["wallet_flow"] = {"windows": {"5m": {
             "independent_buyers": 8, "buy_transactions": 9, "sell_transactions": 3,
             "token_amount_concentration": {"top1_share_pct": 76.0, "top3_share_pct": 94.0},
@@ -860,7 +896,7 @@ class RadarDataQualityGateTests(unittest.TestCase):
         mocked.assert_not_called()
 
     def test_radar_rejects_materially_sell_dominated_token_flow(self):
-        row = self._base()
+        row = {**self._base(), "pool_age_hours": 0.08, "token_age_hours": 0.08}
         row["wallet_flow"] = {"windows": {"5m": {
             "independent_buyers": 8, "buy_transactions": 9, "sell_transactions": 3,
             "buy_sell_amount_ratio": 0.62,
@@ -896,25 +932,34 @@ class RadarIntegratedFlowQualityTests(unittest.TestCase):
             "pool_age_hours": 0.8, "token_age_hours": 0.8, "liquidity_usd": 12000,
             "buyers_5m": 8, "buys_5m": 9, "sells_5m": 3,
             "price_change_5m_pct": 3.0, "price_change_15m_pct": 5.0,
-            "wallet_flow": {"windows": {"5m": {
-                "independent_buyers": 8, "buy_transactions": 9, "sell_transactions": 3,
-                "buy_sell_amount_ratio": 1.25,
-                "token_amount_concentration": {"top1_share_pct": 35.0, "top3_share_pct": 72.0},
-            }}},
+            "wallet_flow": {
+                "windows": {"5m": {
+                    "independent_buyers": 8, "buy_transactions": 9, "sell_transactions": 3,
+                    "buy_sell_amount_ratio": 1.25,
+                    "token_amount_concentration": {"top1_share_pct": 35.0, "top3_share_pct": 72.0},
+                }},
+                "rolling_windows": {"5m": {
+                    "independent_buyers": 8, "buy_transactions": 9, "sell_transactions": 3,
+                    "buy_sell_amount_ratio": 1.25,
+                    "token_amount_concentration": {"top1_share_pct": 35.0, "top3_share_pct": 72.0},
+                }},
+            },
         }
 
-    def test_incomplete_wallet_flow_evidence_suppresses_activity_alert(self):
+    def test_incomplete_wallet_flow_can_still_send_early_observation_only(self):
         row = self._base()
         row["wallet_flow"]["flow_quality"] = {
             "status": "INSUFFICIENT_EVIDENCE", "evidence_complete": False,
             "top_buyer_token_share_5m_pct": None,
         }
         result, mocked = self._send(row)
-        self.assertEqual(result["status"], "no_new_signal")
-        mocked.assert_not_called()
+        self.assertEqual(result["status"], "sent")
+        self.assertEqual(mocked.call_count, 2)
+        self.assertIn("卖压仍可能有遗漏", mocked.call_args_list[0].args[2])
 
     def test_sell_pressure_flow_quality_suppresses_activity_alert(self):
         row = self._base()
+        row["wallet_flow"]["rolling_windows"]["5m"]["buy_sell_amount_ratio"] = 0.55
         row["wallet_flow"]["flow_quality"] = {
             "status": "SELL_PRESSURE", "evidence_complete": True,
             "top_buyer_token_share_5m_pct": 35.0,
@@ -925,6 +970,7 @@ class RadarIntegratedFlowQualityTests(unittest.TestCase):
 
     def test_concentrated_buy_flow_quality_suppresses_activity_alert(self):
         row = self._base()
+        row["wallet_flow"]["rolling_windows"]["5m"]["token_amount_concentration"]["top1_share_pct"] = 55.0
         row["wallet_flow"]["flow_quality"] = {
             "status": "CONCENTRATED_BUYS", "evidence_complete": True,
             "top_buyer_token_share_5m_pct": 55.0,

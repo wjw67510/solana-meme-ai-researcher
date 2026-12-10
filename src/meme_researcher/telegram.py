@@ -336,6 +336,8 @@ def send_candidate_alerts(
         detail_lines = [
             "🚨 早期金狗研究提醒｜四链扫描",
             f"【{chain.upper()}】{item.get('token_name', 'Unknown')}（${item.get('token_symbol', 'N/A')}）",
+            f"买入判断：{item.get('buyer_action') or ('🟢 可考虑买入' if item.get('trade_action') == '可考虑买入' else '🔴 不买')}",
+            f"现在提醒的原因：{item.get('buyer_action_reason') or item.get('trade_action_reason') or '关键证据不足'}",
             f"研究等级：{item.get('decision', '观察')}｜信号分：{item.get('gem_score', '暂无')}/100",
             f"真实池龄：{item.get('pool_age_hours', '未知')} 小时",
             f"流动性：{_money(item.get('liquidity_usd'))}｜24h成交量：{_money(item.get('volume_24h_usd'))}",
@@ -1337,11 +1339,12 @@ def send_x_public_signal_alerts(results: list[dict[str, Any]], state_path: Path)
 
 
 def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) -> dict[str, Any]:
-    """Alert once when a genuinely young pool first shows measurable short-window buy activity.
+    """Send the first short-window buyer-activity observation, not a late breakout alert.
 
-    Use GeckoTerminal aggregate windows when present, otherwise use the already
-    decoded provider-classified wallet-flow swaps. This avoids limiting alerts
-    to tokens that happened to appear in GeckoTerminal's new-pool feed.
+    Under-15-minute pools use the earliest available launch-relative 1m/3m/5m
+    wallet-flow window. Older pools use current market-provider 5m/15m fields;
+    the launch-relative windows are not reused as if they were current activity.
+    This alert is observation-only and never overrides a security hard block.
     """
     token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
@@ -1356,86 +1359,17 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
 
     sent = 0
     for row in results:
-        token_age = row.get("token_age_hours")
         try:
-            token_age = float(token_age)
-        except (TypeError, ValueError, OverflowError):
-            # A young pool does not prove a newly issued token.
-            continue
-        if not math.isfinite(token_age) or token_age < 0 or token_age > 2:
-            continue
-        age = row.get("pool_age_hours")
-        try:
-            age = float(age)
-        except (TypeError, ValueError, OverflowError):
-            continue
-        if not math.isfinite(age) or age < 0.03 or age > 2:
-            continue
-
-        # Prefer explicit GeckoTerminal short-window fields; fall back only to
-        # already-normalized, provider-classified pool swaps (never transfers).
-        flow = row.get("wallet_flow") if isinstance(row.get("wallet_flow"), dict) else {}
-        windows = flow.get("windows") if isinstance(flow.get("windows"), dict) else {}
-        five = windows.get("5m") if isinstance(windows.get("5m"), dict) else {}
-        fifteen = windows.get("15m") if isinstance(windows.get("15m"), dict) else {}
-
-        def metric(primary: str, window: dict[str, Any], fallback: str) -> int | None:
-            value = row.get(primary)
-            if value is None:
-                value = window.get(fallback)
-            try:
-                return max(0, int(value)) if value is not None else None
-            except (TypeError, ValueError, OverflowError):
-                return None
-
-        try:
+            token_age = float(row.get("token_age_hours"))
+            age = float(row.get("pool_age_hours"))
             liquidity = float(row.get("liquidity_usd"))
         except (TypeError, ValueError, OverflowError):
             continue
-        if not math.isfinite(liquidity) or liquidity <= 0:
-            continue
-        buyers5 = metric("buyers_5m", five, "independent_buyers")
-        buys5 = metric("buys_5m", five, "buy_transactions")
-        sells5 = metric("sells_5m", five, "sell_transactions")
-        buyers15 = metric("buyers_15m", fifteen, "independent_buyers")
-        buys15 = metric("buys_15m", fifteen, "buy_transactions")
-        sells15 = metric("sells_15m", fifteen, "sell_transactions")
-
-        def buy_ratio(buys: int | None, sells: int | None) -> float | None:
-            if buys is None or sells is None or buys + sells <= 0:
-                return None
-            return buys / (buys + sells)
-
-        ratio5 = buy_ratio(buys5, sells5)
-        ratio15 = buy_ratio(buys15, sells15)
-        trades5 = buys5 + sells5 if buys5 is not None and sells5 is not None else None
-        trades15 = buys15 + sells15 if buys15 is not None and sells15 is not None else None
-
-        # A burst of buys must never override an observed market collapse.
-        # These are the same conservative short-horizon crash limits used by
-        # the recommendation decision engine. Missing windows remain unknown;
-        # explicit severe declines suppress the activity alert entirely.
-        crash_limits = (
-            ("5分钟", "price_change_5m_pct", -35.0),
-            ("15分钟", "price_change_15m_pct", -50.0),
-            ("1小时", "price_change_1h_pct", -60.0),
-            ("24小时", "price_change_24h_pct", -80.0),
-        )
-        crash_detected = False
-        for label, field, threshold in crash_limits:
-            raw_change = row.get(field)
-            if raw_change is None or raw_change == "":
-                continue
-            try:
-                observed_change = float(raw_change)
-            except (TypeError, ValueError, OverflowError):
-                continue
-            if observed_change != observed_change or observed_change in (float("inf"), float("-inf")):
-                continue
-            if observed_change <= threshold:
-                crash_detected = True
-                break
-        if crash_detected:
+        if (
+            not math.isfinite(token_age) or not 0 <= token_age <= 2
+            or not math.isfinite(age) or not 0 <= age <= 2
+            or not math.isfinite(liquidity) or liquidity < 3000
+        ):
             continue
 
         chain = str(row.get("chain") or "").lower()
@@ -1446,86 +1380,185 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
         if key in state:
             continue
 
-        if age < 0.25:
-            # For pools younger than 15 minutes, require a stronger first-5m signal.
-            if liquidity >= 5000 and buyers5 is not None and buyers5 >= 5 and trades5 is not None and trades5 >= 8 and ratio5 is not None and ratio5 >= 0.65:
-                window, buyers, trades, selected_flow = "近5分钟·新池早期", buyers5, trades5, five
-            else:
-                continue
-        elif liquidity >= 3000 and buyers5 is not None and buyers5 >= 2 and trades5 is not None and trades5 >= 3 and ratio5 is not None and ratio5 >= 0.60:
-            window, buyers, trades, selected_flow = "近5分钟", buyers5, trades5, five
-        elif liquidity >= 5000 and buyers15 is not None and buyers15 >= 4 and trades15 is not None and trades15 >= 8 and ratio15 is not None and ratio15 >= 0.55:
-            window, buyers, trades, selected_flow = "近15分钟", buyers15, trades15, fifteen
-        else:
-            continue
-
-        # If the upstream wallet-flow engine has a quality verdict, require
-        # complete buy+sell evidence and reject its explicit pressure/concentration
-        # states. Unknown/incomplete flow is not promoted as positive buying activity.
-        flow_quality = flow.get("flow_quality") if isinstance(flow.get("flow_quality"), dict) else None
-        if flow_quality is not None:
-            if flow_quality.get("evidence_complete") is not True:
-                continue
-            if str(flow_quality.get("status") or "").upper() in {
-                "INSUFFICIENT_EVIDENCE", "SELL_PRESSURE", "CONCENTRATED_BUYS"
-            }:
+        # A visible crash on any available horizon always suppresses an activity alert.
+        crash_limits = (
+            ("5分钟", "price_change_5m_pct", -35.0),
+            ("15分钟", "price_change_15m_pct", -50.0),
+            ("1小时", "price_change_1h_pct", -60.0),
+            ("24小时", "price_change_24h_pct", -80.0),
+        )
+        crash_detected = False
+        for _label, field, threshold in crash_limits:
+            raw_change = row.get(field)
+            if raw_change is None or raw_change == "":
                 continue
             try:
-                top_buyer_share = float(flow_quality.get("top_buyer_token_share_5m_pct"))
+                observed_change = float(raw_change)
             except (TypeError, ValueError, OverflowError):
-                top_buyer_share = None
-            if top_buyer_share is not None and math.isfinite(top_buyer_share) and top_buyer_share >= 50.0:
                 continue
-
-        # When token-amount flow data is available, reject whale-dominated buying
-        # and windows where observed sell volume materially exceeds buy volume.
-        # Missing concentration/amount metrics remain unknown, not a positive signal.
-        amount_ratio = selected_flow.get("buy_sell_amount_ratio")
-        try:
-            amount_ratio = float(amount_ratio)
-        except (TypeError, ValueError, OverflowError):
-            amount_ratio = None
-        if amount_ratio is not None and math.isfinite(amount_ratio) and amount_ratio < 0.80:
+            if math.isfinite(observed_change) and observed_change <= threshold:
+                crash_detected = True
+                break
+        if crash_detected:
             continue
-        concentration = selected_flow.get("token_amount_concentration")
-        if isinstance(concentration, dict):
-            whale_dominated = False
-            for field, limit in (("top1_share_pct", 50.0), ("top3_share_pct", 90.0)):
-                try:
-                    share = float(concentration.get(field))
-                except (TypeError, ValueError, OverflowError):
-                    continue
-                if math.isfinite(share) and share >= limit:
-                    whale_dominated = True
-                    break
-            if whale_dominated:
+
+        flow = row.get("wallet_flow") if isinstance(row.get("wallet_flow"), dict) else {}
+        windows = flow.get("windows") if isinstance(flow.get("windows"), dict) else {}
+
+        def metric(value: Any) -> int | None:
+            try:
+                parsed = float(value)
+            except (TypeError, ValueError, OverflowError):
+                return None
+            if not math.isfinite(parsed) or parsed < 0 or not parsed.is_integer():
+                return None
+            return int(parsed)
+
+        def candidate_window(
+            label: str, source: dict[str, Any], buyer_key: str = "independent_buyers",
+            buy_key: str = "buy_transactions", sell_key: str = "sell_transactions",
+            minimum_buyers: int = 2, minimum_trades: int = 3, minimum_buy_share: float = 0.60,
+        ) -> dict[str, Any] | None:
+            buyers = metric(source.get(buyer_key))
+            buys = metric(source.get(buy_key))
+            sells = metric(source.get(sell_key))
+            if buyers is None or buys is None or sells is None:
+                return None
+            trades = buys + sells
+            buy_share = buys / trades if trades else 0.0
+            if buyers < minimum_buyers or buys < 2 or trades < minimum_trades or buy_share < minimum_buy_share:
+                return None
+            concentration = source.get("token_amount_concentration")
+            concentration = concentration if isinstance(concentration, dict) else {}
+            top1 = concentration.get("top1_share_pct")
+            try:
+                top1 = float(top1) if top1 is not None else None
+            except (TypeError, ValueError, OverflowError):
+                top1 = None
+            if top1 is not None and (not math.isfinite(top1) or top1 >= 50):
+                return None
+            amount_ratio = source.get("buy_sell_amount_ratio")
+            try:
+                amount_ratio = float(amount_ratio) if amount_ratio is not None else None
+            except (TypeError, ValueError, OverflowError):
+                amount_ratio = None
+            if amount_ratio is not None and math.isfinite(amount_ratio) and amount_ratio < 0.80:
+                return None
+            return {
+                "label": label, "buyers": buyers, "buys": buys, "sells": sells,
+                "trades": trades, "buy_share_pct": round(buy_share * 100, 1),
+                "top1_share_pct": top1, "buy_sell_amount_ratio": amount_ratio,
+            }
+
+        selected = None
+        if age < (5 / 60):
+            # Launch-relative 1m/3m/5m samples are valid only during the
+            # first five minutes after pool creation.
+            for window_key, label in (
+                ("1m", "近1分钟·初始买盘"),
+                ("3m", "近3分钟·早期买盘"),
+                ("5m", "近5分钟·早期买盘"),
+            ):
+                source = windows.get(window_key)
+                if isinstance(source, dict):
+                    selected = candidate_window(label, source)
+                    if selected:
+                        break
+            if selected is None and not windows:
+                aggregate = {
+                    "independent_buyers": row.get("buyers_5m"),
+                    "buy_transactions": row.get("buys_5m"),
+                    "sell_transactions": row.get("sells_5m"),
+                }
+                selected = candidate_window("近5分钟·早期买盘", aggregate)
+        else:
+            rolling_windows = flow.get("rolling_windows") if isinstance(flow.get("rolling_windows"), dict) else {}
+            for window_key, label in (
+                ("1m", "当前滚动近1分钟买盘"),
+                ("3m", "当前滚动近3分钟买盘"),
+                ("5m", "当前滚动近5分钟买盘"),
+            ):
+                source = rolling_windows.get(window_key)
+                if isinstance(source, dict):
+                    selected = candidate_window(label, source)
+                    if selected:
+                        break
+            if selected is None and not rolling_windows:
+                # Compatibility fallback for feeds that have not yet emitted
+                # wallet-level rolling windows; this remains observation-only.
+                current_5m = {
+                    "independent_buyers": row.get("buyers_5m"),
+                    "buy_transactions": row.get("buys_5m"),
+                    "sell_transactions": row.get("sells_5m"),
+                }
+                selected = candidate_window("当前近5分钟", current_5m)
+                if selected is None:
+                    current_15m = {
+                        "independent_buyers": row.get("buyers_15m"),
+                        "buy_transactions": row.get("buys_15m"),
+                        "sell_transactions": row.get("sells_15m"),
+                    }
+                    selected = candidate_window(
+                        "当前近15分钟", current_15m,
+                        minimum_buyers=4, minimum_trades=8, minimum_buy_share=0.55,
+                    )
+        if selected is None:
+            continue
+
+        quality = flow.get("flow_quality") if isinstance(flow.get("flow_quality"), dict) else {}
+        # flow_quality is launch-relative; only apply its status/concentration
+        # to the first five minutes. Later alerts are gated by current rolling
+        # windows above, never by stale launch-time sell pressure.
+        if age < (5 / 60):
+            quality_status = str(quality.get("status") or "").upper()
+            if quality_status in {"SELL_PRESSURE", "CONCENTRATED_BUYS"}:
                 continue
+            quality_top_share = quality.get("top_buyer_token_share_5m_pct")
+            try:
+                quality_top_share = float(quality_top_share) if quality_top_share is not None else None
+            except (TypeError, ValueError, OverflowError):
+                quality_top_share = None
+            if quality_top_share is not None and (
+                not math.isfinite(quality_top_share) or quality_top_share >= 50
+            ):
+                continue
+        invalid_rows = metric(quality.get("invalid_trade_rows_rejected"))
+        if invalid_rows is not None and invalid_rows > 0:
+            continue
+        coverage_attested = quality.get("feed_coverage_status") == "provider_attested_complete"
 
         symbol = escape(str(row.get("token_symbol") or "未知"))
         name = escape(str(row.get("token_name") or "未知"))
         chart, explorer = _token_links(chain, address)
+        coverage_note = "成交覆盖已由来源声明完整" if coverage_attested else "成交覆盖尚未完整验证，卖压仍可能有遗漏"
         message = "\n".join([
-            f"🟠 新币活跃雷达｜{window}首次达到早期观察门槛",
+            f"🟠 新币初始买盘提醒｜{selected['label']}首次出现早期买家",
             f"${symbol}（{name}）｜{chain.upper()}",
             f"流动性：{_money(liquidity)}",
-            f"代币年龄：{token_age * 60:.1f} 分钟（发行时间已核实）",
-            f"交易池年龄：{age * 60:.1f} 分钟",
-            f"{window}独立买家：{buyers}｜买卖笔数：{trades}",
-            f"近5分钟涨跌：{row.get('price_change_5m_pct', '暂无')}%",
-            f"近15分钟涨跌：{row.get('price_change_15m_pct', '暂无')}%",
+            f"代币年龄：{token_age * 60:.1f} 分钟｜交易池年龄：{age * 60:.1f} 分钟",
+            f"独立买家：{selected['buyers']}｜买卖笔数：{selected['buys']}/{selected['sells']}｜买入占比：{selected['buy_share_pct']}%",
+            f"单一买家占比：{selected['top1_share_pct'] if selected['top1_share_pct'] is not None else '未知'}%｜买入/卖出代币量比：{selected['buy_sell_amount_ratio'] if selected['buy_sell_amount_ratio'] is not None else '未知'}",
+            f"数据状态：{coverage_note}",
             f"行情图：{chart}",
             f"链上查询：{explorer}",
-            "说明：这是早期活跃观察提醒，不代表安全、持续上涨或买入建议。",
+            "提醒：这是最早期活动信号，不代表合约安全或推荐买入；未观察到卖出不等于没有卖压。",
         ])
-        result = _send_text(token, chat_id, message)
-        if result.get("status") != "sent":
-            return {"status": "partial_or_failed", "sent": sent, "message": result.get("message", "Telegram send failed")}
-        result = _send_text(token, chat_id, address)
-        if result.get("status") != "sent":
-            return {"status": "partial_or_failed", "sent": sent + 1, "message": result.get("message", "Telegram address send failed")}
-        state[key] = {"first_alerted_at": datetime.now(timezone.utc).isoformat(), "window": window}
+        first = _send_text(token, chat_id, message)
+        if first.get("status") != "sent":
+            return {"status": "partial_or_failed", "sent": sent, "message": first.get("message", "Telegram send failed")}
+        second = _send_text(token, chat_id, address)
+        if second.get("status") != "sent":
+            return {"status": "partial_or_failed", "sent": sent + 1, "message": second.get("message", "Telegram address send failed")}
+        state[key] = {
+            "first_alerted_at": datetime.now(timezone.utc).isoformat(),
+            "window": selected["label"],
+            "coverage_attested": coverage_attested,
+        }
         sent += 2
     if sent:
         state_path.parent.mkdir(parents=True, exist_ok=True)
-        state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp = state_path.with_suffix(state_path.suffix + ".tmp")
+        tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(state_path)
     return {"status": "sent" if sent else "no_new_signal", "sent": sent}
+

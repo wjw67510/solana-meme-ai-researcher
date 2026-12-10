@@ -36,6 +36,11 @@ class EarlyWalletFlowTests(unittest.TestCase):
         ]
         result = analyze_early_wallet_flow(rows, 1000)
         self.assertEqual(result["unique_buyers_5m"], 2)
+        # Launch-relative 5m keeps the first-minute launch participants;
+        # rolling 5m must contain only the latest activity around t=1400.
+        self.assertEqual(result["windows"]["5m"]["independent_buyers"], 2)
+        self.assertEqual(result["rolling_windows"]["5m"]["independent_buyers"], 1)
+        self.assertEqual(result["latest_observed_trade_timestamp"], 1400)
 
     def test_missing_actual_launch_slot_remains_missing_when_buy_slots_exist(self):
         rows = [

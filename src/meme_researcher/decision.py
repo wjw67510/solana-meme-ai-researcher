@@ -336,8 +336,78 @@ def _shared_project_funder_cluster_blockers(x: dict[str, Any]) -> list[str]:
     return blockers
 
 
+
+def _early_wallet_entry_signal(wallet_flow: Any, use_rolling: bool = False) -> dict[str, Any]:
+    """Find the earliest credible buy-side formation from fresh launch or rolling swaps."""
+    flow = wallet_flow if isinstance(wallet_flow, dict) else {}
+    window_key = "rolling_windows" if use_rolling else "windows"
+    windows = flow.get(window_key) if isinstance(flow.get(window_key), dict) else {}
+    freshness_blockers: list[str] = []
+    if use_rolling:
+        latest = _finite_number(flow.get("latest_observed_trade_timestamp"))
+        now_ts = datetime.now(timezone.utc).timestamp()
+        if latest is None or latest > now_ts + 60 or now_ts - latest > 300:
+            freshness_blockers.append("当前滚动钱包成交样本已过期或缺少最新成交时间戳")
+    best: dict[str, Any] | None = None
+    for key, label in (("1m", "1分钟"), ("3m", "3分钟"), ("5m", "5分钟")):
+        row = windows.get(key)
+        if not isinstance(row, dict):
+            continue
+        names = ("buy_transactions", "sell_transactions", "independent_buyers", "independent_sellers")
+        values = {name: _finite_number(row.get(name)) for name in names}
+        if any(value is None or value < 0 or not float(value).is_integer() for value in values.values()):
+            continue
+        buys = int(values["buy_transactions"])
+        sells = int(values["sell_transactions"])
+        buyers = int(values["independent_buyers"])
+        sellers = int(values["independent_sellers"])
+        total = buys + sells
+        buy_share = buys / total if total else None
+        amount_ratio = _finite_number(row.get("buy_sell_amount_ratio"))
+        concentration = row.get("token_amount_concentration")
+        concentration = concentration if isinstance(concentration, dict) else {}
+        top1_share = _finite_number(concentration.get("top1_share_pct"))
+        blockers = list(freshness_blockers)
+        if total < 3 or buys < 2 or buyers < 2:
+            blockers.append(f"{label}真实成交还少：至少需要3笔成交、2笔买入和2个独立买家")
+        if buy_share is None or buy_share < 0.60:
+            blockers.append(f"{label}买入笔数占比不足60%")
+        if amount_ratio is None or amount_ratio <= 1:
+            blockers.append(f"{label}可验证买入代币量尚未超过卖出量")
+        if top1_share is None or not 0 <= top1_share < 50:
+            blockers.append(f"{label}买入钱包分散度未知或单一买家占比达到50%")
+        sample = {
+            "confirmed": not blockers,
+            "window": label,
+            "window_key": key,
+            "transactions": total,
+            "buy_transactions": buys,
+            "sell_transactions": sells,
+            "independent_buyers": buyers,
+            "independent_sellers": sellers,
+            "buy_share_pct": round(buy_share * 100, 2) if buy_share is not None else None,
+            "buy_sell_amount_ratio": amount_ratio,
+            "top_buyer_share_pct": top1_share,
+            "blockers": blockers,
+            "window_basis": "rolling" if use_rolling else "since_launch",
+            "note": "只使用已分类池内买卖 swap；发射后5分钟内用发射窗口，之后改用当前滚动窗口；不等5分钟/15分钟涨幅确认。观察到的买盘不等于未来上涨或收益保证。",
+        }
+        if sample["confirmed"]:
+            return sample
+        best = sample
+    return best or {
+        "confirmed": False, "window": None, "window_key": None,
+        "transactions": None, "buy_transactions": None, "sell_transactions": None,
+        "independent_buyers": None, "independent_sellers": None,
+        "buy_share_pct": None, "buy_sell_amount_ratio": None,
+        "top_buyer_share_pct": None,
+        "blockers": freshness_blockers + ["缺少1分钟/3分钟/5分钟可验证的独立钱包买卖样本"],
+        "note": "缺少真实 swap 数据时不能把买盘或安全状态当作已确认。",
+    }
+
+
 def assess_token(x: dict[str, Any]) -> dict[str, Any]:
-    """Research shortlist: verified 15m–2h pool age plus liquidity/activity and transparent momentum evidence."""
+    """Prioritize early 0–2h pools using first verified wallet flow, while retaining strict safety gates."""
     age_raw = x.get("pool_age_hours")
     age = _finite_number(age_raw)
     liq, vol = _num(x.get("liquidity_usd")), _num(x.get("volume_24h_usd"))
@@ -372,19 +442,21 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         elif source_verified is not True:
             objections.append("安全硬拦截：EVM 合约源码验证状态未知，不能进入推荐")
 
-    fast_early_track = age is not None and (1 / 60) <= age < 0.25
+    fast_early_track = age is not None and 0 <= age < 0.25
+    launch_wallet_track = age is not None and 0 <= age < (5 / 60)
     if age is None:
         objections.append("缺少真实交易池创建时间，不能确认是否为早期新币")
-    elif age < (1 / 60):
-        objections.append("交易池创建不足1分钟：已进入极速安全预检，等待最初成交样本，不提前给买入指令")
     elif age < 0.25:
-        reasons.append(f"真实交易池年龄约{age * 60:.1f}分钟，进入1至15分钟极速早期筛选")
+        if age < (1 / 60):
+            reasons.append("交易池不足1分钟，进入极速安全预检；先发观察信号，不提前给买入就绪判断")
+        else:
+            reasons.append(f"真实交易池年龄约{age * 60:.1f}分钟，进入1至15分钟极速早期筛选")
         points += 22
-    elif age > 2:
-        objections.append(f"交易池已创建{age:.1f}小时，超过2小时早期推荐窗口")
-    else:
-        reasons.append(f"真实交易池年龄约{age:.2f}小时，处于15分钟至2小时窗口")
+    elif age <= 2:
+        reasons.append(f"真实交易池年龄约{age:.2f}小时，使用当前滚动钱包成交进行早期发现")
         points += 20 if age <= 0.5 else 16 if age <= 1 else 12
+    else:
+        objections.append(f"交易池已创建{age:.1f}小时，超过2小时早期推荐窗口")
 
     if liq >= 100000:
         reasons.append(f"流动性约USD {liq:,.0f}")
@@ -401,32 +473,30 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     observed_volume_for_turnover = vol
     turnover_observation_window = "24小时"
     if fast_early_track:
-        # For a 1–15 minute pool, provider "24h" metrics are only the pool's
-        # lifetime-to-date values. Use the actual 5m/15m window instead of
-        # demanding a full-day USD 10k / 80-trade history from a newborn pool.
+        # For a pool under two hours, provider "24h" metrics are only its
+        # lifetime-to-date values. Never demand a full-day volume/trade history
+        # before acting on the earliest independently verified wallet sample.
         early_window_volume = _finite_number(x.get("volume_5m_usd"))
         early_window_label = "5分钟"
         if early_window_volume is None:
             early_window_volume = _finite_number(x.get("volume_15m_usd"))
             early_window_label = "15分钟"
         if early_window_volume is None:
-            objections.append("极速早期成交额数据缺失：需要真实5分钟或15分钟成交额")
+            reasons.append("新池早期成交额窗口尚未形成；优先使用1分钟/3分钟真实钱包成交判断")
         else:
             turnover_observation_window = early_window_label
             observed_volume_for_turnover = early_window_volume
             minimum_early_volume = max(500.0, min(liq * 0.02, 5000.0))
             if early_window_volume < minimum_early_volume:
-                objections.append(
-                    f"极速早期{early_window_label}成交额不足USD {minimum_early_volume:,.0f}，"
-                    f"当前仅USD {early_window_volume:,.0f}"
+                reasons.append(
+                    f"当前{early_window_label}成交额USD {early_window_volume:,.0f}，尚未达到常规观察量；不单独否决最早期钱包信号"
                 )
             else:
                 reasons.append(
                     f"真实{early_window_label}成交额约USD {early_window_volume:,.0f}"
                 )
                 points += 8 if early_window_volume >= minimum_early_volume * 2 else 6
-        # The dedicated 5m trade-count gate below replaces an impossible
-        # 24h minimum for a newly-created pool.
+        # Old 24h gates are replaced by the early-wallet signal during this window.
     else:
         if x.get("volume_24h_usd") is None:
             objections.append("24小时成交量数据未知，无法确认是否达到USD 10,000门槛")
@@ -461,7 +531,7 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         _finite_number(x.get(key)) is None
         for key in ("price_change_5m_pct", "price_change_15m_pct")
     ):
-        objections.append("极速早期短线价格变化数据缺失，无法排除刚发射后的快速崩盘")
+        reasons.append("5分钟/15分钟价格窗口尚未形成；不等待涨幅确认，继续检查实时买卖钱包与崩跌风险")
     # For a pool younger than 15 minutes, provider "1h/24h" changes are
     # effectively since-launch returns, not full-hour/day returns. Do not reject
     # an early breakout solely because its first minutes produced a large gain.
@@ -492,9 +562,8 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
 
     short = _short_window_signal(x)
     if fast_early_track:
-        # The 5m feed is a partial window during a newborn pool's first minutes.
-        # Require more than the normal 5m signal minimum before allowing a strict
-        # fast-track candidate to pass.
+        # Legacy 5m counts are diagnostic only in the first two hours; the
+        # 1m/3m/5m launch-relative wallet sample is the earliest entry signal.
         raw_fast_counts = [x.get(key) for key in ("buys_5m", "sells_5m", "buyers_5m", "sellers_5m")]
         fast_counts = [_finite_number(value) for value in raw_fast_counts]
         fast_sample_valid = all(
@@ -511,9 +580,8 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
             and fast_buy_share >= 0.65 and fast_sellers <= fast_buyers
         )
         if not fast_early_signal_ready:
-            objections.append(
-                "极速早期买盘未达强确认：前5分钟至少8笔成交、5个独立买家、"
-                "买入占比至少65%，且独立卖家不得多于买家"
+            reasons.append(
+                "尚未达到旧版强确认量（8笔/5个买家/65%）；改由1分钟/3分钟独立钱包买盘判断，不等待成交量堆高"
             )
     if fast_early_track:
         # Evaluate both short windows independently; a strong 5m sample must
@@ -547,16 +615,24 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
             )
             points += 15
         else:
-            objections.append(
-                f"{short['window']}买盘尚未形成共振：买入占比{short['buy_pressure_pct']}%，"
-                f"独立买家{short['buyers']}"
-            )
+            if fast_early_track:
+                reasons.append(
+                    f"{short['window']}价格/买盘窗口尚未达到旧版确认标准；继续依据1分钟/3分钟池内钱包成交观察"
+                )
+            else:
+                objections.append(
+                    f"{short['window']}买盘尚未形成共振：买入占比{short['buy_pressure_pct']}%，"
+                    f"独立买家{short['buyers']}"
+                )
             if short["buy_pressure_pct"] is not None and short["buy_pressure_pct"] < 40:
                 points -= 8
         if short["buyers"] is not None:
             points += 8 if short["buyers"] >= 10 else 5 if short["buyers"] >= 4 else 2 if short["buyers"] >= 2 else 0
     else:
-        objections.append("缺少5分钟/15分钟独立买家数据，短线买盘未确认")
+        if fast_early_track:
+            reasons.append("尚无完整5分钟/15分钟买盘统计，等待早期钱包成交样本")
+        else:
+            objections.append("缺少5分钟/15分钟独立买家数据，短线买盘未确认")
 
     # Do not let a strong 5m burst hide distribution in the broader 15m window.
     # Only act on explicit, sufficiently populated buy/sell observations.
@@ -580,6 +656,9 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     flow = x.get("wallet_flow") if isinstance(x.get("wallet_flow"), dict) else {}
     behavior = flow.get("wallet_behavior") if isinstance(flow.get("wallet_behavior"), dict) else {}
     flow_quality = flow.get("flow_quality") if isinstance(flow.get("flow_quality"), dict) else {}
+    early_entry_signal = _early_wallet_entry_signal(
+        flow, use_rolling=age is not None and age >= (5 / 60)
+    )
     five_minute = (flow.get("windows") or {}).get("5m") or {}
     early_sell_rows = behavior.get("early_buyer_later_sells") or []
     early_buy_amount = sum(_num(row.get("early_buy_token_amount")) for row in early_sell_rows if isinstance(row, dict))
@@ -806,47 +885,143 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     wallet_quality_gate_blockers: list[str] = []
     if not wallet_flow_observed:
         wallet_quality_gate_blockers.append("独立钱包成交尚未核验：没有可用的池内买卖钱包记录")
-    elif not flow_quality_complete:
-        wallet_quality_gate_blockers.append("独立钱包成交覆盖不完整：缺少买入或卖出证据，不能把缺失当作安全")
-    if not flow_coverage_attested:
-        wallet_quality_gate_blockers.append("成交数据源未证明完整覆盖5分钟窗口：近期样本不能作为完整买卖证据")
-    if wallet_flow_observed and flow_quality_status != "BUY_SIDE_BUILDING":
-        wallet_quality_gate_blockers.append(f"独立钱包资金流未形成健康买盘（当前状态：{flow_quality_status}）")
-    if flow_unique_buyers is None or flow_unique_buyers < 3:
-        wallet_quality_gate_blockers.append("5分钟独立买家不足3个或数据未知")
-    if flow_buy_sell_ratio is None or flow_buy_sell_ratio <= 1:
-        wallet_quality_gate_blockers.append("5分钟可观察买入代币量没有明确超过卖出量")
-    if flow_top_buyer_share is None or not 0 <= flow_top_buyer_share < 50:
-        wallet_quality_gate_blockers.append("5分钟买入过度集中或缺少集中度数据（单一钱包必须低于50%）")
+    if fast_early_track:
+        # Under five minutes use launch-relative swaps; after five minutes use
+        # a fresh rolling 1m/3m/5m window. Never reuse launch-only counts.
+        if not flow_coverage_attested:
+            wallet_quality_gate_blockers.append("成交数据源未证明完整覆盖5分钟窗口：真实买卖样本不能放行")
+        if launch_wallet_track and flow_quality_status in {"SELL_PRESSURE", "CONCENTRATED_BUYS"}:
+            wallet_quality_gate_blockers.append(f"发射初期钱包资金流出现明确风险（当前状态：{flow_quality_status}）")
+        invalid_flow_rows = _finite_number(flow_quality.get("invalid_trade_rows_rejected"))
+        if invalid_flow_rows is not None and invalid_flow_rows > 0:
+            wallet_quality_gate_blockers.append("池内 swap 数据存在无效记录，样本不完整")
+        if not early_entry_signal.get("confirmed"):
+            wallet_quality_gate_blockers.extend(
+                early_entry_signal.get("blockers") or ["当前独立钱包买盘尚未确认"]
+            )
+    else:
+        if not flow_quality_complete:
+            wallet_quality_gate_blockers.append("独立钱包成交覆盖不完整：缺少买入或卖出证据，不能把缺失当作安全")
+        if not flow_coverage_attested:
+            wallet_quality_gate_blockers.append("成交数据源未证明完整覆盖5分钟窗口：近期样本不能作为完整买卖证据")
+        if wallet_flow_observed and flow_quality_status != "BUY_SIDE_BUILDING":
+            wallet_quality_gate_blockers.append(f"独立钱包资金流未形成健康买盘（当前状态：{flow_quality_status}）")
+        if flow_unique_buyers is None or flow_unique_buyers < 3:
+            wallet_quality_gate_blockers.append("5分钟独立买家不足3个或数据未知")
+        if flow_buy_sell_ratio is None or flow_buy_sell_ratio <= 1:
+            wallet_quality_gate_blockers.append("5分钟可观察买入代币量没有明确超过卖出量")
+        if flow_top_buyer_share is None or not 0 <= flow_top_buyer_share < 50:
+            wallet_quality_gate_blockers.append("5分钟买入过度集中或缺少集中度数据（单一钱包必须低于50%）")
     creator_wallet = str(behavior.get("creator_wallet") or "").strip()
     if not creator_wallet:
         wallet_quality_gate_blockers.append("创建者钱包地址未知，无法核验创建者是否在池内卖出")
     elif creator_sell_status != "no_creator_sell_in_observed_feed":
         wallet_quality_gate_blockers.append("创建者卖出状态未能确认安全：需要有效创建者地址且当前成交记录未见其卖出")
 
+        # Pools under two hours use the earliest verified 1m/3m/5m net-buy signal.
+    # They do not wait for a 5m price rise or a 5m/15m turnover-share threshold.
+    short_price_change = _finite_number(short.get("price_change_pct")) if short.get("available") else None
+    early_price_not_falling = short_price_change is None or short_price_change >= 0
+    early_price_rising = (
+        short.get("available") is True
+        and short.get("positive") is True
+        and short_price_change is not None
+        and short_price_change > 0
+    )
+    short_price_rising = (
+        short["available"]
+        and short.get("positive") is True
+        and short_price_change is not None
+        and short_price_change > 0
+    )
+    turnover_accelerating = volume_acceleration is not None and volume_acceleration >= 0.50
+    if fast_early_track:
+        # Early buy flow alone is an orange observation. A green buy-ready
+        # signal also needs current short-window price confirmation.
+        entry_momentum_confirmed = bool(early_entry_signal.get("confirmed")) and early_price_rising
+    elif age is not None and age <= 2:
+        # Early tokens do not need to wait for 5m/15m turnover acceleration;
+        # current price direction and strict wallet-flow evidence are enough.
+        entry_momentum_confirmed = short_price_rising and short.get("positive") is True
+    else:
+        entry_momentum_confirmed = short_price_rising and turnover_accelerating
+    entry_momentum_blockers = []
+    if fast_early_track:
+        if not early_entry_signal.get("confirmed"):
+            entry_momentum_blockers.extend(early_entry_signal.get("blockers") or ["当前独立钱包买盘尚未确认"])
+        if not early_price_rising:
+            entry_momentum_blockers.append("当前短线价格尚未明确向上；先发早期观察提醒，不升级为买入就绪")
+        if not early_price_not_falling:
+            entry_momentum_blockers.append("已有短线价格数据正在走低，先观察，不追")
+    else:
+        if not short["available"] or short.get("positive") is not True:
+            entry_momentum_blockers.append("短线真实买盘尚未确认")
+        elif short_price_change is None:
+            entry_momentum_blockers.append("短线价格方向数据缺失")
+        elif short_price_change <= 0:
+            entry_momentum_blockers.append("短线价格尚未持续向上")
+        if not turnover_accelerating and (age is None or age > 2):
+            entry_momentum_blockers.append("近5分钟成交额占近15分钟比例尚未达到50%，较长期池暂不确认入场")
+
+    early_age_ready = age is not None and age >= (1 / 60)
+    momentum_gate = (
+        entry_momentum_confirmed
+        and (fast_early_track or short.get("positive") is True)
+        and (not fast_early_track or early_age_ready)
+    )
+    if fast_early_track and not early_age_ready:
+        entry_momentum_blockers.append("交易池不足1分钟：先发早期观察提醒，完成安全复核后再给买入就绪判断")
     strong = (
         passed and security_checked and security_fresh and security_complete
-        and gem_score >= 70 and short["positive"] and source_count >= 2
+        and gem_score >= 70 and momentum_gate and source_count >= 2
         and not wallet_quality_gate_blockers
     )
     if strong:
-        grade, label = "STRONG_WATCH", "严格条件通过"
+        grade, label = "STRONG_WATCH", "安全与买盘同步确认"
         trade_action = "可考虑买入"
-        trade_action_reason = "合约安全、退出流动性、独立钱包买卖、创建者卖出检查及多源交叉条件均通过；仍不代表保证盈利"
+        trade_action_reason = "安全硬门槛通过，短线价格向上、真实买盘成立且成交额正在加速；仍需控制仓位和滑点，不保证盈利"
+        buyer_decision = "BUY_READY"
+        buyer_action = "🟢 现在可考虑介入"
+        buyer_action_reason = (
+            "安全硬门槛通过 + " + str(early_entry_signal.get("window")) + "真实独立钱包净买盘成立；不等5分钟/15分钟涨幅或成交额堆高，仍需控制仓位和滑点"
+            if fast_early_track else
+            "安全检查通过 + 当前独立买家持续买入 + 短线价格向上；不等待成交额堆高"
+            if age is not None and age <= 2 else
+            "安全检查通过 + 独立买家持续买入 + 短线价格上涨 + 成交额加速"
+        )
     elif passed:
-        grade, label = "WATCH", "继续观察"
+        grade, label = "WATCH", "安全条件通过，等待买点"
         trade_action = "不买"
-        trade_action_reason = wallet_quality_gate_blockers[0] if wallet_quality_gate_blockers else "尚未同时满足严格候选条件，等待买盘与交叉证据"
+        trade_action_reason = (
+            wallet_quality_gate_blockers[0] if wallet_quality_gate_blockers
+            else entry_momentum_blockers[0] if entry_momentum_blockers
+            else "尚未同时满足严格候选条件，等待买盘与交叉证据"
+        )
+        buyer_decision = "WAIT"
+        buyer_action = "🟡 先观察，不追"
+        buyer_action_reason = "安全初筛通过，但入场动能还没有同时确认：" + "；".join(
+            wallet_quality_gate_blockers[:2] or entry_momentum_blockers[:2]
+        )
     else:
         grade, label = "NO_RECOMMENDATION", "拒绝"
         trade_action = "不买"
         trade_action_reason = objections[0] if objections else "存在未解决风险或关键数据缺失"
+        buyer_decision = "DO_NOT_BUY"
+        buyer_action = "🔴 不买"
+        buyer_action_reason = trade_action_reason
 
     return {
-        "decision": "SHORTLIST" if passed else "INSUFFICIENT_DATA",
+        "decision": "SHORTLIST" if passed and (not fast_early_track or early_age_ready) else "INSUFFICIENT_DATA",
         "decision_label": label,
         "trade_action": trade_action,
         "trade_action_reason": trade_action_reason,
+        "buyer_decision": buyer_decision,
+        "buyer_action": buyer_action,
+        "buyer_action_reason": buyer_action_reason,
+        "entry_momentum_confirmed": entry_momentum_confirmed,
+        "entry_momentum_blockers": entry_momentum_blockers,
+        "early_entry_signal": early_entry_signal,
+        "launch_wallet_track": launch_wallet_track,
         "gem_score": gem_score,
         "gem_grade": grade,
         "short_window_signal": short,
@@ -862,7 +1037,12 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
             "top_buyer_token_share_5m_pct": flow_top_buyer_share,
             "creator_wallet_known": bool(creator_wallet),
             "creator_sell_status": creator_sell_status,
-            "note": "严格推荐要求真实池内买卖记录、至少3个独立买家、买入量超过卖出量、单一买家占比低于50%，并核验创建者钱包；缺失数据不会被视为安全。",
+            "early_entry_signal": early_entry_signal,
+            "note": (
+                "2小时内新池可用最短1m/3m/5m窗口：至少3笔成交、2个独立买家、买入笔数占比≥60%、买入代币量超过卖出、单一买家占比<50%；仍要求来源覆盖证明、创建者钱包未观察到卖出及全部合约/LP硬门槛。较老池沿用完整5分钟严格门槛。缺失数据不会被视为安全。"
+                if fast_early_track else
+                "较老池要求真实池内买卖记录、至少3个独立买家、买入量超过卖出量、单一买家占比低于50%，并核验创建者钱包；缺失数据不会被视为安全。"
+            ),
         },
         "source_count": source_count,
         "volume_5m_usd": volume_5m if x.get("volume_5m_usd") is not None else None,
@@ -892,10 +1072,27 @@ def build_decisions(results: list[dict[str, Any]]) -> dict[str, Any]:
     # Strict mode: only STRONG_WATCH may enter the Telegram candidate shortlist.
     # WATCH remains visible in scan data but is never presented as a recommendation.
     picks = [item for item in eligible if item.get("gem_grade") == "STRONG_WATCH"]
-    picks.sort(key=lambda item: (item.get("gem_score", 0), item.get("research_score", 0), item.get("volume_24h_usd", 0)), reverse=True)
+    # Rank from an entry-timing perspective: accelerating real turnover and
+    # distributed short-window buyers matter more than stale 24h volume.
+    picks.sort(
+        key=lambda item: (
+            bool(item.get("entry_momentum_confirmed")),
+            {"1m": 3, "3m": 2, "5m": 1}.get(
+                (item.get("early_entry_signal") or {}).get("window_key"), 0
+            ),
+            -float((item.get("early_entry_signal") or {}).get("top_buyer_share_pct") or 100),
+            (item.get("early_entry_signal") or {}).get("buy_sell_amount_ratio") or 0,
+            (item.get("short_window_signal") or {}).get("buy_pressure_pct") or 0,
+            (item.get("short_window_signal") or {}).get("buyers") or 0,
+            item.get("gem_score", 0),
+            item.get("research_score", 0),
+        ),
+        reverse=True,
+    )
     fields = (
         "chain", "token_name", "token_symbol", "token_address", "price_usd", "pool_age_hours", "security_provider",
-        "trade_action", "trade_action_reason",
+        "trade_action", "trade_action_reason", "buyer_decision", "buyer_action",
+        "buyer_action_reason", "entry_momentum_confirmed", "entry_momentum_blockers", "early_entry_signal",
         "liquidity_usd", "volume_24h_usd", "decision", "gem_score", "gem_grade", "short_window_signal",
         "source_count", "reasons", "objections", "wallet_risk", "wallet_quality_gate", "security_status", "security_checked", "security_complete",
         "contract_source_verified", "contract_source_status", "ave_risk_score", "ave_risk_score_pct",
@@ -1022,6 +1219,10 @@ def classify_radar(x: dict[str, Any]) -> dict[str, Any]:
     """Discovery stages are separate from BUY eligibility and never confuse token age with pool age."""
     pool_age = _finite_number(x.get("pool_age_hours"))
     token_age = _finite_number(x.get("token_age_hours"))
+    early_entry_signal = _early_wallet_entry_signal(
+        x.get("wallet_flow"),
+        use_rolling=pool_age is not None and pool_age >= (5 / 60),
+    )
     liq, vol = _num(x.get("liquidity_usd")), _num(x.get("volume_24h_usd"))
     buys, sells = _num(x.get("buys_24h")), _num(x.get("sells_24h"))
     if pool_age is None:
@@ -1051,23 +1252,44 @@ def classify_radar(x: dict[str, Any]) -> dict[str, Any]:
             reasons = ["发行源时间显示已超过24小时；保留历史记录，不进入早期推荐"]
         return {"radar_stage": stage, "radar_label": label, "radar_reasons": reasons}
     age = pool_age
-    if age < (1 / 60):
-        stage, label = "ULTRA_NEW_PRECHECK", "刚发射极速预检（0–1分钟）"
-        reasons = ["立即检查合约、初始流动性与创建者；成交样本不足1分钟时不发买入指令"]
-    elif age < 0.25:
-        stage, label = "FAST_EARLY", "极速早期候选（1–15分钟）"
-        reasons = ["进入快速安全与强化5分钟买盘筛选：至少8笔成交、5个独立买家、买入占比65%；所有严格门槛通过才可出现买入提示"]
-    elif age < 0.5:
-        stage, label = "NEW_TOKEN_RADAR", "早期活跃观察（15–30分钟）"
-        reasons = ["继续跟踪独立买家、买卖方向与流动性；不以涨幅代替安全验证"]
-    elif age <= 2:
-        active = liq >= 25000 and vol >= 10000 and buys + sells >= 80 and buys > 0 and sells > 0
-        if active:
-            stage, label = "EARLY_ACTIVE", "早期活跃候选（30分钟–2小时）"
-            reasons = ["达到基础流动性、成交量和双向交易门槛；仍需风险审查"]
+    if age < 2:
+        if age < (5 / 60):
+            if early_entry_signal.get("confirmed"):
+                stage, label = "EARLY_ENTRY_SIGNAL", "发射初期买盘刚出现（进入安全入场复核）"
+                reasons = [
+                    f"{early_entry_signal.get('window')}已出现{early_entry_signal.get('independent_buyers')}个独立买家，"
+                    f"买入占比{early_entry_signal.get('buy_share_pct')}%；这是发射初期样本，不代表安全或买入指令"
+                ]
+            elif age < (1 / 60):
+                stage, label = "ULTRA_NEW_PRECHECK", "刚发射极速预检（0–1分钟）"
+                reasons = list(early_entry_signal.get("blockers") or []) + [
+                    "立即检查合约、初始流动性与创建者；出现第一批真实独立买家时升级早期信号"
+                ]
+            else:
+                stage, label = "FAST_EARLY", "发射初期观察（等待第一批买盘）"
+                reasons = list(early_entry_signal.get("blockers") or []) + [
+                    "持续检查发射后1/3/5分钟池内 swap；不等待价格大涨或成交量堆高"
+                ]
         else:
-            stage, label = "WATCH_NEEDS_DATA", "早期观察（等待信号）"
-            reasons = ["年龄合格，但流动性、成交量或买卖活跃度未达推荐门槛"]
+            current_short = _short_window_signal(x)
+            if early_entry_signal.get("confirmed"):
+                stage, label = "CURRENT_5M_ENTRY_SIGNAL", "当前滚动独立钱包买盘出现（进入安全复核）"
+                reasons = [
+                    f"当前{early_entry_signal.get('window')}观察到{early_entry_signal.get('independent_buyers')}个独立买家，"
+                    f"买入占比{early_entry_signal.get('buy_share_pct')}%；不是发射时的旧累计数据"
+                ]
+            elif age >= 0.5 and liq >= 25000 and vol >= 10000 and buys + sells >= 80 and buys > 0 and sells > 0:
+                stage, label = "EARLY_ACTIVE", "早期活跃观察（尚未形成当前独立钱包入场信号）"
+                reasons = ["当前成交活跃，但独立钱包买卖/集中度/覆盖证据尚未同时通过严格门槛"]
+            elif age >= 0.5:
+                stage, label = "WATCH_NEEDS_DATA", "早期观察（流动性或成交活跃度不足）"
+                reasons = ["池龄仍在早期范围，但流动性、当前成交或独立钱包数据未达到严格门槛"]
+            elif current_short.get("positive") is True:
+                stage, label = "FAST_EARLY", "当前短线买盘出现（等待钱包与安全复核）"
+                reasons = ["市场短线买盘有迹象，但独立钱包当前滚动窗口未完整确认；严格门槛未通过前不作为买入推荐"]
+            else:
+                stage, label = "FAST_EARLY", "早期观察（等待当前买盘）"
+                reasons = ["只使用当前滚动5分钟交易数据；发射初期累计数据不再当作当前信号，严格门槛未通过前不作买入推荐"]
     elif age <= 6:
         stage, label = "WATCH_ONLY", "观察区（2–6小时，不作早期推荐）"
         reasons = ["超过早期推荐窗口，只保留观察，不发送早期推荐"]
@@ -1083,7 +1305,7 @@ def classify_radar(x: dict[str, Any]) -> dict[str, Any]:
 def build_radar_summary(results: list[dict[str, Any]]) -> dict[str, Any]:
     stages = (
         "ULTRA_NEW_PRECHECK", "LAUNCH_PENDING_POOL", "FAST_EARLY",
-        "NEW_TOKEN_RADAR", "EARLY_ACTIVE", "WATCH_NEEDS_DATA",
+        "NEW_TOKEN_RADAR", "EARLY_ENTRY_SIGNAL", "CURRENT_5M_ENTRY_SIGNAL", "EARLY_ACTIVE", "WATCH_NEEDS_DATA",
         "WATCH_ONLY", "DATA_PENDING", "OUT_OF_RECOMMENDATION", "OUT_OF_WINDOW",
     )
     by_chain: dict[str, dict[str, int]] = {}
@@ -1099,5 +1321,5 @@ def build_radar_summary(results: list[dict[str, Any]]) -> dict[str, Any]:
         "discovered_total": len(results),
         "by_stage": totals,
         "by_chain": by_chain,
-        "note": "池龄0–1分钟只做极速预检；1分钟至15分钟进入强化买盘快速筛选，15分钟至2小时继续严格审查，所有硬门槛通过才进入严格推荐。雷达收录不等于推荐。",
+        "note": "池龄0–2小时持续追踪最早1分钟/3分钟/5分钟独立钱包买盘；出现早期信号即进入安全入场复核，不等待价格大涨或成交量堆高。合约、LP、创建者、持仓和数据覆盖硬门槛仍全部保留；雷达收录不等于买入推荐。",
     }

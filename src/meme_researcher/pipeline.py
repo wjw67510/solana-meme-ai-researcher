@@ -24,7 +24,7 @@ from meme_researcher.genius_launch_stream import load_recent_genius_launches
 from meme_researcher.early_flow import track_early_flow
 from meme_researcher.launchpad_sources import discover_launchpad_tokens
 from meme_researcher.decision import build_decisions, classify_radar, build_radar_summary
-from meme_researcher.telegram import send_candidate_alerts, send_test_message, send_no_recommendation_digest, send_recommendation_followup_alerts, send_supply_scarcity_alerts, send_x_public_signal_alerts
+from meme_researcher.telegram import send_candidate_alerts, send_test_message, send_no_recommendation_digest, send_recommendation_followup_alerts, send_supply_scarcity_alerts, send_x_public_signal_alerts, send_radar_activity_alerts
 from meme_researcher.socials import summarize_social_presence, annotate_reused_social_links
 from meme_researcher.x_social import collect_x_mentions, update_x_post_performance, load_x_followup_targets, load_recent_x_launch_leads
 from meme_researcher.wallets import monitor_smart_wallets, append_wallet_snapshot, compare_wallet_history
@@ -1289,9 +1289,9 @@ def run_research(limit: int = 30) -> dict[str, Any]:
     wallet_flow_eligible = 0
     wallet_flow_budget_skipped = 0
     try:
-        wallet_flow_request_cap = max(1, min(12, int(os.getenv("GECKO_POOL_TRADE_LIMIT_PER_SCAN", "3"))))
+        wallet_flow_request_cap = max(1, min(12, int(os.getenv("GECKO_POOL_TRADE_LIMIT_PER_SCAN", "12"))))
     except (TypeError, ValueError, OverflowError):
-        wallet_flow_request_cap = 3
+        wallet_flow_request_cap = 12
     wallet_flow_requests = 0
     gecko_trade_rate_limited = False
     gecko_trade_skipped_after_limit = 0
@@ -2456,8 +2456,17 @@ def main() -> int:
                         )
     else:
         report["recommendation_followup_alerts"] = {"status": "test_mode", "sent": 0}
-    notification = send_test_message() if os.getenv('TELEGRAM_TEST_MESSAGE', '').strip().lower() == 'true' else send_candidate_alerts(report, sent_path)
     test_mode = os.getenv("TELEGRAM_TEST_MESSAGE", "").strip().lower() == "true"
+    if test_mode:
+        report["radar_activity_alerts"] = {"status": "test_mode", "sent": 0}
+    else:
+        # This previously existed as a dead helper: the main scanner never called it.
+        # Send the earliest 1m/3m/5m activity signal before the slower strong-candidate alert.
+        report["radar_activity_alerts"] = send_radar_activity_alerts(
+            report.get("results", []),
+            history_path.parent / "radar_activity_alert_state.json",
+        )
+    notification = send_test_message() if test_mode else send_candidate_alerts(report, sent_path)
     send_research_alert_channels(
         report,
         history_path.parent,
