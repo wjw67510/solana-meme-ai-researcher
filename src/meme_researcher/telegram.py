@@ -127,6 +127,18 @@ def send_supply_scarcity_alerts(
             continue
         if row.get("supply_source") != "AVE":
             continue
+        # Defense in depth: never alert on low supply without verified early-pool age
+        # and a known, bounded market cap, even if a stale/hand-built report slips through.
+        try:
+            pool_age_hours = float(row.get("pool_age_hours"))
+            market_cap_usd = float(row.get("market_cap_usd"))
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if (
+            not math.isfinite(pool_age_hours) or not 0 <= pool_age_hours <= 24
+            or not math.isfinite(market_cap_usd) or not 0 < market_cap_usd <= 1_000_000
+        ):
+            continue
         # Tokenized equities are not Meme launches and nominal supply is meaningless
         # across different token denominations. Exclude known equity wrappers here.
         symbol = str(row.get("token_symbol") or "").strip().upper()
@@ -161,7 +173,7 @@ def send_supply_scarcity_alerts(
         "🐶【低供应量观察｜不是买入信号】",
         f"扫描时间：{report.get('generated_at', '未知')}",
         f"符合初筛的 Meme 候选：{min(len(pending), 8)} 个",
-        "说明：币量少只作参考，不能单独判断它会涨。",
+        "硬条件：已核实交易池创建不超过24小时、市值不高于100万美元；币量少仍不能单独判断它会涨。",
         "",
     ]
     for index, (_key, row, supply) in enumerate(pending[:8], 1):
@@ -173,6 +185,7 @@ def send_supply_scarcity_alerts(
             f"目前流通：{display_number(row.get('circulating_supply'))} 枚（{display_number(row.get('circulating_supply_pct'), '%')}）",
             f"市值：{display_number(row.get('market_cap_usd'), ' 美元')}｜完全稀释估值：{display_number(row.get('fdv_usd'), ' 美元')}",
             f"增发情况：{mint_text}",
+            f"交易池年龄：{display_number(row.get('pool_age_hours'))} 小时",
             f"合约地址：{row.get('token_address')}",
             "当前结论：只进入观察名单；安全、流动性和真实买盘未全部确认前，不建议买入。",
             "",

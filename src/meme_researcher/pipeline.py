@@ -234,19 +234,27 @@ def merge_gecko_market_fields(existing: dict[str, Any], candidate: dict[str, Any
     return existing
 
 
-def build_supply_scarcity_watchlist(results: list[dict[str, Any]], *, limit: int = 30) -> list[dict[str, Any]]:
-    """Rank provider-reported human-unit supply for observation; scarcity never bypasses BUY gates.
+def build_supply_scarcity_watchlist(
+    results: list[dict[str, Any]], *, limit: int = 30,
+    max_pool_age_hours: float = 24.0, max_market_cap_usd: float = 1_000_000.0,
+) -> list[dict[str, Any]]:
+    """Observe low nominal supply only for independently verified, genuinely early pools.
 
-    21 million is only a familiar reference point from Bitcoin's protocol cap. Token
-    denominations are arbitrary, so this threshold is a discovery filter—not a
-    cross-token valuation, a max-supply claim, or evidence of future appreciation.
+    Supply units are arbitrary. Require a verified pool creation age and a known,
+    bounded market cap; missing age/cap is a fail-closed exclusion, not an assumption.
     """
     watchlist = []
     for row in results:
         if not isinstance(row, dict):
             continue
         total = _optional_number(row.get("ave_total_supply", row.get("total_supply")))
+        age_hours = _optional_number(row.get("pool_age_hours"))
+        market_cap = _optional_number(row.get("ave_market_cap_usd", row.get("market_cap_usd")))
         if total is None or total <= 0 or total > 21_000_000:
+            continue
+        if age_hours is None or age_hours < 0 or age_hours > max_pool_age_hours:
+            continue
+        if market_cap is None or market_cap <= 0 or market_cap > max_market_cap_usd:
             continue
         decimals = _optional_number(row.get("ave_supply_decimals", row.get("supply_decimals")))
         circulating = row.get("ave_circulating_supply", row.get("circulating_supply"))
@@ -265,14 +273,15 @@ def build_supply_scarcity_watchlist(results: list[dict[str, Any]], *, limit: int
             "circulating_supply_pct": circulating_pct,
             "supply_mintable": mintable,
             "supply_source": row.get("ave_supply_source", row.get("supply_source")),
-            "market_cap_usd": row.get("ave_market_cap_usd", row.get("market_cap_usd")),
+            "market_cap_usd": market_cap,
             "fdv_usd": row.get("ave_fdv_usd", row.get("fdv_usd")),
+            "pool_age_hours": round(age_hours, 2),
             "watch_status": (
-                "低名义发行量观察；仍须通过全部安全与买盘门槛"
+                "已核实新池（24小时内）且市值不高于100万美元；低名义发行量仅作辅助观察；仍须通过全部安全与买盘门槛"
                 + ("；存在继续增发标记，不能视为固定总量" if mintable is True else "")
             ),
         })
-    watchlist.sort(key=lambda item: (item["total_supply"], str(item.get("chain") or ""), str(item.get("token_address") or "")))
+    watchlist.sort(key=lambda item: (item["pool_age_hours"], item["total_supply"], str(item.get("chain") or ""), str(item.get("token_address") or "")))
     return watchlist[:max(0, min(int(limit), 100))]
 
 

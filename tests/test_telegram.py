@@ -62,7 +62,7 @@ class TelegramTests(unittest.TestCase):
                 },
                 {
                     "chain": "solana", "token_symbol": "SCARCE", "token_address": "MintScarce",
-                    "total_supply": 2_100_000, "circulating_supply": 1_000_000,
+                    "total_supply": 2_100_000, "pool_age_hours": 3, "circulating_supply": 1_000_000,
                     "circulating_supply_pct": 47.619, "supply_mintable": False,
                     "supply_source": "AVE", "market_cap_usd": 100000, "fdv_usd": 210000,
                 },

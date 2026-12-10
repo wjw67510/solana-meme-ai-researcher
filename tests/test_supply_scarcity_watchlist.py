@@ -12,6 +12,7 @@ class SupplyScarcityWatchlistTests(unittest.TestCase):
             },
             {
                 "chain": "solana", "token_symbol": "LOW", "token_address": "L",
+                "pool_age_hours": 2, "market_cap_usd": 700_000,
                 "ave_total_supply": 1_000_000, "ave_supply_decimals": 9,
                 "ave_circulating_supply": 700_000,
                 "ave_circulating_supply_pct": 70,
@@ -19,6 +20,7 @@ class SupplyScarcityWatchlistTests(unittest.TestCase):
             },
             {
                 "chain": "base", "token_symbol": "MID", "token_address": "M",
+                "pool_age_hours": 12, "market_cap_usd": 800_000,
                 "total_supply": 21_000_000, "supply_decimals": 18,
                 "supply_mintable": False,
             },
@@ -39,14 +41,27 @@ class SupplyScarcityWatchlistTests(unittest.TestCase):
             {"chain": "solana", "token_address": "ZERO", "total_supply": 0},
             {"chain": "solana", "token_address": "NEG", "total_supply": -1},
             {"chain": "solana", "token_address": "BAD", "total_supply": "unknown"},
-            {"chain": "solana", "token_address": "OK", "total_supply": 1},
+            {"chain": "solana", "token_address": "OK", "total_supply": 1, "pool_age_hours": 1, "market_cap_usd": 50_000},
         ]
         self.assertEqual(len(build_supply_scarcity_watchlist(rows, limit=0)), 0)
         self.assertEqual(len(build_supply_scarcity_watchlist(rows, limit=500)), 1)
 
+    def test_excludes_old_unknown_age_and_high_market_cap_even_when_supply_is_low(self):
+        rows = [
+            {"chain": "solana", "token_address": "OLD", "total_supply": 100,
+             "pool_age_hours": 48, "market_cap_usd": 50_000},
+            {"chain": "solana", "token_address": "UNKNOWN", "total_supply": 100,
+             "market_cap_usd": 50_000},
+            {"chain": "base", "token_address": "BIG", "total_supply": 100,
+             "pool_age_hours": 1, "market_cap_usd": 2_000_000},
+            {"chain": "base", "token_address": "NO_CAP", "total_supply": 100,
+             "pool_age_hours": 1},
+        ]
+        self.assertEqual(build_supply_scarcity_watchlist(rows), [])
+
     def test_supply_alone_is_explicitly_only_an_observation(self):
         result = build_supply_scarcity_watchlist([
-            {"chain": "solana", "token_symbol": "SCARCE", "token_address": "S", "total_supply": 100}
+            {"chain": "solana", "token_symbol": "SCARCE", "token_address": "S", "total_supply": 100, "pool_age_hours": 1, "market_cap_usd": 50_000}
         ])
         self.assertEqual(len(result), 1)
         self.assertIn("仍须通过全部安全与买盘门槛", result[0]["watch_status"])
