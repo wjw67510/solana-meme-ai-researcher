@@ -79,6 +79,24 @@ def _candidate_rows(report: dict[str, Any]) -> list[dict[str, Any]]:
     return [_compact_candidate(row) for row in selected[:_MAX_CANDIDATES]]
 
 
+def _bounded_value(value: Any, depth: int = 0) -> Any:
+    """Bound untrusted provider data before placing it in an external model prompt."""
+    if depth >= 4:
+        return "[truncated]"
+    if isinstance(value, str):
+        return value[:500]
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    if isinstance(value, list):
+        return [_bounded_value(item, depth + 1) for item in value[:20]]
+    if isinstance(value, dict):
+        return {
+            str(key)[:100]: _bounded_value(item, depth + 1)
+            for key, item in list(value.items())[:20]
+        }
+    return str(value)[:500]
+
+
 def _compact_candidate(row: dict[str, Any]) -> dict[str, Any]:
     fields = (
         "chain", "token_name", "token_symbol", "token_address", "strict_candidate",
@@ -120,9 +138,9 @@ def _compact_candidate(row: dict[str, Any]) -> dict[str, Any]:
                 "lock_coverage_complete", "locked_lp_share_pct", "lp_holder_count",
             ) if name in value}
         elif key in {"ave_permissions"} and isinstance(value, dict):
-            result[key] = {str(name): val for name, val in list(value.items())[:12]}
+            result[key] = _bounded_value({str(name): val for name, val in list(value.items())[:12]})
         else:
-            result[key] = value
+            result[key] = _bounded_value(value)
     return result
 
 
