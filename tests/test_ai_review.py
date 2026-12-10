@@ -45,10 +45,10 @@ class AIAdversarialReviewTests(unittest.TestCase):
     def test_cloudflare_adapter_uses_account_model_and_extracts_response(self):
         from unittest.mock import patch
         with patch("meme_researcher.ai_review._post_json", return_value={"result": {"response": '{\"reviews\":[]}'}}) as mocked:
-            result = _call_cloudflare("token", "account", "@cf/qwen/qwen3-30b-a3b-fp8", "prompt")
+            result = _call_cloudflare("token", "account", "@cf/qwen/qwen3.8-27b", "prompt")
         self.assertEqual(result, '{\"reviews\":[]}')
         args = mocked.call_args.args
-        self.assertIn("/accounts/account/ai/run/@cf/qwen/qwen3-30b-a3b-fp8", args[0])
+        self.assertIn("/accounts/account/ai/run/@cf/qwen/qwen3.8-27b", args[0])
         self.assertEqual(args[1]["Authorization"], "Bearer token")
 
     def test_response_parser_accepts_json_fence_and_rejects_invalid(self):
