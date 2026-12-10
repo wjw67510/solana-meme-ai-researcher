@@ -4,9 +4,20 @@ from datetime import datetime, timezone, timedelta
 
 from meme_researcher.telegram import send_candidate_alerts
 
-from meme_researcher.pipeline import analyze_pair, render_markdown, build_launchpad_scanner_status, merge_launch_metadata
+from meme_researcher.pipeline import analyze_pair, render_markdown, build_launchpad_scanner_status, merge_launch_metadata, _pool_candidate_identity
 
 class PipelineTests(unittest.TestCase):
+    def test_pool_candidate_identity_keeps_sibling_pools_separate(self):
+        first = {"chain": "solana", "token_address": "MintA", "pair_address": "PoolA"}
+        second = {"chain": "solana", "token_address": "MintA", "pair_address": "PoolB"}
+        same_pool = {"chain": "solana", "token_address": "MintA", "pair_address": "PoolA"}
+        self.assertNotEqual(_pool_candidate_identity(first, "u1"), _pool_candidate_identity(second, "u2"))
+        self.assertEqual(_pool_candidate_identity(first, "u1"), _pool_candidate_identity(same_pool, "u3"))
+        self.assertNotEqual(
+            _pool_candidate_identity({**first, "pair_address": ""}, "legacy-1"),
+            _pool_candidate_identity({**first, "pair_address": ""}, "legacy-2"),
+        )
+
     def test_security_provider_errors_are_scoped_to_one_candidate(self):
         from meme_researcher.pipeline import format_security_provider_errors
         first = format_security_provider_errors("BSC", "0x1234567890", ["GoPlus: timeout"])
