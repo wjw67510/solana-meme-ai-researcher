@@ -42,7 +42,7 @@ class FlapStreamEventTests(unittest.TestCase):
 
 
 class FlapTradeResonanceTests(unittest.TestCase):
-    def test_alerts_after_three_buys_from_two_distinct_wallets(self):
+    def test_alerts_as_soon_as_two_distinct_wallets_buy(self):
         state = {}
         base = {
             "type": "buy", "protocol": "FLAP", "launchpad": "FLAP",
@@ -55,8 +55,25 @@ class FlapTradeResonanceTests(unittest.TestCase):
         self.assertIsNotNone(result)
         detail, address = result
         self.assertEqual(address, "0xabc")
-        self.assertIn("至少3笔买入", detail)
+        self.assertIn("至少2笔买入", detail)
         self.assertIn("独立买家：2", detail)
+
+    def test_sends_first_buy_flow_alert_after_two_independent_wallets(self):
+        state = {}
+        base = {
+            "type": "buy", "protocol": "FLAP", "launchpad": "FLAP",
+            "token": "0xearly", "symbol": "EARLY", "name": "Early Token",
+            "timestamp": 2000,
+        }
+        self.assertIsNone(record_trade_event(
+            state, {**base, "trader": "0xwallet-a", "txHash": "early-1"}, now=2000
+        ))
+        result = record_trade_event(
+            state, {**base, "trader": "0xwallet-b", "txHash": "early-2"}, now=2001
+        )
+        self.assertIsNotNone(result)
+        self.assertIn("至少2笔买入", result[0])
+        self.assertIn("独立买家：2", result[0])
 
     def test_ignores_old_trade_and_deduplicates_trade_id(self):
         state = {}
@@ -144,8 +161,7 @@ class FlapRunStreamDeliveryTests(unittest.TestCase):
         }
         return [
             {**base, "trader": "0xwallet-a", "txHash": f"{prefix}-1"},
-            {**base, "trader": "0xwallet-a", "txHash": f"{prefix}-2"},
-            {**base, "trader": "0xwallet-b", "txHash": f"{prefix}-3"},
+            {**base, "trader": "0xwallet-b", "txHash": f"{prefix}-2"},
         ]
 
     @staticmethod
