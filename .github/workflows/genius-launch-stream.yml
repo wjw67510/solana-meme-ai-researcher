@@ -1,6 +1,8 @@
 name: Genius.fun BNB launch event radar
 
 on:
+  schedule:
+    - cron: "3-58/5 * * * *"
   workflow_dispatch:
 
 permissions:

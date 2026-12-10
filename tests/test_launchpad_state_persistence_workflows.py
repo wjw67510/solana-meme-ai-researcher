@@ -150,13 +150,17 @@ class LaunchpadStatePersistenceWorkflowTests(unittest.TestCase):
         self.assertIn("git add data/fourmeme_launch_events.json", save_step["run"])
         self.assertIn("git add data/genius_launch_events.json", save_step["run"])
 
-    def test_bnb_launch_scanners_are_not_scheduled_twice(self):
-        for relative_path in (
-            ".github/workflows/fourmeme-launch-stream.yml",
-            ".github/workflows/genius-launch-stream.yml",
-        ):
+    def test_bnb_launch_scanners_have_offset_five_minute_schedules(self):
+        expected_crons = {
+            ".github/workflows/fourmeme-launch-stream.yml": "1-59/5 * * * *",
+            ".github/workflows/genius-launch-stream.yml": "3-58/5 * * * *",
+        }
+        for relative_path, expected_cron in expected_crons.items():
             workflow = yaml.load((ROOT / relative_path).read_text(encoding="utf-8"), Loader=UniqueKeyLoader)
-            self.assertNotIn("schedule", workflow.get("on", {}))
+            self.assertEqual(
+                [item["cron"] for item in workflow.get("on", {}).get("schedule", [])],
+                [expected_cron],
+            )
             self.assertIn("workflow_dispatch", workflow.get("on", {}))
 
     def test_main_state_save_merges_known_concurrent_data_conflicts(self):
