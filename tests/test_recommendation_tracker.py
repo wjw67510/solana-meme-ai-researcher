@@ -844,5 +844,64 @@ class RecommendationTrackerTests(unittest.TestCase):
             self.assertEqual(record["current_price_usd"], 0.01)
             self.assertFalse(record["checked_this_run"])
 
+    def test_same_token_new_pool_gets_its_own_recommendation_record(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            update_recommendation_tracker(path, [], [{
+                "chain": "solana", "token_address": "MintTwoPools",
+                "pair_address": "PoolA", "price_usd": 0.01, "liquidity_usd": 50000,
+            }], observed_at="2026-12-10T00:00:00+00:00")
+            result = update_recommendation_tracker(path, [
+                {
+                    "chain": "solana", "token_address": "MintTwoPools",
+                    "pair_address": "PoolA", "price_usd": 0.009, "liquidity_usd": 49000,
+                },
+                {
+                    "chain": "solana", "token_address": "MintTwoPools",
+                    "pair_address": "PoolB", "price_usd": 0.002, "liquidity_usd": 12000,
+                },
+            ], [{
+                "chain": "solana", "token_address": "MintTwoPools",
+                "pair_address": "PoolB", "price_usd": 0.002, "liquidity_usd": 12000,
+            }], observed_at="2026-12-10T00:01:00+00:00")
+            by_pool = {row["pool_address"]: row for row in result["records"]}
+            self.assertEqual(set(by_pool), {"PoolA", "PoolB"})
+            self.assertEqual(by_pool["PoolA"]["current_price_usd"], 0.009)
+            self.assertEqual(by_pool["PoolB"]["entry_price_usd"], 0.002)
+            self.assertEqual(result["newly_tracked_count"], 1)
+
+    def test_same_mint_pool_alert_event_ids_are_independent(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            update_recommendation_tracker(path, [], [
+                {
+                    "chain": "solana", "token_address": "MintPoolEvents",
+                    "pair_address": "PoolA", "price_usd": 0.01, "liquidity_usd": 50000,
+                },
+                {
+                    "chain": "solana", "token_address": "MintPoolEvents",
+                    "pair_address": "PoolB", "price_usd": 0.02, "liquidity_usd": 60000,
+                },
+            ], observed_at="2026-12-10T00:00:00+00:00")
+            result = update_recommendation_tracker(path, [
+                {
+                    "chain": "solana", "token_address": "MintPoolEvents",
+                    "pair_address": "PoolA", "price_usd": 0.009, "liquidity_usd": 49000,
+                    "creator_sell_alert_reasons": ["PoolA creator sold"],
+                },
+                {
+                    "chain": "solana", "token_address": "MintPoolEvents",
+                    "pair_address": "PoolB", "price_usd": 0.018, "liquidity_usd": 59000,
+                    "creator_sell_alert_reasons": ["PoolB creator sold"],
+                },
+            ], [], observed_at="2026-12-10T00:05:00+00:00")
+            rows = {row["pool_address"]: row for row in result["records"]}
+            self.assertNotEqual(
+                rows["PoolA"]["security_alert_pending_event_id"],
+                rows["PoolB"]["security_alert_pending_event_id"],
+            )
+            self.assertIn("PoolA creator sold", rows["PoolA"]["security_alert_pending_reasons"])
+            self.assertIn("PoolB creator sold", rows["PoolB"]["security_alert_pending_reasons"])
+
 if __name__ == "__main__":
     unittest.main()

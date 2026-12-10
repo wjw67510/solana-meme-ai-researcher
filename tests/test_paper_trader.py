@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from meme_researcher.paper_trader import apply_paper_trades
+from meme_researcher.paper_trader import apply_paper_trades, attach_paper_trades_to_candidates
 
 
 def ready_candidate():
@@ -331,6 +331,34 @@ class PaperTraderTests(unittest.TestCase):
             result = apply_paper_trades(path, [pool_a, pool_b])
             self.assertEqual(result["opened_count"], 0)
             self.assertNotIn("paper_trade", result["records"][0])
+
+    def test_pipeline_attaches_paper_trade_only_to_exact_pool(self):
+        candidates = [
+            {"chain": "solana", "token_address": "MintAttach", "pair_address": "PoolA"},
+            {"chain": "solana", "token_address": "MintAttach", "pair_address": "PoolB"},
+        ]
+        records = [
+            {"chain": "solana", "token_address": "MintAttach", "pool_address": "PoolA",
+             "paper_trade": {"trade_id": "trade-pool-a"}},
+            {"chain": "solana", "token_address": "MintAttach", "pool_address": "PoolB",
+             "paper_trade": {"trade_id": "trade-pool-b"}},
+        ]
+        attached = attach_paper_trades_to_candidates(candidates, records)
+        self.assertEqual(attached, 2)
+        self.assertEqual(candidates[0]["paper_trade"]["trade_id"], "trade-pool-a")
+        self.assertEqual(candidates[1]["paper_trade"]["trade_id"], "trade-pool-b")
+
+    def test_pipeline_does_not_guess_pool_for_ambiguous_legacy_candidate(self):
+        candidates = [{"chain": "solana", "token_address": "MintAttachLegacy"}]
+        records = [
+            {"chain": "solana", "token_address": "MintAttachLegacy", "pool_address": "PoolA",
+             "paper_trade": {"trade_id": "trade-pool-a"}},
+            {"chain": "solana", "token_address": "MintAttachLegacy", "pool_address": "PoolB",
+             "paper_trade": {"trade_id": "trade-pool-b"}},
+        ]
+        attached = attach_paper_trades_to_candidates(candidates, records)
+        self.assertEqual(attached, 0)
+        self.assertNotIn("paper_trade", candidates[0])
 
 if __name__ == "__main__":
     unittest.main()

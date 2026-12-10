@@ -588,6 +588,12 @@ def update_recommendation_tracker(
         if isinstance(saved, dict) and saved.get("recommendation_revoked") is True:
             revoked_identities.add(token_identity(saved.get("chain"), saved.get("token_address")))
 
+    def _pool_identity(item: dict[str, Any]) -> tuple[str, str, str]:
+        base = token_identity(item.get("chain"), item.get("token_address"))
+        raw_pool = str(item.get("pool_address") or item.get("pair_address") or "").strip()
+        pool = normalize_chain_address(base[0], raw_pool) if raw_pool else ""
+        return base[0], base[1], pool
+
     market: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for row in current_rows or []:
         if not isinstance(row, dict):
@@ -888,7 +894,7 @@ def update_recommendation_tracker(
                 if item["security_alert_pending"]:
                     if not was_security_alert_pending or not prior_security_alert_event_id:
                         event_material = json.dumps(
-                            [identity[0], identity[1], timestamp,
+                            [identity[0], identity[1], _pool_identity(item)[2], timestamp,
                              sorted(pending_reasons), sorted(pending_observed_risks)],
                             ensure_ascii=False, separators=(",", ":"),
                         )
@@ -1022,7 +1028,7 @@ def update_recommendation_tracker(
         ):
             event_material = json.dumps(
                 [
-                    identity[0], identity[1],
+                    identity[0], identity[1], _pool_identity(item)[2],
                     sorted({value for value in (item.get("security_alert_pending_reasons") or []) if isinstance(value, str) and value}),
                     sorted({value for value in (item.get("security_alert_pending_observed_risks") or []) if isinstance(value, str) and value}),
                 ],
@@ -1033,9 +1039,10 @@ def update_recommendation_tracker(
             ).hexdigest()
         output.append(item)
 
-    existing = {
+    existing_pool_identities = {_pool_identity(item) for item in output}
+    legacy_token_identities = {
         token_identity(item.get("chain"), item.get("token_address"))
-        for item in output
+        for item in output if not _pool_identity(item)[2]
     }
     newly_tracked = 0
     for candidate in new_recommendations or []:
@@ -1045,7 +1052,19 @@ def update_recommendation_tracker(
         if not chain or not address:
             continue
         identity = token_identity(chain, address)
-        if identity in existing or identity in revoked_identities:
+        raw_pool = str(candidate.get("pair_address") or candidate.get("pair") or candidate.get("pool_address") or "").strip()
+        pool_identity = (
+            identity[0], identity[1],
+            normalize_chain_address(identity[0], raw_pool) if raw_pool else "",
+        )
+        # Contract-level revocations remain global to the mint. Tracking,
+        # however, is pool-specific. An ambiguous legacy token-only row blocks
+        # new pool rows until it can be safely migrated on a single-pool scan.
+        if identity in revoked_identities or identity in legacy_token_identities:
+            continue
+        if pool_identity in existing_pool_identities:
+            continue
+        if not raw_pool and any(key[:2] == identity for key in existing_pool_identities):
             continue
         price = _finite(candidate.get("price_usd"))
         liquidity = _finite(candidate.get("liquidity_usd"))
@@ -1057,7 +1076,7 @@ def update_recommendation_tracker(
             "token_symbol": candidate.get("token_symbol"),
             "token_name": candidate.get("token_name"),
             "creator_address": candidate.get("creator_address"),
-            "pool_address": candidate.get("pair_address") or candidate.get("pair"),
+            "pool_address": raw_pool or None,
             "recommended_at": timestamp,
             "entry_price_usd": price if price is not None and price > 0 else None,
             "entry_liquidity_usd": liquidity if liquidity is not None and liquidity >= 0 else None,
@@ -1096,7 +1115,9 @@ def update_recommendation_tracker(
             "last_checked_at": None,
             "last_attempt_at": None,
         })
-        existing.add(identity)
+        existing_pool_identities.add(pool_identity)
+        if not raw_pool:
+            legacy_token_identities.add(identity)
         newly_tracked += 1
 
     # Keep recent history bounded, but never evict an undelivered security alert.
@@ -1104,14 +1125,14 @@ def update_recommendation_tracker(
     # after Telegram confirms delivery and the acknowledgement is persisted.
     recent = output[-500:]
     recent_ids = {
-        token_identity(item.get("chain"), item.get("token_address"))
+        _pool_identity(item)
         for item in recent if isinstance(item, dict)
     }
     older_pending = [
         item for item in output[:-500]
         if isinstance(item, dict)
         and item.get("security_alert_pending")
-        and token_identity(item.get("chain"), item.get("token_address")) not in recent_ids
+        and _pool_identity(item) not in recent_ids
     ]
     output = older_pending + recent
     state = {

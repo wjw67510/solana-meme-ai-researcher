@@ -442,6 +442,14 @@ def send_recommendation_followup_alerts(
     def _identity(row: dict[str, Any]) -> tuple[str, str]:
         return token_identity(row.get("chain"), row.get("token_address"))
 
+    def _pool_state_key(row: dict[str, Any]) -> str:
+        identity = _identity(row)
+        raw_pool = str(row.get("pool_address") or row.get("pair_address") or "").strip()
+        if not raw_pool:
+            return f"{identity[0]}:{identity[1]}"
+        pool = normalize_chain_address(identity[0], raw_pool)
+        return f"{identity[0]}:{identity[1]}:{pool}"
+
     def _last_attempt(saved: Any) -> str:
         if not isinstance(saved, dict):
             return ""
@@ -451,7 +459,7 @@ def send_recommendation_followup_alerts(
     # last attempt so a poison message cannot block the rest of the queue.
     urgent.sort(key=lambda row: (
         0 if row.get("security_alert_pending") or row.get("security_alert_this_run") else 1,
-        _last_attempt(state.get(f"{_identity(row)[0]}:{_identity(row)[1]}")),
+        _last_attempt(state.get(_pool_state_key(row))),
     ))
 
     pending_to_send = []
@@ -459,7 +467,7 @@ def send_recommendation_followup_alerts(
     sent_events: list[dict[str, Any]] = []
     for row in urgent:
         identity = _identity(row)
-        key = f"{identity[0]}:{identity[1]}"
+        key = _pool_state_key(row)
         pending_reasons = [
             str(value) for value in (
                 row.get("security_alert_pending_reasons") or row.get("security_alert_reasons") or []
@@ -582,6 +590,7 @@ def send_recommendation_followup_alerts(
                 f"最大回撤：{row.get('max_drawdown_pct') if row.get('max_drawdown_pct') is not None else '未知'}%；相对推荐时流动性变化：{row.get('liquidity_change_pct') if row.get('liquidity_change_pct') is not None else '未知'}%",
                 f"短时流动性变化：{row.get('liquidity_interval_change_pct') if row.get('liquidity_interval_change_pct') is not None else '未知'}% / {row.get('liquidity_interval_minutes') if row.get('liquidity_interval_minutes') is not None else '未知'}分钟；警报：{row.get('liquidity_alert_reason') or '无'}",
                 f"合约：{row.get('token_address')}",
+                f"交易池：{row.get('pool_address') or row.get('pair_address') or '历史记录未保存'}",
                 f"安全复核：{(row.get('security_review') or {}).get('status') or '未知'}；完整检查={((row.get('security_review') or {}).get('complete'))}",
                 f"本轮安全数据：{row.get('security_review_status') or ('已更新' if row.get('security_review_checked_this_run') else '未取得新复核')}",
                 f"安全变化：{'；'.join(reasons) or '无新增安全变化'}",
@@ -644,6 +653,7 @@ def send_recommendation_followup_alerts(
             f"最近有效流动性：{_money(row.get('current_liquidity_usd'))}",
             f"最近观察时间：{row.get('last_checked_at') or '未知'}",
             f"合约：{row.get('token_address')}",
+            f"交易池：{row.get('pool_address') or row.get('pair_address') or '历史记录未保存'}",
             "说明：流动性快速下降可能导致无法退出；这不是买入建议。",
         ]
         return _split_telegram_message("\n".join(lines))
@@ -774,6 +784,7 @@ def send_recommendation_followup_alerts(
             if isinstance(event_id, str) and event_id:
                 sent_events.append({
                     "chain": identity[0], "token_address": identity[1],
+                    "pool_address": row.get("pool_address") or row.get("pair_address"),
                     "event_id": event_id,
                     "pending_reasons": stored_reasons,
                     "observed_risks": stored_risks,

@@ -579,6 +579,41 @@ class NoRecommendationDigestTests(unittest.TestCase):
 
 
 
+    def test_followup_alert_delivery_state_is_separate_for_same_mint_pools(self):
+        import json
+        from meme_researcher.telegram import send_recommendation_followup_alerts
+
+        rows = [
+            {
+                "chain": "solana", "token_address": "MintSharedAlerts",
+                "pool_address": "PoolA", "token_symbol": "SAME",
+                "security_alert_pending": True,
+                "security_alert_pending_event_id": "event-pool-a",
+                "security_alert_pending_reasons": ["PoolA creator sold"],
+                "security_alert_pending_observed_risks": [],
+            },
+            {
+                "chain": "solana", "token_address": "MintSharedAlerts",
+                "pool_address": "PoolB", "token_symbol": "SAME",
+                "security_alert_pending": True,
+                "security_alert_pending_event_id": "event-pool-b",
+                "security_alert_pending_reasons": ["PoolB creator sold"],
+                "security_alert_pending_observed_risks": [],
+            },
+        ]
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"
+        }), patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as sender:
+            path = Path(folder) / "followup.json"
+            result = send_recommendation_followup_alerts({"records": rows}, path)
+            state = json.loads(path.read_text(encoding="utf-8"))
+
+        self.assertEqual(result["sent"], 2)
+        self.assertEqual(sender.call_count, 2)
+        self.assertEqual(len(state), 2)
+        self.assertTrue(any(key.endswith(":PoolA") for key in state))
+        self.assertTrue(any(key.endswith(":PoolB") for key in state))
+
 if __name__ == "__main__":
     unittest.main()
 
