@@ -1371,8 +1371,12 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             and item.get("pool_age_hours") is not None
             and 0 <= _number(item.get("pool_age_hours")) <= 2
         ]
-        selected_flow_targets = select_wallet_flow_targets(flow_targets, limit=3)
-        wallet_flow_eligible += len(selected_flow_targets)
+        wallet_flow_eligible += len(flow_targets)
+        # Keep every eligible pool in the rotating queue. The global request
+        # budget limits per-run API calls, not the number of pools remembered.
+        selected_flow_targets = select_wallet_flow_targets(
+            flow_targets, limit=max(1, len(flow_targets))
+        )
         flow_candidates_by_chain[chain] = selected_flow_targets
 
     wallet_flow_scan_slot = max(0, int(started.timestamp() // 300))
@@ -1632,7 +1636,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "ave_fallback_complete_feeds": wallet_flow_ave_fallback_successes,
         "gecko_terminal_rate_limited": gecko_trade_rate_limited,
         "pool_trade_feeds_skipped_after_rate_limit": gecko_trade_skipped_after_limit,
-        "max_pools_per_chain": 3,
+        "max_pools_per_chain": None,\n        "eligible_pools_queued_by_chain": {chain: len(rows) for chain, rows in flow_candidates_by_chain.items()},
         "funding_wallets_checked": funding_wallets_checked,
         "funding_wallet_lookup_cap": funding_wallet_lookup_cap,
         "funding_wallet_diagnostics": funding_wallet_diagnostics,
@@ -1646,7 +1650,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             else "partially_provider_attested" if wallet_flow_ave_fallback_successes > 0
             else "unattested_recent_trades_sample" if wallet_flow_checked else "not_observed"
         ),
-        "note": "每条链先按五分钟轮转槽交错检查候选，单轮共享请求上限默认3。GeckoTerminal触发429时切换AVE Cloud池内成交接口；只有AVE返回总记录数与有效记录逐条吻合时才标记该池覆盖完整。未检查候选仍明确标记为预算暂缓。每轮最多追查10个Solana早期买家钱包的直接SOL转账；首批观察买家不是恶意狙击证明。",
+        "note": "每条链的全部符合条件交易池都进入五分钟轮转队列，单轮全链共享请求上限默认12。GeckoTerminal触发429时切换AVE Cloud池内成交接口；只有AVE返回总记录数与有效记录逐条吻合时才标记该池覆盖完整。未检查候选仍明确标记为预算暂缓。每轮最多追查10个Solana早期买家钱包的直接SOL转账；首批观察买家不是恶意狙击证明。",
     }
 
     # Multi-provider security pass: AVE is optional enrichment, never a single point of failure.
