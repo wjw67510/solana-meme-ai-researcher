@@ -221,7 +221,7 @@ def _wallet_flow_pool_ineligibility(row: dict[str, Any]) -> str | None:
         return "missing_pool_address"
     if row.get("pool_created_at_unix") is None:
         return "missing_pool_creation_time"
-    age = _number(row.get("pool_age_hours"))
+    age = _optional_number(row.get("pool_age_hours"))
     if age is None:
         return "missing_or_invalid_pool_age"
     if age < 0:
