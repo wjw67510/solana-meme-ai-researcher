@@ -77,6 +77,7 @@ class PaperTraderTests(unittest.TestCase):
             trade = first["records"][0]["paper_trade"]
             state = json.loads(path.read_text(encoding="utf-8"))
             state["recommendations"][0]["current_price_usd"] = trade["target_price_usd"] * 1.01
+            state["recommendations"][0]["price_checked_this_run"] = True
             path.write_text(json.dumps(state), encoding="utf-8")
             second = apply_paper_trades(path, [], "2026-12-10T00:05:00+00:00")
             closed = second["records"][0]["paper_trade"]
@@ -96,6 +97,7 @@ class PaperTraderTests(unittest.TestCase):
             state = json.loads(path.read_text(encoding="utf-8"))
             state["recommendations"][0]["security_alert_pending"] = True
             state["recommendations"][0]["current_price_usd"] = 0.0009
+            state["recommendations"][0]["price_checked_this_run"] = True
             path.write_text(json.dumps(state), encoding="utf-8")
             result = apply_paper_trades(path, [], "2026-12-10T00:05:00+00:00")
             trade = result["records"][0]["paper_trade"]
@@ -121,6 +123,7 @@ class PaperTraderTests(unittest.TestCase):
             self.assertEqual(pending["records"][0]["paper_trade"]["status"], "RISK_EXIT_PENDING")
             state = json.loads(path.read_text(encoding="utf-8"))
             state["recommendations"][0]["current_price_usd"] = 0.0008
+            state["recommendations"][0]["price_checked_this_run"] = True
             path.write_text(json.dumps(state), encoding="utf-8")
             closed = apply_paper_trades(path, [], "2026-12-10T00:10:00+00:00")
             self.assertEqual(closed["records"][0]["paper_trade"]["status"], "CLOSED")
