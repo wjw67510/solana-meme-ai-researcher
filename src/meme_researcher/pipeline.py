@@ -35,7 +35,7 @@ from meme_researcher.cross_token_wallets import record_cross_token_early_buyers,
 from meme_researcher.recommendation_tracker import acknowledge_security_alerts, exclude_revoked_from_decision_summary, load_recommendation_targets, update_recommendation_tracker
 from meme_researcher.paper_trader import apply_paper_trades
 from meme_researcher.identity import normalize_chain_address, token_identity
-from meme_researcher.whale_monitor import evaluate_whale_sell_pressure
+from meme_researcher.whale_monitor import evaluate_creator_sell, evaluate_whale_sell_pressure, holder_snapshot_is_fresh
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -2341,7 +2341,7 @@ def main() -> int:
             followup_lookup_errors.append(f"{tracked['chain']}:{tracked['token_address'][:8]}… follow-up: {type(exc).__name__}: {str(exc)[:120]}")
     # Recheck recent AVE swaps for already-recommended tokens and match sellers
     # against their last complete top-holder snapshot. Incomplete feeds never alert.
-    whale_sell_monitor = {"status": "not_configured", "checked_count": 0, "alert_count": 0, "skipped_count": 0}
+    whale_sell_monitor = {"status": "not_configured", "checked_count": 0, "alert_count": 0, "skipped_count": 0, "stale_holder_snapshot_count": 0}
     if os.getenv("AVE_API_KEY", "").strip():
         try:
             whale_limit = max(1, min(10, int(os.getenv("AVE_WHALE_SELL_MONITOR_LIMIT", "5"))))
@@ -2362,8 +2362,9 @@ def main() -> int:
             permissions = review.get("permissions") if isinstance(review.get("permissions"), dict) else {}
             top_holders = permissions.get("ave_top_holders")
             holder_complete = permissions.get("ave_holder_distribution_status") == "complete"
-            pair_address = market_row.get("pair_address") or market_row.get("pair")
-            if not pair_address or not holder_complete or not isinstance(top_holders, list) or len(top_holders) < 10:
+            holder_fresh = holder_snapshot_is_fresh(review.get("checked_at"), now_unix)
+            pair_address = market_row.get("pair_address") or market_row.get("pair") or tracked.get("pool_address")
+            if not pair_address:
                 whale_sell_monitor["skipped_count"] += 1
                 continue
             try:
@@ -2371,21 +2372,40 @@ def main() -> int:
                     str(pair_address), str(tracked.get("chain") or ""), str(tracked.get("token_address") or ""),
                     from_time=max(1, now_unix - 300), to_time=now_unix, limit=300,
                 )
-                evaluation = evaluate_whale_sell_pressure(
-                    trades, top_holders, chain=str(tracked.get("chain") or ""),
-                    liquidity_usd=market_row.get("liquidity_usd") or tracked.get("current_liquidity_usd"),
-                    feed_complete=feed.get("complete") is True,
-                    holder_snapshot_complete=holder_complete,
-                )
+                feed_complete = feed.get("complete") is True
                 whale_sell_monitor["checked_count"] += 1
-                if evaluation.get("alert"):
-                    market_row["ave_whale_sell_alert_reasons"] = list(evaluation.get("reasons") or [])
-                    market_row["ave_whale_sell_alert_details"] = {
-                        "matched_seller_count": evaluation.get("matched_seller_count"),
-                        "sell_volume_usd": evaluation.get("sell_volume_usd"),
+                creator_result = evaluate_creator_sell(
+                    trades, tracked.get("creator_address"), chain=str(tracked.get("chain") or ""),
+                    feed_complete=feed_complete,
+                )
+                if creator_result.get("alert"):
+                    market_row["creator_sell_alert_reasons"] = list(creator_result.get("reasons") or [])
+                    market_row["creator_sell_this_run"] = True
+                    market_row["creator_sell_alert_details"] = {
+                        "sell_transactions": creator_result.get("sell_transactions"),
+                        "sell_volume_usd": creator_result.get("sell_volume_usd"),
                         "feed": feed,
                     }
                     whale_sell_monitor["alert_count"] += 1
+                if not holder_fresh:
+                    whale_sell_monitor["stale_holder_snapshot_count"] += 1
+                elif holder_complete and isinstance(top_holders, list) and len(top_holders) >= 10:
+                    evaluation = evaluate_whale_sell_pressure(
+                        trades, top_holders, chain=str(tracked.get("chain") or ""),
+                        liquidity_usd=market_row.get("liquidity_usd") or tracked.get("current_liquidity_usd"),
+                        feed_complete=feed_complete,
+                        holder_snapshot_complete=holder_complete,
+                    )
+                    if evaluation.get("alert"):
+                        market_row["ave_whale_sell_alert_reasons"] = list(evaluation.get("reasons") or [])
+                        market_row["ave_whale_sell_alert_details"] = {
+                            "matched_seller_count": evaluation.get("matched_seller_count"),
+                            "sell_volume_usd": evaluation.get("sell_volume_usd"),
+                            "feed": feed,
+                        }
+                        whale_sell_monitor["alert_count"] += 1
+                else:
+                    whale_sell_monitor["skipped_count"] += 1
             except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError, KeyError, TypeError) as exc:
                 whale_sell_monitor["skipped_count"] += 1
                 followup_lookup_errors.append(

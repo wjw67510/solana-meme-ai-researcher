@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 from meme_researcher.recommendation_tracker import update_recommendation_tracker
-from meme_researcher.whale_monitor import evaluate_whale_sell_pressure
+from meme_researcher.whale_monitor import evaluate_whale_sell_pressure, holder_snapshot_is_fresh
 
 
 class WhaleSellMonitorTests(unittest.TestCase):
@@ -92,3 +92,34 @@ class WhaleSellMonitorTests(unittest.TestCase):
             row = result["records"][0]
             self.assertTrue(row["security_alert_pending"])
             self.assertTrue(any("前3大持有人出现链上卖出" in reason for reason in row["security_alert_pending_reasons"]))
+
+    def test_holder_snapshot_freshness_rejects_stale_missing_and_future_data(self):
+        now = 1796860800
+        self.assertTrue(holder_snapshot_is_fresh("2026-12-09T23:55:00+00:00", now))
+        self.assertFalse(holder_snapshot_is_fresh("2026-12-09T23:40:00+00:00", now))
+        self.assertFalse(holder_snapshot_is_fresh(None, now))
+        self.assertFalse(holder_snapshot_is_fresh("not-a-date", now))
+        self.assertFalse(holder_snapshot_is_fresh("2026-12-10T01:00:00+00:00", now))
+
+    def test_creator_sell_requires_complete_feed_and_exact_wallet_match(self):
+        from meme_researcher.whale_monitor import evaluate_creator_sell
+        trades = [
+            {"side": "sell", "wallet_address": "0x" + "a" * 40, "volume_usd": 1200, "tx_hash": "tx-a"},
+            {"side": "sell", "wallet_address": "0X" + "A" * 40, "volume_usd": 1200, "tx_hash": "tx-a"},
+            {"side": "buy", "wallet_address": "0x" + "a" * 40, "volume_usd": 900, "tx_hash": "tx-b"},
+            {"side": "sell", "wallet_address": "0x" + "b" * 40, "volume_usd": 5000, "tx_hash": "tx-c"},
+        ]
+        result = evaluate_creator_sell(
+            trades, "0x" + "A" * 40, chain="base", feed_complete=True,
+        )
+        self.assertTrue(result["alert"])
+        self.assertEqual(result["sell_transactions"], 1)
+        self.assertEqual(result["sell_volume_usd"], 1200)
+        incomplete = evaluate_creator_sell(
+            trades, "0x" + "a" * 40, chain="base", feed_complete=False,
+        )
+        self.assertFalse(incomplete["alert"])
+        unknown = evaluate_creator_sell(
+            trades, None, chain="base", feed_complete=True,
+        )
+        self.assertEqual(unknown["status"], "creator_wallet_unknown")

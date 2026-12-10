@@ -621,6 +621,9 @@ def update_recommendation_tracker(
         item["security_new_risk_flags"] = []
         item["liquidity_alert_this_run"] = False
         item["liquidity_alert_reason"] = None
+        item["creator_sell_this_run"] = False
+        item["creator_sell_alert_reasons"] = []
+        item["top_holder_exit_this_run"] = False
         item["liquidity_interval_change_pct"] = None
         item["liquidity_interval_minutes"] = None
         item["security_review_checked_this_run"] = False
@@ -630,11 +633,34 @@ def update_recommendation_tracker(
                 if isinstance(item.get("security_review"), dict) else "尚无有效安全基线"
             )
         if row is not None:
+            if row.get("creator_address"):
+                item["creator_address"] = row.get("creator_address")
+            if row.get("pair_address") or row.get("pair"):
+                item["pool_address"] = row.get("pair_address") or row.get("pair")
+            creator_reasons = [
+                str(value) for value in (row.get("creator_sell_alert_reasons") or [])
+                if isinstance(value, str) and value.strip()
+            ]
+            if creator_reasons:
+                item["creator_sell_this_run"] = True
+                item["creator_sell_alert_reasons"] = creator_reasons
+                item["security_alert_this_run"] = True
+                item["security_alert_reasons"] = list(dict.fromkeys(
+                    list(item.get("security_alert_reasons") or []) + creator_reasons
+                ))
+                pending_reasons = {
+                    value for value in (item.get("security_alert_pending_reasons") or [])
+                    if isinstance(value, str) and value
+                }
+                pending_reasons.update(creator_reasons)
+                item["security_alert_pending_reasons"] = sorted(pending_reasons)
+                item["security_alert_pending"] = True
             whale_reasons = [
                 str(value) for value in (row.get("ave_whale_sell_alert_reasons") or [])
                 if isinstance(value, str) and value.strip()
             ]
             if whale_reasons:
+                item["top_holder_exit_this_run"] = True
                 item["security_alert_this_run"] = True
                 item["security_alert_reasons"] = list(dict.fromkeys(
                     list(item.get("security_alert_reasons") or []) + whale_reasons
@@ -829,7 +855,10 @@ def update_recommendation_tracker(
                 item["security_review_status"] = "本轮已取得新安全复核"
                 item["security_new_risk_flags"] = new_flags
                 item["security_alert_reasons"] = alert_reasons
-                item["security_alert_this_run"] = bool(alert_reasons)
+                item["top_holder_exit_this_run"] = item.get("top_holder_exit_this_run") is True or any(
+                    "大户" in reason or "前十经济持有人集中度" in reason for reason in alert_reasons
+                )
+                item["security_alert_this_run"] = bool(alert_reasons) or item.get("creator_sell_this_run") is True
                 pending_reasons = set(item.get("security_alert_pending_reasons") or [])
                 pending_reasons.update(alert_reasons)
                 pending_observed_risks = set(item.get("security_alert_pending_observed_risks") or [])
@@ -1011,6 +1040,8 @@ def update_recommendation_tracker(
             "token_address": str(address),
             "token_symbol": candidate.get("token_symbol"),
             "token_name": candidate.get("token_name"),
+            "creator_address": candidate.get("creator_address"),
+            "pool_address": candidate.get("pair_address") or candidate.get("pair"),
             "recommended_at": timestamp,
             "entry_price_usd": price if price is not None and price > 0 else None,
             "entry_liquidity_usd": liquidity if liquidity is not None and liquidity >= 0 else None,

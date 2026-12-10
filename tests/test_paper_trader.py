@@ -214,5 +214,81 @@ class PaperTraderTests(unittest.TestCase):
             self.assertEqual(trade["exit_reason"], "触发盈利保护移动止损")
 
 
+    def test_pending_risk_exit_cannot_be_cancelled_by_later_clean_scan(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "tracker.json"
+            path.write_text(json.dumps({"recommendations": [{
+                "chain": "solana", "token_address": "MintPendingDurable",
+                "current_price_usd": 0.001, "current_liquidity_usd": 50000,
+            }]}), encoding="utf-8")
+            apply_paper_trades(path, [ready_candidate() | {"token_address": "MintPendingDurable"}],
+                               "2026-12-10T00:00:00+00:00")
+            state = json.loads(path.read_text(encoding="utf-8"))
+            row = state["recommendations"][0]
+            row["security_alert_pending"] = True
+            row["current_price_usd"] = None
+            row["price_checked_this_run"] = False
+            path.write_text(json.dumps(state), encoding="utf-8")
+            pending = apply_paper_trades(path, [], "2026-12-10T00:01:00+00:00")
+            trade = pending["records"][0]["paper_trade"]
+            self.assertEqual(trade["status"], "RISK_EXIT_PENDING")
+            self.assertEqual(trade["risk_exit_reason"], "合约/安全风险警报")
+            state = json.loads(path.read_text(encoding="utf-8"))
+            row = state["recommendations"][0]
+            row["security_alert_pending"] = False
+            row["security_alert_this_run"] = False
+            row["current_price_usd"] = 0.0008
+            row["price_checked_this_run"] = True
+            path.write_text(json.dumps(state), encoding="utf-8")
+            closed = apply_paper_trades(path, [], "2026-12-10T00:02:00+00:00")
+            trade = closed["records"][0]["paper_trade"]
+            self.assertEqual(trade["status"], "CLOSED")
+            self.assertEqual(trade["exit_reason"], "合约/安全风险警报")
+
+    def test_trade_records_pool_identity_and_favorable_adverse_excursions(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "tracker.json"
+            path.write_text(json.dumps({"recommendations": [{
+                "chain": "solana", "token_address": "MintTelemetry",
+                "current_price_usd": 0.001, "current_liquidity_usd": 50000,
+            }]}), encoding="utf-8")
+            candidate = ready_candidate() | {"token_address": "MintTelemetry", "pair_address": "PoolOne"}
+            first = apply_paper_trades(path, [candidate], "2026-12-10T00:00:00+00:00")
+            trade = first["records"][0]["paper_trade"]
+            self.assertIn("PoolOne", trade["trade_id"])
+            state = json.loads(path.read_text(encoding="utf-8"))
+            state["recommendations"][0]["current_price_usd"] = 0.0012
+            state["recommendations"][0]["price_checked_this_run"] = True
+            path.write_text(json.dumps(state), encoding="utf-8")
+            second = apply_paper_trades(path, [], "2026-12-10T00:01:00+00:00")
+            trade = second["records"][0]["paper_trade"]
+            self.assertIsNotNone(trade["max_unrealized_pnl_usd"])
+            self.assertIsNotNone(trade["min_unrealized_pnl_usd"])
+            self.assertEqual(trade["last_price_checked_at"], "2026-12-10T00:01:00+00:00")
+
+
+    def test_creator_sell_has_specific_simulated_exit_reason(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "tracker.json"
+            path.write_text(json.dumps({"recommendations": [{
+                "chain": "solana", "token_address": "MintCreatorSpecific",
+                "current_price_usd": 0.001, "current_liquidity_usd": 50000,
+            }]}), encoding="utf-8")
+            candidate = ready_candidate() | {"token_address": "MintCreatorSpecific"}
+            apply_paper_trades(path, [candidate], "2026-12-10T00:00:00+00:00")
+            state = json.loads(path.read_text(encoding="utf-8"))
+            row = state["recommendations"][0]
+            row["creator_sell_this_run"] = True
+            row["security_alert_pending"] = True
+            row["security_alert_pending_reasons"] = ["已确认创建者地址卖出"]
+            row["current_price_usd"] = 0.0009
+            row["price_checked_this_run"] = True
+            path.write_text(json.dumps(state), encoding="utf-8")
+            result = apply_paper_trades(path, [], "2026-12-10T00:05:00+00:00")
+            trade = result["records"][0]["paper_trade"]
+            self.assertEqual(trade["status"], "CLOSED")
+            self.assertEqual(trade["exit_reason"], "创建者/部署者出现卖出")
+
+
 if __name__ == "__main__":
     unittest.main()
