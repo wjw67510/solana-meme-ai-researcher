@@ -442,7 +442,7 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         elif source_verified is not True:
             objections.append("安全硬拦截：EVM 合约源码验证状态未知，不能进入推荐")
 
-    fast_early_track = age is not None and 0 <= age < 2
+    fast_early_track = age is not None and 0 <= age < 0.25
     launch_wallet_track = age is not None and 0 <= age < (5 / 60)
     if age is None:
         objections.append("缺少真实交易池创建时间，不能确认是否为早期新币")
@@ -931,6 +931,10 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     turnover_accelerating = volume_acceleration is not None and volume_acceleration >= 0.50
     if fast_early_track:
         entry_momentum_confirmed = bool(early_entry_signal.get("confirmed")) and early_price_not_falling
+    elif age is not None and age <= 2:
+        # Early tokens do not need to wait for 5m/15m turnover acceleration;
+        # current price direction and strict wallet-flow evidence are enough.
+        entry_momentum_confirmed = short_price_rising and short.get("positive") is True
     else:
         entry_momentum_confirmed = short_price_rising and turnover_accelerating
     entry_momentum_blockers = []
@@ -946,7 +950,7 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
             entry_momentum_blockers.append("短线价格方向数据缺失")
         elif short_price_change <= 0:
             entry_momentum_blockers.append("短线价格尚未持续向上")
-        if not turnover_accelerating:
+        if not turnover_accelerating and (age is None or age > 2):
             entry_momentum_blockers.append("近5分钟成交额占近15分钟比例尚未达到50%，较长期池暂不确认入场")
 
     early_age_ready = age is not None and age >= (1 / 60)
@@ -971,6 +975,8 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         buyer_action_reason = (
             "安全硬门槛通过 + " + str(early_entry_signal.get("window")) + "真实独立钱包净买盘成立；不等5分钟/15分钟涨幅或成交额堆高，仍需控制仓位和滑点"
             if fast_early_track else
+            "安全检查通过 + 当前独立买家持续买入 + 短线价格向上；不等待成交额堆高"
+            if age is not None and age <= 2 else
             "安全检查通过 + 独立买家持续买入 + 短线价格上涨 + 成交额加速"
         )
     elif passed:
