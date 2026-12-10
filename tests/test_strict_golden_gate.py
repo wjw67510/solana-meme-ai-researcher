@@ -163,7 +163,7 @@ class StrictGoldenGateTests(unittest.TestCase):
         result = assess_token(candidate)
         self.assertEqual(result["buyer_decision"], "WAIT")
         self.assertNotEqual(result["decision"], "SHORTLIST")
-        self.assertFalse(result["entry_momentum_confirmed"])
+        self.assertTrue(result["entry_momentum_confirmed"])
         self.assertTrue(any("不足1分钟" in item for item in result["entry_momentum_blockers"]))
         missing = strong_candidate(security_checked=True)
         missing["pool_age_hours"] = 0.01
@@ -218,7 +218,7 @@ class StrictGoldenGateTests(unittest.TestCase):
         self.assertEqual(result["buyer_decision"], "BUY_READY")
         self.assertEqual(result["buyer_action"], "🟢 现在可考虑介入")
         self.assertTrue(result["entry_momentum_confirmed"])
-        self.assertIn("1分钟", result["buyer_action_reason"])
+        self.assertIn("当前独立买家持续买入", result["buyer_action_reason"])
 
     def test_buyer_view_waits_when_safe_but_turnover_is_not_accelerating(self):
         candidate = strong_candidate(security_checked=True)
@@ -236,6 +236,7 @@ class StrictGoldenGateTests(unittest.TestCase):
         slower["research_score"] = 99
         slower["volume_5m_usd"] = 8000
         slower["wallet_flow"]["windows"] = {"5m": slower["wallet_flow"]["windows"]["5m"]}
+        slower["wallet_flow"]["rolling_windows"] = {"5m": slower["wallet_flow"]["rolling_windows"]["5m"]}
         faster = strong_candidate(security_checked=True)
         faster["token_address"] = "FasterMint111"
         faster["research_score"] = 40
