@@ -245,6 +245,16 @@ class StrictGoldenGateTests(unittest.TestCase):
         self.assertEqual(summary["top_candidates"][0]["token_address"], "FasterMint111")
         self.assertEqual(summary["top_candidates"][0]["early_entry_signal"]["window"], "1分钟")
 
+    def test_early_wallet_signal_without_current_upward_price_stays_wait(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["pool_age_hours"] = 0.1
+        candidate.pop("price_change_5m_pct", None)
+        candidate.pop("price_change_15m_pct", None)
+        result = assess_token(candidate)
+        self.assertEqual(result["buyer_decision"], "WAIT")
+        self.assertFalse(result["entry_momentum_confirmed"])
+        self.assertTrue(any("价格尚未明确向上" in item for item in result["entry_momentum_blockers"]))
+
     def test_buyer_view_never_overrides_security_blockers(self):
         candidate = strong_candidate(security_checked=False)
         result = assess_token(candidate)
