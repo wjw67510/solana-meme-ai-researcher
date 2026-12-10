@@ -59,7 +59,7 @@ def format_launch_event(event: dict[str, Any]) -> tuple[str, str] | None:
 
 
 def record_trade_event(state: dict[str, Any], event: dict[str, Any], now: float | None = None) -> tuple[str, str] | None:
-    """Track five-minute buy activity and alert after 3 buys from 2 distinct wallets."""
+    """Alert on the first two observed buys from two distinct wallets within five minutes."""
     kind = str(event.get("type") or "").lower()
     launchpad = str(event.get("launchpad") or event.get("protocol") or "").upper()
     if kind not in {"buy", "sell"} or launchpad not in {"FLAP", "FOURMEME"}:
@@ -93,7 +93,7 @@ def record_trade_event(state: dict[str, Any], event: dict[str, Any], now: float 
     token_state["name"] = str(event.get("name") or token_state["name"])
     buys = [item for item in token_state["events"] if item["type"] == "buy"]
     buyers = {item["trader"] for item in buys}
-    if len(buys) < 3 or len(buyers) < 2 or (float(token_state.get("last_alert") or 0) > 0 and current - float(token_state.get("last_alert") or 0) < 1800):
+    if len(buys) < 2 or len(buyers) < 2 or (float(token_state.get("last_alert") or 0) > 0 and current - float(token_state.get("last_alert") or 0) < 1800):
         return None
     # Do not start the cooldown until both Telegram messages are acknowledged.
     # A timeout or partial delivery must remain retryable on the next stream run.
@@ -102,7 +102,7 @@ def record_trade_event(state: dict[str, Any], event: dict[str, Any], now: float 
     detail = "\n".join([
         "🔥 Flap / four.meme 早期买盘异动",
         "$" + token_state["symbol"] + f"（{token_state['name']}）｜{launchpad}",
-        "最近5分钟：至少3笔买入、至少2个不同买家",
+        "最近5分钟：至少2笔买入、至少2个不同买家（首次买盘迹象）",
         f"买入笔数：{len(buys)}｜独立买家：{len(buyers)}",
         f"行情图：{chart}",
         f"链上查询：{explorer}",
