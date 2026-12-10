@@ -872,6 +872,19 @@ class RadarDataQualityGateTests(unittest.TestCase):
                 self.assertEqual(result["status"], "no_new_signal")
                 mocked.assert_not_called()
 
+    def test_rejected_early_wallet_window_cannot_fall_back_to_looser_aggregate(self):
+        row = {**self._base(), "pool_age_hours": 0.08, "token_age_hours": 0.08}
+        row["wallet_flow"] = {"windows": {"5m": {
+            "independent_buyers": 8, "buy_transactions": 9, "sell_transactions": 3,
+            "buy_sell_amount_ratio": 0.62,
+        }}}
+        # The row-level aggregate looks positive; the more specific verified
+        # swap window is sell-dominated and must win.
+        row.update({"buyers_5m": 20, "buys_5m": 30, "sells_5m": 2})
+        result, mocked = self._send(row)
+        self.assertEqual(result["status"], "no_new_signal")
+        mocked.assert_not_called()
+
     def test_radar_rejects_whale_dominated_buy_amount_concentration(self):
         row = {**self._base(), "pool_age_hours": 0.08, "token_age_hours": 0.08}
         row["wallet_flow"] = {"windows": {"5m": {
