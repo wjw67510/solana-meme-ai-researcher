@@ -115,25 +115,25 @@ jobs:
           fi
           echo "checkpoint_ready=true" >> "$GITHUB_OUTPUT"
       - name: Live smoke-test Genius.fun BNB factory scanner
-        if: github.ref == 'refs/heads/feature/strict-golden-only-alerts'
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
         env:
           GENIUS_STATE_PATH: data/genius_launch_events.json
           BSC_RPC_HTTP: https://bsc-rpc.publicnode.com
         run: python -m meme_researcher.genius_launch_stream
       - name: Live smoke-test Zora Base factory scanner
-        if: github.ref == 'refs/heads/feature/strict-golden-only-alerts'
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
         env:
           ZORA_STATE_PATH: data/zora_launch_events.json
           BASE_RPC_HTTP: https://base-rpc.publicnode.com
         run: python -m meme_researcher.zora_launch_stream
       - name: Live smoke-test Four.Meme BNB event scanner
-        if: github.ref == 'refs/heads/feature/strict-golden-only-alerts'
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
         env:
           FOUR_MEME_STATE_PATH: data/fourmeme_launch_events.json
           BSC_RPC_HTTP: https://bsc-rpc.publicnode.com
         run: python -m meme_researcher.fourmeme_launch_stream
       - name: Live smoke-test Solana launchpad stream
-        if: github.ref == 'refs/heads/feature/strict-golden-only-alerts'
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
         env:
           SOLANA_LAUNCH_STREAM_SECONDS: "30"
           SOLANA_LAUNCH_STATE: data/solana_launch_events.json
