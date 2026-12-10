@@ -77,12 +77,33 @@ class PaperTraderTests(unittest.TestCase):
             trade = first["records"][0]["paper_trade"]
             state = json.loads(path.read_text(encoding="utf-8"))
             state["recommendations"][0]["current_price_usd"] = trade["target_price_usd"] * 1.01
+            state["recommendations"][0]["price_checked_this_run"] = True
             path.write_text(json.dumps(state), encoding="utf-8")
             second = apply_paper_trades(path, [], "2026-12-10T00:05:00+00:00")
             closed = second["records"][0]["paper_trade"]
             self.assertEqual(closed["status"], "CLOSED")
             self.assertEqual(closed["exit_reason"], "达到目标利润")
             self.assertGreaterEqual(closed["realized_pnl_usd"], 1000)
+
+    def test_stale_price_cannot_trigger_target_or_fake_virtual_profit(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "tracker.json"
+            path.write_text(json.dumps({"recommendations": [{
+                "chain": "solana", "token_address": "MintPaper",
+                "token_symbol": "PAPER", "current_price_usd": 0.001,
+                "current_liquidity_usd": 50000, "recommendation_revoked": False,
+            }]}), encoding="utf-8")
+            first = apply_paper_trades(path, [ready_candidate()])
+            trade = first["records"][0]["paper_trade"]
+            prior_pnl = trade["unrealized_pnl_usd"]
+            state = json.loads(path.read_text(encoding="utf-8"))
+            state["recommendations"][0]["current_price_usd"] = trade["target_price_usd"] * 2
+            state["recommendations"][0]["price_checked_this_run"] = False
+            path.write_text(json.dumps(state), encoding="utf-8")
+            result = apply_paper_trades(path, [], "2026-12-10T00:05:00+00:00")
+            row = result["records"][0]
+            self.assertEqual(row["paper_trade"]["status"], "OPEN")
+            self.assertEqual(row["paper_trade"]["unrealized_pnl_usd"], prior_pnl)
 
     def test_security_alert_forces_virtual_risk_exit(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -96,6 +117,7 @@ class PaperTraderTests(unittest.TestCase):
             state = json.loads(path.read_text(encoding="utf-8"))
             state["recommendations"][0]["security_alert_pending"] = True
             state["recommendations"][0]["current_price_usd"] = 0.0009
+            state["recommendations"][0]["price_checked_this_run"] = True
             path.write_text(json.dumps(state), encoding="utf-8")
             result = apply_paper_trades(path, [], "2026-12-10T00:05:00+00:00")
             trade = result["records"][0]["paper_trade"]
@@ -121,6 +143,7 @@ class PaperTraderTests(unittest.TestCase):
             self.assertEqual(pending["records"][0]["paper_trade"]["status"], "RISK_EXIT_PENDING")
             state = json.loads(path.read_text(encoding="utf-8"))
             state["recommendations"][0]["current_price_usd"] = 0.0008
+            state["recommendations"][0]["price_checked_this_run"] = True
             path.write_text(json.dumps(state), encoding="utf-8")
             closed = apply_paper_trades(path, [], "2026-12-10T00:10:00+00:00")
             self.assertEqual(closed["records"][0]["paper_trade"]["status"], "CLOSED")
