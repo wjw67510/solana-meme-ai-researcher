@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from datetime import datetime, timezone
 from typing import Any
 
 
@@ -19,6 +20,20 @@ def _wallet_key(chain: str, address: Any) -> str:
     if chain in {"bsc", "base", "ethereum"} and value[:2].lower() == "0x":
         return value.lower()
     return value
+
+
+def holder_snapshot_is_fresh(checked_at: Any, now_unix: int, max_age_seconds: int = 900) -> bool:
+    """Only compare recent swaps with a holder snapshot no older than 15 minutes."""
+    if not isinstance(checked_at, str) or not checked_at.strip():
+        return False
+    try:
+        checked = datetime.fromisoformat(checked_at.replace("Z", "+00:00"))
+        if checked.tzinfo is None:
+            checked = checked.replace(tzinfo=timezone.utc)
+        age = float(now_unix) - checked.astimezone(timezone.utc).timestamp()
+    except (TypeError, ValueError, OverflowError):
+        return False
+    return -60 <= age <= max(1, int(max_age_seconds))
 
 
 def evaluate_whale_sell_pressure(
