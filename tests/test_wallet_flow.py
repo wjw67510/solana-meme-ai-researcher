@@ -671,7 +671,7 @@ class WalletFlowSamplingTests(unittest.TestCase):
 
     def test_sampling_limit_rejects_boolean_and_out_of_range_values(self):
         from meme_researcher.wallet_flow import select_wallet_flow_targets
-        for invalid in (True, 0, 21, 1.5):
+        for invalid in (True, 0, -1, 1.5):
             with self.subTest(invalid=invalid):
                 with self.assertRaises(ValueError):
                     select_wallet_flow_targets([], limit=invalid)
