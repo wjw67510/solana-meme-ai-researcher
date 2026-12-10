@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from meme_researcher.identity import token_identity
+from meme_researcher.identity import normalize_chain_address, token_identity
 
 
 def _atomic_write_json(path: Path, value: dict[str, Any]) -> None:
@@ -588,13 +588,13 @@ def update_recommendation_tracker(
         if isinstance(saved, dict) and saved.get("recommendation_revoked") is True:
             revoked_identities.add(token_identity(saved.get("chain"), saved.get("token_address")))
 
-    market: dict[str, dict[str, Any]] = {}
+    market: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for row in current_rows or []:
         if not isinstance(row, dict):
             continue
         chain, address = row.get("chain"), row.get("token_address")
         if chain and address:
-            market[token_identity(chain, address)] = row
+            market.setdefault(token_identity(chain, address), []).append(row)
 
     checked = 0
     attempted = set(attempted_identities or [])
@@ -608,7 +608,23 @@ def update_recommendation_tracker(
         item["checked_this_run"] = False
         item["price_checked_this_run"] = False
         identity = token_identity(item.get("chain"), item.get("token_address"))
-        row = market.get(identity)
+        pool_rows = market.get(identity, [])
+        stored_pool = str(item.get("pool_address") or item.get("pair_address") or "").strip()
+        if stored_pool:
+            normalized_pool = normalize_chain_address(identity[0], stored_pool)
+            row = next((
+                candidate for candidate in pool_rows
+                if str(candidate.get("pair_address") or candidate.get("pair") or candidate.get("pool_address") or "").strip()
+                and normalize_chain_address(
+                    identity[0],
+                    candidate.get("pair_address") or candidate.get("pair") or candidate.get("pool_address"),
+                ) == normalized_pool
+            ), None)
+        else:
+            # Legacy token-only records are safe to refresh only when this scan
+            # has exactly one pool for the mint. Ambiguous pools must not lend
+            # each other's price, security, creator-sell or whale evidence.
+            row = pool_rows[0] if len(pool_rows) == 1 else None
         item["attempted_this_run"] = row is not None or identity in attempted
         if item["attempted_this_run"]:
             item["last_attempt_at"] = timestamp
