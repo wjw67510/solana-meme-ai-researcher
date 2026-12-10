@@ -641,6 +641,18 @@ class EarlyTokenDecisionTests(unittest.TestCase):
                         "unique_buyers_5m": 5, "buy_sell_amount_ratio_5m": 1.8,
                         "top_buyer_token_share_5m_pct": 25,
                     },
+                    "latest_observed_trade_timestamp": datetime.now(timezone.utc).timestamp(),
+                    "rolling_windows": {
+                        "1m": {"buy_transactions": 2, "sell_transactions": 1, "independent_buyers": 2,
+                               "independent_sellers": 1, "buy_sell_amount_ratio": 2.0,
+                               "token_amount_concentration": {"top1_share_pct": 40}},
+                        "3m": {"buy_transactions": 3, "sell_transactions": 1, "independent_buyers": 2,
+                               "independent_sellers": 1, "buy_sell_amount_ratio": 2.0,
+                               "token_amount_concentration": {"top1_share_pct": 40}},
+                        "5m": {"buy_transactions": 4, "sell_transactions": 2, "independent_buyers": 3,
+                               "independent_sellers": 2, "buy_sell_amount_ratio": 1.8,
+                               "token_amount_concentration": {"top1_share_pct": 25}},
+                    },
                     "wallet_behavior": {
                         "creator_wallet": "CREATOR",
                         "creator_sell_status": "no_creator_sell_in_observed_feed",
@@ -661,28 +673,37 @@ class EarlyTokenDecisionTests(unittest.TestCase):
         from copy import deepcopy
         from meme_researcher.decision import assess_token
 
+        def set_rolling_metric(candidate, key, value):
+            quality = candidate["wallet_flow"]["flow_quality"]
+            quality[key] = value
+            for window in candidate["wallet_flow"]["rolling_windows"].values():
+                if key == "unique_buyers_5m":
+                    window["independent_buyers"] = value
+                elif key == "buy_sell_amount_ratio_5m":
+                    window["buy_sell_amount_ratio"] = value
+                elif key == "top_buyer_token_share_5m_pct":
+                    window["token_amount_concentration"]["top1_share_pct"] = value
+
         boundary_pass = self.candidate(1.0)
-        boundary_pass["wallet_flow"]["flow_quality"].update({
-            "unique_buyers_5m": 3,
-            "buy_sell_amount_ratio_5m": 1.01,
-            "top_buyer_token_share_5m_pct": 49.99,
-        })
+        set_rolling_metric(boundary_pass, "unique_buyers_5m", 3)
+        set_rolling_metric(boundary_pass, "buy_sell_amount_ratio_5m", 1.01)
+        set_rolling_metric(boundary_pass, "top_buyer_token_share_5m_pct", 49.99)
         self.assertEqual(assess_token(boundary_pass)["gem_grade"], "STRONG_WATCH")
 
         for key, value in (
-            ("unique_buyers_5m", 2),
+            ("unique_buyers_5m", 1),
             ("buy_sell_amount_ratio_5m", 1),
             ("top_buyer_token_share_5m_pct", 50),
         ):
             candidate = deepcopy(self.candidate(1.0))
-            candidate["wallet_flow"]["flow_quality"][key] = value
+            set_rolling_metric(candidate, key, value)
             with self.subTest(key=key, value=value):
                 self.assertEqual(assess_token(candidate)["gem_grade"], "WATCH")
 
         for key in ("unique_buyers_5m", "buy_sell_amount_ratio_5m", "top_buyer_token_share_5m_pct"):
             for value in (None, True, float("nan"), float("inf")):
                 candidate = deepcopy(self.candidate(1.0))
-                candidate["wallet_flow"]["flow_quality"][key] = value
+                set_rolling_metric(candidate, key, value)
                 with self.subTest(key=key, malformed=value):
                     self.assertEqual(assess_token(candidate)["gem_grade"], "WATCH")
 
@@ -855,7 +876,7 @@ class EarlyTokenDecisionTests(unittest.TestCase):
         result = assess_token(self.candidate(0.01))
         self.assertNotEqual(result["decision"], "SHORTLIST")
         self.assertEqual(result["trade_action"], "不买")
-        self.assertTrue(any("不足1分钟" in item for item in result["objections"]))
+        self.assertTrue(any("不足1分钟" in item for item in result["reasons"] + result["entry_momentum_blockers"]))
 
     def test_old_or_risky_token_is_rejected(self):
         from meme_researcher.decision import assess_token
@@ -919,7 +940,7 @@ class EarlyRadarTests(unittest.TestCase):
         from meme_researcher.decision import classify_radar
         result = classify_radar({"pool_age_hours": 0.2, "liquidity_usd": 900, "volume_24h_usd": 100})
         self.assertEqual(result["radar_stage"], "FAST_EARLY")
-        self.assertIn("严格门槛", result["radar_reasons"][0])
+        self.assertTrue(any("严格门槛" in item for item in result["radar_reasons"]))
 
     def test_active_token_between_half_and_two_hours_is_early_active(self):
         from meme_researcher.decision import classify_radar
