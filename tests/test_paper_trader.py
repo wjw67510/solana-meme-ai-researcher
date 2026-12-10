@@ -95,6 +95,7 @@ class PaperTraderTests(unittest.TestCase):
             }]}), encoding="utf-8")
             first = apply_paper_trades(path, [ready_candidate()])
             trade = first["records"][0]["paper_trade"]
+            prior_pnl = trade["unrealized_pnl_usd"]
             state = json.loads(path.read_text(encoding="utf-8"))
             state["recommendations"][0]["current_price_usd"] = trade["target_price_usd"] * 2
             state["recommendations"][0]["price_checked_this_run"] = False
@@ -102,7 +103,7 @@ class PaperTraderTests(unittest.TestCase):
             result = apply_paper_trades(path, [], "2026-12-10T00:05:00+00:00")
             row = result["records"][0]
             self.assertEqual(row["paper_trade"]["status"], "OPEN")
-            self.assertIsNone(row["paper_trade"]["unrealized_pnl_usd"])
+            self.assertEqual(row["paper_trade"]["unrealized_pnl_usd"], prior_pnl)
 
     def test_security_alert_forces_virtual_risk_exit(self):
         with tempfile.TemporaryDirectory() as folder:
