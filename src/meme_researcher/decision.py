@@ -447,10 +447,13 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     if age is None:
         objections.append("缺少真实交易池创建时间，不能确认是否为早期新币")
     elif age < 0.25:
-        reasons.append(f"真实交易池年龄约{age * 60:.1f}分钟，进入0至15分钟最早期筛选")
+        if age < (1 / 60):
+            reasons.append("交易池不足1分钟，进入极速安全预检；先发观察信号，不提前给买入就绪判断")
+        else:
+            reasons.append(f"真实交易池年龄约{age * 60:.1f}分钟，进入1至15分钟极速早期筛选")
         points += 22
     elif age <= 2:
-        reasons.append(f"真实交易池年龄约{age:.2f}小时，仍处于2小时早期发现窗口")
+        reasons.append(f"真实交易池年龄约{age:.2f}小时，使用当前滚动钱包成交进行早期发现")
         points += 20 if age <= 0.5 else 16 if age <= 1 else 12
     else:
         objections.append(f"交易池已创建{age:.1f}小时，超过2小时早期推荐窗口")
@@ -1253,21 +1256,21 @@ def classify_radar(x: dict[str, Any]) -> dict[str, Any]:
                 ]
         else:
             current_short = _short_window_signal(x)
-            if (
-                current_short.get("positive") is True
-                and (current_short.get("buyers") or 0) >= 2
-                and (current_short.get("buy_pressure_pct") or 0) >= 60
-            ):
-                stage, label = "CURRENT_5M_ENTRY_SIGNAL", "当前滚动买盘出现（进入安全复核）"
+            if early_entry_signal.get("confirmed"):
+                stage, label = "CURRENT_5M_ENTRY_SIGNAL", "当前滚动独立钱包买盘出现（进入安全复核）"
                 reasons = [
-                    f"当前{current_short.get('window')}观察到{current_short.get('buyers')}个独立买家，"
-                    f"买入占比{current_short.get('buy_pressure_pct')}%；不是发射时的旧累计数据"
+                    f"当前{early_entry_signal.get('window')}观察到{early_entry_signal.get('independent_buyers')}个独立买家，"
+                    f"买入占比{early_entry_signal.get('buy_share_pct')}%；不是发射时的旧累计数据"
                 ]
+            elif age >= 0.5 and liq >= 25000 and vol >= 10000 and buys + sells >= 80 and buys > 0 and sells > 0:
+                stage, label = "EARLY_ACTIVE", "早期活跃观察（尚未形成当前独立钱包入场信号）"
+                reasons = ["当前成交活跃，但独立钱包买卖/集中度/覆盖证据尚未同时通过严格门槛"]
+            elif current_short.get("positive") is True:
+                stage, label = "FAST_EARLY", "当前短线买盘出现（等待钱包与安全复核）"
+                reasons = ["市场短线买盘有迹象，但独立钱包当前滚动窗口未完整确认；暂不作为买入推荐"]
             else:
                 stage, label = "FAST_EARLY", "早期观察（等待当前买盘）"
-                reasons = [
-                    "发射初期统计已过时，只使用当前滚动5分钟交易数据；买盘未达标时不发入场信号"
-                ]
+                reasons = ["只使用当前滚动5分钟交易数据；发射初期累计数据不再当作当前信号"]
     elif age <= 6:
         stage, label = "WATCH_ONLY", "观察区（2–6小时，不作早期推荐）"
         reasons = ["超过早期推荐窗口，只保留观察，不发送早期推荐"]
