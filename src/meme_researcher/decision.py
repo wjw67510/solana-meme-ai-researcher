@@ -935,7 +935,19 @@ def build_decisions(results: list[dict[str, Any]]) -> dict[str, Any]:
     # Strict mode: only STRONG_WATCH may enter the Telegram candidate shortlist.
     # WATCH remains visible in scan data but is never presented as a recommendation.
     picks = [item for item in eligible if item.get("gem_grade") == "STRONG_WATCH"]
-    picks.sort(key=lambda item: (item.get("gem_score", 0), item.get("research_score", 0), item.get("volume_24h_usd", 0)), reverse=True)
+    # Rank from an entry-timing perspective: accelerating real turnover and
+    # distributed short-window buyers matter more than stale 24h volume.
+    picks.sort(
+        key=lambda item: (
+            bool(item.get("entry_momentum_confirmed")),
+            item.get("volume_acceleration_ratio") or 0,
+            (item.get("short_window_signal") or {}).get("buy_pressure_pct") or 0,
+            (item.get("short_window_signal") or {}).get("buyers") or 0,
+            item.get("gem_score", 0),
+            item.get("research_score", 0),
+        ),
+        reverse=True,
+    )
     fields = (
         "chain", "token_name", "token_symbol", "token_address", "price_usd", "pool_age_hours", "security_provider",
         "trade_action", "trade_action_reason", "buyer_decision", "buyer_action",
