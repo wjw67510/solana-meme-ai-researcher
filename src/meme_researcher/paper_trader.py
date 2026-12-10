@@ -31,6 +31,10 @@ def _settings() -> dict[str, float]:
         "stop_loss_pct": setting("PAPER_TRADING_STOP_LOSS_PCT", 20.0, 1.0, 90.0),
         "fee_bps": setting("PAPER_TRADING_FEE_BPS", 100.0, 0.0, 1000.0),
         "slippage_bps": setting("PAPER_TRADING_SLIPPAGE_BPS", 200.0, 0.0, 2000.0),
+        "partial_take_profit_multiple": setting("PAPER_TRADING_PARTIAL_TP_MULTIPLE", 2.0, 1.1, 20.0),
+        "partial_take_profit_fraction": setting("PAPER_TRADING_PARTIAL_TP_FRACTION", 25.0, 5.0, 90.0),
+        "trailing_stop_pct": setting("PAPER_TRADING_TRAILING_STOP_PCT", 20.0, 5.0, 80.0),
+        "max_hold_hours": setting("PAPER_TRADING_MAX_HOLD_HOURS", 6.0, 0.25, 168.0),
     }
 
 
@@ -114,6 +118,14 @@ def _make_plan(candidate: dict[str, Any], settings: dict[str, float], timestamp:
         "estimated_fee_bps_each_side": settings["fee_bps"],
         "estimated_slippage_bps_each_side": settings["slippage_bps"],
         "token_quantity_estimate": token_quantity,
+        "remaining_token_quantity": token_quantity,
+        "partial_take_profit_done": False,
+        "partial_realized_proceeds_usd": 0.0,
+        "high_watermark_price_usd": entry,
+        "trailing_stop_price_usd": None,
+        "trailing_stop_pct": settings["trailing_stop_pct"],
+        "max_hold_hours": settings["max_hold_hours"],
+        "trade_id": str(candidate.get("chain")) + ":" + str(candidate.get("token_address")) + ":" + timestamp,
         "current_price_usd": entry,
         "current_net_equity_usd": capital * (1 - fee) * (1 - fee) / (1 + slip) * (1 - slip),
         "unrealized_pnl_usd": None,
@@ -176,10 +188,26 @@ def apply_paper_trades(
             trade["current_price_usd"] = price
             fee = float(trade.get("estimated_fee_bps_each_side") or 0) / 10_000
             slip = float(trade.get("estimated_slippage_bps_each_side") or 0) / 10_000
-            qty = _finite(trade.get("token_quantity_estimate")) or 0
-            equity = qty * price * (1 - slip) * (1 - fee)
+            qty = _finite(trade.get("remaining_token_quantity")) or _finite(trade.get("token_quantity_estimate")) or 0
+            equity = qty * price * (1 - slip) * (1 - fee) + float(trade.get("partial_realized_proceeds_usd") or 0)
             trade["current_net_equity_usd"] = round(equity, 4)
             trade["unrealized_pnl_usd"] = round(equity - float(trade["capital_usd"]), 4)
+            peak = max(_finite(trade.get("high_watermark_price_usd")) or price, price)
+            trade["high_watermark_price_usd"] = peak
+            trailing = peak * (1 - float(trade.get("trailing_stop_pct") or settings["trailing_stop_pct"]) / 100)
+            trade["trailing_stop_price_usd"] = trailing
+            if not trade.get("partial_take_profit_done") and price >= float(trade["entry_price_usd"]) * settings["partial_take_profit_multiple"]:
+                fraction = settings["partial_take_profit_fraction"] / 100
+                sell_qty = qty * fraction
+                proceeds = sell_qty * price * (1 - slip) * (1 - fee)
+                trade["partial_realized_proceeds_usd"] = round(float(trade.get("partial_realized_proceeds_usd") or 0) + proceeds, 8)
+                trade["remaining_token_quantity"] = max(0.0, qty - sell_qty)
+                trade["partial_take_profit_done"] = True
+                trade["partial_take_profit_price_usd"] = price
+                events.append({"event": "PARTIAL_TAKE_PROFIT", "chain": row.get("chain"),
+                               "token_symbol": row.get("token_symbol"), "token_address": row.get("token_address"),
+                               "sold_fraction_pct": settings["partial_take_profit_fraction"],
+                               "proceeds_usd": round(proceeds, 4), "paper_trade": dict(trade)})
         risk_reason = None
         if row.get("recommendation_revoked") is True:
             risk_reason = "系统已撤销该币推荐"
@@ -187,6 +215,10 @@ def apply_paper_trades(
             risk_reason = "合约/安全风险警报"
         elif row.get("liquidity_alert_this_run") is True:
             risk_reason = "短时间流动性骤降"
+        elif row.get("creator_sell_this_run") is True or row.get("creator_sell_detected") is True:
+            risk_reason = "创建者/部署者出现卖出"
+        elif row.get("top_holder_exit_this_run") is True or row.get("whale_exit_alert_this_run") is True:
+            risk_reason = "大户/前十大持仓出现集中退出"
         elif row.get("status") == "疑似跑路/严重崩盘":
             risk_reason = "价格严重崩盘/疑似跑路"
         if risk_reason and (price is None or price <= 0):
@@ -202,13 +234,29 @@ def apply_paper_trades(
         exit_reason = risk_reason
         if not exit_reason and price is not None and target is not None and price >= target:
             exit_reason = "达到目标利润"
+        trailing_stop = _finite(trade.get("trailing_stop_price_usd"))
+        if not exit_reason and price is not None and trailing_stop is not None and price <= trailing_stop:
+            exit_reason = "触发盈利保护移动止损"
         if not exit_reason and price is not None and stop is not None and price <= stop:
             exit_reason = "触发最大亏损止损"
+        if not exit_reason and price is not None:
+            try:
+                opened_at = datetime.fromisoformat(str(trade.get("opened_at")).replace("Z", "+00:00"))
+                now_at = datetime.fromisoformat(str(timestamp).replace("Z", "+00:00"))
+                if opened_at.tzinfo is None:
+                    opened_at = opened_at.replace(tzinfo=timezone.utc)
+                if now_at.tzinfo is None:
+                    now_at = now_at.replace(tzinfo=timezone.utc)
+                if (now_at - opened_at).total_seconds() >= float(trade.get("max_hold_hours") or settings["max_hold_hours"]) * 3600:
+                    exit_reason = "达到模拟最大持仓时限"
+            except (TypeError, ValueError, OverflowError):
+                pass
         if exit_reason and price is not None and price > 0:
             fee = float(trade.get("estimated_fee_bps_each_side") or 0) / 10_000
             slip = float(trade.get("estimated_slippage_bps_each_side") or 0) / 10_000
             qty = _finite(trade.get("token_quantity_estimate")) or 0
-            proceeds = qty * price * (1 - slip) * (1 - fee)
+            remaining_qty = _finite(trade.get("remaining_token_quantity")) or qty
+            proceeds = remaining_qty * price * (1 - slip) * (1 - fee) + float(trade.get("partial_realized_proceeds_usd") or 0)
             pnl = proceeds - float(trade.get("capital_usd") or 0)
             trade.update({
                 "status": "CLOSED",
@@ -218,6 +266,7 @@ def apply_paper_trades(
                 "exit_reason": exit_reason,
                 "closed_this_run": True,
                 "current_net_equity_usd": round(proceeds, 4),
+                "total_net_proceeds_usd": round(proceeds, 4),
                 "unrealized_pnl_usd": None,
             })
             closed += 1
