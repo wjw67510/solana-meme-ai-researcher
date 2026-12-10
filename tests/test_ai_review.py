@@ -35,7 +35,7 @@ class AIAdversarialReviewTests(unittest.TestCase):
         report = {"decision_summary": {"by_chain": {"solana": {"near_misses": rows}}}}
         selected = _candidate_rows(report)
         self.assertEqual(len(selected), 5)
-        self.assertEqual(len({row["token_address"] for row in selected}), 8)
+        self.assertEqual(len({row["token_address"] for row in selected}), 5)
 
     def test_malformed_scores_do_not_crash_candidate_sorting(self):
         self.assertEqual(_sort_number("NaN"), 0.0)
@@ -45,7 +45,7 @@ class AIAdversarialReviewTests(unittest.TestCase):
     def test_cloudflare_adapter_uses_account_model_and_extracts_response(self):
         from unittest.mock import patch
         with patch("meme_researcher.ai_review._post_json", return_value={"result": {"response": '{\"reviews\":[]}'}}) as mocked:
-            result = _call_cloudflare("token", "account", "@cf/qwen/qwen3.8-27b", "prompt")
+            result = _call_cloudflare("token", "account", "@cf/qwen/qwen3-30b-a3b-fp8", "prompt")
         self.assertEqual(result, '{\"reviews\":[]}')
         args = mocked.call_args.args
         self.assertIn("/accounts/account/ai/run/@cf/qwen/qwen3.8-27b", args[0])
