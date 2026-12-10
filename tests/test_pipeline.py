@@ -1153,7 +1153,7 @@ class AvePoolEvidenceIsolationTests(unittest.TestCase):
                 "chain": "solana",
                 "token_address": f"Mint{i}",
                 "launchpad": "Pump.fun",
-                "launchpad_created_at": now - (30 + i * 30) * 60,
+                "launchpad_created_at": now - (20 + i * 10) * 60,
                 "sources": ["Pump.fun"],
             }
             for i in range(5)
