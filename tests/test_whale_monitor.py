@@ -92,3 +92,11 @@ class WhaleSellMonitorTests(unittest.TestCase):
             row = result["records"][0]
             self.assertTrue(row["security_alert_pending"])
             self.assertTrue(any("前3大持有人出现链上卖出" in reason for reason in row["security_alert_pending_reasons"]))
+
+    def test_holder_snapshot_freshness_rejects_stale_missing_and_future_data(self):
+        now = 1796860800
+        self.assertTrue(holder_snapshot_is_fresh("2026-12-09T23:55:00+00:00", now))
+        self.assertFalse(holder_snapshot_is_fresh("2026-12-09T23:40:00+00:00", now))
+        self.assertFalse(holder_snapshot_is_fresh(None, now))
+        self.assertFalse(holder_snapshot_is_fresh("not-a-date", now))
+        self.assertFalse(holder_snapshot_is_fresh("2026-12-10T01:00:00+00:00", now))
