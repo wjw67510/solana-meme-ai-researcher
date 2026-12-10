@@ -624,7 +624,9 @@ class HistoryTests(unittest.TestCase):
 class EarlyTokenDecisionTests(unittest.TestCase):
     def candidate(self, age):
         return {"chain": "solana", "pool_age_hours": age, "liquidity_usd": 50000, "volume_24h_usd": 50000,
-                "buys_24h": 300, "sells_24h": 250, "price_change_24h_pct": 12, "risk_flags": [],
+                "volume_5m_usd": 2000, "volume_15m_usd": 3500,
+                "buys_24h": 300, "sells_24h": 250, "price_change_24h_pct": 12,
+                "price_change_5m_pct": 12, "risk_flags": [],
                 "sources": ["DexScreener", "GeckoTerminal"], "buys_5m": 6, "sells_5m": 2,
                 "buyers_5m": 5, "sellers_5m": 2,
                 "ave_risk_checked": True, "security_checked_at": datetime.now(timezone.utc).isoformat(), "ave_security_complete": True,
@@ -1145,7 +1147,7 @@ class AvePoolEvidenceIsolationTests(unittest.TestCase):
     def test_launchpad_enrichment_rotates_backlog_between_five_minute_scans(self):
         from meme_researcher.pipeline import prioritize_launchpad_enrichment
 
-        now = 1_800_000_000.0
+        now = datetime.now(timezone.utc).timestamp()
         rows = [
             {
                 "chain": "solana",
