@@ -168,7 +168,10 @@ def apply_paper_trades(
         if not isinstance(trade, dict) or trade.get("status") not in {"OPEN", "RISK_EXIT_PENDING"}:
             continue
         trade["closed_this_run"] = False
-        price = _finite(row.get("current_price_usd"))
+        candidate_price = _finite(candidate.get("price_usd")) if isinstance(candidate, dict) else None
+        price = candidate_price if candidate_price is not None and candidate_price > 0 else (
+            _finite(row.get("current_price_usd")) if row.get("price_checked_this_run") is True else None
+        )
         if price is not None and price > 0:
             trade["current_price_usd"] = price
             fee = float(trade.get("estimated_fee_bps_each_side") or 0) / 10_000
