@@ -29,6 +29,7 @@ from meme_researcher.socials import summarize_social_presence, annotate_reused_s
 from meme_researcher.x_social import collect_x_mentions, update_x_post_performance, load_x_followup_targets, load_recent_x_launch_leads
 from meme_researcher.wallets import monitor_smart_wallets, append_wallet_snapshot, compare_wallet_history
 from meme_researcher.team import run_team_review
+from meme_researcher.ai_review import run_ai_adversarial_review
 from meme_researcher.public_wallets import monitor_public_wallets, append_public_wallet_snapshot
 from meme_researcher.cross_token_wallets import record_cross_token_early_buyers, update_wallet_forward_performance, build_cross_token_association_graph, load_cross_token_wallet_history, attach_wallet_track_records
 from meme_researcher.recommendation_tracker import acknowledge_security_alerts, exclude_revoked_from_decision_summary, load_recommendation_targets, update_recommendation_tracker
@@ -2233,6 +2234,23 @@ def render_markdown(report: dict[str, Any]) -> str:
             lines.append(f"- 阻断项：{blocker}")
     for limitation in team.get("limitations", []):
         lines.append(f"- 限制：{limitation}")
+    ai_review = report.get("ai_adversarial_review") or {}
+    ai_providers = ai_review.get("providers") or {}
+    lines.extend([
+        "",
+        "## 外部 AI 反方复核（只作风险提示）",
+        "",
+        f"- 总状态：{ai_review.get('status', '未运行')}",
+        f"- 本轮复核候选：{ai_review.get('reviewed_candidate_count', 0)} 个",
+        "- 服务状态：" + "；".join(f"{name}={item.get('status', 'unknown')}" for name, item in ai_providers.items()),
+        "- 决策影响：无；AI 不能提高评分、改变推荐名单或绕过安全门槛。",
+        "",
+    ])
+    for item in (ai_review.get("candidate_summaries") or [])[:10]:
+        lines.append(
+            f"- [{item.get('chain')}] {str(item.get('token_address') or '')[:12]}…："
+            f"AI 阻断意见 {item.get('block_count', 0)}；谨慎意见 {item.get('caution_count', 0)}"
+        )
     lines.extend(["", "## Important limitations", "",
                   "- Social links are self-declared metadata; they do not prove account authenticity, active followers or genuine community engagement.",
                   "- X official API is not connected. Optional X RSS mirrors are administrator-configured; feeds may be delayed, incomplete or unavailable.",
@@ -2273,6 +2291,16 @@ def main() -> int:
         "top_candidates": top_candidates,
         "creator_history_hard_blocked_count": creator_history_blocked,
     }
+    # Review only after creator-history hard blocks and final chain decisions are applied.
+    total_shortlist = sum(int((part or {}).get("shortlist_count") or 0) for part in by_chain.values())
+    report["team_review"] = run_team_review(
+        report.get("results", []),
+        {"shortlist_count": total_shortlist},
+        report.get("historical_review") or {},
+        report.get("wallet_watch") or {},
+    )
+    # Optional model-based adversarial review; never changes deterministic decisions.
+    report["ai_adversarial_review"] = run_ai_adversarial_review(report)
     if isinstance(report.get("scan_audit"), dict):
         report["scan_audit"]["recommendation_count"] = sum(int(item.get("shortlist_count") or 0) for item in by_chain.values())
     report["candidate_rechecks"] = compare_candidate_rechecks(history_path, report.get("results", []))
@@ -2415,13 +2443,6 @@ def main() -> int:
     report["historical_review"] = review_history(history_path)
     report["golden_tracker"] = update_golden_tracker(history_path.parent / "golden_tracker.json", report.get("results", []), report.get("generated_at"))
     report["golden_tracker"]["ave_connected"] = report.get("ave_connected", False)
-    total_shortlist = sum(int((part or {}).get("shortlist_count") or 0) for part in (report.get("decision_summary", {}).get("by_chain") or {}).values())
-    report["team_review"] = run_team_review(
-        report.get("results", []),
-        {"shortlist_count": total_shortlist},
-        report["historical_review"],
-        report.get("wallet_watch") or {},
-    )
     public_wallet_watch_path = history_path.parent / "public_wallets.json"
     report["public_wallet_watch"] = monitor_public_wallets(public_wallet_watch_path, report.get("results", []))
     if report["public_wallet_watch"].get("wallet_count"):
