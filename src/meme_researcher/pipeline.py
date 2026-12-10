@@ -1661,7 +1661,13 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "ave_fallback_complete_feeds": wallet_flow_ave_fallback_successes,
         "gecko_terminal_rate_limited": gecko_trade_rate_limited,
         "pool_trade_feeds_skipped_after_rate_limit": gecko_trade_skipped_after_limit,
-        "per_chain_pool_queue_policy": "all_eligible_pools",\n        "eligible_pools_queued_by_chain": {chain: len(rows) for chain, rows in flow_candidates_by_chain.items()},\n        "scan_stage_counts_by_chain": {\n            chain: {stage: sum(1 for item in results if str(item.get("chain") or "").lower() == chain and item.get("wallet_flow_scan_stage") == stage)\n                    for stage in ("not_eligible", "eligible_for_rotation", "deferred_shared_request_budget", "trade_feed_requested", "trade_feed_checked", "trade_feed_failed")}\n            for chain in wallet_flow_scan_chains\n        },
+        "per_chain_pool_queue_policy": "all_eligible_pools",
+        "eligible_pools_queued_by_chain": {chain: len(rows) for chain, rows in flow_candidates_by_chain.items()},
+        "scan_stage_counts_by_chain": {
+            chain: {stage: sum(1 for item in results if str(item.get("chain") or "").lower() == chain and item.get("wallet_flow_scan_stage") == stage)
+                    for stage in ("not_eligible", "eligible_for_rotation", "deferred_shared_request_budget", "trade_feed_requested", "trade_feed_checked", "trade_feed_failed")}
+            for chain in wallet_flow_scan_chains
+        },
         "funding_wallets_checked": funding_wallets_checked,
         "funding_wallet_lookup_cap": funding_wallet_lookup_cap,
         "funding_wallet_diagnostics": funding_wallet_diagnostics,
