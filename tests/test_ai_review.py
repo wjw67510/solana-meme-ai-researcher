@@ -37,6 +37,20 @@ class AIAdversarialReviewTests(unittest.TestCase):
         self.assertEqual(len(selected), 5)
         self.assertEqual(len({row["token_address"] for row in selected}), 5)
 
+    def test_candidate_payload_bounds_untrusted_nested_strings(self):
+        from meme_researcher.ai_review import _compact_candidate
+        row = {
+            "chain": "solana",
+            "token_address": "Mint",
+            "token_name": "N" * 2000,
+            "ave_permissions": {"permission": "P" * 2000},
+            "wallet_flow": {"status": "observed", "wallet_behavior": {"creator_wallet": "W" * 2000}},
+        }
+        compact = _compact_candidate(row)
+        self.assertLessEqual(len(compact["token_name"]), 500)
+        self.assertLessEqual(len(compact["ave_permissions"]["permission"]), 500)
+        self.assertLessEqual(len(compact["wallet_flow"]["wallet_behavior"]["creator_wallet"]), 500)
+
     def test_malformed_scores_do_not_crash_candidate_sorting(self):
         self.assertEqual(_sort_number("NaN"), 0.0)
         self.assertEqual(_sort_number("not-a-number"), 0.0)
