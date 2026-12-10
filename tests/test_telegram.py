@@ -932,11 +932,18 @@ class RadarIntegratedFlowQualityTests(unittest.TestCase):
             "pool_age_hours": 0.8, "token_age_hours": 0.8, "liquidity_usd": 12000,
             "buyers_5m": 8, "buys_5m": 9, "sells_5m": 3,
             "price_change_5m_pct": 3.0, "price_change_15m_pct": 5.0,
-            "wallet_flow": {"windows": {"5m": {
-                "independent_buyers": 8, "buy_transactions": 9, "sell_transactions": 3,
-                "buy_sell_amount_ratio": 1.25,
-                "token_amount_concentration": {"top1_share_pct": 35.0, "top3_share_pct": 72.0},
-            }}},
+            "wallet_flow": {
+                "windows": {"5m": {
+                    "independent_buyers": 8, "buy_transactions": 9, "sell_transactions": 3,
+                    "buy_sell_amount_ratio": 1.25,
+                    "token_amount_concentration": {"top1_share_pct": 35.0, "top3_share_pct": 72.0},
+                }},
+                "rolling_windows": {"5m": {
+                    "independent_buyers": 8, "buy_transactions": 9, "sell_transactions": 3,
+                    "buy_sell_amount_ratio": 1.25,
+                    "token_amount_concentration": {"top1_share_pct": 35.0, "top3_share_pct": 72.0},
+                }},
+            },
         }
 
     def test_incomplete_wallet_flow_can_still_send_early_observation_only(self):
@@ -952,6 +959,7 @@ class RadarIntegratedFlowQualityTests(unittest.TestCase):
 
     def test_sell_pressure_flow_quality_suppresses_activity_alert(self):
         row = self._base()
+        row["wallet_flow"]["rolling_windows"]["5m"]["buy_sell_amount_ratio"] = 0.55
         row["wallet_flow"]["flow_quality"] = {
             "status": "SELL_PRESSURE", "evidence_complete": True,
             "top_buyer_token_share_5m_pct": 35.0,
@@ -962,6 +970,7 @@ class RadarIntegratedFlowQualityTests(unittest.TestCase):
 
     def test_concentrated_buy_flow_quality_suppresses_activity_alert(self):
         row = self._base()
+        row["wallet_flow"]["rolling_windows"]["5m"]["token_amount_concentration"]["top1_share_pct"] = 55.0
         row["wallet_flow"]["flow_quality"] = {
             "status": "CONCENTRATED_BUYS", "evidence_complete": True,
             "top_buyer_token_share_5m_pct": 55.0,
