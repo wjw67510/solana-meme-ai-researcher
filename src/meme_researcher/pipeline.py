@@ -2172,6 +2172,23 @@ def render_markdown(report: dict[str, Any]) -> str:
             lines.append(f"- 阻断项：{blocker}")
     for limitation in team.get("limitations", []):
         lines.append(f"- 限制：{limitation}")
+    ai_review = report.get("ai_adversarial_review") or {}
+    ai_providers = ai_review.get("providers") or {}
+    lines.extend([
+        "",
+        "## 外部 AI 反方复核（只作风险提示）",
+        "",
+        f"- 总状态：{ai_review.get('status', '未运行')}",
+        f"- 本轮复核候选：{ai_review.get('reviewed_candidate_count', 0)} 个",
+        "- 服务状态：" + "；".join(f"{name}={item.get('status', 'unknown')}" for name, item in ai_providers.items()),
+        "- 决策影响：无；AI 不能提高评分、改变推荐名单或绕过安全门槛。",
+        "",
+    ])
+    for item in (ai_review.get("candidate_summaries") or [])[:10]:
+        lines.append(
+            f"- [{item.get('chain')}] {str(item.get('token_address') or '')[:12]}…："
+            f"AI 阻断意见 {item.get('block_count', 0)}；谨慎意见 {item.get('caution_count', 0)}"
+        )
     lines.extend(["", "## Important limitations", "",
                   "- Social links are self-declared metadata; they do not prove account authenticity, active followers or genuine community engagement.",
                   "- X official API is not connected. Optional X RSS mirrors are administrator-configured; feeds may be delayed, incomplete or unavailable.",
