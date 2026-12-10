@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 from meme_researcher.ai_review import (
     _candidate_rows, _extract_json, _validate_reviews, _call_cloudflare,
-    _sort_number, run_ai_adversarial_review,
+    _sort_number, _call_local_openai_compatible, run_ai_adversarial_review,
 )
 
 
@@ -20,6 +20,35 @@ class AIAdversarialReviewTests(unittest.TestCase):
         self.assertEqual(result["providers"]["Gemini"]["status"], "not_configured")
         self.assertEqual(result["providers"]["Groq"]["status"], "not_configured")
         self.assertEqual(result["providers"]["Cloudflare Workers AI"]["status"], "not_configured")
+
+    def test_local_provider_works_without_cloud_api_keys(self):
+        response = '{"reviews":[{"chain":"solana","token_address":"Mint","verdict":"CAUTION","concerns":["check"],"missing_evidence":[],"evidence_fields":["token_address"]}]}'
+        with patch.dict(os.environ, {"LOCAL_LLM_BASE_URL": "http://127.0.0.1:8000/v1", "LOCAL_LLM_MODEL": "qwen-local"}, clear=True):
+            with patch("meme_researcher.ai_review._call_local_openai_compatible", return_value=response):
+                report = {"decision_summary": {"by_chain": {"solana": {
+                    "near_misses": [{"chain": "solana", "token_address": "Mint", "gem_score": 75}]
+                }}}}
+                result = run_ai_adversarial_review(report)
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(result["providers"]["Local model (LAN/offline)"]["status"], "completed")
+        self.assertEqual(result["providers"]["Local model (LAN/offline)"]["reviews"][0]["verdict"], "CAUTION")
+        self.assertEqual(result["providers"]["Gemini"]["status"], "not_configured")
+
+    def test_local_provider_rejects_public_hosts(self):
+        with self.assertRaises(ValueError):
+            _call_local_openai_compatible("https://example.com/v1", "model", "prompt")
+
+    def test_local_provider_uses_openai_compatible_chat_path(self):
+        from unittest.mock import MagicMock
+        fake_response = MagicMock()
+        fake_response.__enter__.return_value.read.return_value = (
+            b'{"choices":[{"message":{"content":"{\\"reviews\\": []}"}}]}'
+        )
+        with patch("meme_researcher.ai_review.urlopen", return_value=fake_response) as mocked:
+            result = _call_local_openai_compatible("http://192.168.1.10:8000/v1", "qwen-local", "prompt")
+        self.assertEqual(result, '{"reviews": []}')
+        self.assertTrue(mocked.call_args.args[0].full_url.endswith("/v1/chat/completions"))
+        self.assertEqual(mocked.call_args.kwargs["timeout"], 90)
 
     def test_empty_candidate_list_skips_providers(self):
         self.assertEqual(
