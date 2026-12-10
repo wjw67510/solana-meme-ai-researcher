@@ -277,7 +277,7 @@ def build_supply_scarcity_watchlist(
             "fdv_usd": row.get("ave_fdv_usd", row.get("fdv_usd")),
             "pool_age_hours": round(age_hours, 2),
             "watch_status": (
-                "已核实新池（24小时内）且市值不高于100万美元；低名义发行量仅作辅助观察"
+                "已核实新池（24小时内）且市值不高于100万美元；低名义发行量仅作辅助观察；仍须通过全部安全与买盘门槛"
                 + ("；存在继续增发标记，不能视为固定总量" if mintable is True else "")
             ),
         })
