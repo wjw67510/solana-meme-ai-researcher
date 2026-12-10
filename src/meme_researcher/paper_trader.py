@@ -204,6 +204,14 @@ def apply_paper_trades(
                 trade["remaining_token_quantity"] = max(0.0, qty - sell_qty)
                 trade["partial_take_profit_done"] = True
                 trade["partial_take_profit_price_usd"] = price
+                net_exit_factor = (1 - slip) * (1 - fee)
+                remaining_qty = _finite(trade.get("remaining_token_quantity")) or 0
+                if remaining_qty > 0 and net_exit_factor > 0:
+                    trade["target_price_usd"] = max(
+                        0.0,
+                        (float(trade["target_equity_usd"]) - float(trade["partial_realized_proceeds_usd"]))
+                        / (remaining_qty * net_exit_factor),
+                    )
                 events.append({"event": "PARTIAL_TAKE_PROFIT", "chain": row.get("chain"),
                                "token_symbol": row.get("token_symbol"), "token_address": row.get("token_address"),
                                "sold_fraction_pct": settings["partial_take_profit_fraction"],
