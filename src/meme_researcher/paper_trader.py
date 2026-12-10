@@ -63,6 +63,19 @@ def _save(path: Path, value: dict[str, Any]) -> None:
         raise
 
 
+def _elapsed_seconds(start: Any, end: Any) -> float | None:
+    try:
+        left = datetime.fromisoformat(str(start).replace("Z", "+00:00"))
+        right = datetime.fromisoformat(str(end).replace("Z", "+00:00"))
+        if left.tzinfo is None:
+            left = left.replace(tzinfo=timezone.utc)
+        if right.tzinfo is None:
+            right = right.replace(tzinfo=timezone.utc)
+        return max(0.0, (right - left).total_seconds())
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 def _strict_ready(candidate: dict[str, Any]) -> bool:
     gate = candidate.get("wallet_quality_gate")
     flow = candidate.get("wallet_flow")
@@ -295,7 +308,7 @@ def apply_paper_trades(
                 "current_net_equity_usd": round(proceeds, 4),
                 "total_net_proceeds_usd": round(proceeds, 4),
                 "unrealized_pnl_usd": None,
-                "holding_seconds": max(0.0, (datetime.fromisoformat(timestamp.replace("Z", "+00:00")) - datetime.fromisoformat(str(trade.get("opened_at")).replace("Z", "+00:00"))).total_seconds()) if trade.get("opened_at") else None,
+                "holding_seconds": _elapsed_seconds(trade.get("opened_at"), timestamp),
             })
             closed += 1
             events.append({"event": "CLOSED", "chain": row.get("chain"),
