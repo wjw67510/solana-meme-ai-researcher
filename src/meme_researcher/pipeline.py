@@ -29,6 +29,7 @@ from meme_researcher.socials import summarize_social_presence, annotate_reused_s
 from meme_researcher.x_social import collect_x_mentions, update_x_post_performance, load_x_followup_targets, load_recent_x_launch_leads
 from meme_researcher.wallets import monitor_smart_wallets, append_wallet_snapshot, compare_wallet_history
 from meme_researcher.team import run_team_review
+from meme_researcher.ai_review import run_ai_adversarial_review
 from meme_researcher.public_wallets import monitor_public_wallets, append_public_wallet_snapshot
 from meme_researcher.cross_token_wallets import record_cross_token_early_buyers, update_wallet_forward_performance, build_cross_token_association_graph, load_cross_token_wallet_history, attach_wallet_track_records
 from meme_researcher.recommendation_tracker import acknowledge_security_alerts, exclude_revoked_from_decision_summary, load_recommendation_targets, update_recommendation_tracker
@@ -2342,6 +2343,8 @@ def main() -> int:
         report["historical_review"],
         report.get("wallet_watch") or {},
     )
+    # Optional model-based adversarial review; never changes deterministic decisions.
+    report["ai_adversarial_review"] = run_ai_adversarial_review(report)
     public_wallet_watch_path = history_path.parent / "public_wallets.json"
     report["public_wallet_watch"] = monitor_public_wallets(public_wallet_watch_path, report.get("results", []))
     if report["public_wallet_watch"].get("wallet_count"):
