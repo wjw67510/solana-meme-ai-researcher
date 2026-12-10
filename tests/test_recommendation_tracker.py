@@ -9,6 +9,23 @@ from meme_researcher.recommendation_tracker import (
 
 
 class RecommendationTrackerTests(unittest.TestCase):
+    def test_attempted_recheck_is_scoped_to_exact_pool_for_same_mint(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            update_recommendation_tracker(path, [], [
+                {"chain": "solana", "token_address": "SharedMint", "pair_address": "PoolA", "price_usd": 1},
+                {"chain": "solana", "token_address": "SharedMint", "pair_address": "PoolB", "price_usd": 2},
+            ], observed_at="2026-12-10T07:00:00+00:00")
+            result = update_recommendation_tracker(
+                path, [], [],
+                observed_at="2026-12-10T07:05:00+00:00",
+                attempted_identities=[("solana", "SharedMint", "PoolA")],
+            )
+            by_pool = {row.get("pool_address"): row for row in result["records"]}
+            self.assertTrue(by_pool["PoolA"]["attempted_this_run"])
+            self.assertFalse(by_pool["PoolB"]["attempted_this_run"])
+            self.assertEqual(by_pool["PoolA"]["last_attempt_at"], "2026-12-10T07:05:00+00:00")
+            self.assertNotEqual(by_pool["PoolB"].get("last_attempt_at"), "2026-12-10T07:05:00+00:00")
     def test_frozen_evidence_preserves_creator_history_unavailable_status(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "recommendations.json"
