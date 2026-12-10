@@ -11,6 +11,59 @@ from typing import Any
 from meme_researcher.identity import normalize_chain_address, token_identity
 
 
+def attach_paper_trades_to_candidates(
+    candidates: list[dict[str, Any]],
+    records: list[dict[str, Any]],
+) -> int:
+    """Attach simulated positions only to the exact chain/token/pool candidate.
+
+    Token-only legacy rows are attached only when both sides are unambiguous.
+    A missing pool must never borrow a position from another pool for the mint.
+    """
+    def pool_of(value: dict[str, Any]) -> str:
+        return str(
+            value.get("pool_address") or value.get("pair_address")
+            or value.get("pair") or ""
+        ).strip()
+
+    records_by_token: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for record in records or []:
+        if not isinstance(record, dict) or not isinstance(record.get("paper_trade"), dict):
+            continue
+        identity = token_identity(record.get("chain"), record.get("token_address"))
+        if identity[0] and identity[1]:
+            records_by_token.setdefault(identity, []).append(record)
+
+    candidates_by_token: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for candidate in candidates or []:
+        if not isinstance(candidate, dict):
+            continue
+        identity = token_identity(candidate.get("chain"), candidate.get("token_address"))
+        if identity[0] and identity[1]:
+            candidates_by_token.setdefault(identity, []).append(candidate)
+
+    attached = 0
+    for identity, token_candidates in candidates_by_token.items():
+        token_records = records_by_token.get(identity, [])
+        for candidate in token_candidates:
+            candidate_pool = pool_of(candidate)
+            if candidate_pool:
+                normalized = normalize_chain_address(identity[0], candidate_pool)
+                match = next((
+                    record for record in token_records
+                    if pool_of(record)
+                    and normalize_chain_address(identity[0], pool_of(record)) == normalized
+                ), None)
+            else:
+                # A pool-less candidate may inherit a position only if exactly
+                # one candidate and one paper-trade record exist for this mint.
+                match = token_records[0] if len(token_candidates) == 1 and len(token_records) == 1 else None
+            if match is not None:
+                candidate["paper_trade"] = match["paper_trade"]
+                attached += 1
+    return attached
+
+
 def _finite(value: Any) -> float | None:
     try:
         number = float(value)
