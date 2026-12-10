@@ -43,6 +43,17 @@ class LaunchStreamWorkflowQueueTests(unittest.TestCase):
         self.assertIn("Target branch does not exist", script)
         self.assertIn("refusing stale state write", script)
 
+    def test_event_dispatch_waits_until_launch_ledger_is_persisted(self):
+        script = (ROOT / ".github/scripts/persist-launchpad-state.sh").read_text(encoding="utf-8")
+        self.assertIn('if [[ "$target_branch" == "main"', script)
+        self.assertLess(script.index('git push "--force-with-lease='), script.index("gh api --method POST"))
+        for module in (
+            "flap_stream.py", "solana_launch_stream.py", "fourmeme_launch_stream.py",
+            "genius_launch_stream.py", "zora_launch_stream.py",
+        ):
+            source = (ROOT / "src/meme_researcher" / module).read_text(encoding="utf-8")
+            self.assertNotIn("dispatch_research_signal", source)
+
 
 if __name__ == "__main__":
     unittest.main()
