@@ -147,8 +147,10 @@ def evaluate_whale_sell_pressure(
 
     total = sum(sells_by_wallet.values())
     count = len(sells_by_wallet)
-    single_threshold = max(1500.0, liquidity * 0.02)
-    multi_threshold = max(3000.0, liquidity * 0.03)
+    # Fixed $1.5k/$3k floors suppress every meaningful sell on tiny new pools.
+    # Keep a small USD floor while scaling the trigger to available liquidity.
+    single_threshold = max(100.0, liquidity * 0.02)
+    multi_threshold = max(200.0, liquidity * 0.03)
     top3 = {_wallet_key(chain_key, item.get("address")) for item in top_holders[:3] if isinstance(item, dict)}
     top3_sell = sum(volume for wallet, volume in sells_by_wallet.items() if wallet in top3)
     reasons = []
