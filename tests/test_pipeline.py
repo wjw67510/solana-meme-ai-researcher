@@ -7,6 +7,15 @@ from meme_researcher.telegram import send_candidate_alerts
 from meme_researcher.pipeline import analyze_pair, render_markdown, build_launchpad_scanner_status, merge_launch_metadata, _pool_candidate_identity
 
 class PipelineTests(unittest.TestCase):
+    def test_wallet_flow_pool_eligibility_reports_missing_and_old_pool_reasons(self):
+        from meme_researcher.pipeline import _wallet_flow_pool_ineligibility
+        base = {"pair_address": "PoolA", "pool_created_at_unix": 1000, "pool_age_hours": 0.5}
+        self.assertIsNone(_wallet_flow_pool_ineligibility(base))
+        self.assertEqual(_wallet_flow_pool_ineligibility({**base, "pair_address": ""}), "missing_pool_address")
+        self.assertEqual(_wallet_flow_pool_ineligibility({**base, "pool_created_at_unix": None}), "missing_pool_creation_time")
+        self.assertEqual(_wallet_flow_pool_ineligibility({**base, "pool_age_hours": None}), "missing_or_invalid_pool_age")
+        self.assertEqual(_wallet_flow_pool_ineligibility({**base, "pool_age_hours": 2.1}), "outside_two_hour_early_wallet_window")
+
     def test_followup_market_row_uses_exact_tracked_pool(self):
         from meme_researcher.pipeline import _find_current_pool_row
         rows = [
