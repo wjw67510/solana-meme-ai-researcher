@@ -399,6 +399,7 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         objections.append("流动性不足USD 25,000")
 
     observed_volume_for_turnover = vol
+    turnover_observation_window = "24小时"
     if fast_early_track:
         # For a 1–15 minute pool, provider "24h" metrics are only the pool's
         # lifetime-to-date values. Use the actual 5m/15m window instead of
@@ -411,6 +412,7 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         if early_window_volume is None:
             objections.append("极速早期成交额数据缺失：需要真实5分钟或15分钟成交额")
         else:
+            turnover_observation_window = early_window_label
             observed_volume_for_turnover = early_window_volume
             minimum_early_volume = max(500.0, min(liq * 0.02, 5000.0))
             if early_window_volume < minimum_early_volume:
@@ -486,7 +488,7 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     # Extreme turnover relative to pool depth can be wash-trading or bot churn.
     turnover_ratio = observed_volume_for_turnover / liq if liq > 0 and observed_volume_for_turnover is not None else None
     if turnover_ratio is not None and turnover_ratio > 20:
-        objections.append(f"24小时成交量约为流动性的{turnover_ratio:.1f}倍，异常换手需排查刷量")
+        objections.append(f"{turnover_observation_window}成交量约为流动性的{turnover_ratio:.1f}倍，异常换手需排查刷量")
 
     short = _short_window_signal(x)
     if fast_early_track:
@@ -866,7 +868,11 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         "volume_5m_usd": volume_5m if x.get("volume_5m_usd") is not None else None,
         "volume_15m_usd": volume_15m if x.get("volume_15m_usd") is not None else None,
         "volume_acceleration_ratio": round(volume_acceleration, 3) if volume_acceleration is not None else None,
-        "volume_liquidity_turnover_24h": round(turnover_ratio, 2) if turnover_ratio is not None else None,
+        "volume_liquidity_turnover_24h": (
+            round(turnover_ratio, 2) if turnover_ratio is not None and not fast_early_track else None
+        ),
+        "turnover_to_liquidity_ratio": round(turnover_ratio, 2) if turnover_ratio is not None else None,
+        "turnover_observation_window": turnover_observation_window,
         "reasons": reasons,
         "objections": objections + (["合约安全尚未验证"] if passed and not (security_checked and security_complete) else []),
         "security_status": x.get("ave_security_status") or "未验证：未完成权限、持仓集中度及 honeypot 审查",
