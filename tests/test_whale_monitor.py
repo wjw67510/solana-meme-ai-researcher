@@ -100,3 +100,26 @@ class WhaleSellMonitorTests(unittest.TestCase):
         self.assertFalse(holder_snapshot_is_fresh(None, now))
         self.assertFalse(holder_snapshot_is_fresh("not-a-date", now))
         self.assertFalse(holder_snapshot_is_fresh("2026-12-10T01:00:00+00:00", now))
+
+    def test_creator_sell_requires_complete_feed_and_exact_wallet_match(self):
+        from meme_researcher.whale_monitor import evaluate_creator_sell
+        trades = [
+            {"side": "sell", "wallet_address": "0x" + "a" * 40, "volume_usd": 1200, "tx_hash": "tx-a"},
+            {"side": "sell", "wallet_address": "0X" + "A" * 40, "volume_usd": 1200, "tx_hash": "tx-a"},
+            {"side": "buy", "wallet_address": "0x" + "a" * 40, "volume_usd": 900, "tx_hash": "tx-b"},
+            {"side": "sell", "wallet_address": "0x" + "b" * 40, "volume_usd": 5000, "tx_hash": "tx-c"},
+        ]
+        result = evaluate_creator_sell(
+            trades, "0x" + "A" * 40, chain="base", feed_complete=True,
+        )
+        self.assertTrue(result["alert"])
+        self.assertEqual(result["sell_transactions"], 1)
+        self.assertEqual(result["sell_volume_usd"], 1200)
+        incomplete = evaluate_creator_sell(
+            trades, "0x" + "a" * 40, chain="base", feed_complete=False,
+        )
+        self.assertFalse(incomplete["alert"])
+        unknown = evaluate_creator_sell(
+            trades, None, chain="base", feed_complete=True,
+        )
+        self.assertEqual(unknown["status"], "creator_wallet_unknown")
