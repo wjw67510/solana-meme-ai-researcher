@@ -35,7 +35,7 @@ from meme_researcher.cross_token_wallets import record_cross_token_early_buyers,
 from meme_researcher.recommendation_tracker import acknowledge_security_alerts, exclude_revoked_from_decision_summary, load_recommendation_targets, update_recommendation_tracker
 from meme_researcher.paper_trader import apply_paper_trades
 from meme_researcher.identity import normalize_chain_address, token_identity
-from meme_researcher.whale_monitor import evaluate_whale_sell_pressure
+from meme_researcher.whale_monitor import evaluate_whale_sell_pressure, holder_snapshot_is_fresh
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -2341,7 +2341,7 @@ def main() -> int:
             followup_lookup_errors.append(f"{tracked['chain']}:{tracked['token_address'][:8]}… follow-up: {type(exc).__name__}: {str(exc)[:120]}")
     # Recheck recent AVE swaps for already-recommended tokens and match sellers
     # against their last complete top-holder snapshot. Incomplete feeds never alert.
-    whale_sell_monitor = {"status": "not_configured", "checked_count": 0, "alert_count": 0, "skipped_count": 0}
+    whale_sell_monitor = {"status": "not_configured", "checked_count": 0, "alert_count": 0, "skipped_count": 0, "stale_holder_snapshot_count": 0}
     if os.getenv("AVE_API_KEY", "").strip():
         try:
             whale_limit = max(1, min(10, int(os.getenv("AVE_WHALE_SELL_MONITOR_LIMIT", "5"))))
@@ -2362,7 +2362,12 @@ def main() -> int:
             permissions = review.get("permissions") if isinstance(review.get("permissions"), dict) else {}
             top_holders = permissions.get("ave_top_holders")
             holder_complete = permissions.get("ave_holder_distribution_status") == "complete"
+            holder_fresh = holder_snapshot_is_fresh(review.get("checked_at"), now_unix)
             pair_address = market_row.get("pair_address") or market_row.get("pair")
+            if not holder_fresh:
+                whale_sell_monitor["stale_holder_snapshot_count"] += 1
+                whale_sell_monitor["skipped_count"] += 1
+                continue
             if not pair_address or not holder_complete or not isinstance(top_holders, list) or len(top_holders) < 10:
                 whale_sell_monitor["skipped_count"] += 1
                 continue
