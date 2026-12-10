@@ -193,6 +193,29 @@ def _pool_candidate_identity(row: dict[str, Any], unscoped_key: str) -> tuple[st
     return chain_name, token_address, pool_key
 
 
+def _find_current_pool_row(
+    tracked: dict[str, Any], rows: list[dict[str, Any]]
+) -> dict[str, Any] | None:
+    """Find only the exact tracked pool; legacy token-only rows require one unambiguous pool."""
+    identity = token_identity(tracked.get("chain"), tracked.get("token_address"))
+    matches = [
+        row for row in rows
+        if isinstance(row, dict)
+        and token_identity(row.get("chain"), row.get("token_address")) == identity
+    ]
+    raw_pool = str(tracked.get("pool_address") or tracked.get("pair_address") or "").strip()
+    if raw_pool:
+        expected = normalize_chain_address(identity[0], raw_pool)
+        return next((
+            row for row in matches
+            if str(row.get("pair_address") or row.get("pair") or row.get("pool_address") or "").strip()
+            and normalize_chain_address(
+                identity[0], row.get("pair_address") or row.get("pair") or row.get("pool_address")
+            ) == expected
+        ), None)
+    return matches[0] if len(matches) == 1 else None
+
+
 def merge_gecko_market_fields(existing: dict[str, Any], candidate: dict[str, Any]) -> dict[str, Any]:
     """Merge Gecko pool metrics only after exact chain, token and pool identity checks."""
     chain = str(existing.get("chain") or "").strip().lower()
@@ -2320,17 +2343,11 @@ def main() -> int:
     report["candidate_rechecks"] = compare_candidate_rechecks(history_path, report.get("results", []))
     recommendation_tracker_path = history_path.parent / "recommendation_tracker.json"
     tracked_targets = load_recommendation_targets(recommendation_tracker_path, limit=20)
-    current_rows_by_id = {
-        token_identity(row.get("chain"), row.get("token_address")): row
-        for row in report.get("results", [])
-        if row.get("chain") and row.get("token_address")
-    }
-    current_ids = set(current_rows_by_id)
     followup_rows = list(report.get("results", []))
     followup_lookup_errors = []
     for tracked in tracked_targets:
         identity = token_identity(tracked.get("chain"), tracked.get("token_address"))
-        current_row = current_rows_by_id.get(identity)
+        current_row = _find_current_pool_row(tracked, followup_rows)
         has_price = current_row is not None and _number(current_row.get("price_usd")) > 0
         has_liquidity = current_row is not None and current_row.get("liquidity_usd") is not None
         if has_price and has_liquidity:
@@ -2344,13 +2361,24 @@ def main() -> int:
                 row for row in analyzed
                 if token_identity(row.get("chain") or tracked["chain"], row.get("token_address")) == identity
             ]
+            tracked_pool = str(tracked.get("pool_address") or tracked.get("pair_address") or "").strip()
+            if tracked_pool:
+                expected_pool = normalize_chain_address(identity[0], tracked_pool)
+                analyzed = [
+                    row for row in analyzed
+                    if str(row.get("pair_address") or row.get("pair") or "").strip()
+                    and normalize_chain_address(identity[0], row.get("pair_address") or row.get("pair")) == expected_pool
+                ]
+            elif len(analyzed) != 1:
+                analyzed = []
             if analyzed:
                 best = max(analyzed, key=_pair_rank_key)
                 best["chain"] = tracked["chain"]
                 followup_rows.append(best)
-                current_ids.add(identity)
             else:
-                followup_lookup_errors.append(f"{tracked['chain']}:{tracked['token_address'][:8]}… no current public pool data")
+                followup_lookup_errors.append(
+                    f"{tracked['chain']}:{tracked['token_address'][:8]}… no exact/unambiguous current pool data"
+                )
         except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError, KeyError, TypeError) as exc:
             followup_lookup_errors.append(f"{tracked['chain']}:{tracked['token_address'][:8]}… follow-up: {type(exc).__name__}: {str(exc)[:120]}")
     # Recheck recent AVE swaps for already-recommended tokens and match sellers
@@ -2365,10 +2393,7 @@ def main() -> int:
         whale_sell_monitor["status"] = "checked"
         for tracked in tracked_targets[:whale_limit]:
             identity = token_identity(tracked.get("chain"), tracked.get("token_address"))
-            market_row = next((
-                item for item in followup_rows
-                if token_identity(item.get("chain"), item.get("token_address")) == identity
-            ), None)
+            market_row = _find_current_pool_row(tracked, followup_rows)
             if not market_row:
                 whale_sell_monitor["skipped_count"] += 1
                 continue
