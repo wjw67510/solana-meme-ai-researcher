@@ -158,6 +158,31 @@ class StrictGoldenGateTests(unittest.TestCase):
         self.assertEqual(precheck["radar_stage"], "ULTRA_NEW_PRECHECK")
         self.assertEqual(fast["radar_stage"], "FAST_EARLY")
 
+    def test_buyer_view_recommends_when_safe_and_real_short_momentum_is_rising(self):
+        candidate = strong_candidate(security_checked=True)
+        result = assess_token(candidate)
+        self.assertEqual(result["buyer_decision"], "BUY_READY")
+        self.assertEqual(result["buyer_action"], "🟢 现在可考虑介入")
+        self.assertTrue(result["entry_momentum_confirmed"])
+        self.assertIn("短线价格上涨", result["buyer_action_reason"])
+
+    def test_buyer_view_waits_when_safe_but_turnover_is_not_accelerating(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["volume_5m_usd"] = 3600
+        candidate["volume_15m_usd"] = 12000
+        result = assess_token(candidate)
+        self.assertEqual(result["buyer_decision"], "WAIT")
+        self.assertEqual(result["buyer_action"], "🟡 先观察，不追")
+        self.assertFalse(result["entry_momentum_confirmed"])
+        self.assertTrue(any("成交额尚未达到" in item for item in result["entry_momentum_blockers"]))
+
+    def test_buyer_view_never_overrides_security_blockers(self):
+        candidate = strong_candidate(security_checked=False)
+        result = assess_token(candidate)
+        self.assertEqual(result["buyer_decision"], "DO_NOT_BUY")
+        self.assertEqual(result["buyer_action"], "🔴 不买")
+        self.assertFalse(result["entry_momentum_confirmed"])
+
     def test_trade_action_is_plain_language_and_never_buy_without_all_strict_gates(self):
         candidate = strong_candidate(security_checked=True)
         result = assess_token(candidate)
