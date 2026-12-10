@@ -149,5 +149,70 @@ class PaperTraderTests(unittest.TestCase):
             self.assertEqual(closed["records"][0]["paper_trade"]["status"], "CLOSED")
 
 
+    def test_partial_take_profit_reduces_remaining_size_and_recalculates_target(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "tracker.json"
+            path.write_text(json.dumps({"recommendations": [{
+                "chain": "solana", "token_address": "MintPaper", "token_symbol": "PAPER",
+                "current_price_usd": 0.001, "current_liquidity_usd": 50000,
+            }]}), encoding="utf-8")
+            first = apply_paper_trades(path, [ready_candidate()])
+            trade = first["records"][0]["paper_trade"]
+            state = json.loads(path.read_text(encoding="utf-8"))
+            row = state["recommendations"][0]
+            row["current_price_usd"] = 0.0021
+            row["price_checked_this_run"] = True
+            path.write_text(json.dumps(state), encoding="utf-8")
+            second = apply_paper_trades(path, [], "2026-12-10T00:03:00+00:00")
+            updated = second["records"][0]["paper_trade"]
+            self.assertTrue(updated["partial_take_profit_done"])
+            self.assertLess(updated["remaining_token_quantity"], updated["token_quantity_estimate"])
+            self.assertGreater(updated["partial_realized_proceeds_usd"], 0)
+            self.assertGreater(updated["target_price_usd"], trade["target_price_usd"])
+
+    def test_creator_sell_triggers_risk_exit_only_on_fresh_price(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "tracker.json"
+            path.write_text(json.dumps({"recommendations": [{
+                "chain": "solana", "token_address": "MintPaper", "token_symbol": "PAPER",
+                "current_price_usd": 0.001, "current_liquidity_usd": 50000,
+            }]}), encoding="utf-8")
+            apply_paper_trades(path, [ready_candidate()])
+            state = json.loads(path.read_text(encoding="utf-8"))
+            row = state["recommendations"][0]
+            row["creator_sell_this_run"] = True
+            row["current_price_usd"] = 0.0009
+            row["price_checked_this_run"] = True
+            path.write_text(json.dumps(state), encoding="utf-8")
+            result = apply_paper_trades(path, [], "2026-12-10T00:05:00+00:00")
+            trade = result["records"][0]["paper_trade"]
+            self.assertEqual(trade["status"], "CLOSED")
+            self.assertEqual(trade["exit_reason"], "创建者/部署者出现卖出")
+
+    def test_trailing_stop_protects_open_position_after_new_high(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "tracker.json"
+            path.write_text(json.dumps({"recommendations": [{
+                "chain": "solana", "token_address": "MintPaper", "token_symbol": "PAPER",
+                "current_price_usd": 0.001, "current_liquidity_usd": 50000,
+            }]}), encoding="utf-8")
+            apply_paper_trades(path, [ready_candidate()])
+            state = json.loads(path.read_text(encoding="utf-8"))
+            row = state["recommendations"][0]
+            row["current_price_usd"] = 0.003
+            row["price_checked_this_run"] = True
+            path.write_text(json.dumps(state), encoding="utf-8")
+            apply_paper_trades(path, [], "2026-12-10T00:03:00+00:00")
+            state = json.loads(path.read_text(encoding="utf-8"))
+            row = state["recommendations"][0]
+            row["current_price_usd"] = 0.0023
+            row["price_checked_this_run"] = True
+            path.write_text(json.dumps(state), encoding="utf-8")
+            result = apply_paper_trades(path, [], "2026-12-10T00:04:00+00:00")
+            trade = result["records"][0]["paper_trade"]
+            self.assertEqual(trade["status"], "CLOSED")
+            self.assertEqual(trade["exit_reason"], "触发盈利保护移动止损")
+
+
 if __name__ == "__main__":
     unittest.main()
