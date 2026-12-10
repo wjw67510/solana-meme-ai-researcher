@@ -1,0 +1,239 @@
+from __future__ import annotations
+
+import json
+import math
+import os
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from meme_researcher.identity import token_identity
+
+
+def _finite(value: Any) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _settings() -> dict[str, float]:
+    def setting(name: str, default: float, minimum: float, maximum: float) -> float:
+        value = _finite(os.getenv(name, str(default)))
+        if value is None or not minimum <= value <= maximum:
+            return default
+        return value
+    return {
+        "capital_usd": setting("PAPER_TRADING_CAPITAL_USD", 100.0, 1.0, 100_000.0),
+        "profit_target_usd": setting("PAPER_TRADING_PROFIT_TARGET_USD", 1000.0, 1.0, 10_000_000.0),
+        "stop_loss_pct": setting("PAPER_TRADING_STOP_LOSS_PCT", 20.0, 1.0, 90.0),
+        "fee_bps": setting("PAPER_TRADING_FEE_BPS", 100.0, 0.0, 1000.0),
+        "slippage_bps": setting("PAPER_TRADING_SLIPPAGE_BPS", 200.0, 0.0, 2000.0),
+    }
+
+
+def _load(path: Path) -> dict[str, Any]:
+    try:
+        value = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except (OSError, ValueError):
+        value = {}
+    return value if isinstance(value, dict) else {}
+
+
+def _save(path: Path, value: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(value, stream, ensure_ascii=False, indent=2)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    except Exception:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+
+
+def _strict_ready(candidate: dict[str, Any]) -> bool:
+    gate = candidate.get("wallet_quality_gate")
+    flow = candidate.get("wallet_flow")
+    quality = flow.get("flow_quality") if isinstance(flow, dict) else None
+    behavior = flow.get("wallet_behavior") if isinstance(flow, dict) else None
+    return bool(
+        candidate.get("buyer_decision") == "BUY_READY"
+        and candidate.get("trade_action") == "可考虑买入"
+        and candidate.get("gem_grade") == "STRONG_WATCH"
+        and candidate.get("security_checked") is True
+        and candidate.get("security_complete") is True
+        and candidate.get("security_fresh") is True
+        and isinstance(gate, dict) and gate.get("passed") is True
+        and gate.get("evidence_complete") is True
+        and gate.get("creator_wallet_known") is True
+        and isinstance(quality, dict) and quality.get("evidence_complete") is True
+        and isinstance(behavior, dict)
+    )
+
+
+def _make_plan(candidate: dict[str, Any], settings: dict[str, float], timestamp: str) -> dict[str, Any] | None:
+    entry = _finite(candidate.get("price_usd"))
+    liquidity = _finite(candidate.get("liquidity_usd"))
+    if entry is None or entry <= 0 or liquidity is None or liquidity <= 0:
+        return None
+    capital = settings["capital_usd"]
+    profit = settings["profit_target_usd"]
+    fee = settings["fee_bps"] / 10_000
+    slip = settings["slippage_bps"] / 10_000
+    stop_fraction = settings["stop_loss_pct"] / 100
+    if fee >= 1 or slip >= 1:
+        return None
+    # Simulated entry pays an estimated fee and suffers adverse slippage.
+    token_quantity = capital * (1 - fee) / (entry * (1 + slip))
+    net_exit_factor = (1 - slip) * (1 - fee)
+    if token_quantity <= 0 or net_exit_factor <= 0:
+        return None
+    target_equity = capital + profit
+    target_price = target_equity / (token_quantity * net_exit_factor)
+    stop_equity = capital * (1 - stop_fraction)
+    stop_price = stop_equity / (token_quantity * net_exit_factor)
+    return {
+        "status": "OPEN",
+        "opened_at": timestamp,
+        "entry_price_usd": entry,
+        "capital_usd": capital,
+        "profit_target_usd": profit,
+        "target_equity_usd": target_equity,
+        "target_price_usd": target_price,
+        "stop_loss_pct": settings["stop_loss_pct"],
+        "max_planned_loss_usd": capital * stop_fraction,
+        "stop_price_usd": stop_price,
+        "estimated_fee_bps_each_side": settings["fee_bps"],
+        "estimated_slippage_bps_each_side": settings["slippage_bps"],
+        "token_quantity_estimate": token_quantity,
+        "current_price_usd": entry,
+        "current_net_equity_usd": capital * (1 - fee) * (1 - fee) / (1 + slip) * (1 - slip),
+        "unrealized_pnl_usd": None,
+        "closed_at": None,
+        "exit_price_usd": None,
+        "realized_pnl_usd": None,
+        "exit_reason": None,
+        "closed_this_run": False,
+        "assumption": "模拟成交；按配置估算双边手续费和滑点，不代表真实成交或收益",
+    }
+
+
+def apply_paper_trades(
+    path: Path,
+    candidates: list[dict[str, Any]],
+    observed_at: str | None = None,
+) -> dict[str, Any]:
+    """Maintain a virtual $100 position ledger; never submits an on-chain order."""
+    timestamp = observed_at or datetime.now(timezone.utc).isoformat()
+    settings = _settings()
+    state = _load(path)
+    rows = state.get("recommendations")
+    if not isinstance(rows, list):
+        rows = []
+    candidate_by_id = {}
+    for candidate in candidates or []:
+        if isinstance(candidate, dict) and candidate.get("chain") and candidate.get("token_address"):
+            candidate_by_id[token_identity(candidate.get("chain"), candidate.get("token_address"))] = candidate
+
+    events: list[dict[str, Any]] = []
+    opened = closed = active = 0
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        identity = token_identity(row.get("chain"), row.get("token_address"))
+        trade = row.get("paper_trade")
+        candidate = candidate_by_id.get(identity)
+        if not isinstance(trade, dict):
+            trade = None
+        if trade is None and candidate and _strict_ready(candidate):
+            trade = _make_plan(candidate, settings, timestamp)
+            if trade is not None:
+                row["paper_trade"] = trade
+                events.append({
+                    "event": "OPEN",
+                    "chain": row.get("chain"),
+                    "token_symbol": row.get("token_symbol"),
+                    "token_address": row.get("token_address"),
+                    "paper_trade": dict(trade),
+                })
+                opened += 1
+        if not isinstance(trade, dict) or trade.get("status") not in {"OPEN", "RISK_EXIT_PENDING"}:
+            continue
+        trade["closed_this_run"] = False
+        price = _finite(row.get("current_price_usd"))
+        if price is not None and price > 0:
+            trade["current_price_usd"] = price
+            fee = float(trade.get("estimated_fee_bps_each_side") or 0) / 10_000
+            slip = float(trade.get("estimated_slippage_bps_each_side") or 0) / 10_000
+            qty = _finite(trade.get("token_quantity_estimate")) or 0
+            equity = qty * price * (1 - slip) * (1 - fee)
+            trade["current_net_equity_usd"] = round(equity, 4)
+            trade["unrealized_pnl_usd"] = round(equity - float(trade["capital_usd"]), 4)
+        risk_reason = None
+        if row.get("recommendation_revoked") is True:
+            risk_reason = "系统已撤销该币推荐"
+        elif row.get("security_alert_pending") is True or row.get("security_alert_this_run") is True:
+            risk_reason = "合约/安全风险警报"
+        elif row.get("liquidity_alert_this_run") is True:
+            risk_reason = "短时间流动性骤降"
+        elif row.get("status") == "疑似跑路/严重崩盘":
+            risk_reason = "价格严重崩盘/疑似跑路"
+        if risk_reason and (price is None or price <= 0):
+            trade["status"] = "RISK_EXIT_PENDING"
+            trade["exit_reason"] = risk_reason + "；当前无有效价格，模拟退出待定"
+            trade["closed_this_run"] = True
+            events.append({"event": "RISK_EXIT_PENDING", "chain": row.get("chain"),
+                           "token_symbol": row.get("token_symbol"), "token_address": row.get("token_address"),
+                           "paper_trade": dict(trade)})
+            continue
+        target = _finite(trade.get("target_price_usd"))
+        stop = _finite(trade.get("stop_price_usd"))
+        exit_reason = risk_reason
+        if not exit_reason and price is not None and target is not None and price >= target:
+            exit_reason = "达到目标利润"
+        if not exit_reason and price is not None and stop is not None and price <= stop:
+            exit_reason = "触发最大亏损止损"
+        if exit_reason and price is not None and price > 0:
+            fee = float(trade.get("estimated_fee_bps_each_side") or 0) / 10_000
+            slip = float(trade.get("estimated_slippage_bps_each_side") or 0) / 10_000
+            qty = _finite(trade.get("token_quantity_estimate")) or 0
+            proceeds = qty * price * (1 - slip) * (1 - fee)
+            pnl = proceeds - float(trade.get("capital_usd") or 0)
+            trade.update({
+                "status": "CLOSED",
+                "closed_at": timestamp,
+                "exit_price_usd": price,
+                "realized_pnl_usd": round(pnl, 4),
+                "exit_reason": exit_reason,
+                "closed_this_run": True,
+                "current_net_equity_usd": round(proceeds, 4),
+                "unrealized_pnl_usd": None,
+            })
+            closed += 1
+            events.append({"event": "CLOSED", "chain": row.get("chain"),
+                           "token_symbol": row.get("token_symbol"), "token_address": row.get("token_address"),
+                           "paper_trade": dict(trade)})
+        else:
+            active += 1
+
+    state["updated_at"] = timestamp
+    state["recommendations"] = rows
+    _save(path, state)
+    return {
+        "mode": "SIMULATION_ONLY",
+        "opened_count": opened,
+        "closed_count": closed,
+        "active_count": active,
+        "events": events,
+        "records": rows,
+        "settings": settings,
+        "note": "全部为虚拟交易，不会连接钱包或发送链上买卖交易。",
+    }

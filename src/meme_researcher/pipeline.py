@@ -32,6 +32,7 @@ from meme_researcher.team import run_team_review
 from meme_researcher.public_wallets import monitor_public_wallets, append_public_wallet_snapshot
 from meme_researcher.cross_token_wallets import record_cross_token_early_buyers, update_wallet_forward_performance, build_cross_token_association_graph, load_cross_token_wallet_history, attach_wallet_track_records
 from meme_researcher.recommendation_tracker import acknowledge_security_alerts, exclude_revoked_from_decision_summary, load_recommendation_targets, update_recommendation_tracker
+from meme_researcher.paper_trader import apply_paper_trades
 from meme_researcher.identity import normalize_chain_address, token_identity
 from meme_researcher.whale_monitor import evaluate_whale_sell_pressure
 from urllib.error import HTTPError, URLError
@@ -2375,6 +2376,24 @@ def main() -> int:
             for item in tracked_targets
         ],
     )
+    paper_summary = apply_paper_trades(
+        recommendation_tracker_path,
+        (report.get("decision_summary") or {}).get("top_candidates") or [],
+        observed_at=report.get("generated_at"),
+    )
+    report["paper_trader"] = {
+        key: value for key, value in paper_summary.items() if key != "records"
+    }
+    report["recommendation_followup"]["records"] = paper_summary.get("records") or []
+    paper_by_identity = {
+        token_identity(item.get("chain"), item.get("token_address")): item.get("paper_trade")
+        for item in (paper_summary.get("records") or [])
+        if isinstance(item, dict) and isinstance(item.get("paper_trade"), dict)
+    }
+    for candidate in (report.get("decision_summary") or {}).get("top_candidates") or []:
+        identity = token_identity(candidate.get("chain"), candidate.get("token_address"))
+        if identity in paper_by_identity:
+            candidate["paper_trade"] = paper_by_identity[identity]
     # A revoked identity is excluded from the actual notification shortlist, not
     # merely labelled in the follow-up tracker. This applies across later scans.
     revoked = {

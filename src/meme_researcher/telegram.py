@@ -351,6 +351,16 @@ def send_candidate_alerts(
             f"【{chain.upper()}】{item.get('token_name', 'Unknown')}（${item.get('token_symbol', 'N/A')}）",
             f"买入判断：{item.get('buyer_action') or ('🟢 可考虑买入' if item.get('trade_action') == '可考虑买入' else '🔴 不买')}",
             f"现在提醒的原因：{item.get('buyer_action_reason') or item.get('trade_action_reason') or '关键证据不足'}",
+            *(
+                [
+                    f"🧪 模拟操盘：投入 ${item['paper_trade'].get('capital_usd', 100):,.2f}",
+                    f"目标净赚：${item['paper_trade'].get('profit_target_usd', 1000):,.2f}（目标净值 ${item['paper_trade'].get('target_equity_usd', 1100):,.2f}）",
+                    f"目标价：${item['paper_trade'].get('target_price_usd', 0):.12g}｜止损价：${item['paper_trade'].get('stop_price_usd', 0):.12g}",
+                    f"模拟最大亏损：${item['paper_trade'].get('max_planned_loss_usd', 20):,.2f}；状态：{item['paper_trade'].get('status', '未知')}",
+                    "仅模拟成交，不会连接钱包或自动下单。",
+                ] if isinstance(item.get("paper_trade"), dict) else
+                ["🧪 模拟操盘：尚未建立仓位（未达到完整模拟开仓条件）。"]
+            ),
             f"研究等级：{item.get('decision', '观察')}｜信号分：{item.get('gem_score', '暂无')}/100",
             f"真实池龄：{item.get('pool_age_hours', '未知')} 小时",
             f"流动性：{_money(item.get('liquidity_usd'))}｜24h成交量：{_money(item.get('volume_24h_usd'))}",
@@ -405,7 +415,12 @@ def send_recommendation_followup_alerts(
         row for row in records
         if isinstance(row, dict) and (
             row.get("security_alert_pending") or row.get("security_alert_this_run")
-            or row.get("liquidity_alert_this_run") or (
+            or row.get("liquidity_alert_this_run")
+            or (
+                isinstance(row.get("paper_trade"), dict)
+                and (row["paper_trade"].get("closed_this_run") is True
+                     or row["paper_trade"].get("status") == "RISK_EXIT_PENDING")
+            ) or (
                 (row.get("checked_this_run") or (include_all and row.get("attempted_this_run"))) and (
                     include_all
                     or row.get("status") == "疑似跑路/严重崩盘"
@@ -466,7 +481,10 @@ def send_recommendation_followup_alerts(
             f"security-event:{event_id}" if isinstance(event_id, str) and event_id
             else f"{row.get('status')}|{row.get('current_multiple')}|{row.get('liquidity_change_pct')}|"
                  f"{'；'.join(pending_reasons)}|{'；'.join(observed_risks)}|"
-                 f"{row.get('liquidity_interval_change_pct')}|{row.get('liquidity_alert_reason')}"
+                 f"{row.get('liquidity_interval_change_pct')}|{row.get('liquidity_alert_reason')}|"
+                 f"{(row.get('paper_trade') or {}).get('status')}|"
+                 f"{(row.get('paper_trade') or {}).get('exit_reason')}|"
+                 f"{(row.get('paper_trade') or {}).get('realized_pnl_usd')}"
         )
         saved = state.get(key)
         if isinstance(event_id, str) and event_id and isinstance(saved, dict):
@@ -601,6 +619,15 @@ def send_recommendation_followup_alerts(
             f"最大回撤：{row.get('max_drawdown_pct') if row.get('max_drawdown_pct') is not None else '未知'}%",
             f"流动性变化：{row.get('liquidity_change_pct') if row.get('liquidity_change_pct') is not None else '未知'}%",
         ]
+        paper = row.get("paper_trade") if isinstance(row.get("paper_trade"), dict) else None
+        if paper:
+            lines.extend([
+                f"模拟操盘状态：{paper.get('status')}",
+                f"模拟投入/目标净赚：${paper.get('capital_usd', 0):,.2f} / ${paper.get('profit_target_usd', 0):,.2f}",
+                f"模拟浮动盈亏：{paper.get('unrealized_pnl_usd') if paper.get('unrealized_pnl_usd') is not None else '未知'} USD",
+                f"模拟已实现盈亏：{paper.get('realized_pnl_usd') if paper.get('realized_pnl_usd') is not None else '尚未平仓'} USD",
+                f"模拟退出原因：{paper.get('exit_reason') or '持仓中'}",
+            ])
         if not row.get("checked_this_run"):
             lines.append("本轮行情未取得；以上仅为最近一次已保存的回验结果。")
         else:
