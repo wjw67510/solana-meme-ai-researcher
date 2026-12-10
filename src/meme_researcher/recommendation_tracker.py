@@ -588,6 +588,12 @@ def update_recommendation_tracker(
         if isinstance(saved, dict) and saved.get("recommendation_revoked") is True:
             revoked_identities.add(token_identity(saved.get("chain"), saved.get("token_address")))
 
+    def _pool_identity(item: dict[str, Any]) -> tuple[str, str, str]:
+        base = token_identity(item.get("chain"), item.get("token_address"))
+        raw_pool = str(item.get("pool_address") or item.get("pair_address") or "").strip()
+        pool = normalize_chain_address(base[0], raw_pool) if raw_pool else ""
+        return base[0], base[1], pool
+
     market: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for row in current_rows or []:
         if not isinstance(row, dict):
@@ -1032,12 +1038,6 @@ def update_recommendation_tracker(
                 event_material.encode("utf-8")
             ).hexdigest()
         output.append(item)
-
-    def _pool_identity(item: dict[str, Any]) -> tuple[str, str, str]:
-        base = token_identity(item.get("chain"), item.get("token_address"))
-        raw_pool = str(item.get("pool_address") or item.get("pair_address") or "").strip()
-        pool = normalize_chain_address(base[0], raw_pool) if raw_pool else ""
-        return base[0], base[1], pool
 
     existing_pool_identities = {_pool_identity(item) for item in output}
     legacy_token_identities = {
