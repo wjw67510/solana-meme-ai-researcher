@@ -1451,8 +1451,9 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
             }
 
         selected = None
-        if age < 0.25:
-            # Start at one minute and use the first window that qualifies.
+        if age < (5 / 60):
+            # Launch-relative 1m/3m/5m samples are valid only during the
+            # first five minutes after pool creation.
             for window_key, label in (
                 ("1m", "近1分钟·初始买盘"),
                 ("3m", "近3分钟·早期买盘"),
@@ -1464,9 +1465,6 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
                     if selected:
                         break
             if selected is None and not windows:
-                # Legacy market aggregates are a fallback only when the wallet
-                # flow provider supplied no window at all. Never let them
-                # override a rejected whale-dominated or sell-heavy swap sample.
                 aggregate = {
                     "independent_buyers": row.get("buyers_5m"),
                     "buy_transactions": row.get("buys_5m"),
