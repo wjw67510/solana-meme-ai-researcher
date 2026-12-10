@@ -216,6 +216,21 @@ def _find_current_pool_row(
     return matches[0] if len(matches) == 1 else None
 
 
+def _wallet_flow_pool_ineligibility(row: dict[str, Any]) -> str | None:
+    if not str(row.get("pair_address") or row.get("pool_address") or "").strip():
+        return "missing_pool_address"
+    if row.get("pool_created_at_unix") is None:
+        return "missing_pool_creation_time"
+    age = _optional_number(row.get("pool_age_hours"))
+    if age is None:
+        return "missing_or_invalid_pool_age"
+    if age < 0:
+        return "invalid_negative_pool_age"
+    if age > 2:
+        return "outside_two_hour_early_wallet_window"
+    return None
+
+
 def merge_gecko_market_fields(existing: dict[str, Any], candidate: dict[str, Any]) -> dict[str, Any]:
     """Merge Gecko pool metrics only after exact chain, token and pool identity checks."""
     chain = str(existing.get("chain") or "").strip().lower()
@@ -1357,22 +1372,28 @@ def run_research(limit: int = 30) -> dict[str, Any]:
     rpc_signature_lookup_cap = 40
     rpc_signature_lookups_attempted = 0
 
-    # Collect up to three promising pools per chain, then interleave the global
-    # request queue. The five-minute slot rotates both chain order and token rank,
-    # preventing Solana or the first chain in the loop from monopolizing the budget.
+    # Keep an explicit reason on every candidate so a missing trade-feed check
+    # is distinguishable from an actual negative wallet-flow result.
+    for item in results:
+        reason = _wallet_flow_pool_ineligibility(item)
+        item["wallet_flow_scan_stage"] = "not_eligible" if reason else "eligible_for_rotation"
+        item["wallet_flow_scan_reason"] = reason
+    # Put every eligible pool into the rotation queue. The request budget limits
+    # calls in this run, not the set of pools retained for later five-minute slots.
     flow_candidates_by_chain: dict[str, list[dict[str, Any]]] = {}
     wallet_flow_scan_chains = ("solana", "bsc", "base", "ethereum")
     for chain in wallet_flow_scan_chains:
         flow_targets = [
             item for item in results
             if str(item.get("chain") or "").lower() == chain
-            and item.get("pair_address")
-            and item.get("pool_created_at_unix") is not None
-            and item.get("pool_age_hours") is not None
-            and 0 <= _number(item.get("pool_age_hours")) <= 2
+            and _wallet_flow_pool_ineligibility(item) is None
         ]
-        selected_flow_targets = select_wallet_flow_targets(flow_targets, limit=3)
-        wallet_flow_eligible += len(selected_flow_targets)
+        wallet_flow_eligible += len(flow_targets)
+        # Keep every eligible pool in the rotating queue. The global request
+        # budget limits per-run API calls, not the number of pools remembered.
+        selected_flow_targets = select_wallet_flow_targets(
+            flow_targets, limit=max(1, len(flow_targets))
+        )
         flow_candidates_by_chain[chain] = selected_flow_targets
 
     wallet_flow_scan_slot = max(0, int(started.timestamp() // 300))
@@ -1383,6 +1404,8 @@ def run_research(limit: int = 30) -> dict[str, Any]:
     )
     wallet_flow_budget_skipped = len(wallet_flow_deferred_targets)
     for target in wallet_flow_deferred_targets:
+        target["wallet_flow_scan_stage"] = "deferred_shared_request_budget"
+        target["wallet_flow_scan_reason"] = "shared_request_budget_exhausted_this_scan"
         target["wallet_flow"] = {
             "status": "request_budget_deferred",
             "missing": ["全链共享成交查询预算已用完；候选将在后续轮转扫描"],
@@ -1396,6 +1419,8 @@ def run_research(limit: int = 30) -> dict[str, Any]:
     wallet_flow_ave_fallback_requests = 0
     wallet_flow_ave_fallback_successes = 0
     for request_index, target in enumerate(wallet_flow_scan_targets):
+        target["wallet_flow_scan_stage"] = "trade_feed_requested"
+        target["wallet_flow_scan_reason"] = None
         chain = str(target.get("chain") or "").lower()
         wallet_flow_requests += 1
         address = str(target.get("token_address") or "")
@@ -1514,9 +1539,13 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             target["wallet_flow_trade_rows"] = len(trades)
             target["_wallet_flow_trades"] = trades
             wallet_flow_checked += 1
+            target["wallet_flow_scan_stage"] = "trade_feed_checked"
+            target["wallet_flow_scan_reason"] = None
             wallet_flow_observed += int(target["wallet_flow"].get("status") == "observed")
         except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError, KeyError, TypeError) as exc:
             wallet_flow_failed += 1
+            target["wallet_flow_scan_stage"] = "trade_feed_failed"
+            target["wallet_flow_scan_reason"] = "provider_rate_limited" if _is_http_429(exc) else "provider_error"
             rate_limited = _is_http_429(exc)
             if rate_limited:
                 gecko_trade_rate_limited = True
@@ -1632,7 +1661,13 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "ave_fallback_complete_feeds": wallet_flow_ave_fallback_successes,
         "gecko_terminal_rate_limited": gecko_trade_rate_limited,
         "pool_trade_feeds_skipped_after_rate_limit": gecko_trade_skipped_after_limit,
-        "max_pools_per_chain": 3,
+        "per_chain_pool_queue_policy": "all_eligible_pools",
+        "eligible_pools_queued_by_chain": {chain: len(rows) for chain, rows in flow_candidates_by_chain.items()},
+        "scan_stage_counts_by_chain": {
+            chain: {stage: sum(1 for item in results if str(item.get("chain") or "").lower() == chain and item.get("wallet_flow_scan_stage") == stage)
+                    for stage in ("not_eligible", "eligible_for_rotation", "deferred_shared_request_budget", "trade_feed_requested", "trade_feed_checked", "trade_feed_failed")}
+            for chain in wallet_flow_scan_chains
+        },
         "funding_wallets_checked": funding_wallets_checked,
         "funding_wallet_lookup_cap": funding_wallet_lookup_cap,
         "funding_wallet_diagnostics": funding_wallet_diagnostics,
@@ -1646,7 +1681,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             else "partially_provider_attested" if wallet_flow_ave_fallback_successes > 0
             else "unattested_recent_trades_sample" if wallet_flow_checked else "not_observed"
         ),
-        "note": "每条链先按五分钟轮转槽交错检查候选，单轮共享请求上限默认3。GeckoTerminal触发429时切换AVE Cloud池内成交接口；只有AVE返回总记录数与有效记录逐条吻合时才标记该池覆盖完整。未检查候选仍明确标记为预算暂缓。每轮最多追查10个Solana早期买家钱包的直接SOL转账；首批观察买家不是恶意狙击证明。",
+        "note": "每条链的全部符合条件交易池都进入五分钟轮转队列，单轮全链共享请求上限默认12。GeckoTerminal触发429时切换AVE Cloud池内成交接口；只有AVE返回总记录数与有效记录逐条吻合时才标记该池覆盖完整。未检查候选仍明确标记为预算暂缓。每轮最多追查10个Solana早期买家钱包的直接SOL转账；首批观察买家不是恶意狙击证明。",
     }
 
     # Multi-provider security pass: AVE is optional enrichment, never a single point of failure.

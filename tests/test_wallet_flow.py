@@ -669,15 +669,56 @@ class WalletFlowSamplingTests(unittest.TestCase):
             {("solana", "MintA"), ("solana", "minta"), ("bsc", "0xA")},
         )
 
+    def test_sampling_supports_large_rotation_queue_without_dropping_eligible_pools(self):
+        from meme_researcher.wallet_flow import select_wallet_flow_targets
+        rows = [
+            {"chain": "solana", "token_address": f"Mint{i}", "pair_address": f"Pool{i}",
+             "liquidity_usd": i + 1, "pool_age_hours": 0.1 + i / 1000, "buyers_5m": i + 1}
+            for i in range(35)
+        ]
+        selected = select_wallet_flow_targets(rows, limit=len(rows))
+        self.assertEqual(len(selected), 35)
+        self.assertEqual({row["pair_address"] for row in selected}, {f"Pool{i}" for i in range(35)})
+
     def test_sampling_limit_rejects_boolean_and_out_of_range_values(self):
         from meme_researcher.wallet_flow import select_wallet_flow_targets
-        for invalid in (True, 0, 21, 1.5):
+        for invalid in (True, 0, -1, 1.5):
             with self.subTest(invalid=invalid):
                 with self.assertRaises(ValueError):
                     select_wallet_flow_targets([], limit=invalid)
 
 
 class ChainAwareWalletFlowSamplingIdentityTests(unittest.TestCase):
+    def test_same_token_distinct_pools_both_survive_sampling(self):
+        from meme_researcher.wallet_flow import select_wallet_flow_targets
+
+        rows = [
+            {"chain": "solana", "token_address": "SharedMint", "pair_address": "PoolA",
+             "liquidity_usd": 12000, "pool_age_hours": 0.2, "buyers_5m": 8},
+            {"chain": "solana", "token_address": "SharedMint", "pair_address": "PoolB",
+             "liquidity_usd": 9000, "pool_age_hours": 0.1, "buyers_5m": 12},
+            {"chain": "solana", "token_address": "OtherMint", "pair_address": "PoolC",
+             "liquidity_usd": 7000, "pool_age_hours": 0.3, "buyers_5m": 5},
+        ]
+        selected = select_wallet_flow_targets(rows, limit=3)
+        self.assertEqual(
+            {(row["token_address"], row["pair_address"]) for row in selected},
+            {("SharedMint", "PoolA"), ("SharedMint", "PoolB"), ("OtherMint", "PoolC")},
+        )
+
+    def test_duplicate_observation_of_same_pool_is_deduplicated(self):
+        from meme_researcher.wallet_flow import select_wallet_flow_targets
+
+        rows = [
+            {"chain": "solana", "token_address": "SharedMint", "pair_address": "PoolA",
+             "liquidity_usd": 10000, "pool_age_hours": 0.2, "buyers_5m": 5},
+            {"chain": "solana", "token_address": "SharedMint", "pair_address": "PoolA",
+             "liquidity_usd": 9000, "pool_age_hours": 0.3, "buyers_5m": 4},
+        ]
+        selected = select_wallet_flow_targets(rows, limit=3)
+        self.assertEqual(len(selected), 1)
+        self.assertEqual(selected[0]["pair_address"], "PoolA")
+
     def test_solana_base58_case_distinct_token_addresses_are_not_deduplicated(self):
         from meme_researcher.wallet_flow import select_wallet_flow_targets
 
