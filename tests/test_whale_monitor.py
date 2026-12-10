@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 from meme_researcher.recommendation_tracker import update_recommendation_tracker
-from meme_researcher.whale_monitor import evaluate_whale_sell_pressure
+from meme_researcher.whale_monitor import evaluate_whale_sell_pressure, holder_snapshot_is_fresh
 
 
 class WhaleSellMonitorTests(unittest.TestCase):
