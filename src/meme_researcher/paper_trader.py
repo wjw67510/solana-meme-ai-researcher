@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from meme_researcher.identity import token_identity
+from meme_researcher.identity import normalize_chain_address, token_identity
 
 
 def _finite(value: Any) -> float | None:
@@ -169,10 +169,33 @@ def apply_paper_trades(
     rows = state.get("recommendations")
     if not isinstance(rows, list):
         rows = []
-    candidate_by_id = {}
+    candidates_by_token: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for candidate in candidates or []:
-        if isinstance(candidate, dict) and candidate.get("chain") and candidate.get("token_address"):
-            candidate_by_id[token_identity(candidate.get("chain"), candidate.get("token_address"))] = candidate
+        if not isinstance(candidate, dict) or not candidate.get("chain") or not candidate.get("token_address"):
+            continue
+        identity = token_identity(candidate.get("chain"), candidate.get("token_address"))
+        candidates_by_token.setdefault(identity, []).append(candidate)
+
+    def _pool_address(value: dict[str, Any]) -> str:
+        return str(value.get("pair_address") or value.get("pair") or value.get("pool_address") or "").strip()
+
+    def _candidate_for_row(row: dict[str, Any], identity: tuple[str, str]) -> dict[str, Any] | None:
+        matches = candidates_by_token.get(identity, [])
+        if not matches:
+            return None
+        stored_pool = _pool_address(row)
+        if stored_pool:
+            normalized = normalize_chain_address(identity[0], stored_pool)
+            return next(
+                (item for item in matches
+                 if _pool_address(item)
+                 and normalize_chain_address(identity[0], _pool_address(item)) == normalized),
+                None,
+            )
+        # Legacy tracker rows without a pool can be matched only when the
+        # current scan has exactly one candidate for that token. Never guess
+        # between multiple pools for the same mint.
+        return matches[0] if len(matches) == 1 else None
 
     events: list[dict[str, Any]] = []
     opened = closed = active = 0
@@ -181,13 +204,15 @@ def apply_paper_trades(
             continue
         identity = token_identity(row.get("chain"), row.get("token_address"))
         trade = row.get("paper_trade")
-        candidate = candidate_by_id.get(identity)
+        candidate = _candidate_for_row(row, identity)
         if not isinstance(trade, dict):
             trade = None
         if trade is None and candidate and _strict_ready(candidate):
             trade = _make_plan(candidate, settings, timestamp)
             if trade is not None:
                 row["paper_trade"] = trade
+                if _pool_address(candidate):
+                    row["pool_address"] = _pool_address(candidate)
                 events.append({
                     "event": "OPEN",
                     "chain": row.get("chain"),
@@ -200,8 +225,14 @@ def apply_paper_trades(
             continue
         trade["closed_this_run"] = False
         candidate_price = _finite(candidate.get("price_usd")) if isinstance(candidate, dict) else None
+        # A token-level fallback quote is unsafe once a position is bound to a
+        # specific pool: another pool for the same mint may have a very different
+        # price/liquidity. Require an exact pool match for pool-scoped positions.
+        stored_pool = _pool_address(row) or _pool_address(trade)
+        allow_legacy_row_quote = not stored_pool
         price = candidate_price if candidate_price is not None and candidate_price > 0 else (
-            _finite(row.get("current_price_usd")) if row.get("price_checked_this_run") is True else None
+            _finite(row.get("current_price_usd"))
+            if allow_legacy_row_quote and row.get("price_checked_this_run") is True else None
         )
         if price is not None and price > 0:
             trade["current_price_usd"] = price

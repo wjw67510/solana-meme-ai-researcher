@@ -783,7 +783,7 @@ class RecommendationTrackerTests(unittest.TestCase):
             self.assertEqual(first["records"][0]["creator_address"], "CreatorWallet")
             self.assertEqual(first["records"][0]["pool_address"], "PoolA")
             flagged = update_recommendation_tracker(path, [{
-                "chain": "solana", "token_address": "MintCreatorExit",
+                "chain": "solana", "token_address": "MintCreatorExit", "pair_address": "PoolA",
                 "price_usd": 0.009, "liquidity_usd": 49000,
                 "creator_sell_alert_reasons": ["已确认创建者地址卖出1笔"],
             }], [], observed_at="2026-12-10T00:05:00+00:00")
@@ -792,12 +792,57 @@ class RecommendationTrackerTests(unittest.TestCase):
             self.assertTrue(row["security_alert_pending"])
             self.assertIn("已确认创建者地址卖出1笔", row["security_alert_pending_reasons"])
             clean = update_recommendation_tracker(path, [{
-                "chain": "solana", "token_address": "MintCreatorExit",
+                "chain": "solana", "token_address": "MintCreatorExit", "pair_address": "PoolA",
                 "price_usd": 0.008, "liquidity_usd": 48000,
             }], [], observed_at="2026-12-10T00:10:00+00:00")
             self.assertFalse(clean["records"][0]["creator_sell_this_run"])
             self.assertTrue(clean["records"][0]["security_alert_pending"])
 
+
+    def test_same_mint_different_pools_do_not_cross_contaminate_tracker(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            update_recommendation_tracker(path, [], [{
+                "chain": "solana", "token_address": "MintPoolIsolation",
+                "pair_address": "PoolA", "price_usd": 0.01, "liquidity_usd": 50000,
+            }], observed_at="2026-12-10T00:00:00+00:00")
+            result = update_recommendation_tracker(path, [
+                {
+                    "chain": "solana", "token_address": "MintPoolIsolation",
+                    "pair_address": "PoolB", "price_usd": 0.0001, "liquidity_usd": 1000,
+                    "creator_sell_alert_reasons": ["PoolB creator sold"],
+                },
+                {
+                    "chain": "solana", "token_address": "MintPoolIsolation",
+                    "pair_address": "PoolA", "price_usd": 0.009, "liquidity_usd": 49000,
+                },
+            ], [], observed_at="2026-12-10T00:01:00+00:00")
+            record = result["records"][0]
+            self.assertEqual(record["pool_address"], "PoolA")
+            self.assertEqual(record["current_price_usd"], 0.009)
+            self.assertFalse(record["creator_sell_this_run"])
+            self.assertNotIn("PoolB creator sold", record.get("security_alert_reasons", []))
+
+    def test_legacy_token_only_record_skips_ambiguous_multi_pool_refresh(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recommendations.json"
+            update_recommendation_tracker(path, [], [{
+                "chain": "solana", "token_address": "MintLegacyPool",
+                "price_usd": 0.01, "liquidity_usd": 50000,
+            }], observed_at="2026-12-10T00:00:00+00:00")
+            result = update_recommendation_tracker(path, [
+                {
+                    "chain": "solana", "token_address": "MintLegacyPool",
+                    "pair_address": "PoolA", "price_usd": 0.009, "liquidity_usd": 49000,
+                },
+                {
+                    "chain": "solana", "token_address": "MintLegacyPool",
+                    "pair_address": "PoolB", "price_usd": 0.0001, "liquidity_usd": 1000,
+                },
+            ], [], observed_at="2026-12-10T00:01:00+00:00")
+            record = result["records"][0]
+            self.assertEqual(record["current_price_usd"], 0.01)
+            self.assertFalse(record["checked_this_run"])
 
 if __name__ == "__main__":
     unittest.main()

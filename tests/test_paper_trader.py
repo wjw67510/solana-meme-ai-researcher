@@ -260,7 +260,9 @@ class PaperTraderTests(unittest.TestCase):
             state["recommendations"][0]["current_price_usd"] = 0.0012
             state["recommendations"][0]["price_checked_this_run"] = True
             path.write_text(json.dumps(state), encoding="utf-8")
-            second = apply_paper_trades(path, [], "2026-12-10T00:01:00+00:00")
+            second = apply_paper_trades(
+                path, [candidate | {"price_usd": 0.0012}], "2026-12-10T00:01:00+00:00"
+            )
             trade = second["records"][0]["paper_trade"]
             self.assertIsNotNone(trade["max_unrealized_pnl_usd"])
             self.assertIsNotNone(trade["min_unrealized_pnl_usd"])
@@ -289,6 +291,46 @@ class PaperTraderTests(unittest.TestCase):
             self.assertEqual(trade["status"], "CLOSED")
             self.assertEqual(trade["exit_reason"], "创建者/部署者出现卖出")
 
+
+    def test_same_token_multiple_pools_keep_independent_simulated_positions(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "tracker.json"
+            path.write_text(json.dumps({"recommendations": [
+                {"chain": "solana", "token_address": "MintShared", "pool_address": "PoolA"},
+                {"chain": "solana", "token_address": "MintShared", "pool_address": "PoolB"},
+            ]}), encoding="utf-8")
+            pool_a = ready_candidate() | {
+                "token_address": "MintShared", "pair_address": "PoolA", "price_usd": 0.001,
+            }
+            pool_b = ready_candidate() | {
+                "token_address": "MintShared", "pair_address": "PoolB", "price_usd": 0.002,
+            }
+            result = apply_paper_trades(
+                path, [pool_a, pool_b], "2026-12-10T00:00:00+00:00"
+            )
+            trades = {row["pool_address"]: row["paper_trade"]
+                      for row in result["records"]}
+            self.assertEqual(result["opened_count"], 2)
+            self.assertEqual(trades["PoolA"]["entry_price_usd"], 0.001)
+            self.assertEqual(trades["PoolB"]["entry_price_usd"], 0.002)
+            self.assertIn("PoolA", trades["PoolA"]["trade_id"])
+            self.assertIn("PoolB", trades["PoolB"]["trade_id"])
+
+    def test_ambiguous_legacy_token_row_does_not_guess_between_pools(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "tracker.json"
+            path.write_text(json.dumps({"recommendations": [{
+                "chain": "solana", "token_address": "MintAmbiguous",
+            }]}), encoding="utf-8")
+            pool_a = ready_candidate() | {
+                "token_address": "MintAmbiguous", "pair_address": "PoolA",
+            }
+            pool_b = ready_candidate() | {
+                "token_address": "MintAmbiguous", "pair_address": "PoolB",
+            }
+            result = apply_paper_trades(path, [pool_a, pool_b])
+            self.assertEqual(result["opened_count"], 0)
+            self.assertNotIn("paper_trade", result["records"][0])
 
 if __name__ == "__main__":
     unittest.main()
