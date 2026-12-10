@@ -36,6 +36,49 @@ def holder_snapshot_is_fresh(checked_at: Any, now_unix: int, max_age_seconds: in
     return -60 <= age <= max(1, int(max_age_seconds))
 
 
+def evaluate_creator_sell(
+    trades: list[dict[str, Any]],
+    creator_wallet: Any,
+    *,
+    chain: str,
+    feed_complete: bool,
+) -> dict[str, Any]:
+    """Detect only explicit creator-address sells in a complete recent swap feed."""
+    chain_key = str(chain or "").strip().lower()
+    creator = _wallet_key(chain_key, creator_wallet)
+    if not creator:
+        return {"status": "creator_wallet_unknown", "alert": False, "reasons": []}
+    if not feed_complete:
+        return {"status": "trade_feed_incomplete", "alert": False, "reasons": []}
+    matches = []
+    seen: set[str] = set()
+    for trade in trades or []:
+        if not isinstance(trade, dict) or str(trade.get("side") or "").lower() != "sell":
+            continue
+        if _wallet_key(chain_key, trade.get("wallet_address")) != creator:
+            continue
+        tx_hash = str(trade.get("tx_hash") or "").strip()
+        if tx_hash and tx_hash in seen:
+            continue
+        if tx_hash:
+            seen.add(tx_hash)
+        matches.append(trade)
+    if not matches:
+        return {"status": "no_creator_sell_observed", "alert": False, "reasons": []}
+    volumes = [_finite(row.get("volume_usd")) for row in matches]
+    known = [value for value in volumes if value is not None and value > 0]
+    volume_text = ("，可识别成交额约$" + format(sum(known), ",.0f")) if known else ""
+    reason = "⚠️ 已在完整的最近成交记录中确认创建者地址卖出" + str(len(matches)) + "笔" + volume_text
+    return {
+        "status": "creator_sell_observed",
+        "alert": True,
+        "reasons": [reason],
+        "sell_transactions": len(matches),
+        "sell_volume_usd": round(sum(known), 2) if known else None,
+        "creator_wallet": creator,
+    }
+
+
 def evaluate_whale_sell_pressure(
     trades: list[dict[str, Any]],
     top_holders: list[dict[str, Any]],
