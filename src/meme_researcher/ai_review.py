@@ -19,7 +19,7 @@ DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
 DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b"
 DEFAULT_CLOUDFLARE_MODEL = "@cf/qwen/qwen3.8-27b"
 _TIMEOUT_SECONDS = 22
-_MAX_CANDIDATES = 8
+_MAX_CANDIDATES = 5
 _ALLOWED_VERDICTS = {"BLOCK", "CAUTION", "NO_NEW_CONCERN"}
 
 
@@ -67,7 +67,10 @@ def _candidate_rows(report: dict[str, Any]) -> list[dict[str, Any]]:
         address = str(row.get("token_address") or "").strip()
         if chain and address:
             unique.setdefault((chain, address), row)
-    selected = list(unique.values())
+    selected = [
+        row for row in unique.values()
+        if row.get("strict_candidate") is True or _sort_number(row.get("gem_score")) >= 70
+    ]
     selected.sort(key=lambda row: (
         bool(row.get("strict_candidate")),
         _sort_number(row.get("gem_score")),
