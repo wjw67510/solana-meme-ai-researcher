@@ -48,6 +48,26 @@ class GeckoNewPoolTests(unittest.TestCase):
         self.assertIsNotNone(row["pool_created_at_unix"])
         self.assertIn("/networks/solana/new_pools", seen[0])
 
+    def test_same_token_multiple_new_pools_are_kept_independently(self):
+        payload = {
+            "data": [
+                {"type": "pool", "attributes": {
+                    "address": "PoolAlpha", "reserve_in_usd": "12000",
+                    "pool_created_at": "2026-12-10T06:00:00Z",
+                }, "relationships": {"base_token": {"data": {"id": "solana_SHARED"}}}},
+                {"type": "pool", "attributes": {
+                    "address": "PoolBeta", "reserve_in_usd": "8000",
+                    "pool_created_at": "2026-12-10T06:01:00Z",
+                }, "relationships": {"base_token": {"data": {"id": "solana_SHARED"}}}},
+            ],
+            "included": [{"type": "token", "id": "solana_SHARED",
+                          "attributes": {"address": "SharedMint", "name": "Shared", "symbol": "SHR"}}],
+        }
+        rows = discover_gecko_new_pools(lambda _: payload, "solana")
+        self.assertEqual(len(rows), 2)
+        self.assertEqual({row["token_address"] for row in rows}, {"SharedMint"})
+        self.assertEqual({row["pair_address"] for row in rows}, {"PoolAlpha", "PoolBeta"})
+
     def test_missing_gecko_metrics_remain_unknown_not_zero(self):
         payload = {
             "data": [{
