@@ -973,6 +973,32 @@ class RadarIntegratedFlowQualityTests(unittest.TestCase):
         self.assertIn("未知 USD", message)
         self.assertIn("一律不买", message)
 
+    def test_launchpad_discovery_groups_same_name_contracts_without_merging_addresses(self):
+        from meme_researcher.telegram import send_launchpad_discovery_alerts
+        rows = [
+            {
+                "chain": "bsc", "token_address": f"0xduplicate{i}",
+                "token_name": "Just A Revenge Dress", "token_symbol": "DRESS",
+                "launchpad": "four.meme", "launchpad_discovered": True,
+                "token_age_hours": 0.1, "creator_address": f"0xcreator{i}",
+            }
+            for i in range(3)
+        ]
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"
+        }), patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as mocked:
+            result = send_launchpad_discovery_alerts(rows, Path(folder) / "launchpad.json")
+        self.assertEqual(result["status"], "sent")
+        self.assertEqual(result["tokens_sent"], 3)
+        self.assertEqual(result["grouped_alerts"], 1)
+        self.assertEqual(mocked.call_count, 1)
+        message = mocked.call_args.args[2]
+        self.assertIn("短时间出现 3 个同名同代号合约", message)
+        self.assertIn("0xduplicate0", message)
+        self.assertIn("0xduplicate1", message)
+        self.assertIn("0xduplicate2", message)
+        self.assertIn("谨防仿盘", message)
+
     def test_launchpad_discovery_alert_rejects_unknown_or_old_token_age(self):
         from meme_researcher.telegram import send_launchpad_discovery_alerts
         rows = [
