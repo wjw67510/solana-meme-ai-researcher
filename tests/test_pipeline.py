@@ -7,6 +7,27 @@ from meme_researcher.telegram import send_candidate_alerts
 from meme_researcher.pipeline import analyze_pair, render_markdown, build_launchpad_scanner_status, merge_launch_metadata, _pool_candidate_identity
 
 class PipelineTests(unittest.TestCase):
+    def test_followup_market_row_uses_exact_tracked_pool(self):
+        from meme_researcher.pipeline import _find_current_pool_row
+        rows = [
+            {"chain": "solana", "token_address": "MintA", "pair_address": "PoolA", "price_usd": 1},
+            {"chain": "solana", "token_address": "MintA", "pair_address": "PoolB", "price_usd": 2},
+        ]
+        tracked = {"chain": "solana", "token_address": "MintA", "pool_address": "PoolB"}
+        self.assertEqual(_find_current_pool_row(tracked, rows)["pair_address"], "PoolB")
+
+    def test_legacy_followup_refuses_ambiguous_multi_pool_match(self):
+        from meme_researcher.pipeline import _find_current_pool_row
+        rows = [
+            {"chain": "solana", "token_address": "MintA", "pair_address": "PoolA"},
+            {"chain": "solana", "token_address": "MintA", "pair_address": "PoolB"},
+        ]
+        tracked = {"chain": "solana", "token_address": "MintA"}
+        self.assertIsNone(_find_current_pool_row(tracked, rows))
+        self.assertEqual(
+            _find_current_pool_row(tracked, rows[:1])["pair_address"], "PoolA"
+        )
+
     def test_pool_candidate_identity_keeps_sibling_pools_separate(self):
         first = {"chain": "solana", "token_address": "MintA", "pair_address": "PoolA"}
         second = {"chain": "solana", "token_address": "MintA", "pair_address": "PoolB"}
