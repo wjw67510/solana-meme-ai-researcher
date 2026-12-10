@@ -91,7 +91,36 @@ def _compact_candidate(row: dict[str, Any]) -> dict[str, Any]:
         "creator_history_hard_block", "objections", "blockers",
         "gem_score", "gem_grade", "trade_action", "trade_action_reason",
     )
-    return {key: row.get(key) for key in fields if key in row}
+    result: dict[str, Any] = {}
+    list_fields = {"sources", "ave_security_missing_fields", "risk_flags", "ave_risk_flags", "objections", "blockers"}
+    for key in fields:
+        if key not in row:
+            continue
+        value = row.get(key)
+        if key in list_fields:
+            result[key] = _string_list(value, 12, 180)
+        elif key == "wallet_flow" and isinstance(value, dict):
+            quality = value.get("flow_quality") if isinstance(value.get("flow_quality"), dict) else {}
+            behavior = value.get("wallet_behavior") if isinstance(value.get("wallet_behavior"), dict) else {}
+            result[key] = {
+                "status": value.get("status"),
+                "flow_quality": {name: quality.get(name) for name in (
+                    "status", "evidence_complete", "feed_coverage_status",
+                    "unique_buyers_5m", "buy_sell_amount_ratio_5m", "top_buyer_token_share_5m_pct",
+                ) if name in quality},
+                "wallet_behavior": {name: behavior.get(name) for name in (
+                    "creator_wallet", "creator_sell_status",
+                ) if name in behavior},
+            }
+        elif key == "goplus_lp_holder_analysis" and isinstance(value, dict):
+            result[key] = {name: value.get(name) for name in (
+                "lock_coverage_complete", "locked_lp_share_pct", "lp_holder_count",
+            ) if name in value}
+        elif key in {"ave_permissions"} and isinstance(value, dict):
+            result[key] = {str(name): val for name, val in list(value.items())[:12]}
+        else:
+            result[key] = value
+    return result
 
 
 def _prompt(candidates: list[dict[str, Any]]) -> str:
