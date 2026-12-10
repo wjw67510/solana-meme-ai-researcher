@@ -65,6 +65,27 @@ def strong_candidate(security_checked=True):
                     "token_amount_concentration": {"top1_share_pct": 40, "top3_share_pct": 100},
                 },
             },
+            "rolling_windows": {
+                "1m": {
+                    "buy_transactions": 2, "sell_transactions": 1,
+                    "independent_buyers": 2, "independent_sellers": 1,
+                    "buy_sell_amount_ratio": 2.0,
+                    "token_amount_concentration": {"top1_share_pct": 40, "top3_share_pct": 100},
+                },
+                "3m": {
+                    "buy_transactions": 3, "sell_transactions": 1,
+                    "independent_buyers": 2, "independent_sellers": 1,
+                    "buy_sell_amount_ratio": 2.0,
+                    "token_amount_concentration": {"top1_share_pct": 40, "top3_share_pct": 100},
+                },
+                "5m": {
+                    "buy_transactions": 4, "sell_transactions": 2,
+                    "independent_buyers": 3, "independent_sellers": 2,
+                    "buy_sell_amount_ratio": 2.0,
+                    "token_amount_concentration": {"top1_share_pct": 40, "top3_share_pct": 100},
+                },
+            },
+            "latest_observed_trade_timestamp": datetime.now(timezone.utc).timestamp(),
             "wallet_behavior": {
                 "creator_wallet": "VerifiedCreatorWallet",
                 "creator_sell_status": "no_creator_sell_in_observed_feed",
@@ -136,13 +157,14 @@ class StrictGoldenGateTests(unittest.TestCase):
         self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
         self.assertTrue(any("15分钟价格波动过热" in item for item in result["objections"]))
 
-    def test_pool_younger_than_one_minute_can_be_recommended_on_first_wallet_signal(self):
+    def test_pool_younger_than_one_minute_only_sends_observation_not_buy_ready(self):
         candidate = strong_candidate(security_checked=True)
         candidate["pool_age_hours"] = 0.01
         result = assess_token(candidate)
-        self.assertEqual(result["gem_grade"], "STRONG_WATCH")
-        self.assertEqual(result["buyer_decision"], "BUY_READY")
-        self.assertEqual(result["early_entry_signal"]["window"], "1分钟")
+        self.assertEqual(result["buyer_decision"], "WAIT")
+        self.assertNotEqual(result["decision"], "SHORTLIST")
+        self.assertFalse(result["entry_momentum_confirmed"])
+        self.assertTrue(any("不足1分钟" in item for item in result["entry_momentum_blockers"]))
         missing = strong_candidate(security_checked=True)
         missing["pool_age_hours"] = 0.01
         missing["wallet_flow"]["windows"] = {}
