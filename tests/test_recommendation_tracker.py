@@ -841,7 +841,7 @@ class RecommendationTrackerTests(unittest.TestCase):
                 },
             ], [], observed_at="2026-12-10T00:01:00+00:00")
             record = result["records"][0]
-            self.assertIsNone(record["current_price_usd"])
+            self.assertEqual(record["current_price_usd"], 0.01)
             self.assertFalse(record["checked_this_run"])
 
 if __name__ == "__main__":
