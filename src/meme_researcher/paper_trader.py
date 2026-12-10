@@ -165,7 +165,7 @@ def apply_paper_trades(
                     "paper_trade": dict(trade),
                 })
                 opened += 1
-        if not isinstance(trade, dict) or trade.get("status") != "OPEN":
+        if not isinstance(trade, dict) or trade.get("status") not in {"OPEN", "RISK_EXIT_PENDING"}:
             continue
         trade["closed_this_run"] = False
         price = _finite(row.get("current_price_usd"))
