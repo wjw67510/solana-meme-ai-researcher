@@ -151,7 +151,15 @@ def discover_gecko_new_pools(
                            + (["池创建时间位于未来，已丢弃该时间证据"] if future_creation_timestamp else [])),
             "score_explanation": "新池雷达记录，不是推荐",
         }
-        key = normalize_chain_address(chain, address)
+        # A token mint can have several independent pools. Deduplicate only the
+        # exact chain + token + pool tuple; token-only dedup silently drops new pools.
+        pool_address = str(row.get("pair_address") or "").strip()
+        if pool_address:
+            key = (normalize_chain_address(chain, address), normalize_chain_address(chain, pool_address))
+        else:
+            # Keep unscoped observations separate: without a pool address they
+            # cannot safely share market, swap, security or paper-trading evidence.
+            key = (normalize_chain_address(chain, address), f"unscoped:{len(rows)}")
         previous = rows.get(key)
         current_liquidity = _optional_num(row.get("liquidity_usd"))
         previous_liquidity = _optional_num(previous.get("liquidity_usd")) if previous else None

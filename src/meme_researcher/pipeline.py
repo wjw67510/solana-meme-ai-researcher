@@ -185,6 +185,14 @@ GECKO_MARKET_FIELDS = (
 )
 
 
+def _pool_candidate_identity(row: dict[str, Any], unscoped_key: str) -> tuple[str, str, str]:
+    """Identify a market candidate by chain + token + exact pool; never collapse sibling pools."""
+    chain_name, token_address = token_identity(row.get("chain"), row.get("token_address"))
+    pool_address = str(row.get("pair_address") or "").strip()
+    pool_key = normalize_chain_address(chain_name, pool_address) if pool_address else unscoped_key
+    return chain_name, token_address, pool_key
+
+
 def merge_gecko_market_fields(existing: dict[str, Any], candidate: dict[str, Any]) -> dict[str, Any]:
     """Merge Gecko pool metrics only after exact chain, token and pool identity checks."""
     chain = str(existing.get("chain") or "").strip().lower()
@@ -1079,13 +1087,19 @@ def run_research(limit: int = 30) -> dict[str, Any]:
     # Independent early-pool discovery: retain new pools even when no DexScreener profile exists.
     gecko_discovered_by_chain: dict[str, int] = {}
     gecko_errors: list[str] = []
-    by_identity_gecko = {token_identity(x.get("chain"), x.get("token_address")): x for x in results}
+    # Match provider observations by exact pool, never by token mint alone.
+    # Otherwise a Gecko new pool can be discarded merely because DexScreener's
+    # best-ranked pool for that mint is a different venue.
+    by_identity_gecko = {
+        _pool_candidate_identity(row, f"existing-unscoped:{index}"): row
+        for index, row in enumerate(results)
+    }
     for chain in ("solana", "bsc", "base", "ethereum"):
         try:
             gecko_rows = discover_gecko_new_pools(get_json, chain, limit=limit)
             gecko_discovered_by_chain[chain] = len(gecko_rows)
-            for candidate in gecko_rows:
-                key = token_identity(chain, candidate.get("token_address"))
+            for index, candidate in enumerate(gecko_rows):
+                key = _pool_candidate_identity(candidate, f"gecko-unscoped:{chain}:{index}")
                 existing = by_identity_gecko.get(key)
                 if existing:
                     merge_gecko_market_fields(existing, candidate)
