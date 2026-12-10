@@ -1271,12 +1271,15 @@ def classify_radar(x: dict[str, Any]) -> dict[str, Any]:
             elif age >= 0.5 and liq >= 25000 and vol >= 10000 and buys + sells >= 80 and buys > 0 and sells > 0:
                 stage, label = "EARLY_ACTIVE", "早期活跃观察（尚未形成当前独立钱包入场信号）"
                 reasons = ["当前成交活跃，但独立钱包买卖/集中度/覆盖证据尚未同时通过严格门槛"]
+            elif age >= 0.5:
+                stage, label = "WATCH_NEEDS_DATA", "早期观察（流动性或成交活跃度不足）"
+                reasons = ["池龄仍在早期范围，但流动性、当前成交或独立钱包数据未达到严格门槛"]
             elif current_short.get("positive") is True:
                 stage, label = "FAST_EARLY", "当前短线买盘出现（等待钱包与安全复核）"
-                reasons = ["市场短线买盘有迹象，但独立钱包当前滚动窗口未完整确认；暂不作为买入推荐"]
+                reasons = ["市场短线买盘有迹象，但独立钱包当前滚动窗口未完整确认；严格门槛未通过前不作为买入推荐"]
             else:
                 stage, label = "FAST_EARLY", "早期观察（等待当前买盘）"
-                reasons = ["只使用当前滚动5分钟交易数据；发射初期累计数据不再当作当前信号"]
+                reasons = ["只使用当前滚动5分钟交易数据；发射初期累计数据不再当作当前信号，严格门槛未通过前不作买入推荐"]
     elif age <= 6:
         stage, label = "WATCH_ONLY", "观察区（2–6小时，不作早期推荐）"
         reasons = ["超过早期推荐窗口，只保留观察，不发送早期推荐"]
