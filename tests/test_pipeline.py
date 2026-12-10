@@ -674,6 +674,8 @@ class EarlyTokenDecisionTests(unittest.TestCase):
         from meme_researcher.decision import assess_token
 
         def set_rolling_metric(candidate, key, value):
+            quality = candidate["wallet_flow"]["flow_quality"]
+            quality[key] = value
             for window in candidate["wallet_flow"]["rolling_windows"].values():
                 if key == "unique_buyers_5m":
                     window["independent_buyers"] = value
