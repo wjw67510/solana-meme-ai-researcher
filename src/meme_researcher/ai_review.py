@@ -11,7 +11,7 @@ import os
 import re
 from typing import Any
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 from urllib.request import Request, urlopen
 
 
@@ -19,6 +19,7 @@ DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
 DEFAULT_GROQ_MODEL = "qwen/qwen3.8-27b"
 DEFAULT_CLOUDFLARE_MODEL = "@cf/qwen/qwen3.8-27b"
 _TIMEOUT_SECONDS = 22
+_LOCAL_TIMEOUT_SECONDS = 90
 _MAX_CANDIDATES = 5
 _ALLOWED_VERDICTS = {"BLOCK", "CAUTION", "NO_NEW_CONCERN"}
 
@@ -286,6 +287,46 @@ def _call_cloudflare(api_token: str, account_id: str, model: str, prompt: str) -
     return str(result.get("response") or "")
 
 
+def _call_local_openai_compatible(base_url: str, model: str, prompt: str) -> str:
+    """Call a user-hosted local model; no cloud key or external provider is used."""
+    base_url = base_url.strip().rstrip("/")
+    parsed_url = urlsplit(base_url)
+    if parsed_url.scheme not in {"http", "https"} or not parsed_url.hostname:
+        raise ValueError("LOCAL_LLM_BASE_URL must be an http(s) URL")
+    host = parsed_url.hostname.lower()
+    # Prevent accidentally sending token research to a public third-party host.
+    import ipaddress
+    if host != "localhost":
+        try:
+            if not ipaddress.ip_address(host).is_private:
+                raise ValueError("LOCAL_LLM_BASE_URL must point to localhost or a private LAN IP")
+        except ValueError as exc:
+            if "must point" in str(exc):
+                raise
+            raise ValueError("LOCAL_LLM_BASE_URL must use localhost or a private LAN IP") from exc
+    endpoint = base_url + ("/chat/completions" if base_url.endswith("/v1") else "/v1/chat/completions")
+    payload = {
+        "model": model,
+        "temperature": 0,
+        "max_tokens": 1800,
+        "response_format": {"type": "json_object"},
+        "messages": [
+            {"role": "system", "content": "Return only valid JSON. You are a skeptical risk reviewer; never authorize buys."},
+            {"role": "user", "content": prompt},
+        ],
+    }
+    request = Request(
+        endpoint,
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urlopen(request, timeout=_LOCAL_TIMEOUT_SECONDS) as response:
+        data = json.loads(response.read().decode("utf-8"))
+    choices = data.get("choices") or []
+    return str(((choices[0].get("message") or {}).get("content") or "")) if choices else ""
+
+
 def run_ai_adversarial_review(report: dict[str, Any]) -> dict[str, Any]:
     """Run optional Gemini/Groq reviewers; unavailable providers never affect the scan."""
     candidates = _candidate_rows(report)
@@ -331,6 +372,28 @@ def run_ai_adversarial_review(report: dict[str, Any]) -> dict[str, Any]:
             providers[name] = {"status": "provider_http_error", "model": model, "http_status": exc.code}
         except (URLError, TimeoutError, OSError, ValueError, TypeError, KeyError) as exc:
             providers[name] = {"status": "provider_unavailable", "model": model, "error_type": type(exc).__name__}
+
+    local_base_url = os.getenv("LOCAL_LLM_BASE_URL", "").strip()
+    if local_base_url:
+        configured += 1
+        local_model = os.getenv("LOCAL_LLM_MODEL", "local-model").strip() or "local-model"
+        try:
+            local_text = _call_local_openai_compatible(local_base_url, local_model, prompt)
+            local_reviews = _validate_reviews(_extract_json(local_text), candidates)
+            providers["Local model (LAN/offline)"] = {
+                "status": "completed" if local_reviews else "invalid_or_empty_response",
+                "model": local_model,
+                "reviews": local_reviews,
+                "reviewed_count": len(local_reviews),
+            }
+        except HTTPError as exc:
+            providers["Local model (LAN/offline)"] = {
+                "status": "provider_http_error", "model": local_model, "http_status": exc.code,
+            }
+        except (URLError, TimeoutError, OSError, ValueError, TypeError, KeyError) as exc:
+            providers["Local model (LAN/offline)"] = {
+                "status": "provider_unavailable", "model": local_model, "error_type": type(exc).__name__,
+            }
 
     all_reviews = [
         review
