@@ -824,29 +824,72 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     elif creator_sell_status != "no_creator_sell_in_observed_feed":
         wallet_quality_gate_blockers.append("创建者卖出状态未能确认安全：需要有效创建者地址且当前成交记录未见其卖出")
 
+    # Buyer-view entry trigger: a safe token is not enough by itself. We also
+    # need a currently rising short-window price and accelerating real turnover.
+    # This keeps "safe but flat" coins in WAIT rather than sending a buy-ready alert.
+    short_price_rising = (
+        short["available"]
+        and short.get("positive") is True
+        and short.get("price_change_pct") is not None
+        and short.get("price_change_pct") > 0
+    )
+    turnover_accelerating = (
+        volume_acceleration is not None and volume_acceleration >= 0.50
+    )
+    entry_momentum_confirmed = short_price_rising and turnover_accelerating
+    entry_momentum_blockers = []
+    if not short["available"] or short.get("positive") is not True:
+        entry_momentum_blockers.append("短线真实买盘尚未确认")
+    elif short.get("price_change_pct") is None:
+        entry_momentum_blockers.append("短线价格方向数据缺失")
+    elif short.get("price_change_pct") <= 0:
+        entry_momentum_blockers.append("短线价格尚未持续向上")
+    if not turnover_accelerating:
+        entry_momentum_blockers.append("近5分钟成交额尚未达到近15分钟的50%，买盘加速未确认")
+
     strong = (
         passed and security_checked and security_fresh and security_complete
         and gem_score >= 70 and short["positive"] and source_count >= 2
-        and not wallet_quality_gate_blockers
+        and not wallet_quality_gate_blockers and entry_momentum_confirmed
     )
     if strong:
-        grade, label = "STRONG_WATCH", "严格条件通过"
+        grade, label = "STRONG_WATCH", "安全与买盘同步确认"
         trade_action = "可考虑买入"
-        trade_action_reason = "合约安全、退出流动性、独立钱包买卖、创建者卖出检查及多源交叉条件均通过；仍不代表保证盈利"
+        trade_action_reason = "安全硬门槛通过，短线价格向上、真实买盘成立且成交额正在加速；仍需控制仓位和滑点，不保证盈利"
+        buyer_decision = "BUY_READY"
+        buyer_action = "🟢 现在可考虑介入"
+        buyer_action_reason = "安全检查通过 + 独立买家持续买入 + 短线价格上涨 + 成交额加速"
     elif passed:
-        grade, label = "WATCH", "继续观察"
+        grade, label = "WATCH", "安全条件通过，等待买点"
         trade_action = "不买"
-        trade_action_reason = wallet_quality_gate_blockers[0] if wallet_quality_gate_blockers else "尚未同时满足严格候选条件，等待买盘与交叉证据"
+        trade_action_reason = (
+            wallet_quality_gate_blockers[0] if wallet_quality_gate_blockers
+            else entry_momentum_blockers[0] if entry_momentum_blockers
+            else "尚未同时满足严格候选条件，等待买盘与交叉证据"
+        )
+        buyer_decision = "WAIT"
+        buyer_action = "🟡 先观察，不追"
+        buyer_action_reason = "安全初筛通过，但入场动能还没有同时确认：" + "；".join(
+            wallet_quality_gate_blockers[:2] or entry_momentum_blockers[:2]
+        )
     else:
         grade, label = "NO_RECOMMENDATION", "拒绝"
         trade_action = "不买"
         trade_action_reason = objections[0] if objections else "存在未解决风险或关键数据缺失"
+        buyer_decision = "DO_NOT_BUY"
+        buyer_action = "🔴 不买"
+        buyer_action_reason = trade_action_reason
 
     return {
         "decision": "SHORTLIST" if passed else "INSUFFICIENT_DATA",
         "decision_label": label,
         "trade_action": trade_action,
         "trade_action_reason": trade_action_reason,
+        "buyer_decision": buyer_decision,
+        "buyer_action": buyer_action,
+        "buyer_action_reason": buyer_action_reason,
+        "entry_momentum_confirmed": entry_momentum_confirmed,
+        "entry_momentum_blockers": entry_momentum_blockers,
         "gem_score": gem_score,
         "gem_grade": grade,
         "short_window_signal": short,
@@ -895,7 +938,8 @@ def build_decisions(results: list[dict[str, Any]]) -> dict[str, Any]:
     picks.sort(key=lambda item: (item.get("gem_score", 0), item.get("research_score", 0), item.get("volume_24h_usd", 0)), reverse=True)
     fields = (
         "chain", "token_name", "token_symbol", "token_address", "price_usd", "pool_age_hours", "security_provider",
-        "trade_action", "trade_action_reason",
+        "trade_action", "trade_action_reason", "buyer_decision", "buyer_action",
+        "buyer_action_reason", "entry_momentum_confirmed", "entry_momentum_blockers",
         "liquidity_usd", "volume_24h_usd", "decision", "gem_score", "gem_grade", "short_window_signal",
         "source_count", "reasons", "objections", "wallet_risk", "wallet_quality_gate", "security_status", "security_checked", "security_complete",
         "contract_source_verified", "contract_source_status", "ave_risk_score", "ave_risk_score_pct",
