@@ -17,7 +17,7 @@ from urllib.request import Request, urlopen
 
 DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
 DEFAULT_GROQ_MODEL = "qwen/qwen3.8-27b"
-DEFAULT_CLOUDFLARE_MODEL = "@cf/qwen/qwen3-30b-a3b-fp8"
+DEFAULT_CLOUDFLARE_MODEL = "@cf/qwen/qwen3.8-27b"
 _TIMEOUT_SECONDS = 22
 _MAX_CANDIDATES = 5
 _ALLOWED_VERDICTS = {"BLOCK", "CAUTION", "NO_NEW_CONCERN"}
