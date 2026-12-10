@@ -35,7 +35,7 @@ class PipelineTests(unittest.TestCase):
     def test_low_supply_watchlist_is_observation_only_and_uses_exact_addresses(self):
         from meme_researcher.pipeline import build_supply_scarcity_watchlist
         rows = [
-            {"chain": "solana", "token_symbol": "SCARCE", "token_address": "MintA", "ave_total_supply": 2_100_000},
+            {"chain": "solana", "token_symbol": "SCARCE", "token_address": "MintA", "ave_total_supply": 2_100_000, "pool_age_hours": 2, "market_cap_usd": 500_000},
             {"chain": "base", "token_symbol": "HUGE", "token_address": "0x" + "1" * 40, "ave_total_supply": 1_000_000_000},
             {"chain": "ethereum", "token_symbol": "UNKNOWN", "token_address": "0x" + "2" * 40, "ave_total_supply": None},
         ]
