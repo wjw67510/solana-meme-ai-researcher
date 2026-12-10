@@ -606,6 +606,7 @@ def update_recommendation_tracker(
         was_security_alert_pending = item.get("security_alert_pending") is True
         prior_security_alert_event_id = item.get("security_alert_pending_event_id")
         item["checked_this_run"] = False
+        item["price_checked_this_run"] = False
         identity = token_identity(item.get("chain"), item.get("token_address"))
         row = market.get(identity)
         item["attempted_this_run"] = row is not None or identity in attempted
@@ -860,6 +861,7 @@ def update_recommendation_tracker(
                     if previous_security else "尚无有效安全基线"
                 )
             price = _finite(row.get("price_usd"))
+            item["price_checked_this_run"] = price is not None and price > 0
             _update_forward_horizons(item, price if price is not None and price > 0 else None, timestamp)
             liquidity = _finite(row.get("liquidity_usd"))
             if price is not None and price > 0:
@@ -1042,6 +1044,7 @@ def update_recommendation_tracker(
             "liquidity_interval_change_pct": None,
             "liquidity_interval_minutes": None,
             "checked_this_run": False,
+            "price_checked_this_run": price is not None and price > 0,
             "attempted_this_run": False,
             "last_checked_at": None,
             "last_attempt_at": None,
