@@ -1,0 +1,278 @@
+from __future__ import annotations
+
+"""Optional, free-tier AI adversarial review.
+
+This module only critiques evidence already collected by the deterministic pipeline.
+It never discovers tokens, changes scores, relaxes gates, or authorizes a BUY.
+"""
+
+import json
+import os
+import re
+from typing import Any
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote
+from urllib.request import Request, urlopen
+
+
+DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
+DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b"
+_TIMEOUT_SECONDS = 22
+_MAX_CANDIDATES = 8
+_ALLOWED_VERDICTS = {"BLOCK", "CAUTION", "NO_NEW_CONCERN"}
+
+
+def _candidate_rows(report: dict[str, Any]) -> list[dict[str, Any]]:
+    summary = report.get("decision_summary")
+    if not isinstance(summary, dict):
+        return []
+    rows: list[dict[str, Any]] = []
+    by_chain = summary.get("by_chain")
+    if isinstance(by_chain, dict):
+        for chain, part in by_chain.items():
+            if not isinstance(part, dict):
+                continue
+            for strict in part.get("top_candidates") or []:
+                if isinstance(strict, dict):
+                    rows.append({**strict, "chain": strict.get("chain") or chain, "strict_candidate": True})
+            for near in part.get("near_misses") or []:
+                if isinstance(near, dict):
+                    rows.append({**near, "chain": near.get("chain") or chain, "strict_candidate": False})
+    if not rows:
+        for row in summary.get("top_candidates") or []:
+            if isinstance(row, dict):
+                rows.append({**row, "strict_candidate": True})
+        for row in summary.get("near_misses") or []:
+            if isinstance(row, dict):
+                rows.append({**row, "strict_candidate": False})
+    # Deduplicate exact chain/address identities; preserve case-sensitive Solana addresses.
+    unique: dict[tuple[str, str], dict[str, Any]] = {}
+    for row in rows:
+        chain = str(row.get("chain") or "").strip().lower()
+        address = str(row.get("token_address") or "").strip()
+        if chain and address:
+            unique.setdefault((chain, address), row)
+    selected = list(unique.values())
+    selected.sort(key=lambda row: (
+        bool(row.get("strict_candidate")),
+        float(row.get("gem_score") or 0),
+        float(row.get("research_score") or 0),
+    ), reverse=True)
+    return [_compact_candidate(row) for row in selected[:_MAX_CANDIDATES]]
+
+
+def _compact_candidate(row: dict[str, Any]) -> dict[str, Any]:
+    fields = (
+        "chain", "token_name", "token_symbol", "token_address", "strict_candidate",
+        "pool_age_hours", "token_age_hours", "pool_created_at", "token_created_at",
+        "liquidity_usd", "volume_24h_usd", "buys_5m", "sells_5m",
+        "buyers_5m", "sellers_5m", "price_change_5m_pct", "price_change_15m_pct",
+        "source_count", "sources", "security_provider", "security_checked",
+        "security_complete", "security_fresh", "security_checked_at",
+        "ave_security_missing_fields", "risk_flags", "ave_risk_flags",
+        "ave_permissions", "ave_creator_percent", "ave_top10_holder_percent",
+        "rugcheck_lp_locked_pct", "goplus_lp_holder_analysis",
+        "wallet_quality_gate", "wallet_flow", "creator_history_status",
+        "creator_history_hard_block", "objections", "blockers",
+        "gem_score", "gem_grade", "trade_action", "trade_action_reason",
+    )
+    return {key: row.get(key) for key in fields if key in row}
+
+
+def _prompt(candidates: list[dict[str, Any]]) -> str:
+    return (
+        "你是严格的反方代币风险审查员。你只能审查输入中已经提供的公开数据，不能联网，"
+        "不能假设缺失字段为安全，不能编造链上事实，也不能给出买入建议。"
+        "重点找：内盘/未开放交易却被当成可交易、池龄与发行时间混淆、数据来源冲突、"
+        "流动性/成交/买家异常、创建者或大户卖出、权限/蜜罐/LP 风险、同名仿盘。"
+        "对每个候选返回 verdict：BLOCK（输入证据明确显示重大风险）、"
+        "CAUTION（有具体疑点或关键证据缺失）、NO_NEW_CONCERN（输入数据中未发现新增问题）。"
+        "evidence_fields 只能填写该候选输入中实际存在且非空的字段名；"
+        "concerns 和 missing_evidence 必须简短具体。NO_NEW_CONCERN 不代表安全。"
+        "严格返回 JSON 对象，不要 Markdown，格式："
+        '{"reviews":[{"chain":"...","token_address":"...","verdict":"BLOCK|CAUTION|NO_NEW_CONCERN",'
+        '"concerns":["..."],"missing_evidence":["..."],"evidence_fields":["..."]}]}。'
+        "不能改变原始评分、不能把候选升级为推荐。候选数据："
+        + json.dumps(candidates, ensure_ascii=False, separators=(",", ":"))
+    )
+
+
+def _extract_json(text: str) -> dict[str, Any] | None:
+    if not isinstance(text, str) or not text.strip():
+        return None
+    raw = text.strip()
+    raw = re.sub(r"^\s*```(?:json)?\s*", "", raw, flags=re.I)
+    raw = re.sub(r"\s*```\s*$", "", raw)
+    try:
+        value = json.loads(raw)
+    except (TypeError, ValueError):
+        start, end = raw.find("{"), raw.rfind("}")
+        if start < 0 or end <= start:
+            return None
+        try:
+            value = json.loads(raw[start:end + 1])
+        except (TypeError, ValueError):
+            return None
+    return value if isinstance(value, dict) else None
+
+
+def _validate_reviews(payload: dict[str, Any] | None, candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    if not isinstance(payload, dict) or not isinstance(payload.get("reviews"), list):
+        return []
+    allowed = {
+        (str(row.get("chain") or "").lower(), str(row.get("token_address") or "")): set(row)
+        for row in candidates
+    }
+    validated = []
+    seen = set()
+    for item in payload["reviews"][:_MAX_CANDIDATES * 2]:
+        if not isinstance(item, dict):
+            continue
+        chain = str(item.get("chain") or "").strip().lower()
+        address = str(item.get("token_address") or "").strip()
+        identity = (chain, address)
+        if identity not in allowed or identity in seen:
+            continue
+        verdict = str(item.get("verdict") or "").strip().upper()
+        if verdict not in _ALLOWED_VERDICTS:
+            continue
+        seen.add(identity)
+        evidence_fields = [
+            str(field) for field in (item.get("evidence_fields") or [])
+            if isinstance(field, str) and field in allowed[identity]
+        ][:8]
+        validated.append({
+            "chain": chain,
+            "token_address": address,
+            "verdict": verdict,
+            "concerns": [str(x)[:240] for x in (item.get("concerns") or [])[:5]],
+            "missing_evidence": [str(x)[:160] for x in (item.get("missing_evidence") or [])[:5]],
+            "evidence_fields": evidence_fields,
+        })
+    return validated
+
+
+def _post_json(url: str, headers: dict[str, str], payload: dict[str, Any]) -> dict[str, Any]:
+    request = Request(
+        url,
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        headers={**headers, "Content-Type": "application/json"},
+        method="POST",
+    )
+    with urlopen(request, timeout=_TIMEOUT_SECONDS) as response:
+        return json.loads(response.read().decode("utf-8"))
+
+
+def _call_gemini(api_key: str, model: str, prompt: str) -> str:
+    url = (
+        "https://generativelanguage.googleapis.com/v1beta/models/"
+        + quote(model, safe="-._")
+        + ":generateContent?key="
+        + quote(api_key, safe="")
+    )
+    payload = {
+        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+        "generationConfig": {"temperature": 0, "responseMimeType": "application/json", "maxOutputTokens": 1800},
+    }
+    data = _post_json(url, {}, payload)
+    candidates = data.get("candidates") or []
+    parts = ((candidates[0].get("content") or {}).get("parts") or []) if candidates else []
+    return "".join(str(part.get("text") or "") for part in parts if isinstance(part, dict))
+
+
+def _call_groq(api_key: str, model: str, prompt: str) -> str:
+    payload = {
+        "model": model,
+        "temperature": 0,
+        "max_tokens": 1800,
+        "response_format": {"type": "json_object"},
+        "messages": [
+            {"role": "system", "content": "Return only valid JSON. You are a skeptical risk reviewer; never authorize buys."},
+            {"role": "user", "content": prompt},
+        ],
+    }
+    data = _post_json(
+        "https://api.groq.com/openai/v1/chat/completions",
+        {"Authorization": f"Bearer {api_key}"},
+        payload,
+    )
+    choices = data.get("choices") or []
+    return str(((choices[0].get("message") or {}).get("content") or "")) if choices else ""
+
+
+def run_ai_adversarial_review(report: dict[str, Any]) -> dict[str, Any]:
+    """Run optional Gemini/Groq reviewers; unavailable providers never affect the scan."""
+    candidates = _candidate_rows(report)
+    if not candidates:
+        return {
+            "status": "no_candidates_to_review",
+            "providers": {},
+            "reviewed_candidate_count": 0,
+            "decision_influence": "none",
+            "note": "没有可供 AI 复核的严格候选或近似候选。",
+        }
+
+    prompt = _prompt(candidates)
+    providers: dict[str, Any] = {}
+    configured = 0
+    for name, key_env, model_env, default_model, caller in (
+        ("Gemini", "GEMINI_API_KEY", "GEMINI_REVIEW_MODEL", DEFAULT_GEMINI_MODEL, _call_gemini),
+        ("Groq", "GROQ_API_KEY", "GROQ_REVIEW_MODEL", DEFAULT_GROQ_MODEL, _call_groq),
+    ):
+        api_key = os.getenv(key_env, "").strip()
+        if not api_key:
+            providers[name] = {"status": "not_configured"}
+            continue
+        configured += 1
+        model = os.getenv(model_env, default_model).strip() or default_model
+        try:
+            text = caller(api_key, model, prompt)
+            parsed = _extract_json(text)
+            reviews = _validate_reviews(parsed, candidates)
+            providers[name] = {
+                "status": "completed" if reviews else "invalid_or_empty_response",
+                "model": model,
+                "reviews": reviews,
+                "reviewed_count": len(reviews),
+            }
+        except HTTPError as exc:
+            providers[name] = {"status": "provider_http_error", "model": model, "http_status": exc.code}
+        except (URLError, TimeoutError, OSError, ValueError, TypeError, KeyError) as exc:
+            providers[name] = {"status": "provider_unavailable", "model": model, "error_type": type(exc).__name__}
+
+    all_reviews = [
+        review
+        for provider in providers.values()
+        for review in (provider.get("reviews") or [])
+    ]
+    by_identity: dict[tuple[str, str], dict[str, Any]] = {}
+    for review in all_reviews:
+        key = (review["chain"], review["token_address"])
+        row = by_identity.setdefault(key, {
+            "chain": key[0], "token_address": key[1],
+            "block_count": 0, "caution_count": 0, "provider_verdicts": [],
+        })
+        if review["verdict"] == "BLOCK":
+            row["block_count"] += 1
+        elif review["verdict"] == "CAUTION":
+            row["caution_count"] += 1
+        row["provider_verdicts"].append(review["verdict"])
+
+    if not configured:
+        status = "not_configured"
+    elif not all_reviews:
+        status = "unavailable_or_no_valid_reviews"
+    else:
+        status = "completed"
+
+    return {
+        "status": status,
+        "providers": providers,
+        "reviewed_candidate_count": len(candidates),
+        "candidate_summaries": list(by_identity.values()),
+        "decision_influence": "none",
+        "note": (
+            "AI 只做反方证据复核；不联网、不补造数据、不改变评分、不放宽安全门槛，也不能授权买入。"
+            "AI 的 BLOCK/CAUTION 仅作为额外风险提示，必须回到原始链上证据核实。"
+        ),
+    }
