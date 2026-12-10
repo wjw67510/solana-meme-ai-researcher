@@ -260,7 +260,9 @@ class PaperTraderTests(unittest.TestCase):
             state["recommendations"][0]["current_price_usd"] = 0.0012
             state["recommendations"][0]["price_checked_this_run"] = True
             path.write_text(json.dumps(state), encoding="utf-8")
-            second = apply_paper_trades(path, [], "2026-12-10T00:01:00+00:00")
+            second = apply_paper_trades(
+                path, [candidate | {"price_usd": 0.0012}], "2026-12-10T00:01:00+00:00"
+            )
             trade = second["records"][0]["paper_trade"]
             self.assertIsNotNone(trade["max_unrealized_pnl_usd"])
             self.assertIsNotNone(trade["min_unrealized_pnl_usd"])
