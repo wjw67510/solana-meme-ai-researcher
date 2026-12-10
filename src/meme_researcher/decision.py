@@ -401,7 +401,7 @@ def _early_wallet_entry_signal(wallet_flow: Any, use_rolling: bool = False) -> d
         "independent_buyers": None, "independent_sellers": None,
         "buy_share_pct": None, "buy_sell_amount_ratio": None,
         "top_buyer_share_pct": None,
-        "blockers": ["缺少1分钟/3分钟/5分钟可验证的独立钱包买卖样本"],
+        "blockers": freshness_blockers + ["缺少1分钟/3分钟/5分钟可验证的独立钱包买卖样本"],
         "note": "缺少真实 swap 数据时不能把买盘或安全状态当作已确认。",
     }
 
@@ -889,7 +889,7 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         # Under five minutes use launch-relative swaps; after five minutes use
         # a fresh rolling 1m/3m/5m window. Never reuse launch-only counts.
         if not flow_coverage_attested:
-            wallet_quality_gate_blockers.append("成交数据源未证明完整覆盖近期窗口：真实买卖样本不能放行")
+            wallet_quality_gate_blockers.append("成交数据源未证明完整覆盖5分钟窗口：真实买卖样本不能放行")
         if launch_wallet_track and flow_quality_status in {"SELL_PRESSURE", "CONCENTRATED_BUYS"}:
             wallet_quality_gate_blockers.append(f"发射初期钱包资金流出现明确风险（当前状态：{flow_quality_status}）")
         invalid_flow_rows = _finite_number(flow_quality.get("invalid_trade_rows_rejected"))
