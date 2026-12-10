@@ -267,5 +267,28 @@ class PaperTraderTests(unittest.TestCase):
             self.assertEqual(trade["last_price_checked_at"], "2026-12-10T00:01:00+00:00")
 
 
+    def test_creator_sell_has_specific_simulated_exit_reason(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "tracker.json"
+            path.write_text(json.dumps({"recommendations": [{
+                "chain": "solana", "token_address": "MintCreatorSpecific",
+                "current_price_usd": 0.001, "current_liquidity_usd": 50000,
+            }]}), encoding="utf-8")
+            candidate = ready_candidate() | {"token_address": "MintCreatorSpecific"}
+            apply_paper_trades(path, [candidate], "2026-12-10T00:00:00+00:00")
+            state = json.loads(path.read_text(encoding="utf-8"))
+            row = state["recommendations"][0]
+            row["creator_sell_this_run"] = True
+            row["security_alert_pending"] = True
+            row["security_alert_pending_reasons"] = ["已确认创建者地址卖出"]
+            row["current_price_usd"] = 0.0009
+            row["price_checked_this_run"] = True
+            path.write_text(json.dumps(state), encoding="utf-8")
+            result = apply_paper_trades(path, [], "2026-12-10T00:05:00+00:00")
+            trade = result["records"][0]["paper_trade"]
+            self.assertEqual(trade["status"], "CLOSED")
+            self.assertEqual(trade["exit_reason"], "创建者/部署者出现卖出")
+
+
 if __name__ == "__main__":
     unittest.main()
