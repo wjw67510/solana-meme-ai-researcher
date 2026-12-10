@@ -3,7 +3,8 @@ import unittest
 from unittest.mock import patch
 
 from meme_researcher.ai_review import (
-    _candidate_rows, _extract_json, _validate_reviews, run_ai_adversarial_review,
+    _candidate_rows, _extract_json, _validate_reviews, _call_cloudflare,
+    _sort_number, run_ai_adversarial_review,
 )
 
 
@@ -18,6 +19,7 @@ class AIAdversarialReviewTests(unittest.TestCase):
         self.assertEqual(result["decision_influence"], "none")
         self.assertEqual(result["providers"]["Gemini"]["status"], "not_configured")
         self.assertEqual(result["providers"]["Groq"]["status"], "not_configured")
+        self.assertEqual(result["providers"]["Cloudflare Workers AI"]["status"], "not_configured")
 
     def test_empty_candidate_list_skips_providers(self):
         self.assertEqual(
@@ -34,6 +36,20 @@ class AIAdversarialReviewTests(unittest.TestCase):
         selected = _candidate_rows(report)
         self.assertEqual(len(selected), 8)
         self.assertEqual(len({row["token_address"] for row in selected}), 8)
+
+    def test_malformed_scores_do_not_crash_candidate_sorting(self):
+        self.assertEqual(_sort_number("NaN"), 0.0)
+        self.assertEqual(_sort_number("not-a-number"), 0.0)
+        self.assertEqual(_sort_number(float("inf")), 0.0)
+
+    def test_cloudflare_adapter_uses_account_model_and_extracts_response(self):
+        from unittest.mock import patch
+        with patch("meme_researcher.ai_review._post_json", return_value={"result": {"response": '{\"reviews\":[]}'}}) as mocked:
+            result = _call_cloudflare("token", "account", "@cf/qwen/qwen3.8-27b", "prompt")
+        self.assertEqual(result, '{\"reviews\":[]}')
+        args = mocked.call_args.args
+        self.assertIn("/accounts/account/ai/run/@cf/qwen/qwen3.8-27b", args[0])
+        self.assertEqual(args[1]["Authorization"], "Bearer token")
 
     def test_response_parser_accepts_json_fence_and_rejects_invalid(self):
         self.assertEqual(_extract_json('```json\n{"reviews":[]}\n```'), {"reviews": []})
