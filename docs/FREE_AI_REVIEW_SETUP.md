@@ -7,8 +7,8 @@ The research workflow can call three independent hosted reviewers. All three are
 | Provider | Default model | Access |
 |---|---|---|
 | Google Gemini API | `gemini-3.8-flash` | Free tier is available for eligible models; quotas apply. Google states free-tier content may be used to improve products. Only public token/on-chain facts are sent. |
-| Groq | `openai/gpt-oss-120b` | Rate-limited free API access; current account limits apply. The model weights are Apache-2.0 open-weight. |
-| Cloudflare Workers AI | `@cf/qwen/qwen3.8-27b` | Workers AI free allocation is 10,000 Neurons/day; model/account limits apply. |
+| Groq | `qwen/qwen3.8-27b` | Rate-limited free API access; current account limits apply. Qwen3.8-27B is Apache-2.0 open-weight. Groq also supports the open-weight `openai/gpt-oss-120b` as an optional model override. |
+| Cloudflare Workers AI | `@cf/qwen/qwen3-30b-a3b-fp8` | Workers AI free allocation is 10,000 Neurons/day; the lower-cost Qwen3 30B A3B model is selected to conserve that daily allowance. |
 
 Model names can be overridden with repository Actions variables:
 - `GEMINI_REVIEW_MODEL`
