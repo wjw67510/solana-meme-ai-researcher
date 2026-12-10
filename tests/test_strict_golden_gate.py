@@ -87,6 +87,9 @@ class StrictGoldenGateTests(unittest.TestCase):
         self.assertFalse(any("24小时买卖活跃度低于" in item for item in result["objections"]))
         self.assertFalse(any("24小时价格变化数据未知" in item for item in result["objections"]))
         self.assertTrue(any("真实5分钟成交额" in item for item in result["reasons"]))
+        self.assertEqual(result["turnover_observation_window"], "5分钟")
+        self.assertIsNone(result["volume_liquidity_turnover_24h"])
+        self.assertIsNotNone(result["turnover_to_liquidity_ratio"])
 
     def test_newborn_pool_still_needs_real_short_window_volume(self):
         candidate = strong_candidate(security_checked=True)
