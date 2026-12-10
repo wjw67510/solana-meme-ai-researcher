@@ -434,7 +434,8 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         elif source_verified is not True:
             objections.append("安全硬拦截：EVM 合约源码验证状态未知，不能进入推荐")
 
-    fast_early_track = age is not None and 0 <= age < 2
+    fast_early_track = age is not None and 0 <= age < 0.25
+    launch_wallet_track = age is not None and 0 <= age < (5 / 60)
     if age is None:
         objections.append("缺少真实交易池创建时间，不能确认是否为早期新币")
     elif age < 0.25:
@@ -872,17 +873,32 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     if not wallet_flow_observed:
         wallet_quality_gate_blockers.append("独立钱包成交尚未核验：没有可用的池内买卖钱包记录")
     if fast_early_track:
-        # Early pools use the shortest window that already shows distributed,
-        # two-sided net buying. Provider-attested coverage remains mandatory.
-        if not flow_coverage_attested:
-            wallet_quality_gate_blockers.append("成交数据源未证明完整覆盖近期窗口：真实买卖样本不能放行")
-        if flow_quality_status in {"SELL_PRESSURE", "CONCENTRATED_BUYS"}:
-            wallet_quality_gate_blockers.append(f"早期钱包资金流出现明确风险（当前状态：{flow_quality_status}）")
-        invalid_flow_rows = _finite_number(flow_quality.get("invalid_trade_rows_rejected"))
-        if invalid_flow_rows is not None and invalid_flow_rows > 0:
-            wallet_quality_gate_blockers.append("早期池内 swap 数据存在无效记录，样本不完整")
-        if not early_entry_signal.get("confirmed"):
-            wallet_quality_gate_blockers.extend(early_entry_signal.get("blockers") or ["早期钱包买盘尚未确认"])
+        if launch_wallet_track:
+            # Launch-relative windows are valid only during the first five minutes.
+            if not flow_coverage_attested:
+                wallet_quality_gate_blockers.append("成交数据源未证明完整覆盖近期窗口：真实买卖样本不能放行")
+            if flow_quality_status in {"SELL_PRESSURE", "CONCENTRATED_BUYS"}:
+                wallet_quality_gate_blockers.append(f"早期钱包资金流出现明确风险（当前状态：{flow_quality_status}）")
+            invalid_flow_rows = _finite_number(flow_quality.get("invalid_trade_rows_rejected"))
+            if invalid_flow_rows is not None and invalid_flow_rows > 0:
+                wallet_quality_gate_blockers.append("早期池内 swap 数据存在无效记录，样本不完整")
+            if not early_entry_signal.get("confirmed"):
+                wallet_quality_gate_blockers.extend(early_entry_signal.get("blockers") or ["早期钱包买盘尚未确认"])
+        else:
+            # After minute five, launch-relative windows are stale. Use the
+            # provider's current rolling 5m wallet-flow quality instead.
+            if not flow_quality_complete:
+                wallet_quality_gate_blockers.append("当前5分钟独立钱包成交覆盖不完整：缺少双向成交证据")
+            if not flow_coverage_attested:
+                wallet_quality_gate_blockers.append("成交数据源未证明完整覆盖当前5分钟窗口：近期样本不能作为完整买卖证据")
+            if flow_quality_status != "BUY_SIDE_BUILDING":
+                wallet_quality_gate_blockers.append(f"当前5分钟独立钱包资金流未形成健康买盘（当前状态：{flow_quality_status}）")
+            if flow_unique_buyers is None or flow_unique_buyers < 2:
+                wallet_quality_gate_blockers.append("当前5分钟独立买家不足2个或数据未知")
+            if flow_buy_sell_ratio is None or flow_buy_sell_ratio <= 1:
+                wallet_quality_gate_blockers.append("当前5分钟可观察买入代币量没有明确超过卖出量")
+            if flow_top_buyer_share is None or not 0 <= flow_top_buyer_share < 50:
+                wallet_quality_gate_blockers.append("当前5分钟买入过度集中或缺少集中度数据")
     else:
         if not flow_quality_complete:
             wallet_quality_gate_blockers.append("独立钱包成交覆盖不完整：缺少买入或卖出证据，不能把缺失当作安全")
@@ -913,14 +929,27 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         and short_price_change > 0
     )
     turnover_accelerating = volume_acceleration is not None and volume_acceleration >= 0.50
-    if fast_early_track:
+    if launch_wallet_track:
         entry_momentum_confirmed = bool(early_entry_signal.get("confirmed")) and early_price_not_falling
+    elif fast_early_track:
+        entry_momentum_confirmed = (
+            short.get("positive") is True
+            and (short.get("buyers") or 0) >= 2
+            and (short.get("buy_pressure_pct") or 0) >= 60
+            and (short.get("sellers") is None or short.get("sellers") <= short.get("buyers"))
+            and early_price_not_falling
+        )
     else:
         entry_momentum_confirmed = short_price_rising and turnover_accelerating
     entry_momentum_blockers = []
-    if fast_early_track:
+    if launch_wallet_track:
         if not early_entry_signal.get("confirmed"):
             entry_momentum_blockers.extend(early_entry_signal.get("blockers") or ["早期独立钱包买盘尚未确认"])
+        if not early_price_not_falling:
+            entry_momentum_blockers.append("已有短线价格数据正在走低，先观察，不追")
+    elif fast_early_track:
+        if not entry_momentum_confirmed:
+            entry_momentum_blockers.append("当前5分钟独立买家/买入占比尚未形成初始买盘信号")
         if not early_price_not_falling:
             entry_momentum_blockers.append("已有短线价格数据正在走低，先观察，不追")
     else:
@@ -933,7 +962,14 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         if not turnover_accelerating:
             entry_momentum_blockers.append("近5分钟成交额占近15分钟比例尚未达到50%，较长期池暂不确认入场")
 
-    momentum_gate = entry_momentum_confirmed and (fast_early_track or short.get("positive") is True)
+    early_age_ready = age is not None and age >= (1 / 60)
+    momentum_gate = (
+        entry_momentum_confirmed
+        and (fast_early_track or short.get("positive") is True)
+        and early_age_ready
+    )
+    if fast_early_track and not early_age_ready:
+        entry_momentum_blockers.append("交易池不足1分钟：先发早期观察提醒，完成安全复核后再给买入就绪判断")
     strong = (
         passed and security_checked and security_fresh and security_complete
         and gem_score >= 70 and momentum_gate and source_count >= 2
@@ -982,6 +1018,7 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         "entry_momentum_confirmed": entry_momentum_confirmed,
         "entry_momentum_blockers": entry_momentum_blockers,
         "early_entry_signal": early_entry_signal,
+        "launch_wallet_track": launch_wallet_track,
         "gem_score": gem_score,
         "gem_grade": grade,
         "short_window_signal": short,
