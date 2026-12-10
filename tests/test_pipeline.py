@@ -624,7 +624,9 @@ class HistoryTests(unittest.TestCase):
 class EarlyTokenDecisionTests(unittest.TestCase):
     def candidate(self, age):
         return {"chain": "solana", "pool_age_hours": age, "liquidity_usd": 50000, "volume_24h_usd": 50000,
-                "buys_24h": 300, "sells_24h": 250, "price_change_24h_pct": 12, "risk_flags": [],
+                "volume_5m_usd": 2000, "volume_15m_usd": 3500,
+                "buys_24h": 300, "sells_24h": 250, "price_change_24h_pct": 12,
+                "price_change_5m_pct": 12, "risk_flags": [],
                 "sources": ["DexScreener", "GeckoTerminal"], "buys_5m": 6, "sells_5m": 2,
                 "buyers_5m": 5, "sellers_5m": 2,
                 "ave_risk_checked": True, "security_checked_at": datetime.now(timezone.utc).isoformat(), "ave_security_complete": True,
@@ -1141,6 +1143,39 @@ class AvePoolEvidenceIsolationTests(unittest.TestCase):
         )
         newest = next(row for row in selected if row["token_address"] == "BSC_NEW")
         self.assertEqual(set(newest["launchpads"]), {"Bags", "Four.Meme"})
+
+    def test_launchpad_enrichment_rotates_backlog_between_five_minute_scans(self):
+        from meme_researcher.pipeline import prioritize_launchpad_enrichment
+
+        now = datetime.now(timezone.utc).timestamp()
+        rows = [
+            {
+                "chain": "solana",
+                "token_address": f"Mint{i}",
+                "launchpad": "Pump.fun",
+                "launchpad_created_at": now - (20 + i * 10) * 60,
+                "sources": ["Pump.fun"],
+            }
+            for i in range(5)
+        ]
+
+        first, first_stats = prioritize_launchpad_enrichment(
+            rows, [], per_chain_limit=3, now_unix=now
+        )
+        second, second_stats = prioritize_launchpad_enrichment(
+            rows, [], per_chain_limit=3, now_unix=now + 300
+        )
+
+        first_ids = {row["token_address"] for row in first}
+        second_ids = {row["token_address"] for row in second}
+        self.assertEqual(len(first_ids), 3)
+        self.assertEqual(len(second_ids), 3)
+        # The two newest leads remain in the fast lane; the third slot rotates.
+        self.assertTrue({"Mint0", "Mint1"}.issubset(first_ids))
+        self.assertTrue({"Mint0", "Mint1"}.issubset(second_ids))
+        self.assertNotEqual(first_ids, second_ids)
+        self.assertEqual(first_stats["by_chain"]["solana"]["rotating_backlog_selected"], 1)
+        self.assertEqual(second_stats["by_chain"]["solana"]["rotating_backlog_selected"], 1)
 
     def test_launchpad_enrichment_rejects_old_and_undated_ledger_rows(self):
         from meme_researcher.pipeline import prioritize_launchpad_enrichment

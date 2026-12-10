@@ -69,6 +69,52 @@ class StrictGoldenGateTests(unittest.TestCase):
         self.assertFalse(any("24小时价格波动过大" in item for item in result["objections"]))
         self.assertFalse(any("1小时价格波动过大" in item for item in result["objections"]))
 
+    def test_newborn_pool_uses_real_short_window_volume_not_full_day_thresholds(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["pool_age_hours"] = 0.10
+        candidate["volume_24h_usd"] = 3200
+        candidate["buys_24h"] = 7
+        candidate["sells_24h"] = 4
+        candidate["price_change_24h_pct"] = None
+        candidate["price_change_1h_pct"] = None
+        candidate["volume_5m_usd"] = 3000
+        candidate["volume_15m_usd"] = 3600
+        candidate["price_change_5m_pct"] = 12
+        result = assess_token(candidate)
+        self.assertEqual(result["gem_grade"], "STRONG_WATCH")
+        self.assertEqual(result["trade_action"], "可考虑买入")
+        self.assertFalse(any("24小时成交量低于" in item for item in result["objections"]))
+        self.assertFalse(any("24小时买卖活跃度低于" in item for item in result["objections"]))
+        self.assertFalse(any("24小时价格变化数据未知" in item for item in result["objections"]))
+        self.assertTrue(any("真实5分钟成交额" in item for item in result["reasons"]))
+        self.assertEqual(result["turnover_observation_window"], "5分钟")
+        self.assertIsNone(result["volume_liquidity_turnover_24h"])
+        self.assertIsNotNone(result["turnover_to_liquidity_ratio"])
+
+    def test_newborn_pool_still_needs_real_short_window_volume(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["pool_age_hours"] = 0.10
+        candidate["volume_24h_usd"] = None
+        candidate["buys_24h"] = None
+        candidate["sells_24h"] = None
+        candidate["price_change_24h_pct"] = None
+        candidate["price_change_1h_pct"] = None
+        candidate["volume_5m_usd"] = 100
+        candidate["volume_15m_usd"] = 150
+        result = assess_token(candidate)
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+        self.assertEqual(result["trade_action"], "不买")
+        self.assertTrue(any("极速早期5分钟成交额不足" in item for item in result["objections"]))
+
+    def test_fast_early_path_checks_both_short_price_windows_for_blowoff(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["pool_age_hours"] = 0.10
+        candidate["price_change_5m_pct"] = 12
+        candidate["price_change_15m_pct"] = 160
+        result = assess_token(candidate)
+        self.assertNotEqual(result["gem_grade"], "STRONG_WATCH")
+        self.assertTrue(any("15分钟价格波动过热" in item for item in result["objections"]))
+
     def test_pool_younger_than_one_minute_is_prechecked_but_never_buy_recommended(self):
         candidate = strong_candidate(security_checked=True)
         candidate["pool_age_hours"] = 0.01
