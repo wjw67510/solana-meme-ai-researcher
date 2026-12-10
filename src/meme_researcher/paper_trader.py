@@ -125,7 +125,13 @@ def _make_plan(candidate: dict[str, Any], settings: dict[str, float], timestamp:
         "trailing_stop_price_usd": None,
         "trailing_stop_pct": settings["trailing_stop_pct"],
         "max_hold_hours": settings["max_hold_hours"],
-        "trade_id": str(candidate.get("chain")) + ":" + str(candidate.get("token_address")) + ":" + timestamp,
+        "trade_id": str(candidate.get("chain")) + ":" + str(candidate.get("token_address")) + ":" + str(candidate.get("pair_address") or candidate.get("pair") or "pool_unknown") + ":" + timestamp,
+        "pool_address": candidate.get("pair_address") or candidate.get("pair"),
+        "partial_take_profit_multiple": settings["partial_take_profit_multiple"],
+        "partial_take_profit_fraction": settings["partial_take_profit_fraction"],
+        "max_unrealized_pnl_usd": None,
+        "min_unrealized_pnl_usd": None,
+        "last_price_checked_at": timestamp,
         "current_price_usd": entry,
         "current_net_equity_usd": capital * (1 - fee) * (1 - fee) / (1 + slip) * (1 - slip),
         "unrealized_pnl_usd": None,
@@ -192,12 +198,18 @@ def apply_paper_trades(
             equity = qty * price * (1 - slip) * (1 - fee) + float(trade.get("partial_realized_proceeds_usd") or 0)
             trade["current_net_equity_usd"] = round(equity, 4)
             trade["unrealized_pnl_usd"] = round(equity - float(trade["capital_usd"]), 4)
+            current_pnl = trade["unrealized_pnl_usd"]
+            prior_max_pnl = _finite(trade.get("max_unrealized_pnl_usd"))
+            prior_min_pnl = _finite(trade.get("min_unrealized_pnl_usd"))
+            trade["max_unrealized_pnl_usd"] = max(current_pnl, prior_max_pnl) if prior_max_pnl is not None else current_pnl
+            trade["min_unrealized_pnl_usd"] = min(current_pnl, prior_min_pnl) if prior_min_pnl is not None else current_pnl
+            trade["last_price_checked_at"] = timestamp
             peak = max(_finite(trade.get("high_watermark_price_usd")) or price, price)
             trade["high_watermark_price_usd"] = peak
             trailing = peak * (1 - float(trade.get("trailing_stop_pct") or settings["trailing_stop_pct"]) / 100)
             trade["trailing_stop_price_usd"] = trailing
-            if not trade.get("partial_take_profit_done") and price >= float(trade["entry_price_usd"]) * settings["partial_take_profit_multiple"]:
-                fraction = settings["partial_take_profit_fraction"] / 100
+            if not trade.get("partial_take_profit_done") and price >= float(trade["entry_price_usd"]) * float(trade.get("partial_take_profit_multiple") or settings["partial_take_profit_multiple"]):
+                fraction = float(trade.get("partial_take_profit_fraction") or settings["partial_take_profit_fraction"]) / 100
                 sell_qty = qty * fraction
                 proceeds = sell_qty * price * (1 - slip) * (1 - fee)
                 trade["partial_realized_proceeds_usd"] = round(float(trade.get("partial_realized_proceeds_usd") or 0) + proceeds, 8)
@@ -214,23 +226,29 @@ def apply_paper_trades(
                     )
                 events.append({"event": "PARTIAL_TAKE_PROFIT", "chain": row.get("chain"),
                                "token_symbol": row.get("token_symbol"), "token_address": row.get("token_address"),
-                               "sold_fraction_pct": settings["partial_take_profit_fraction"],
+                               "sold_fraction_pct": float(trade.get("partial_take_profit_fraction") or settings["partial_take_profit_fraction"]),
                                "proceeds_usd": round(proceeds, 4), "paper_trade": dict(trade)})
-        risk_reason = None
-        if row.get("recommendation_revoked") is True:
+        # A pending risk exit is durable: Telegram acknowledgement or a later
+        # clean scan must not silently cancel it before a fresh executable quote.
+        risk_reason = (
+            str(trade.get("risk_exit_reason") or trade.get("exit_reason") or "此前已触发风险退出")
+            if trade.get("status") == "RISK_EXIT_PENDING" else None
+        )
+        if risk_reason is None and row.get("recommendation_revoked") is True:
             risk_reason = "系统已撤销该币推荐"
-        elif row.get("security_alert_pending") is True or row.get("security_alert_this_run") is True:
+        elif risk_reason is None and (row.get("security_alert_pending") is True or row.get("security_alert_this_run") is True):
             risk_reason = "合约/安全风险警报"
-        elif row.get("liquidity_alert_this_run") is True:
+        elif risk_reason is None and row.get("liquidity_alert_this_run") is True:
             risk_reason = "短时间流动性骤降"
-        elif row.get("creator_sell_this_run") is True or row.get("creator_sell_detected") is True:
+        elif risk_reason is None and (row.get("creator_sell_this_run") is True or row.get("creator_sell_detected") is True):
             risk_reason = "创建者/部署者出现卖出"
-        elif row.get("top_holder_exit_this_run") is True or row.get("whale_exit_alert_this_run") is True:
+        elif risk_reason is None and (row.get("top_holder_exit_this_run") is True or row.get("whale_exit_alert_this_run") is True):
             risk_reason = "大户/前十大持仓出现集中退出"
-        elif row.get("status") == "疑似跑路/严重崩盘":
+        elif risk_reason is None and row.get("status") == "疑似跑路/严重崩盘":
             risk_reason = "价格严重崩盘/疑似跑路"
         if risk_reason and (price is None or price <= 0):
             trade["status"] = "RISK_EXIT_PENDING"
+            trade["risk_exit_reason"] = risk_reason
             trade["exit_reason"] = risk_reason + "；当前无有效价格，模拟退出待定"
             trade["closed_this_run"] = True
             events.append({"event": "RISK_EXIT_PENDING", "chain": row.get("chain"),
@@ -272,10 +290,12 @@ def apply_paper_trades(
                 "exit_price_usd": price,
                 "realized_pnl_usd": round(pnl, 4),
                 "exit_reason": exit_reason,
+                "risk_exit_reason": trade.get("risk_exit_reason"),
                 "closed_this_run": True,
                 "current_net_equity_usd": round(proceeds, 4),
                 "total_net_proceeds_usd": round(proceeds, 4),
                 "unrealized_pnl_usd": None,
+                "holding_seconds": max(0.0, (datetime.fromisoformat(timestamp.replace("Z", "+00:00")) - datetime.fromisoformat(str(trade.get("opened_at")).replace("Z", "+00:00"))).total_seconds()) if trade.get("opened_at") else None,
             })
             closed += 1
             events.append({"event": "CLOSED", "chain": row.get("chain"),
