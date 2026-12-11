@@ -15,7 +15,7 @@ from meme_researcher.creator_history import analyze_creator_history
 from meme_researcher.golden import update_golden_tracker
 from meme_researcher.ave import discover_market_tokens, fetch_contract_risk, fetch_pair_swap_transactions, summarize_contract_risk
 from meme_researcher.security_fallbacks import fetch_goplus_security, fetch_goplus_solana_security, fetch_rugcheck_security, fetch_honeypot_is_security, fetch_solana_mint_authority_rpc
-from meme_researcher.gmgn import enrich_with_gmgn
+from meme_researcher.gmgn import enrich_with_gmgn, fetch_trending
 from meme_researcher.gecko import discover_gecko_new_pools, fetch_gecko_pool_trades
 from meme_researcher.wallet_flow import analyze_early_wallet_flow, select_wallet_flow_targets, select_wallet_flow_scan_targets
 from meme_researcher.solana_launch_stream import fetch_direct_funding_edges, _rpc_http_endpoints
@@ -1180,6 +1180,80 @@ def send_research_alert_channels(report: dict[str, Any], state_dir: Path, *, tes
         report[name] = dict(disabled)
 
 
+
+def add_gmgn_discovery_candidates(
+    results: list[dict[str, Any]],
+    trending_by_chain: dict[str, list[dict[str, Any]]],
+    *,
+    pair_fetcher=fetch_token_pairs,
+    analyzer=analyze_pair,
+    social_summarizer=summarize_social_presence,
+) -> dict[str, Any]:
+    """Promote GMGN homepage trending rows into the research pool only after exact DEX pair confirmation."""
+    by_identity = {
+        token_identity(row.get("chain"), row.get("token_address")): row
+        for row in results
+        if isinstance(row, dict) and row.get("chain") and row.get("token_address")
+    }
+    summary: dict[str, Any] = {
+        "queried_by_chain": {chain: len(rows) for chain, rows in trending_by_chain.items()},
+        "matched_existing": 0,
+        "new_market_confirmed": 0,
+        "no_exact_market_pair": 0,
+        "lookup_errors": [],
+    }
+    for chain in ("solana", "bsc", "base", "ethereum"):
+        for observation in trending_by_chain.get(chain, []):
+            if not isinstance(observation, dict):
+                continue
+            address = str(observation.get("token_address") or "").strip()
+            identity = token_identity(chain, address)
+            if not address or not identity[1]:
+                continue
+            candidate = by_identity.get(identity)
+            if candidate is not None:
+                candidate["gmgn_trending"] = True
+                for key, value in observation.items():
+                    if key.startswith("gmgn_") and value is not None:
+                        candidate[key] = value
+                candidate["sources"] = sorted(set(candidate.get("sources") or []) | {"GMGN"})
+                summary["matched_existing"] += 1
+                continue
+            try:
+                pairs = pair_fetcher(address, chain)
+                analyzed = [
+                    analyzer(pair, chain)
+                    for pair in pairs
+                    if isinstance(pair, dict)
+                ]
+                analyzed = [
+                    row for row in analyzed
+                    if token_identity(row.get("chain"), row.get("token_address")) == identity
+                ]
+            except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError, KeyError, TypeError) as exc:
+                summary["lookup_errors"].append(
+                    f"{chain}:{address[:8]}… GMGN market cross-check: {type(exc).__name__}"
+                )
+                continue
+            if not analyzed:
+                summary["no_exact_market_pair"] += 1
+                continue
+            candidate = max(analyzed, key=_pair_rank_key)
+            candidate["gmgn_trending"] = True
+            for key, value in observation.items():
+                if key.startswith("gmgn_") and value is not None:
+                    candidate[key] = value
+            candidate["sources"] = sorted(set(candidate.get("sources") or []) | {"DexScreener", "GMGN"})
+            candidate.setdefault("research_notes", []).append(
+                "由 GMGN 首页5分钟热度榜独立发现，并已通过同链同合约 DexScreener 交易池核对；仍需完整资金流与安全审查"
+            )
+            candidate.update(social_summarizer())
+            results.append(candidate)
+            by_identity[identity] = candidate
+            summary["new_market_confirmed"] += 1
+    summary["lookup_errors"] = summary["lookup_errors"][:20]
+    return summary
+
 def run_research(limit: int = 30) -> dict[str, Any]:
     started = datetime.now(timezone.utc)
     errors: list[str] = []
@@ -1508,6 +1582,23 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             candidate['community_takeover'] = key in takeover_map
             results.append(candidate)
             by_identity[key] = candidate
+    # GMGN 5-minute homepage trending is an independent discovery source.
+    # Only exact chain+contract matches with a live DexScreener pool enter the market research set.
+    gmgn_trending_cache: dict[str, list[dict[str, Any]]] = {}
+    gmgn_discovery_summary: dict[str, Any] = {
+        "queried_by_chain": {}, "matched_existing": 0, "new_market_confirmed": 0,
+        "no_exact_market_pair": 0, "lookup_errors": [],
+    }
+    if os.getenv("GMGN_API_KEY", "").strip():
+        for chain in ("solana", "bsc", "base", "ethereum"):
+            rows, gmgn_error = fetch_trending(chain=chain, limit=30, interval="5m")
+            gmgn_trending_cache[chain] = rows
+            if gmgn_error:
+                errors.append(f"{chain} GMGN homepage trending: {gmgn_error}")
+        gmgn_discovery_summary = add_gmgn_discovery_candidates(
+            results, gmgn_trending_cache
+        )
+        errors.extend(gmgn_discovery_summary.get("lookup_errors") or [])
     try:
         ave_pair_limit = max(1, min(10, int(os.getenv("AVE_PAIR_ENRICH_LIMIT_PER_CHAIN", "10"))))
     except (TypeError, ValueError):
@@ -2057,7 +2148,14 @@ def run_research(limit: int = 30) -> dict[str, Any]:
     # Append provider failures once after all candidates have been processed.
     errors.extend(security_check_errors)
     total_security_checks = sum(security_checks_by_provider.values())
-    gmgn_summary = enrich_with_gmgn(results)
+    def cached_gmgn_fetcher(*, chain: str, limit: int, interval: str):
+        return gmgn_trending_cache.get(chain, []), None
+
+    gmgn_summary = enrich_with_gmgn(
+        results,
+        fetcher=cached_gmgn_fetcher if gmgn_trending_cache else fetch_trending,
+    )
+    gmgn_summary["discovery"] = gmgn_discovery_summary
     errors.extend(gmgn_summary.get('errors', []))
     x_social_summary = collect_x_mentions(
         results, launch_leads_path=Path("data/x_public_launch_leads.json")
