@@ -688,6 +688,41 @@ class WalletFlowSamplingTests(unittest.TestCase):
                     select_wallet_flow_targets([], limit=invalid)
 
 
+    def test_three_requested_discovery_sources_get_first_wallet_flow_budget(self):
+        from meme_researcher.wallet_flow import select_wallet_flow_targets, select_wallet_flow_scan_targets
+        rows = [
+            {"chain": "solana", "token_address": "deep", "liquidity_usd": 900000,
+             "pool_age_hours": 1.0, "buyers_5m": 80},
+            {"chain": "solana", "token_address": "ave-new", "ave_source_topics": ["new"],
+             "liquidity_usd": 1000, "pool_age_hours": 0.01, "buyers_5m": 1},
+            {"chain": "solana", "token_address": "ave-gainer", "ave_source_topics": ["gainer"],
+             "liquidity_usd": 1000, "pool_age_hours": 0.02, "buyers_5m": 1},
+            {"chain": "solana", "token_address": "gecko-new-pool", "gecko_new_pool": True,
+             "liquidity_usd": 1000, "pool_age_hours": 0.03, "buyers_5m": 1},
+        ]
+        selected = select_wallet_flow_targets(rows, limit=3)
+        self.assertEqual(
+            {row["token_address"] for row in selected},
+            {"ave-new", "ave-gainer", "gecko-new-pool"},
+        )
+        scan_selected, deferred = select_wallet_flow_scan_targets(
+            {"solana": selected + [rows[0]]}, request_limit=2, scan_slot=0
+        )
+        self.assertTrue(all(row["token_address"] != "deep" for row in scan_selected))
+        self.assertEqual(len(deferred), 2)
+
+    def test_fast_discovery_candidates_rotate_without_being_behind_older_backlog(self):
+        from meme_researcher.wallet_flow import select_wallet_flow_scan_targets
+        rows = [
+            {"chain": "solana", "token_address": "new-a", "ave_source_topics": ["new"]},
+            {"chain": "solana", "token_address": "new-b", "gecko_new_pool": True},
+            {"chain": "solana", "token_address": "old", "liquidity_usd": 999999},
+        ]
+        first, _ = select_wallet_flow_scan_targets({"solana": rows}, request_limit=1, scan_slot=0)
+        second, _ = select_wallet_flow_scan_targets({"solana": rows}, request_limit=1, scan_slot=1)
+        self.assertEqual(first[0]["token_address"], "new-a")
+        self.assertEqual(second[0]["token_address"], "new-b")
+
 class ChainAwareWalletFlowSamplingIdentityTests(unittest.TestCase):
     def test_same_token_distinct_pools_both_survive_sampling(self):
         from meme_researcher.wallet_flow import select_wallet_flow_targets
