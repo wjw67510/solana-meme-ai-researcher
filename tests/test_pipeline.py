@@ -14,7 +14,37 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(_wallet_flow_pool_ineligibility({**base, "pair_address": ""}), "missing_pool_address")
         self.assertEqual(_wallet_flow_pool_ineligibility({**base, "pool_created_at_unix": None}), "missing_pool_creation_time")
         self.assertEqual(_wallet_flow_pool_ineligibility({**base, "pool_age_hours": None}), "missing_or_invalid_pool_age")
-        self.assertEqual(_wallet_flow_pool_ineligibility({**base, "pool_age_hours": 2.1}), "outside_two_hour_early_wallet_window")
+        for age in (2.01, 6.0, 12.0):
+            self.assertIsNone(_wallet_flow_pool_ineligibility({**base, "pool_age_hours": age}))
+        self.assertEqual(
+            _wallet_flow_pool_ineligibility({**base, "pool_age_hours": 12.01}),
+            "outside_twelve_hour_recommendation_window",
+        )
+
+    def test_wallet_flow_scheduler_includes_fresh_rolling_evidence_through_twelve_hours(self):
+        from meme_researcher.pipeline import _wallet_flow_pool_ineligibility
+        from meme_researcher.wallet_flow import select_wallet_flow_targets, select_wallet_flow_scan_targets
+
+        rows = [
+            {
+                "chain": "solana", "token_address": f"MintAge{age}",
+                "pair_address": f"PoolAge{age}", "pool_created_at_unix": 1000,
+                "pool_age_hours": age, "liquidity_usd": 50000,
+                "volume_24h_usd": 10000, "buyers_5m": 5,
+            }
+            for age in (0.1, 2.01, 6.0, 12.0, 12.01)
+        ]
+        eligible = [row for row in rows if _wallet_flow_pool_ineligibility(row) is None]
+        selected_by_lens = select_wallet_flow_targets(eligible, limit=len(eligible))
+        selected, deferred = select_wallet_flow_scan_targets(
+            {"solana": selected_by_lens}, request_limit=4, scan_slot=0
+        )
+        self.assertEqual(
+            {row["pool_age_hours"] for row in eligible},
+            {0.1, 2.01, 6.0, 12.0},
+        )
+        self.assertEqual({row["pool_age_hours"] for row in selected}, {0.1, 2.01, 6.0, 12.0})
+        self.assertEqual(deferred, [])
 
     def test_followup_market_row_uses_exact_tracked_pool(self):
         from meme_researcher.pipeline import _find_current_pool_row
@@ -894,10 +924,19 @@ class EarlyTokenDecisionTests(unittest.TestCase):
         self.assertEqual(result["decision"], "SHORTLIST")
         self.assertEqual(result["gem_grade"], "WATCH")
 
-    def test_older_than_two_hours_is_never_early_recommended(self):
+    def test_tokens_over_twelve_hours_are_never_recommended(self):
         from meme_researcher.decision import assess_token
-        for age in (2.01, 6, 8, 24, 72):
-            self.assertNotEqual(assess_token(self.candidate(age))["decision"], "SHORTLIST")
+        for age in (12.01, 24, 72):
+            result = assess_token(self.candidate(age))
+            self.assertNotEqual(result["decision"], "SHORTLIST")
+            self.assertTrue(any("超过12小时硬性推荐上限" in item for item in result["objections"]))
+
+    def test_two_to_twelve_hour_tokens_receive_full_recheck_not_early_bonus(self):
+        from meme_researcher.decision import assess_token
+        for age in (2.01, 6, 8, 12):
+            result = assess_token(self.candidate(age))
+            self.assertFalse(any("超过12小时硬性推荐上限" in item for item in result["objections"]))
+            self.assertTrue(any("完整安全与当前买盘复核" in item for item in result["reasons"]))
 
     def test_unknown_age_is_never_early_recommended(self):
         from meme_researcher.decision import assess_token

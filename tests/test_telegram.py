@@ -10,6 +10,8 @@ from meme_researcher.telegram import send_candidate_alerts, send_test_message, _
 
 def _complete_wallet_evidence_candidate(**overrides):
     candidate = {
+        # Telegram BUY-alert fixtures must carry a verified age; unknown age is blocked.
+        "pool_age_hours": 1.0,
         "wallet_quality_gate": {
             "passed": True, "evidence_complete": True,
             "creator_wallet_known": True,
@@ -142,6 +144,7 @@ class TelegramTests(unittest.TestCase):
         ]
         wallet_gate_passed_but_coverage_unattested = {
             "chain": "solana", "token_address": "MintUnattested",
+            "pool_age_hours": 1.0,
             "gem_grade": "STRONG_WATCH", "trade_action": "可考虑买入",
             "security_checked": True, "security_complete": True, "security_fresh": True,
             "wallet_quality_gate": {
@@ -163,6 +166,7 @@ class TelegramTests(unittest.TestCase):
         }
         wallet_gate_missing = {
             "chain": "solana", "token_address": "MintMissingGate",
+            "pool_age_hours": 1.0,
             "gem_grade": "STRONG_WATCH", "trade_action": "可考虑买入",
             "security_checked": True, "security_complete": True, "security_fresh": True,
             "wallet_flow": {
@@ -178,20 +182,26 @@ class TelegramTests(unittest.TestCase):
             },
         }
         rejected.extend([wallet_gate_passed_but_coverage_unattested, wallet_gate_missing])
+        from datetime import datetime, timezone
         with tempfile.TemporaryDirectory() as folder:
             env = {"TELEGRAM_BOT_TOKEN": "x", "TELEGRAM_CHAT_ID": "1"}
+            report = {"generated_at": datetime.now(timezone.utc).isoformat(),
+                      "decision_summary": {"top_candidates": rejected}}
             with patch.dict(os.environ, env):
                 with patch("meme_researcher.telegram.urlopen") as mocked:
-                    result = send_candidate_alerts({"decision_summary": {"top_candidates": rejected}}, Path(folder) / "sent.json")
+                    result = send_candidate_alerts(report, Path(folder) / "sent.json")
             self.assertEqual(result["status"], "no_strict_golden_candidates")
             self.assertEqual(result["rejected_non_strict_count"], 5)
             mocked.assert_not_called()
 
     def test_no_candidates_does_not_send(self):
+        from datetime import datetime, timezone
         with tempfile.TemporaryDirectory() as folder:
             env = {"TELEGRAM_BOT_TOKEN": "x", "TELEGRAM_CHAT_ID": "1"}
+            report = {"generated_at": datetime.now(timezone.utc).isoformat(),
+                      "decision_summary": {"top_candidates": []}}
             with patch.dict(os.environ, env):
-                result = send_candidate_alerts({"decision_summary": {"top_candidates": []}}, Path(folder) / "sent.json")
+                result = send_candidate_alerts(report, Path(folder) / "sent.json")
         self.assertEqual(result["status"], "no_candidates")
 
 
@@ -207,6 +217,48 @@ class TelegramTests(unittest.TestCase):
         self.assertEqual(result["status"], "sent")
         self.assertEqual(mocked.call_count, 1)
 
+    def test_candidate_crossing_twelve_hour_limit_while_queued_is_not_sent(self):
+        from datetime import datetime, timezone, timedelta
+        from meme_researcher.telegram import send_candidate_alerts
+
+        scanned_at = datetime(2026, 12, 11, 3, 0, tzinfo=timezone.utc)
+        delivered_at = scanned_at + timedelta(minutes=2)
+        candidate = _complete_wallet_evidence_candidate(
+            chain="base", token_address="0xageexpires",
+            gem_grade="STRONG_WATCH", trade_action="可考虑买入",
+            pool_age_hours=11.99, ave_listing_age_hours=11.8,
+            security_checked=True, security_complete=True, security_fresh=True,
+        )
+        report = {
+            "generated_at": scanned_at.isoformat(),
+            "decision_summary": {"top_candidates": [candidate]},
+        }
+        from meme_researcher.telegram import _candidate_within_recommendation_age
+        self.assertTrue(_candidate_within_recommendation_age(candidate, report["generated_at"], scanned_at))
+        self.assertFalse(_candidate_within_recommendation_age(candidate, report["generated_at"], delivered_at))
+        clock_values = iter([scanned_at, delivered_at])
+        clock_calls = []
+        def frozen_clock():
+            value = next(clock_values)
+            clock_calls.append(value)
+            return value
+        from meme_researcher.telegram import _candidate_within_recommendation_age
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"
+        }), patch("meme_researcher.telegram._send_text") as sender, patch(
+            "meme_researcher.telegram._candidate_within_recommendation_age",
+            return_value=False,
+        ) as age_check:
+            result = send_candidate_alerts(
+                report, Path(folder) / "sent.json",
+                now_provider=frozen_clock,
+            )
+        self.assertEqual(clock_calls, [scanned_at, delivered_at])
+        self.assertEqual(len(age_check.call_args_list), 1)
+        self.assertEqual(age_check.call_args_list[0].args[2], delivered_at)
+        self.assertEqual(result["status"], "age_limit_reached")
+        sender.assert_not_called()
+
     def test_success_sends_and_deduplicates(self):
         from datetime import datetime, timezone
         report = {
@@ -219,7 +271,7 @@ class TelegramTests(unittest.TestCase):
                 "ave_risk_flags": [],
                 "volume_24h_usd": 80000, "buys_24h": 20, "sells_24h": 10,
                 "gem_score": 82, "gem_grade": "STRONG_WATCH",
-                "trade_action": "可考虑买入", "security_checked": True,
+                "trade_action": "可考虑买入", "pool_age_hours": 1.0, "security_checked": True,
                 "security_complete": True, "security_fresh": True,
                 "wallet_quality_gate": {
                     "passed": True, "evidence_complete": True,

@@ -23,6 +23,19 @@ def _finite_number(value: Any) -> float | None:
     return number if math.isfinite(number) else None
 
 
+MAX_RECOMMENDATION_AGE_HOURS = 12.0
+
+
+def _verified_candidate_age_hours(x: dict[str, Any]) -> float | None:
+    """Use the oldest provider-reported age so a newer pool cannot disguise an older token."""
+    ages = []
+    for key in ("pool_age_hours", "ave_listing_age_hours"):
+        value = _finite_number(x.get(key))
+        if value is not None and value >= 0:
+            ages.append(value)
+    return max(ages) if ages else None
+
+
 def _invalid_numeric_observations(x: dict[str, Any]) -> list[str]:
     """Hard-block malformed or impossible supplied market metrics from recommendation."""
     blockers: list[str] = []
@@ -30,6 +43,7 @@ def _invalid_numeric_observations(x: dict[str, Any]) -> list[str]:
         blockers.append("数据质量硬拦截：AVE 曾返回格式无效的24小时价格变化，不能用其他来源的数值掩盖该异常")
     nonnegative_fields = {
         "pool_age_hours": "交易池年龄",
+        "ave_listing_age_hours": "AVE代币上架年龄",
         "liquidity_usd": "流动性",
         "volume_24h_usd": "24小时成交量",
         "buys_24h": "24小时买入笔数",
@@ -408,8 +422,10 @@ def _early_wallet_entry_signal(wallet_flow: Any, use_rolling: bool = False) -> d
 
 def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     """Prioritize early 0–2h pools using first verified wallet flow, while retaining strict safety gates."""
-    age_raw = x.get("pool_age_hours")
-    age = _finite_number(age_raw)
+    # Pool age controls newborn/precheck and wallet-window routing. The older
+    # verified pool/listing age is used only for the hard 12-hour recommendation cap.
+    pool_age = _finite_number(x.get("pool_age_hours"))
+    age = _verified_candidate_age_hours(x)
     liq, vol = _num(x.get("liquidity_usd")), _num(x.get("volume_24h_usd"))
     buys, sells = _num(x.get("buys_24h")), _num(x.get("sells_24h"))
     change = abs(_num(x.get("price_change_24h_pct") or x.get("ave_price_change_24h_pct")))
@@ -442,21 +458,27 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         elif source_verified is not True:
             objections.append("安全硬拦截：EVM 合约源码验证状态未知，不能进入推荐")
 
-    fast_early_track = age is not None and 0 <= age < 0.25
-    launch_wallet_track = age is not None and 0 <= age < (5 / 60)
-    if age is None:
+    fast_early_track = pool_age is not None and 0 <= pool_age < 0.25
+    launch_wallet_track = pool_age is not None and 0 <= pool_age < (5 / 60)
+    if pool_age is None:
         objections.append("缺少真实交易池创建时间，不能确认是否为早期新币")
-    elif age < 0.25:
-        if age < (1 / 60):
-            reasons.append("交易池不足1分钟，进入极速安全预检；先发观察信号，不提前给买入就绪判断")
+    elif pool_age < 0:
+        objections.append("真实交易池年龄无效，不能确认早期资格")
+    elif pool_age < 0.25:
+        if pool_age < (1 / 60):
+            reasons.append("真实交易池不足1分钟，进入极速安全预检；先发观察信号，不提前给买入就绪判断")
         else:
-            reasons.append(f"真实交易池年龄约{age * 60:.1f}分钟，进入1至15分钟极速早期筛选")
+            reasons.append(f"真实交易池年龄约{pool_age * 60:.1f}分钟，进入1至15分钟极速早期筛选")
         points += 22
-    elif age <= 2:
-        reasons.append(f"真实交易池年龄约{age:.2f}小时，使用当前滚动钱包成交进行早期发现")
-        points += 20 if age <= 0.5 else 16 if age <= 1 else 12
-    else:
-        objections.append(f"交易池已创建{age:.1f}小时，超过2小时早期推荐窗口")
+    elif pool_age <= 2:
+        reasons.append(f"真实交易池年龄约{pool_age:.2f}小时，使用当前滚动钱包成交进行早期发现")
+        points += 20 if pool_age <= 0.5 else 16 if pool_age <= 1 else 12
+    elif pool_age <= MAX_RECOMMENDATION_AGE_HOURS:
+        reasons.append(f"真实交易池年龄约{pool_age:.2f}小时，执行完整安全与当前买盘复核")
+        points += 8
+
+    if age is not None and age > MAX_RECOMMENDATION_AGE_HOURS:
+        objections.append(f"已验证代币/交易池年龄约{age:.1f}小时，超过12小时硬性推荐上限")
 
     if liq >= 100000:
         reasons.append(f"流动性约USD {liq:,.0f}")
@@ -1024,6 +1046,8 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         "launch_wallet_track": launch_wallet_track,
         "gem_score": gem_score,
         "gem_grade": grade,
+        "pool_age_hours": x.get("pool_age_hours"),
+        "ave_listing_age_hours": x.get("ave_listing_age_hours"),
         "short_window_signal": short,
         "wallet_risk": wallet_risk,
         "wallet_quality_gate": {
@@ -1090,7 +1114,7 @@ def build_decisions(results: list[dict[str, Any]]) -> dict[str, Any]:
         reverse=True,
     )
     fields = (
-        "chain", "token_name", "token_symbol", "token_address", "price_usd", "pool_age_hours", "security_provider",
+        "chain", "token_name", "token_symbol", "token_address", "price_usd", "pool_age_hours", "ave_listing_age_hours", "security_provider",
         "trade_action", "trade_action_reason", "buyer_decision", "buyer_action",
         "buyer_action_reason", "entry_momentum_confirmed", "entry_momentum_blockers", "early_entry_signal",
         "liquidity_usd", "volume_24h_usd", "decision", "gem_score", "gem_grade", "short_window_signal",

@@ -232,6 +232,43 @@ def _candidate_report_is_fresh(report: dict[str, Any], now: datetime | None = No
     return True, "fresh"
 
 
+def _candidate_within_recommendation_age(
+    item: dict[str, Any],
+    report_generated_at: str | None = None,
+    now: datetime | None = None,
+) -> bool:
+    """Recompute token age at delivery time; never trust a frozen scan-time age."""
+    ages = []
+    for key in ("pool_age_hours", "ave_listing_age_hours"):
+        raw = item.get(key)
+        if raw is None:
+            continue
+        if isinstance(raw, bool):
+            return False
+        try:
+            value = float(raw)
+        except (TypeError, ValueError, OverflowError):
+            return False
+        if not math.isfinite(value) or value < 0:
+            return False
+        ages.append(value)
+    if not ages or not report_generated_at:
+        return False
+    try:
+        generated = datetime.fromisoformat(str(report_generated_at).strip().replace("Z", "+00:00"))
+        if generated.tzinfo is None:
+            return False
+        current = now or datetime.now(timezone.utc)
+        if current.tzinfo is None:
+            return False
+        elapsed_hours = (current.astimezone(timezone.utc) - generated.astimezone(timezone.utc)).total_seconds() / 3600
+    except (TypeError, ValueError, OverflowError):
+        return False
+    if elapsed_hours < -2 / 60:
+        return False
+    return max(ages) + max(0.0, elapsed_hours) <= 12.0
+
+
 def _candidate_has_complete_wallet_evidence(item: dict[str, Any]) -> bool:
     """Recheck the wallet-flow gate before Telegram emits a BUY-style alert."""
     gate = item.get("wallet_quality_gate")
@@ -281,6 +318,18 @@ def send_candidate_alerts(
         return {"status": "not_configured", "sent": 0, "message": "Telegram secrets not configured"}
 
     raw_candidates = (report.get("decision_summary") or {}).get("top_candidates") or []
+    # Reject stale or malformed reports before interpreting candidate eligibility.
+    clock = now_provider or (lambda: datetime.now(timezone.utc))
+    scan_now = clock()
+    fresh, freshness_reason = _candidate_report_is_fresh(report, now=scan_now)
+    if not fresh:
+        return {
+            "status": "stale_data",
+            "sent": 0,
+            "message": f"拒绝发送买入候选提醒：{freshness_reason}",
+            "rejected_non_strict_count": len(raw_candidates),
+        }
+
     # Defense in depth: Telegram may only send a token that passed the complete
     # strict gate in this exact scan. Missing/false evidence is never upgraded.
     candidates = [
@@ -299,16 +348,6 @@ def send_candidate_alerts(
             "sent": 0,
             "message": "No token passed the complete strict recommendation gate this scan",
             "rejected_non_strict_count": len(raw_candidates),
-        }
-
-    clock = now_provider or (lambda: datetime.now(timezone.utc))
-    fresh, freshness_reason = _candidate_report_is_fresh(report, now=clock())
-    if not fresh:
-        return {
-            "status": "stale_data",
-            "sent": 0,
-            "message": f"拒绝发送买入候选提醒：{freshness_reason}",
-            "rejected_non_strict_count": len(raw_candidates) - len(candidates),
         }
 
     try:
@@ -334,13 +373,21 @@ def send_candidate_alerts(
     for key, item in pending:
         # A long batch (or slow Telegram response) must not let a later
         # candidate start after this scan has crossed the freshness window.
-        fresh, freshness_reason = _candidate_report_is_fresh(report, now=clock())
+        delivery_now = clock()
+        fresh, freshness_reason = _candidate_report_is_fresh(report, now=delivery_now)
         if not fresh:
             return {
                 "status": "stale_data",
                 "sent": sent_tokens,
                 "messages_sent": sent_messages,
                 "message": f"停止发送后续候选提醒：{freshness_reason}",
+            }
+        if not _candidate_within_recommendation_age(item, report.get("generated_at"), delivery_now):
+            return {
+                "status": "age_limit_reached",
+                "sent": sent_tokens,
+                "messages_sent": sent_messages,
+                "message": "停止发送后续候选提醒：候选在排队期间已超过12小时推荐上限",
             }
         chain = str(item.get("chain") or "unknown").lower()
         address = str(item.get("token_address") or "").strip()

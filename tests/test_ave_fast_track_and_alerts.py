@@ -90,6 +90,37 @@ class AveFastTrackTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     enrich_ave_only_candidates([], per_chain_limit=value)
 
+    @patch("meme_researcher.pipeline.fetch_token_pairs")
+    def test_ave_new_listing_backlog_rotates_between_scans(self, fetch_pairs):
+        rows = []
+        for index in range(6):
+            rows.append({
+                "chain": "solana",
+                "token_address": f"Mint{index:036d}",
+                "token_symbol": f"NEW{index}",
+                "sources": ["AVE"],
+                "ave_source_topics": ["new"],
+                "ave_listing_age_hours": 0.01 + index / 100,
+                "ave_volume_24h_usd": 1000 + index,
+                "ave_liquidity_usd": 500 + index,
+                "risk_flags": [],
+            })
+        fetch_pairs.return_value = []
+
+        first = enrich_ave_only_candidates(
+            [dict(row) for row in rows], per_chain_limit=2, scan_slot=0
+        )
+        first_addresses = [call.args[0] for call in fetch_pairs.call_args_list]
+        fetch_pairs.reset_mock()
+        second = enrich_ave_only_candidates(
+            [dict(row) for row in rows], per_chain_limit=2, scan_slot=1
+        )
+        second_addresses = [call.args[0] for call in fetch_pairs.call_args_list]
+
+        self.assertEqual(first["attempted"], 2)
+        self.assertEqual(second["attempted"], 2)
+        self.assertEqual(len(set(first_addresses) & set(second_addresses)), 0)
+
 
 if __name__ == "__main__":
     unittest.main()
