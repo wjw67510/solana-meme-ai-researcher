@@ -340,7 +340,6 @@ def send_candidate_alerts(
         and item.get("security_checked") is True
         and item.get("security_complete") is True
         and item.get("security_fresh") is True
-        and _candidate_within_recommendation_age(item, report.get("generated_at"), scan_now)
         and _candidate_has_complete_wallet_evidence(item)
     ]
     if not candidates:
