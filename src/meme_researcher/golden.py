@@ -10,6 +10,8 @@ from typing import Any
 from meme_researcher.identity import normalize_chain_address
 
 FORWARD_HORIZONS = (1, 6, 24)
+# Exclude placeholder/near-zero FDV values that create meaningless multi-million-x results.
+MIN_TRACKABLE_VALUATION_USD = 100.0
 
 
 def _num(value: Any) -> float | None:
@@ -137,6 +139,13 @@ def update_golden_tracker(
         tokens = {}
     tokens = {key: value for key, value in tokens.items() if isinstance(key, str) and isinstance(value, dict)}
 
+    # Purge legacy placeholder valuations before they can keep inflating the
+    # golden board. Such rows are re-created only after a valid later observation.
+    for key, saved_row in list(tokens.items()):
+        saved_initial = _num(saved_row.get("initial_market_cap_usd"))
+        if saved_initial is None or saved_initial < MIN_TRACKABLE_VALUATION_USD:
+            tokens.pop(key, None)
+
     # Reconcile stored timing against immutable first_seen_at. A pool discovered
     # later than the first observation cannot be presented as that token's
     # original pool or used to claim an impossible negative discovery lag.
@@ -179,7 +188,7 @@ def update_golden_tracker(
         if metric is None:
             metric = _num(item.get("fdv_usd"))
             metric_name = "fdv_proxy"
-        if metric is None:
+        if metric is None or metric < MIN_TRACKABLE_VALUATION_USD:
             continue
 
         key = f"{chain}:{normalize_chain_address(chain, address)}"
@@ -343,7 +352,8 @@ def update_golden_tracker(
         "forward_performance_24h_cohort": _forward_summary(cohort, now),
         "forward_performance_by_chain": by_chain,
         "note": (
-            "按首次观测后的市值倍数排序；无市值时使用FDV代理并单独标记；包含失败样本。"
+            f"仅追踪不低于USD {MIN_TRACKABLE_VALUATION_USD:,.0f}的市值/FDV代理，过滤占位值；"
+            "无市值时使用FDV代理并单独标记；包含失败样本。"
             "1h/6h/24h表现取达到对应时长后的首个快照，不回填未来数据、不删除下跌样本。"
         ),
     }
