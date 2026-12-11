@@ -15,7 +15,7 @@ from meme_researcher.creator_history import analyze_creator_history
 from meme_researcher.golden import update_golden_tracker
 from meme_researcher.ave import discover_market_tokens, fetch_contract_risk, fetch_pair_swap_transactions, summarize_contract_risk
 from meme_researcher.security_fallbacks import fetch_goplus_security, fetch_goplus_solana_security, fetch_rugcheck_security, fetch_honeypot_is_security, fetch_solana_mint_authority_rpc
-from meme_researcher.gmgn import enrich_with_gmgn
+from meme_researcher.gmgn import enrich_with_gmgn, fetch_trending
 from meme_researcher.gecko import discover_gecko_new_pools, fetch_gecko_pool_trades
 from meme_researcher.wallet_flow import analyze_early_wallet_flow, select_wallet_flow_targets, select_wallet_flow_scan_targets
 from meme_researcher.solana_launch_stream import fetch_direct_funding_edges, _rpc_http_endpoints
@@ -41,6 +41,17 @@ from urllib.request import Request, urlopen
 
 DEX_BASE = "https://api.dexscreener.com"
 USER_AGENT = "solana-meme-ai-researcher/0.2 (+https://github.com/wjw67510/solana-meme-ai-researcher)"
+
+
+def _append_unique_candidate_values(candidate: dict[str, Any], field: str, values: list[str]) -> None:
+    """Append string evidence safely even when older persisted rows contain null or malformed fields."""
+    current = candidate.get(field)
+    if not isinstance(current, list):
+        current = []
+    for value in values:
+        if isinstance(value, str) and value and value not in current:
+            current.append(value)
+    candidate[field] = current
 
 
 def send_no_recommendation_diagnostic(
@@ -1180,6 +1191,80 @@ def send_research_alert_channels(report: dict[str, Any], state_dir: Path, *, tes
         report[name] = dict(disabled)
 
 
+
+def add_gmgn_discovery_candidates(
+    results: list[dict[str, Any]],
+    trending_by_chain: dict[str, list[dict[str, Any]]],
+    *,
+    pair_fetcher=fetch_token_pairs,
+    analyzer=analyze_pair,
+    social_summarizer=summarize_social_presence,
+) -> dict[str, Any]:
+    """Promote GMGN homepage trending rows into the research pool only after exact DEX pair confirmation."""
+    by_identity = {
+        token_identity(row.get("chain"), row.get("token_address")): row
+        for row in results
+        if isinstance(row, dict) and row.get("chain") and row.get("token_address")
+    }
+    summary: dict[str, Any] = {
+        "queried_by_chain": {chain: len(rows) for chain, rows in trending_by_chain.items()},
+        "matched_existing": 0,
+        "new_market_confirmed": 0,
+        "no_exact_market_pair": 0,
+        "lookup_errors": [],
+    }
+    for chain in ("solana", "bsc", "base", "ethereum"):
+        for observation in trending_by_chain.get(chain, []):
+            if not isinstance(observation, dict):
+                continue
+            address = str(observation.get("token_address") or "").strip()
+            identity = token_identity(chain, address)
+            if not address or not identity[1]:
+                continue
+            candidate = by_identity.get(identity)
+            if candidate is not None:
+                candidate["gmgn_trending"] = True
+                for key, value in observation.items():
+                    if key.startswith("gmgn_") and value is not None:
+                        candidate[key] = value
+                candidate["sources"] = sorted(set(candidate.get("sources") or []) | {"GMGN"})
+                summary["matched_existing"] += 1
+                continue
+            try:
+                pairs = pair_fetcher(address, chain)
+                analyzed = [
+                    analyzer(pair, chain)
+                    for pair in pairs
+                    if isinstance(pair, dict)
+                ]
+                analyzed = [
+                    row for row in analyzed
+                    if token_identity(row.get("chain"), row.get("token_address")) == identity
+                ]
+            except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError, KeyError, TypeError) as exc:
+                summary["lookup_errors"].append(
+                    f"{chain}:{address[:8]}… GMGN market cross-check: {type(exc).__name__}"
+                )
+                continue
+            if not analyzed:
+                summary["no_exact_market_pair"] += 1
+                continue
+            candidate = max(analyzed, key=_pair_rank_key)
+            candidate["gmgn_trending"] = True
+            for key, value in observation.items():
+                if key.startswith("gmgn_") and value is not None:
+                    candidate[key] = value
+            candidate["sources"] = sorted(set(candidate.get("sources") or []) | {"DexScreener", "GMGN"})
+            candidate.setdefault("research_notes", []).append(
+                "由 GMGN 首页5分钟热度榜独立发现，并已通过同链同合约 DexScreener 交易池核对；仍需完整资金流与安全审查"
+            )
+            candidate.update(social_summarizer())
+            results.append(candidate)
+            by_identity[identity] = candidate
+            summary["new_market_confirmed"] += 1
+    summary["lookup_errors"] = summary["lookup_errors"][:20]
+    return summary
+
 def run_research(limit: int = 30) -> dict[str, Any]:
     started = datetime.now(timezone.utc)
     errors: list[str] = []
@@ -1212,6 +1297,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
 
     # Independent early-pool discovery: retain new pools even when no DexScreener profile exists.
     gecko_discovered_by_chain: dict[str, int] = {}
+    gecko_trending_by_chain: dict[str, int] = {}
     gecko_errors: list[str] = []
     # Match provider observations by exact pool, never by token mint alone.
     # Otherwise a Gecko new pool can be discarded merely because DexScreener's
@@ -1237,6 +1323,38 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError, KeyError, TypeError) as exc:
             gecko_discovered_by_chain[chain] = 0
             gecko_errors.append(f"{chain} GeckoTerminal new-pool discovery failed: {type(exc).__name__}: {exc}")
+    # Public GeckoTerminal trending pools are a no-key substitute for inaccessible
+    # app-only ranking feeds. Keep rank membership as evidence, never as a BUY signal.
+    for chain in ("solana", "bsc", "base", "ethereum"):
+        try:
+            trending_rows = discover_gecko_new_pools(
+                get_json, chain, limit=limit, feed="trending_pools"
+            )
+            gecko_trending_by_chain[chain] = len(trending_rows)
+            for index, candidate in enumerate(trending_rows):
+                key = _pool_candidate_identity(candidate, f"gecko-trending-unscoped:{chain}:{index}")
+                existing = by_identity_gecko.get(key)
+                if existing:
+                    existing["gecko_trending_pool"] = True
+                    existing["gecko_trending_source"] = "GeckoTerminal"
+                    _append_unique_candidate_values(existing, "sources", ["GeckoTerminal Trending"])
+                    _append_unique_candidate_values(existing, "research_notes", [
+                        "进入 GeckoTerminal 公开热门池榜；仅作发现/热度证据，不代表安全或买入建议"
+                    ])
+                else:
+                    candidate["gecko_trending_source"] = "GeckoTerminal"
+                    _append_unique_candidate_values(candidate, "sources", ["GeckoTerminal Trending"])
+                    _append_unique_candidate_values(candidate, "research_notes", [
+                        "由 GeckoTerminal 公开热门池榜独立发现；仍需合约、流动性和资金流核验"
+                    ])
+                    candidate.update(summarize_social_presence())
+                    results.append(candidate)
+                    by_identity_gecko[key] = candidate
+        except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError, KeyError, TypeError) as exc:
+            gecko_trending_by_chain[chain] = 0
+            gecko_errors.append(
+                f"{chain} GeckoTerminal trending-pool discovery failed: {type(exc).__name__}: {exc}"
+            )
     errors.extend(gecko_errors)
 
     # First-party launchpad discovery: distinct Raydium LaunchLab and LetsBonk indexes, Bags, Moonshot, Clanker and Flaunch feeds.
@@ -1508,6 +1626,23 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             candidate['community_takeover'] = key in takeover_map
             results.append(candidate)
             by_identity[key] = candidate
+    # GMGN 5-minute homepage trending is an independent discovery source.
+    # Only exact chain+contract matches with a live DexScreener pool enter the market research set.
+    gmgn_trending_cache: dict[str, list[dict[str, Any]]] = {}
+    gmgn_discovery_summary: dict[str, Any] = {
+        "queried_by_chain": {}, "matched_existing": 0, "new_market_confirmed": 0,
+        "no_exact_market_pair": 0, "lookup_errors": [],
+    }
+    if os.getenv("GMGN_API_KEY", "").strip():
+        for chain in ("solana", "bsc", "base", "ethereum"):
+            rows, gmgn_error = fetch_trending(chain=chain, limit=30, interval="5m")
+            gmgn_trending_cache[chain] = rows
+            if gmgn_error:
+                errors.append(f"{chain} GMGN homepage trending: {gmgn_error}")
+        gmgn_discovery_summary = add_gmgn_discovery_candidates(
+            results, gmgn_trending_cache
+        )
+        errors.extend(gmgn_discovery_summary.get("lookup_errors") or [])
     try:
         ave_pair_limit = max(1, min(10, int(os.getenv("AVE_PAIR_ENRICH_LIMIT_PER_CHAIN", "10"))))
     except (TypeError, ValueError):
@@ -2057,7 +2192,14 @@ def run_research(limit: int = 30) -> dict[str, Any]:
     # Append provider failures once after all candidates have been processed.
     errors.extend(security_check_errors)
     total_security_checks = sum(security_checks_by_provider.values())
-    gmgn_summary = enrich_with_gmgn(results)
+    def cached_gmgn_fetcher(*, chain: str, limit: int, interval: str):
+        return gmgn_trending_cache.get(chain, []), None
+
+    gmgn_summary = enrich_with_gmgn(
+        results,
+        fetcher=cached_gmgn_fetcher if gmgn_trending_cache else fetch_trending,
+    )
+    gmgn_summary["discovery"] = gmgn_discovery_summary
     errors.extend(gmgn_summary.get('errors', []))
     x_social_summary = collect_x_mentions(
         results, launch_leads_path=Path("data/x_public_launch_leads.json")
@@ -2123,7 +2265,8 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "chains": ["solana", "bsc", "base", "ethereum"],
         "discovered_profiles_by_chain": discovered_by_chain,
         "gecko_new_pools_by_chain": gecko_discovered_by_chain,
-        "discovery_sources": ["Bags public launch feed", "Raydium LaunchLab newest mints + dedicated LetsBonk public index", "Solana on-chain listener: Pump.fun, Raydium LaunchLab, Meteora DBC (brand unconfirmed), Heaven", "Moonshot new-token view", "Pump.fun + Raydium LaunchLab + Meteora DBC (brand unconfirmed) + Heaven on-chain creation events", "Clanker deployed-token ledger (Base/Ethereum)", "Flap live launch stream", "Four.Meme TokenCreate on-chain events", "DexScreener latest token profiles", "GeckoTerminal new pools", "AVE (when configured)", "GMGN trending (when configured)"],
+        "gecko_trending_pools_by_chain": gecko_trending_by_chain,
+        "discovery_sources": ["Bags public launch feed", "Raydium LaunchLab newest mints + dedicated LetsBonk public index", "Solana on-chain listener: Pump.fun, Raydium LaunchLab, Meteora DBC (brand unconfirmed), Heaven", "Moonshot new-token view", "Pump.fun + Raydium LaunchLab + Meteora DBC (brand unconfirmed) + Heaven on-chain creation events", "Clanker deployed-token ledger (Base/Ethereum)", "Flap live launch stream", "Four.Meme TokenCreate on-chain events", "DexScreener latest token profiles", "GeckoTerminal new pools", "GeckoTerminal trending pools (public no-key ranking substitute)", "AVE (when configured)", "GMGN trending (requires optional key; skipped by default)"],
         "launchpad_scanner_status": launchpad_scanner_status,
         "launchpad_discovered_by_source": launchpad_discovered_by_source,
         "launchpad_market_enrichment": launchpad_market_enrichment,
@@ -2351,6 +2494,8 @@ def render_markdown(report: dict[str, Any]) -> str:
                   f"- 状态：{gmgn.get('status', 'unknown')}",
                   f"- 各链榜单收录：{gmgn.get('queried_by_chain', {})}",
                   f"- 与本轮候选匹配：{gmgn.get('matched_tokens', 0)} 个",
+                  f"- 首页榜独立发现并通过交易池核对：{(gmgn.get('discovery') or {}).get('new_market_confirmed', 0)} 个",
+                  f"- 未找到精确交易池：{(gmgn.get('discovery') or {}).get('no_exact_market_pair', 0)} 个（不进入推荐）",
                   f"- 说明：{gmgn.get('note', '未连接')}", ""])
     public_wallet_watch = report.get("public_wallet_watch") or {}
     lines.extend(["", "## 自定义公开钱包观察（只读）", "",
@@ -2809,6 +2954,7 @@ def main() -> int:
     print(f"Launchpad scanners: Four.Meme={scanner_status.get('Four.Meme', 'not_reported')}; Genius.fun={scanner_status.get('Genius.fun', 'not_reported')}")
     print(f"Discovery by chain: {json.dumps(report.get('discovered_profiles_by_chain', {}), ensure_ascii=False, sort_keys=True)}")
     print(f"Gecko new pools by chain: {json.dumps(report.get('gecko_new_pools_by_chain', {}), ensure_ascii=False, sort_keys=True)}")
+    print(f"Gecko trending pools by chain: {json.dumps(report.get('gecko_trending_pools_by_chain', {}), ensure_ascii=False, sort_keys=True)}")
     print(f"AVE enrichment: {report.get('ave_status')} (contract risk checks={report.get('ave_contract_risk_checks', 0)})")
     print(f"GMGN read-only radar: {(report.get('gmgn') or {}).get('status')} (matched={(report.get('gmgn') or {}).get('matched_tokens', 0)}, diligence={(report.get('gmgn') or {}).get('diligence_checked', 0)}/{(report.get('gmgn') or {}).get('diligence_attempted', 0)})")
     for chain, decision in (report.get("decision_summary", {}).get("by_chain") or {}).items():

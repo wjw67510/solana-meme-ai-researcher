@@ -6,6 +6,14 @@ from typing import Any
 from .identity import normalize_chain_address
 
 
+def _is_fast_discovery_target(row: dict[str, Any]) -> bool:
+    """Prioritize AVE New/Gainer, Gecko new pools, and GMGN trending discoveries."""
+    if row.get("gecko_new_pool") is True or row.get("gmgn_trending") is True:
+        return True
+    topics = row.get("ave_source_topics")
+    return isinstance(topics, list) and bool({str(topic).strip().lower() for topic in topics} & {"new", "gainer"})
+
+
 def _number(value: Any) -> float | None:
     try:
         number = float(value)
@@ -67,7 +75,7 @@ def select_wallet_flow_targets(
             secondary_value = metric(row, secondary) if secondary else None
             primary_rank = (-primary if lower_is_better else primary) if primary is not None else float("-inf")
             secondary_rank = secondary_value if secondary_value is not None else float("-inf")
-            return (primary_rank, secondary_rank, str(row.get("token_address") or "").lower(), str(row.get("pair_address") or row.get("pool_address") or "").lower())
+            return (int(_is_fast_discovery_target(row)), primary_rank, secondary_rank, str(row.get("token_address") or "").lower(), str(row.get("pair_address") or row.get("pool_address") or "").lower())
         return sorted(rows, key=sort_key, reverse=True)
 
     # Reserve one slot for each independent discovery lens before filling the rest.
@@ -500,23 +508,33 @@ def select_wallet_flow_scan_targets(
     chains = ("solana", "bsc", "base", "ethereum")
     start = scan_slot % len(chains)
     chain_order = chains[start:] + chains[:start]
-    rotated: dict[str, list[dict[str, Any]]] = {}
-    for chain in chain_order:
-        rows = candidates_by_chain.get(chain)
-        rows = [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
-        if rows:
-            offset = scan_slot % len(rows)
-            rotated[chain] = rows[offset:] + rows[:offset]
-        else:
-            rotated[chain] = []
-
-    queue: list[dict[str, Any]] = []
-    max_depth = max((len(rows) for rows in rotated.values()), default=0)
-    for depth in range(max_depth):
+    def interleave_group(priority: bool) -> list[dict[str, Any]]:
+        rotated: dict[str, list[dict[str, Any]]] = {}
         for chain in chain_order:
-            rows = rotated[chain]
-            if depth < len(rows):
-                queue.append(rows[depth])
+            raw_rows = candidates_by_chain.get(chain)
+            rows = [
+                row for row in raw_rows
+                if isinstance(row, dict) and _is_fast_discovery_target(row) is priority
+            ] if isinstance(raw_rows, list) else []
+            if rows:
+                # Rotate within each priority tier so a busy chain cannot starve
+                # other new/gainer/new-pool discoveries across successive scans.
+                offset = scan_slot % len(rows)
+                rotated[chain] = rows[offset:] + rows[:offset]
+            else:
+                rotated[chain] = []
+        queue: list[dict[str, Any]] = []
+        max_depth = max((len(rows) for rows in rotated.values()), default=0)
+        for depth in range(max_depth):
+            for chain in chain_order:
+                rows = rotated[chain]
+                if depth < len(rows):
+                    queue.append(rows[depth])
+        return queue
+
+    # AVE New/Gainer, GeckoTerminal new pools and GMGN trending discoveries get first access
+    # to the bounded wallet-flow budget; the remaining backlog still rotates.
+    queue = interleave_group(True) + interleave_group(False)
     return queue[:request_limit], queue[request_limit:]
 
 

@@ -232,3 +232,19 @@ Supported role distinctions should include `exchange_hot_wallet`, `exchange_cold
 For Solana, the read-only RPC watcher can compare current SPL token-account balances for listed wallets against current candidate mints. This is a holdings snapshot only: it does not prove when the token was bought, whether the holder is still accumulating, whether the entity endorsed the token, or whether the position is profitable. The watcher does not yet perform equivalent EVM token-balance overlap checks. Public RPC limits and incomplete attribution can cause missing results.
 
 Attribution must include a source URL and confidence level where possible. Never silently upgrade an unknown label to verified. Wallet overlap is reported as supporting research context only and does not add recommendation points or bypass any token safety gate. No private keys, wallet connection, signing, copy-trading or paid API are used.
+
+
+## GMGN 首页热度榜独立发现
+
+- 配置 `GMGN_API_KEY` 后，研究流水线会读取 GMGN 5 分钟热度榜，作为独立候选来源，而不只给已有候选贴热度标签。
+- GMGN 新发现的代币必须通过同链、同合约地址的 DexScreener 实时交易池核对，才进入市场分析；没有精确交易池的只记为未交叉验证，不会推荐。
+- AVE 新币/涨幅、GeckoTerminal 新池、GMGN 热度榜共用优先资金流核验通道；GMGN 榜单名次、Smart Degen/KOL 数量仅作辅助证据，不能单独触发推荐。
+- GMGN 数据通过只读 CLI 获取，不抓取登录网页、不使用交易/钱包签名接口；缺少 API Key 时自动跳过。
+
+
+### Public trending-rank discovery without user API keys
+
+- GeckoTerminal's public per-network `trending_pools` feed is scanned alongside `new_pools` for Solana, BNB Chain, Base and Ethereum. It is a public no-key trending-pool signal, not a private GMGN/CoinWings mirror.
+- Exact chain + token + pool identity is used when merging results. Trending-rank presence adds discovery context only; it never bypasses contract/security, liquidity, sellability or wallet-flow checks and never independently triggers a Telegram recommendation.
+- GMGN's official agent API currently requires its own account/API credential, so the scanner skips it when no key is configured. CoinWings' public site describes in-app AI signals and discovery but does not publish a verifiable anonymous data API; the project does not scrape private app endpoints or claim to mirror CoinWings. Public trending pools and on-chain wallet/trade evidence provide a transparent substitute.
+- No user action, API-key entry, paid proxy, paid actor or account login is required for the GeckoTerminal trending feed. Provider rate limits and availability still apply.

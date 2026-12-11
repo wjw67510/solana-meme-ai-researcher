@@ -51,15 +51,18 @@ def discover_gecko_new_pools(
     get_json: Callable[[str], Any],
     chain: str,
     limit: int = 30,
+    feed: str = "new_pools",
 ) -> list[dict[str, Any]]:
-    """Read GeckoTerminal's public new-pools feed; no API key required."""
+    """Read public GeckoTerminal new/trending pools; no API key required."""
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 200:
         raise ValueError("limit must be an integer between 1 and 200")
+    if feed not in {"new_pools", "trending_pools"}:
+        raise ValueError("feed must be new_pools or trending_pools")
     network = GECKO_NETWORKS.get(chain)
     if not network:
         return []
     payload = get_json(
-        f"https://api.geckoterminal.com/api/v2/networks/{network}/new_pools"
+        f"https://api.geckoterminal.com/api/v2/networks/{network}/{feed}"
         "?include=base_token,quote_token,dex&page=1"
     )
     if not isinstance(payload, dict):
@@ -145,7 +148,8 @@ def discover_gecko_new_pools(
             "pair_address": str(attrs.get("address") or ""),
             "url": f"https://www.geckoterminal.com/{network}/pools/{attrs.get('address') or ''}",
             "sources": ["GeckoTerminal"],
-            "gecko_new_pool": True,
+            "gecko_new_pool": feed == "new_pools",
+            "gecko_trending_pool": feed == "trending_pools",
             "research_score": 0,
             "risk_flags": (["由 GeckoTerminal 新池列表发现；尚待 DexScreener 或其他市场数据交叉验证"]
                            + (["池创建时间位于未来，已丢弃该时间证据"] if future_creation_timestamp else [])),

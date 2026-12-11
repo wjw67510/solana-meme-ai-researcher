@@ -265,6 +265,31 @@ if __name__ == "__main__":
                 with self.assertRaises(ValueError):
                     discover_gecko_new_pools(lambda _: {}, "solana", limit=limit)
 
+    def test_trending_pool_feed_uses_public_endpoint_and_marks_trending_not_new(self):
+        payload = {
+            "data": [{
+                "type": "pool",
+                "attributes": {
+                    "address": "trendpool123",
+                    "base_token_price_usd": "0.01",
+                    "reserve_in_usd": "25000",
+                    "volume_usd": {"m5": "900", "m15": "1800", "h24": "15000"},
+                    "transactions": {"m5": {"buys": 12, "sells": 3}, "m15": {}, "h1": {}, "h24": {}},
+                    "price_change_percentage": {"m5": "8"},
+                    "pool_created_at": "2026-12-10T09:00:00Z"
+                },
+                "relationships": {"base_token": {"data": {"id": "solana_TREND123"}}}
+            }],
+            "included": [{"type": "token", "id": "solana_TREND123", "attributes": {"address": "TREND123", "name": "Trending Token", "symbol": "TREND"}}]
+        }
+        seen = []
+        rows = discover_gecko_new_pools(lambda url: (seen.append(url) or payload), "solana", feed="trending_pools")
+        self.assertEqual(len(rows), 1)
+        self.assertIn("/networks/solana/trending_pools", seen[0])
+        self.assertTrue(rows[0]["gecko_trending_pool"])
+        self.assertFalse(rows[0]["gecko_new_pool"])
+        self.assertEqual(rows[0]["token_address"], "TREND123")
+
     def test_gecko_trade_feed_ignores_non_object_attributes_and_data(self):
         self.assertEqual(fetch_gecko_pool_trades(lambda _: {"data": [{"attributes": []}, None]}, "solana", "PoolA"), [
             {"_invalid_trade_rows": 2, "source": "GeckoTerminal"}

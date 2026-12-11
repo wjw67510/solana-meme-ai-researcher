@@ -116,8 +116,9 @@ def discover_market_tokens(limit_per_chain: int = 50) -> tuple[list[dict[str, An
     if not os.getenv("AVE_API_KEY", "").strip():
         return [], ["AVE 未连接：缺少 AVE_API_KEY"]
 
-    # These topic IDs are listed by AVE's v2 rank-topics documentation.
-    topics = ("new", "hot", "meme", "gainer", "loser", "solana", "bsc")
+    # User-selected AVE discovery lenses only: New and Gainer.
+    # GeckoTerminal's new-pools feed is the third discovery source in the pipeline.
+    topics = ("new", "gainer")
     merged: dict[tuple[str, str], dict[str, Any]] = {}
     for topic in topics:
         try:

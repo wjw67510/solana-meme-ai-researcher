@@ -7,6 +7,45 @@ from meme_researcher.telegram import send_candidate_alerts
 from meme_researcher.pipeline import analyze_pair, render_markdown, build_launchpad_scanner_status, merge_launch_metadata, _pool_candidate_identity
 
 class PipelineTests(unittest.TestCase):
+    def test_trending_evidence_merge_repairs_null_fields_without_duplicates(self):
+        from meme_researcher.pipeline import _append_unique_candidate_values
+        candidate = {"sources": None, "research_notes": "legacy-malformed"}
+        _append_unique_candidate_values(candidate, "sources", ["GeckoTerminal Trending", "GeckoTerminal Trending"])
+        _append_unique_candidate_values(candidate, "research_notes", ["trend evidence"])
+        self.assertEqual(candidate["sources"], ["GeckoTerminal Trending"])
+        self.assertEqual(candidate["research_notes"], ["trend evidence"])
+
+    def test_gmgn_homepage_trending_can_discover_new_exact_market_candidates(self):
+        from meme_researcher.pipeline import add_gmgn_discovery_candidates
+        results = [{"chain": "solana", "token_address": "ExistingMint", "sources": ["DexScreener"]}]
+        trending = {
+            "solana": [
+                {"chain": "solana", "token_address": "ExistingMint", "gmgn_rank": 2, "gmgn_source": "GMGN"},
+                {"chain": "solana", "token_address": "FreshMint", "gmgn_rank": 1, "gmgn_source": "GMGN"},
+                {"chain": "solana", "token_address": "NoPoolMint", "gmgn_rank": 3, "gmgn_source": "GMGN"},
+            ]
+        }
+        def pair_fetcher(address, chain):
+            if address == "FreshMint":
+                return [{"baseToken": {"address": "FreshMint"}, "chainId": "solana", "pairAddress": "PoolFresh"}]
+            return []
+        def analyzer(pair, chain):
+            return {"chain": chain, "token_address": pair["baseToken"]["address"],
+                    "pair_address": pair["pairAddress"], "sources": ["DexScreener"],
+                    "research_score": 10, "liquidity_usd": 5000}
+        summary = add_gmgn_discovery_candidates(
+            results, trending, pair_fetcher=pair_fetcher, analyzer=analyzer,
+            social_summarizer=lambda: {"social_presence": "unknown"},
+        )
+        self.assertEqual(summary["matched_existing"], 1)
+        self.assertEqual(summary["new_market_confirmed"], 1)
+        self.assertEqual(summary["no_exact_market_pair"], 1)
+        fresh = next(row for row in results if row["token_address"] == "FreshMint")
+        self.assertTrue(fresh["gmgn_trending"])
+        self.assertEqual(set(fresh["sources"]), {"DexScreener", "GMGN"})
+        self.assertEqual(len(results), 2)
+
+
     def test_wallet_flow_pool_eligibility_reports_missing_and_old_pool_reasons(self):
         from meme_researcher.pipeline import _wallet_flow_pool_ineligibility
         base = {"pair_address": "PoolA", "pool_created_at_unix": 1000, "pool_age_hours": 0.5}
