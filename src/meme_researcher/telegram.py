@@ -297,6 +297,17 @@ def send_candidate_alerts(
         return {"status": "not_configured", "sent": 0, "message": "Telegram secrets not configured"}
 
     raw_candidates = (report.get("decision_summary") or {}).get("top_candidates") or []
+    # Reject stale or malformed reports before interpreting candidate eligibility.
+    clock = now_provider or (lambda: datetime.now(timezone.utc))
+    fresh, freshness_reason = _candidate_report_is_fresh(report, now=clock())
+    if not fresh:
+        return {
+            "status": "stale_data",
+            "sent": 0,
+            "message": f"拒绝发送买入候选提醒：{freshness_reason}",
+            "rejected_non_strict_count": len(raw_candidates),
+        }
+
     # Defense in depth: Telegram may only send a token that passed the complete
     # strict gate in this exact scan. Missing/false evidence is never upgraded.
     candidates = [
@@ -316,16 +327,6 @@ def send_candidate_alerts(
             "sent": 0,
             "message": "No token passed the complete strict recommendation gate this scan",
             "rejected_non_strict_count": len(raw_candidates),
-        }
-
-    clock = now_provider or (lambda: datetime.now(timezone.utc))
-    fresh, freshness_reason = _candidate_report_is_fresh(report, now=clock())
-    if not fresh:
-        return {
-            "status": "stale_data",
-            "sent": 0,
-            "message": f"拒绝发送买入候选提醒：{freshness_reason}",
-            "rejected_non_strict_count": len(raw_candidates) - len(candidates),
         }
 
     try:
