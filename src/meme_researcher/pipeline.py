@@ -1337,7 +1337,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
                 if existing:
                     existing["gecko_trending_pool"] = True
                     existing["gecko_trending_source"] = "GeckoTerminal"
-                     _append_unique_candidate_values(existing, "sources", ["GeckoTerminal Trending"])
+                    _append_unique_candidate_values(existing, "sources", ["GeckoTerminal Trending"])
                     _append_unique_candidate_values(existing, "research_notes", [
                         "进入 GeckoTerminal 公开热门池榜；仅作发现/热度证据，不代表安全或买入建议"
                     ])
