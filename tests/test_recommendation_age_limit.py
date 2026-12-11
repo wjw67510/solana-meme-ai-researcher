@@ -33,6 +33,14 @@ class RecommendationAgeLimitTests(unittest.TestCase):
         result = assess_token({"chain": "solana"})
         self.assertTrue(any("缺少真实交易池创建时间" in item for item in result["objections"]))
 
+    def test_invalid_listing_age_is_a_data_quality_blocker(self):
+        result = assess_token({
+            "chain": "solana",
+            "pool_age_hours": 0.1,
+            "ave_listing_age_hours": "not-a-number",
+        })
+        self.assertTrue(any("AVE代币上架年龄数值无效" in item for item in result["objections"]))
+
     def test_telegram_rejects_tokens_older_than_twelve_hours(self):
         self.assertFalse(_candidate_within_recommendation_age({
             "pool_age_hours": 12.1,
