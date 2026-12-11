@@ -2724,11 +2724,65 @@ def main() -> int:
     append_wallet_snapshot(wallet_history_path, report.get("wallet_watch") or {})
     sent_path = history_path.parent / "telegram_sent.json"
     test_mode = os.getenv("TELEGRAM_TEST_MESSAGE", "").strip().lower() == "true"
-    # Telegram is intentionally gold-recommendation-only.
-    # Do not send launch discovery, low-supply, social, radar, no-pick,
-    # historical leaderboard, or follow-up/diagnostic notifications.
+
+    # Keep urgent follow-up alerts ONLY for tokens already admitted to the
+    # strict recommendation tracker. These are risk/exit alerts for prior gold
+    # recommendations, not general market/radar notifications.
+    if not test_mode:
+        checkpoint_required = (
+            os.getenv("GITHUB_ACTIONS", "").lower() == "true"
+            and os.getenv("GITHUB_REF") == "refs/heads/main"
+        )
+        checkpoint_callback = (
+            _checkpoint_json_to_github
+            if checkpoint_required and (os.getenv("GITHUB_TOKEN") or os.getenv("GH_TOKEN"))
+            else None
+        )
+        if checkpoint_required and checkpoint_callback is None:
+            report["recommendation_followup_alerts"] = {
+                "status": "checkpoint_unavailable", "sent": 0,
+                "message": "缺少 GitHub 写入凭据，已停止发送，避免丢失待发告警",
+            }
+        else:
+            try:
+                tracker_state = json.loads(recommendation_tracker_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                tracker_state = {}
+            tracker_checkpoint_ok = (
+                checkpoint_callback(recommendation_tracker_path, tracker_state)
+                if checkpoint_callback else True
+            )
+            if not tracker_checkpoint_ok:
+                report["recommendation_followup_alerts"] = {
+                    "status": "checkpoint_failed", "sent": 0,
+                    "message": "待发告警未能写入远程检查点，已停止发送",
+                }
+            else:
+                report["recommendation_followup_alerts"] = send_recommendation_followup_alerts(
+                    report.get("recommendation_followup") or {},
+                    history_path.parent / "recommendation_followup_alerts.json",
+                    include_all=False,
+                    checkpoint_callback=checkpoint_callback,
+                )
+                sent_security_events = report["recommendation_followup_alerts"].get("sent_events") or []
+                if sent_security_events:
+                    acknowledged = acknowledge_security_alerts(
+                        recommendation_tracker_path, sent_security_events
+                    )
+                    report["recommendation_followup_alerts"]["pending_security_alerts_acknowledged"] = acknowledged
+                    if checkpoint_callback:
+                        try:
+                            tracker_state = json.loads(recommendation_tracker_path.read_text(encoding="utf-8"))
+                        except (OSError, ValueError):
+                            tracker_state = {}
+                        report["recommendation_followup_alerts"]["tracker_ack_checkpointed"] = (
+                            checkpoint_callback(recommendation_tracker_path, tracker_state)
+                        )
+    else:
+        report["recommendation_followup_alerts"] = {"status": "test_mode", "sent": 0}
+
+    # Only a strict fresh recommendation can create a new user-facing alert.
     notification = send_test_message() if test_mode else send_candidate_alerts(report, sent_path)
-    report["recommendation_followup_alerts"] = {"status": "disabled_non_recommendation", "sent": 0}
     report["radar_activity_alerts"] = {"status": "disabled_non_recommendation", "sent": 0}
     report["launchpad_discovery_alerts"] = {"status": "disabled_non_recommendation", "sent": 0}
     report["golden_telegram"] = {"status": "disabled_non_recommendation", "sent": 0}
