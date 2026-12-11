@@ -233,6 +233,9 @@ class TelegramTests(unittest.TestCase):
             "generated_at": scanned_at.isoformat(),
             "decision_summary": {"top_candidates": [candidate]},
         }
+        from meme_researcher.telegram import _candidate_within_recommendation_age
+        self.assertTrue(_candidate_within_recommendation_age(candidate, report["generated_at"], scanned_at))
+        self.assertFalse(_candidate_within_recommendation_age(candidate, report["generated_at"], delivered_at))
         clock_values = iter([scanned_at, delivered_at])
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
             "TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"
