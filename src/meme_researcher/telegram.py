@@ -1782,15 +1782,22 @@ def send_cross_source_candidate_alerts(
         item["_source_count_normalized"] = source_count
         eligible[key] = item
 
+    def rank_number(value: Any) -> float:
+        try:
+            number = float(value)
+        except (TypeError, ValueError, OverflowError):
+            return 0.0
+        return number if math.isfinite(number) else 0.0
+
     ranked = sorted(
         eligible.items(),
         key=lambda pair: (
             bool(pair[1].get("_multi_source_candidate")),
             bool(pair[1].get("_ave_exact_match")),
             pair[1].get("_source_count_normalized", 0),
-            float(pair[1].get("gem_score") or 0),
-            float(pair[1].get("research_score") or 0),
-            float(pair[1].get("liquidity_usd") or 0),
+            rank_number(pair[1].get("gem_score")),
+            rank_number(pair[1].get("research_score")),
+            rank_number(pair[1].get("liquidity_usd")),
         ),
         reverse=True,
     )
@@ -1817,7 +1824,7 @@ def send_cross_source_candidate_alerts(
         ))
         message = "\n".join([
             "🟡 早期候选推荐｜多源交叉发现优先",
-            f"【{chain.upper()}】\${escape(str(row.get('token_symbol') or '未知'))}｜{escape(str(row.get('token_name') or '未命名'))}",
+            f"【{chain.upper()}】" + "$" + f"{escape(str(row.get('token_symbol') or '未知'))}｜{escape(str(row.get('token_name') or '未命名'))}",
             f"发现依据：{cross_status}",
             f"发现来源：{'、'.join(source_names) or '来源未注明'}｜来源数：{row.get('_source_count_normalized', 0)}",
             f"代币/交易池最早可确认年龄：{row.get('_discovery_age_hours', 0) * 60:.1f} 分钟",
