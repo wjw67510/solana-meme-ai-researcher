@@ -667,6 +667,75 @@ class NoRecommendationDigestTests(unittest.TestCase):
         self.assertTrue(any(key.endswith(":PoolA") for key in state))
         self.assertTrue(any(key.endswith(":PoolB") for key in state))
 
+
+    def test_cross_source_candidate_is_alerted_without_strict_golden_grade(self):
+        from meme_researcher.telegram import send_cross_source_candidate_alerts
+        row = {
+            "chain": "solana", "token_address": "MintCross123",
+            "token_symbol": "CROSS", "token_name": "Cross Match",
+            "token_age_hours": 0.3, "pool_age_hours": 0.2,
+            "source_count": 3, "sources": ["AVE", "DexScreener", "GeckoTerminal"],
+            "ave_market_crosscheck_status": "matched_exact_token_pool",
+            "gem_grade": "WATCH", "gem_score": 42, "research_score": 55,
+            "liquidity_usd": 32000, "volume_24h_usd": 85000,
+            "security_complete": False,
+            "objections": ["LP 锁仓信息未知"],
+        }
+        calls = []
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "test", "TELEGRAM_CHAT_ID": "chat"
+        }), patch("meme_researcher.telegram._send_text",
+                  side_effect=lambda token, chat, message, parse_mode=None: calls.append(message) or {"status": "sent"}):
+            result = send_cross_source_candidate_alerts([row], Path(folder) / "cross.json")
+            second = send_cross_source_candidate_alerts([row], Path(folder) / "cross.json")
+        self.assertEqual(result["status"], "sent")
+        self.assertEqual(result["sent"], 1)
+        self.assertEqual(result["eligible"], 1)
+        self.assertEqual(second["status"], "no_new_candidates")
+        self.assertEqual(len(calls), 1)
+        self.assertIn("早期候选推荐", calls[0])
+        self.assertIn("AVE 已匹配到同一代币的真实交易池", calls[0])
+        self.assertIn("不是买入指令", calls[0])
+        self.assertIn("LP 锁仓信息未知", calls[0])
+
+    def test_cross_source_candidate_rejects_old_or_unmatched_single_source(self):
+        from meme_researcher.telegram import send_cross_source_candidate_alerts
+        rows = [
+            {"chain": "solana", "token_address": "OLD", "token_age_hours": 4,
+             "pool_age_hours": 1, "source_count": 3, "gem_grade": "WATCH"},
+            {"chain": "base", "token_address": "SOLO", "token_age_hours": 0.5,
+             "pool_age_hours": 0.4, "source_count": 1, "sources": ["DexScreener"],
+             "gem_grade": "NO_RECOMMENDATION"},
+        ]
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "test", "TELEGRAM_CHAT_ID": "chat"
+        }), patch("meme_researcher.telegram._send_text") as mocked:
+            result = send_cross_source_candidate_alerts(rows, Path(folder) / "cross.json")
+        self.assertEqual(result["status"], "no_new_candidates")
+        self.assertEqual(result["eligible"], 0)
+        mocked.assert_not_called()
+
+    def test_cross_source_candidate_prioritizes_exact_ave_match_and_caps_batch(self):
+        from meme_researcher.telegram import send_cross_source_candidate_alerts
+        rows = [
+            {"chain": "solana", "token_address": f"MINT{i}", "token_age_hours": 0.5,
+             "pool_age_hours": 0.5, "source_count": 2, "sources": ["AVE", "DexScreener"],
+             "gem_grade": "WATCH", "gem_score": i}
+            for i in range(12)
+        ]
+        rows[-1]["ave_market_crosscheck_status"] = "matched_exact_token_pool"
+        calls = []
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "test", "TELEGRAM_CHAT_ID": "chat"
+        }), patch("meme_researcher.telegram._send_text",
+                  side_effect=lambda token, chat, message, parse_mode=None: calls.append(message) or {"status": "sent"}):
+            result = send_cross_source_candidate_alerts(rows, Path(folder) / "cross.json", limit=10)
+        self.assertEqual(result["sent"], 10)
+        self.assertEqual(result["eligible"], 12)
+        self.assertEqual(result["deferred"], 2)
+        self.assertIn("MINT11", calls[0])
+
+
 if __name__ == "__main__":
     unittest.main()
 
