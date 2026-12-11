@@ -314,6 +314,13 @@ def build_supply_scarcity_watchlist(
             blockers.append("市值未知或已超过早期低市值窗口")
         if supply_basis == "estimated_from_ave_market_cap_div_price":
             blockers.append("供应量为AVE按市值/价格估算，尚未链上核实")
+        elif not (
+            row.get("supply_onchain_verified") is True
+            or row.get("ave_supply_onchain_verified") is True
+            or row.get("supply_verification_status") == "onchain_verified"
+            or row.get("ave_supply_verification_status") == "onchain_verified"
+        ):
+            blockers.append("供应量仅为数据提供方报告，尚未链上核实")
         if mintable is True:
             blockers.append("存在继续增发可能")
         watchlist.append({
@@ -324,7 +331,24 @@ def build_supply_scarcity_watchlist(
             "total_supply": total,
             "supply_decimals": int(decimals) if decimals is not None and decimals >= 0 else None,
             "supply_unit_basis": "provider_human_units",
-            "supply_verified": supply_basis != "estimated_from_ave_market_cap_div_price",
+            "supply_verified": (
+                row.get("supply_onchain_verified") is True
+                or row.get("ave_supply_onchain_verified") is True
+                or row.get("supply_verification_status") == "onchain_verified"
+                or row.get("ave_supply_verification_status") == "onchain_verified"
+            ),
+            "supply_verification_status": (
+                "onchain_verified"
+                if (
+                    row.get("supply_onchain_verified") is True
+                    or row.get("ave_supply_onchain_verified") is True
+                    or row.get("supply_verification_status") == "onchain_verified"
+                    or row.get("ave_supply_verification_status") == "onchain_verified"
+                )
+                else "estimated"
+                if supply_basis == "estimated_from_ave_market_cap_div_price"
+                else "provider_reported_unverified"
+            ),
             "max_supply": row.get("ave_max_supply", row.get("max_supply")),
             "circulating_supply": circulating,
             "circulating_supply_pct": circulating_pct,
