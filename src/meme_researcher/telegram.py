@@ -317,7 +317,8 @@ def send_candidate_alerts(
     raw_candidates = (report.get("decision_summary") or {}).get("top_candidates") or []
     # Reject stale or malformed reports before interpreting candidate eligibility.
     clock = now_provider or (lambda: datetime.now(timezone.utc))
-    fresh, freshness_reason = _candidate_report_is_fresh(report, now=clock())
+    scan_now = clock()
+    fresh, freshness_reason = _candidate_report_is_fresh(report, now=scan_now)
     if not fresh:
         return {
             "status": "stale_data",
@@ -336,7 +337,7 @@ def send_candidate_alerts(
         and item.get("security_checked") is True
         and item.get("security_complete") is True
         and item.get("security_fresh") is True
-        and _candidate_within_recommendation_age(item, report.get("generated_at"), clock())
+        and _candidate_within_recommendation_age(item, report.get("generated_at"), scan_now)
         and _candidate_has_complete_wallet_evidence(item)
     ]
     if not candidates:
@@ -370,7 +371,8 @@ def send_candidate_alerts(
     for key, item in pending:
         # A long batch (or slow Telegram response) must not let a later
         # candidate start after this scan has crossed the freshness window.
-        fresh, freshness_reason = _candidate_report_is_fresh(report, now=clock())
+        delivery_now = clock()
+        fresh, freshness_reason = _candidate_report_is_fresh(report, now=delivery_now)
         if not fresh:
             return {
                 "status": "stale_data",
@@ -378,7 +380,7 @@ def send_candidate_alerts(
                 "messages_sent": sent_messages,
                 "message": f"停止发送后续候选提醒：{freshness_reason}",
             }
-        if not _candidate_within_recommendation_age(item, report.get("generated_at"), clock()):
+        if not _candidate_within_recommendation_age(item, report.get("generated_at"), delivery_now):
             return {
                 "status": "age_limit_reached",
                 "sent": sent_tokens,
