@@ -1359,6 +1359,13 @@ def run_research(limit: int = 30) -> dict[str, Any]:
     launchpad_lookup_errors: set[tuple[str, str]] = set()
     launchpad_market_api_batches = 0
     launchpad_market_api_addresses = 0
+    launchpad_individual_fallback_attempted = 0
+    try:
+        launchpad_individual_fallback_cap = max(
+            0, min(10, int(os.getenv("LAUNCHPAD_INDIVIDUAL_FALLBACK_CAP", "10")))
+        )
+    except (TypeError, ValueError, OverflowError):
+        launchpad_individual_fallback_cap = 10
     for chain in ("solana", "bsc", "base", "ethereum"):
         chain_rows = [
             row for row in launchpad_enrichment_rows
@@ -1389,9 +1396,31 @@ def run_research(limit: int = 30) -> dict[str, Any]:
                     f"{chain}:{first_address[:8]}… batched launchpad market lookup "
                     f"({len(batch_addresses)} tokens) failed: {type(exc).__name__}: {str(exc)[:160]}"
                 )
+                # A failed multi-token request must not erase every early lead.
+                # Retry a small bounded slice individually; remaining leads stay
+                # explicitly unverified and are eligible for later scans.
+                for fallback_row in batch_rows[:launchpad_individual_fallback_cap]:
+                    fallback_address = str(fallback_row.get("token_address") or "").strip()
+                    fallback_key = token_identity(chain, fallback_address)
+                    if not fallback_address:
+                        continue
+                    launchpad_individual_fallback_attempted += 1
+                    try:
+                        fallback_pairs = fetch_token_pairs(fallback_address, chain)
+                        for fallback_pair in fallback_pairs:
+                            base_address = _mapping(fallback_pair.get("baseToken")).get("address")
+                            if token_identity(chain, base_address) == fallback_key:
+                                launchpad_pairs_by_identity.setdefault(fallback_key, []).append(fallback_pair)
+                        launchpad_lookup_errors.discard(fallback_key)
+                    except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError, KeyError, TypeError) as fallback_exc:
+                        errors.append(
+                            f"{chain}:{fallback_address[:8]}… individual launchpad fallback failed: "
+                            f"{type(fallback_exc).__name__}: {str(fallback_exc)[:120]}"
+                        )
     launchpad_market_enrichment["market_api_batches"] = launchpad_market_api_batches
     launchpad_market_enrichment["market_api_addresses_requested"] = launchpad_market_api_addresses
     launchpad_market_enrichment["market_api_lookup_error_tokens"] = len(launchpad_lookup_errors)
+    launchpad_market_enrichment["individual_fallback_attempted"] = launchpad_individual_fallback_attempted
 
     for launch in launchpad_enrichment_rows:
         chain = str(launch.get("chain") or "").strip().lower()
