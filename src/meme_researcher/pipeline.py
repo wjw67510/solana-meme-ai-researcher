@@ -957,10 +957,28 @@ def fetch_token_pairs_batch(chain: str, addresses: list[str]) -> list[dict[str, 
     ]
 
 
+def select_gecko_trending_chains(scan_slot: int) -> tuple[str, ...]:
+    """Keep Solana trending fresh and rotate one EVM chain per five-minute scan slot."""
+    if isinstance(scan_slot, bool) or not isinstance(scan_slot, int) or scan_slot < 0:
+        raise ValueError("scan_slot must be a non-negative integer")
+    evm_chains = ("bsc", "base", "ethereum")
+    return ("solana", evm_chains[scan_slot % len(evm_chains)])
+
+
+def _rotate_security_tier(rows: list[dict[str, Any]], scan_slot: int) -> list[dict[str, Any]]:
+    """Keep the strongest row in the fast lane while rotating the remaining checks."""
+    if len(rows) <= 2:
+        return rows
+    anchor, tail = rows[:1], rows[1:]
+    offset = scan_slot % len(tail)
+    return anchor + tail[offset:] + tail[:offset]
+
+
 def select_security_targets(
     results: list[dict[str, Any]],
     per_chain_limit: int = 5,
     newborn_limit: int = 2,
+    scan_slot: int = 0,
 ) -> list[dict[str, Any]]:
     """Precheck confirmed launch events before the trading pool is indexed.
 
@@ -968,6 +986,8 @@ def select_security_targets(
     no indexed pool both enter the reserved security precheck. Missing pool age
     is never inferred from token age and can never unlock a BUY-style action.
     """
+    if isinstance(scan_slot, bool) or not isinstance(scan_slot, int) or scan_slot < 0:
+        raise ValueError("scan_slot must be a non-negative integer")
     selected: list[dict[str, Any]] = []
     budget = max(0, int(per_chain_limit))
     newborn_budget = min(budget, max(0, int(newborn_limit)))
@@ -1014,10 +1034,12 @@ def select_security_targets(
             -_number(item.get("volume_24h_usd")),
         ))
 
-        picked_newborn = newborn[:newborn_budget]
+        # One highest-priority newborn remains in the immediate lane; the rest
+        # rotate so a constant stream of new launches cannot starve other tokens.
+        picked_newborn = _rotate_security_tier(newborn, scan_slot)[:newborn_budget]
         remaining = max(0, budget - len(picked_newborn))
         selected.extend(picked_newborn)
-        selected.extend(early[:remaining])
+        selected.extend(_rotate_security_tier(early, scan_slot)[:remaining])
     return selected
 
 
@@ -1325,7 +1347,10 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             gecko_errors.append(f"{chain} GeckoTerminal new-pool discovery failed: {type(exc).__name__}: {exc}")
     # Public GeckoTerminal trending pools are a no-key substitute for inaccessible
     # app-only ranking feeds. Keep rank membership as evidence, never as a BUY signal.
-    for chain in ("solana", "bsc", "base", "ethereum"):
+    gecko_trending_scan_chains = select_gecko_trending_chains(
+        max(0, int(started.timestamp() // 300))
+    )
+    for chain in gecko_trending_scan_chains:
         try:
             trending_rows = discover_gecko_new_pools(
                 get_json, chain, limit=limit, feed="trending_pools"
@@ -2000,7 +2025,11 @@ def run_research(limit: int = 30) -> dict[str, Any]:
     # when configured. Solana uses RugCheck + GoPlus Solana Beta. No provider's missing
     # fields are inferred from another provider, and only a complete AVE or GoPlus EVM
     # report can satisfy the current strict EVM hard gate.
-    risk_targets = select_security_targets(results, per_chain_limit=5)
+    risk_targets = select_security_targets(
+        results,
+        per_chain_limit=5,
+        scan_slot=max(0, int(started.timestamp() // 300)),
+    )
     security_checks_by_provider = {"AVE": 0, "GoPlus": 0, "Honeypot.is": 0, "GoPlusSolanaBeta": 0, "RugCheck": 0, "SolanaRPC": 0}
     security_check_errors = []
     for candidate in risk_targets:
@@ -2266,6 +2295,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "discovered_profiles_by_chain": discovered_by_chain,
         "gecko_new_pools_by_chain": gecko_discovered_by_chain,
         "gecko_trending_pools_by_chain": gecko_trending_by_chain,
+        "gecko_trending_scan_chains": list(gecko_trending_scan_chains),
         "discovery_sources": ["Bags public launch feed", "Raydium LaunchLab newest mints + dedicated LetsBonk public index", "Solana on-chain listener: Pump.fun, Raydium LaunchLab, Meteora DBC (brand unconfirmed), Heaven", "Moonshot new-token view", "Pump.fun + Raydium LaunchLab + Meteora DBC (brand unconfirmed) + Heaven on-chain creation events", "Clanker deployed-token ledger (Base/Ethereum)", "Flap live launch stream", "Four.Meme TokenCreate on-chain events", "DexScreener latest token profiles", "GeckoTerminal new pools", "GeckoTerminal trending pools (public no-key ranking substitute)", "AVE (when configured)", "GMGN trending (requires optional key; skipped by default)"],
         "launchpad_scanner_status": launchpad_scanner_status,
         "launchpad_discovered_by_source": launchpad_discovered_by_source,
