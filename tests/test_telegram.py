@@ -81,7 +81,8 @@ class TelegramTests(unittest.TestCase):
         self.assertEqual(second["status"], "already_sent_or_no_supply_candidates")
         self.assertEqual(sender.call_count, 1)
         self.assertIn("不是买入信号", sender.call_args.args[2])
-        self.assertIn("\n1. SCARCE", sender.call_args.args[2])
+        self.assertIn("SCARCE", sender.call_args.args[2])
+        self.assertIn("数据提供方报告/待链上核实", sender.call_args.args[2])
         self.assertNotIn("TSLAc", sender.call_args.args[2])
 
     def test_missing_secrets_does_not_send(self):
