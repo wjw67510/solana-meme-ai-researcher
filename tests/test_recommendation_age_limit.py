@@ -30,7 +30,7 @@ class RecommendationAgeLimitTests(unittest.TestCase):
         self.assertTrue(any("超过12小时硬性推荐上限" in item for item in result["objections"]))
 
     def test_strict_candidate_projection_preserves_ave_listing_age(self):
-        from meme_researcher.decision import build_decision_summary
+        from meme_researcher.decision import build_decisions
         candidate = {
             "chain": "solana",
             "token_name": "New Pool",
@@ -45,7 +45,7 @@ class RecommendationAgeLimitTests(unittest.TestCase):
             "security_fresh": True,
             "wallet_quality_gate": {"passed": True, "evidence_complete": True},
         }
-        summary = build_decision_summary([candidate])
+        summary = build_decisions([candidate])
         self.assertEqual(summary["top_candidates"][0]["ave_listing_age_hours"], 12.5)
 
     def test_unknown_age_remains_blocked(self):
