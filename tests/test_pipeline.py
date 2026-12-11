@@ -14,7 +14,12 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(_wallet_flow_pool_ineligibility({**base, "pair_address": ""}), "missing_pool_address")
         self.assertEqual(_wallet_flow_pool_ineligibility({**base, "pool_created_at_unix": None}), "missing_pool_creation_time")
         self.assertEqual(_wallet_flow_pool_ineligibility({**base, "pool_age_hours": None}), "missing_or_invalid_pool_age")
-        self.assertEqual(_wallet_flow_pool_ineligibility({**base, "pool_age_hours": 2.1}), "outside_two_hour_early_wallet_window")
+        for age in (2.01, 6.0, 12.0):
+            self.assertIsNone(_wallet_flow_pool_ineligibility({**base, "pool_age_hours": age}))
+        self.assertEqual(
+            _wallet_flow_pool_ineligibility({**base, "pool_age_hours": 12.01}),
+            "outside_twelve_hour_recommendation_window",
+        )
 
     def test_followup_market_row_uses_exact_tracked_pool(self):
         from meme_researcher.pipeline import _find_current_pool_row
