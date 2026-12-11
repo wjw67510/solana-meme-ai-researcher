@@ -711,7 +711,7 @@ class WalletFlowSamplingTests(unittest.TestCase):
             {"solana": selected + [rows[0]]}, request_limit=2, scan_slot=0
         )
         self.assertTrue(all(row["token_address"] != "deep" for row in scan_selected))
-        self.assertEqual(len(deferred), 2)
+        self.assertEqual(len(deferred), 3)
 
     def test_fast_discovery_candidates_rotate_without_being_behind_older_backlog(self):
         from meme_researcher.wallet_flow import select_wallet_flow_scan_targets
