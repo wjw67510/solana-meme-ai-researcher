@@ -1286,6 +1286,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
 
     # Independent early-pool discovery: retain new pools even when no DexScreener profile exists.
     gecko_discovered_by_chain: dict[str, int] = {}
+    gecko_trending_by_chain: dict[str, int] = {}
     gecko_errors: list[str] = []
     # Match provider observations by exact pool, never by token mint alone.
     # Otherwise a Gecko new pool can be discarded merely because DexScreener's
@@ -1311,6 +1312,39 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError, KeyError, TypeError) as exc:
             gecko_discovered_by_chain[chain] = 0
             gecko_errors.append(f"{chain} GeckoTerminal new-pool discovery failed: {type(exc).__name__}: {exc}")
+    # Public GeckoTerminal trending pools are a no-key substitute for inaccessible
+    # app-only ranking feeds. Keep rank membership as evidence, never as a BUY signal.
+    for chain in ("solana", "bsc", "base", "ethereum"):
+        try:
+            trending_rows = discover_gecko_new_pools(
+                get_json, chain, limit=limit, feed="trending_pools"
+            )
+            gecko_trending_by_chain[chain] = len(trending_rows)
+            for index, candidate in enumerate(trending_rows):
+                key = _pool_candidate_identity(candidate, f"gecko-trending-unscoped:{chain}:{index}")
+                existing = by_identity_gecko.get(key)
+                if existing:
+                    existing["gecko_trending_pool"] = True
+                    existing["gecko_trending_source"] = "GeckoTerminal"
+                    existing.setdefault("sources", []).append("GeckoTerminal Trending")
+                    existing["sources"] = sorted(set(existing["sources"]))
+                    existing.setdefault("research_notes", []).append(
+                        "进入 GeckoTerminal 公开热门池榜；仅作发现/热度证据，不代表安全或买入建议"
+                    )
+                else:
+                    candidate["gecko_trending_source"] = "GeckoTerminal"
+                    candidate.setdefault("sources", []).append("GeckoTerminal Trending")
+                    candidate.setdefault("research_notes", []).append(
+                        "由 GeckoTerminal 公开热门池榜独立发现；仍需合约、流动性和资金流核验"
+                    )
+                    candidate.update(summarize_social_presence())
+                    results.append(candidate)
+                    by_identity_gecko[key] = candidate
+        except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError, KeyError, TypeError) as exc:
+            gecko_trending_by_chain[chain] = 0
+            gecko_errors.append(
+                f"{chain} GeckoTerminal trending-pool discovery failed: {type(exc).__name__}: {exc}"
+            )
     errors.extend(gecko_errors)
 
     # First-party launchpad discovery: distinct Raydium LaunchLab and LetsBonk indexes, Bags, Moonshot, Clanker and Flaunch feeds.
@@ -2221,7 +2255,8 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "chains": ["solana", "bsc", "base", "ethereum"],
         "discovered_profiles_by_chain": discovered_by_chain,
         "gecko_new_pools_by_chain": gecko_discovered_by_chain,
-        "discovery_sources": ["Bags public launch feed", "Raydium LaunchLab newest mints + dedicated LetsBonk public index", "Solana on-chain listener: Pump.fun, Raydium LaunchLab, Meteora DBC (brand unconfirmed), Heaven", "Moonshot new-token view", "Pump.fun + Raydium LaunchLab + Meteora DBC (brand unconfirmed) + Heaven on-chain creation events", "Clanker deployed-token ledger (Base/Ethereum)", "Flap live launch stream", "Four.Meme TokenCreate on-chain events", "DexScreener latest token profiles", "GeckoTerminal new pools", "AVE (when configured)", "GMGN trending (when configured)"],
+        "gecko_trending_pools_by_chain": gecko_trending_by_chain,
+        "discovery_sources": ["Bags public launch feed", "Raydium LaunchLab newest mints + dedicated LetsBonk public index", "Solana on-chain listener: Pump.fun, Raydium LaunchLab, Meteora DBC (brand unconfirmed), Heaven", "Moonshot new-token view", "Pump.fun + Raydium LaunchLab + Meteora DBC (brand unconfirmed) + Heaven on-chain creation events", "Clanker deployed-token ledger (Base/Ethereum)", "Flap live launch stream", "Four.Meme TokenCreate on-chain events", "DexScreener latest token profiles", "GeckoTerminal new pools", "GeckoTerminal trending pools (public no-key ranking substitute)", "AVE (when configured)", "GMGN trending (requires optional key; skipped by default)"],
         "launchpad_scanner_status": launchpad_scanner_status,
         "launchpad_discovered_by_source": launchpad_discovered_by_source,
         "launchpad_market_enrichment": launchpad_market_enrichment,
@@ -2909,6 +2944,7 @@ def main() -> int:
     print(f"Launchpad scanners: Four.Meme={scanner_status.get('Four.Meme', 'not_reported')}; Genius.fun={scanner_status.get('Genius.fun', 'not_reported')}")
     print(f"Discovery by chain: {json.dumps(report.get('discovered_profiles_by_chain', {}), ensure_ascii=False, sort_keys=True)}")
     print(f"Gecko new pools by chain: {json.dumps(report.get('gecko_new_pools_by_chain', {}), ensure_ascii=False, sort_keys=True)}")
+    print(f"Gecko trending pools by chain: {json.dumps(report.get('gecko_trending_pools_by_chain', {}), ensure_ascii=False, sort_keys=True)}")
     print(f"AVE enrichment: {report.get('ave_status')} (contract risk checks={report.get('ave_contract_risk_checks', 0)})")
     print(f"GMGN read-only radar: {(report.get('gmgn') or {}).get('status')} (matched={(report.get('gmgn') or {}).get('matched_tokens', 0)}, diligence={(report.get('gmgn') or {}).get('diligence_checked', 0)}/{(report.get('gmgn') or {}).get('diligence_attempted', 0)})")
     for chain, decision in (report.get("decision_summary", {}).get("by_chain") or {}).items():
