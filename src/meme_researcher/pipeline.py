@@ -417,15 +417,30 @@ def build_ave_only_radar_candidate(candidate: dict[str, Any]) -> dict[str, Any]:
     return item
 
 
+def _rotating_pick(rows: list[dict[str, Any]], count: int, scan_slot: int) -> list[dict[str, Any]]:
+    """Select a deterministic rotating slice so ranked discoveries do not starve the tail."""
+    if count <= 0 or not rows:
+        return []
+    take = min(count, len(rows))
+    start = (scan_slot * take) % len(rows)
+    return [rows[(start + offset) % len(rows)] for offset in range(take)]
+
+
 def enrich_ave_only_candidates(
     results: list[dict[str, Any]],
     *,
     per_chain_limit: int = 5,
+    scan_slot: int = 0,
 ) -> dict[str, Any]:
-    """Attach pool-level metrics to AVE discoveries only after exact live-pool matching."""
+    """Cross-check AVE radar leads with exact live pools and rotate the unvisited backlog."""
     if isinstance(per_chain_limit, bool) or not isinstance(per_chain_limit, int) or not 1 <= per_chain_limit <= 10:
         raise ValueError("per_chain_limit must be an integer between 1 and 10")
-    summary: dict[str, Any] = {"attempted": 0, "matched": 0, "unmatched": 0, "errors": []}
+    if isinstance(scan_slot, bool) or not isinstance(scan_slot, int) or scan_slot < 0:
+        raise ValueError("scan_slot must be a non-negative integer")
+    summary: dict[str, Any] = {
+        "attempted": 0, "matched": 0, "unmatched": 0, "errors": [],
+        "scan_rotation_slot": scan_slot, "selected_by_chain": {},
+    }
     token_metric_fields = (
         ("price_usd", "ave_price_usd"),
         ("liquidity_usd", "ave_liquidity_usd"),
@@ -453,20 +468,55 @@ def enrich_ave_only_candidates(
             and "AVE" in (row.get("sources") or [])
             and not row.get("pair_address")
         ]
-        candidates.sort(
+        fresh = [
+            row for row in candidates
+            if "new" in {str(topic).strip().lower() for topic in (row.get("ave_source_topics") or [])}
+        ]
+        fresh.sort(
             key=lambda row: (
-                "new" in (row.get("ave_source_topics") or []),
-                _number(row.get("ave_volume_24h_usd")),
-                _number(row.get("ave_liquidity_usd")),
-            ),
-            reverse=True,
+                _optional_number(row.get("ave_listing_age_hours"))
+                if _optional_number(row.get("ave_listing_age_hours")) is not None else float("inf"),
+                -_number(row.get("ave_volume_24h_usd")),
+                -_number(row.get("ave_liquidity_usd")),
+            )
         )
-        for candidate in candidates[:per_chain_limit]:
+        backlog = [row for row in candidates if row not in fresh]
+        backlog.sort(
+            key=lambda row: (
+                -_number(row.get("ave_volume_24h_usd")),
+                -_number(row.get("ave_liquidity_usd")),
+                str(row.get("token_address") or ""),
+            )
+        )
+        fresh_slots = min(per_chain_limit, max(1, (per_chain_limit * 2 + 2) // 3))
+        picked = _rotating_pick(fresh, fresh_slots, scan_slot)
+        picked_ids = {
+            token_identity(chain, row.get("token_address")) for row in picked
+        }
+        remaining = [
+            row for row in candidates
+            if token_identity(chain, row.get("token_address")) not in picked_ids
+        ]
+        remaining.sort(
+            key=lambda row: (
+                "new" not in {str(topic).strip().lower() for topic in (row.get("ave_source_topics") or [])},
+                _optional_number(row.get("ave_listing_age_hours"))
+                if _optional_number(row.get("ave_listing_age_hours")) is not None else float("inf"),
+                -_number(row.get("ave_volume_24h_usd")),
+                -_number(row.get("ave_liquidity_usd")),
+            )
+        )
+        picked.extend(_rotating_pick(
+            remaining, max(0, per_chain_limit - len(picked)), scan_slot
+        ))
+        summary["selected_by_chain"][chain] = len(picked)
+
+        for candidate in picked:
             address = str(candidate.get("token_address") or "").strip()
             identity = token_identity(chain, address)
             summary["attempted"] += 1
-            # The original AVE fields are token-level context only. Move any
-            # remaining canonical values aside before live-pool enrichment.
+            # AVE rank fields are token-level context only. They never become
+            # pool age, pool liquidity, or wallet-flow evidence.
             for field, ave_field in token_metric_fields:
                 if candidate.get(ave_field) is None and candidate.get(field) is not None:
                     candidate[ave_field] = candidate.get(field)
@@ -648,7 +698,7 @@ def build_unindexed_launchpad_candidate(launch: dict[str, Any]) -> dict[str, Any
 def prioritize_launchpad_enrichment(
     launchpad_rows: list[dict[str, Any]],
     existing_results: list[dict[str, Any]],
-    per_chain_limit: int = 12,
+    per_chain_limit: int = 50,
     max_age_seconds: int = 2 * 3600,
     now_unix: float | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
@@ -834,6 +884,36 @@ def fetch_token_pairs(address: str, chain: str = "solana") -> list[dict[str, Any
     if not isinstance(payload, list):
         return []
     return [p for p in payload if isinstance(p, dict) and str(p.get("chainId", "")).lower() == chain]
+
+
+def fetch_token_pairs_batch(chain: str, addresses: list[str]) -> list[dict[str, Any]]:
+    """Fetch up to 30 token addresses in one DexScreener request."""
+    normalized_chain = str(chain or "").strip().lower()
+    if normalized_chain not in {"solana", "bsc", "base", "ethereum"}:
+        raise ValueError("unsupported chain for batched token-pair lookup")
+    if not isinstance(addresses, list) or not 1 <= len(addresses) <= 30:
+        raise ValueError("batch lookup requires between 1 and 30 token addresses")
+    unique: list[str] = []
+    seen: set[tuple[str, str]] = set()
+    for raw in addresses:
+        address = str(raw or "").strip()
+        identity = token_identity(normalized_chain, address)
+        if not address or not identity[0] or not identity[1] or identity in seen:
+            continue
+        seen.add(identity)
+        unique.append(address)
+    if not unique:
+        return []
+    payload = get_json(
+        f"{DEX_BASE}/tokens/v1/{normalized_chain}/" + ",".join(unique)
+    )
+    if not isinstance(payload, list):
+        return []
+    return [
+        pair for pair in payload
+        if isinstance(pair, dict)
+        and str(pair.get("chainId") or "").strip().lower() == normalized_chain
+    ]
 
 
 def select_security_targets(
@@ -1269,9 +1349,9 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         launchpad_counts["genius_fun_bsc_onchain_recent"] = 0
 
     try:
-        launchpad_market_limit = max(1, min(50, int(os.getenv("LAUNCHPAD_ENRICH_LIMIT_PER_CHAIN", "12"))))
+        launchpad_market_limit = max(1, min(50, int(os.getenv("LAUNCHPAD_ENRICH_LIMIT_PER_CHAIN", "50"))))
     except (TypeError, ValueError, OverflowError):
-        launchpad_market_limit = 12
+        launchpad_market_limit = 50
     launchpad_enrichment_rows, launchpad_market_enrichment = prioritize_launchpad_enrichment(
         launchpad_rows,
         results,
@@ -1279,25 +1359,80 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         max_age_seconds=2 * 3600,
         now_unix=started.timestamp(),
     )
+
+    # DexScreener's batch endpoint accepts up to 30 token addresses. Batch the
+    # launchpad backlog so a crowded launch window does not consume one request
+    # per token or silently starve most launches behind a tiny per-scan budget.
+    launchpad_pairs_by_identity: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    launchpad_lookup_errors: set[tuple[str, str]] = set()
+    launchpad_market_api_batches = 0
+    launchpad_market_api_addresses = 0
+    for chain in ("solana", "bsc", "base", "ethereum"):
+        chain_rows = [
+            row for row in launchpad_enrichment_rows
+            if str(row.get("chain") or "").strip().lower() == chain
+        ]
+        for start_index in range(0, len(chain_rows), 30):
+            batch_rows = chain_rows[start_index:start_index + 30]
+            batch_addresses = [
+                str(row.get("token_address") or "").strip()
+                for row in batch_rows
+            ]
+            batch_identities = {
+                token_identity(chain, address) for address in batch_addresses
+            }
+            launchpad_market_api_batches += 1
+            launchpad_market_api_addresses += len(batch_addresses)
+            try:
+                batch_pairs = fetch_token_pairs_batch(chain, batch_addresses)
+                for pair in batch_pairs:
+                    base_address = _mapping(pair.get("baseToken")).get("address")
+                    identity = token_identity(chain, base_address)
+                    if identity in batch_identities:
+                        launchpad_pairs_by_identity.setdefault(identity, []).append(pair)
+            except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError, KeyError, TypeError) as exc:
+                launchpad_lookup_errors.update(batch_identities)
+                first_address = batch_addresses[0] if batch_addresses else ""
+                errors.append(
+                    f"{chain}:{first_address[:8]}… batched launchpad market lookup "
+                    f"({len(batch_addresses)} tokens) failed: {type(exc).__name__}: {str(exc)[:160]}"
+                )
+    launchpad_market_enrichment["market_api_batches"] = launchpad_market_api_batches
+    launchpad_market_enrichment["market_api_addresses_requested"] = launchpad_market_api_addresses
+    launchpad_market_enrichment["market_api_lookup_error_tokens"] = len(launchpad_lookup_errors)
+
     for launch in launchpad_enrichment_rows:
-        chain = str(launch.get("chain") or "").lower()
+        chain = str(launch.get("chain") or "").strip().lower()
         address = str(launch.get("token_address") or "").strip()
         key = token_identity(chain, address)
-        try:
-            pairs = fetch_token_pairs(address, chain)
-            analyzed = [analyze_pair(pair, chain) for pair in pairs]
-            if analyzed:
-                candidate = max(analyzed, key=_pair_rank_key)
-                candidate["sources"] = sorted(set(candidate.get("sources", []) + [launch.get("launchpad", "launchpad")]))
-            else:
-                candidate = build_unindexed_launchpad_candidate(launch)
-            merge_launch_metadata(candidate, launch)
-            candidate.update(summarize_social_presence())
-            candidate["dexscreener_boosted"] = False
-            candidate["community_takeover"] = False
-            results.append(candidate)
-        except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError) as exc:
-            errors.append(f"{chain}:{address[:8]}… launchpad token market lookup failed: {type(exc).__name__}: {exc}")
+        pairs = launchpad_pairs_by_identity.get(key, [])
+        analyzed = []
+        for pair in pairs:
+            try:
+                candidate_pair = analyze_pair(pair, chain)
+            except (ValueError, RuntimeError, KeyError, TypeError):
+                continue
+            # A batch response may include unrelated quote-side pairs. Only the
+            # requested token as base asset can enrich this launch record.
+            if token_identity(chain, candidate_pair.get("token_address")) == key:
+                analyzed.append(candidate_pair)
+        if analyzed:
+            candidate = max(analyzed, key=_pair_rank_key)
+            candidate["sources"] = sorted(set(candidate.get("sources", []) + [launch.get("launchpad", "launchpad")]))
+        else:
+            candidate = build_unindexed_launchpad_candidate(launch)
+            candidate["market_lookup_status"] = (
+                "provider_error" if key in launchpad_lookup_errors else "no_matching_live_pool"
+            )
+            if key in launchpad_lookup_errors:
+                flags = candidate.get("risk_flags")
+                flags = flags if isinstance(flags, list) else []
+                candidate["risk_flags"] = sorted(set(flags + ["DexScreener 市场查询失败，交易池状态仍未知"]))
+        merge_launch_metadata(candidate, launch)
+        candidate.update(summarize_social_presence())
+        candidate["dexscreener_boosted"] = False
+        candidate["community_takeover"] = False
+        results.append(candidate)
 
     # Promotion metadata is context only, never a quality signal.
     boost_map: set[tuple[str, str]] = set()
@@ -1337,10 +1472,14 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             results.append(candidate)
             by_identity[key] = candidate
     try:
-        ave_pair_limit = max(1, min(10, int(os.getenv("AVE_PAIR_ENRICH_LIMIT_PER_CHAIN", "5"))))
+        ave_pair_limit = max(1, min(10, int(os.getenv("AVE_PAIR_ENRICH_LIMIT_PER_CHAIN", "10"))))
     except (TypeError, ValueError):
-        ave_pair_limit = 5
-    ave_pair_enrichment = enrich_ave_only_candidates(results, per_chain_limit=ave_pair_limit)
+        ave_pair_limit = 10
+    ave_pair_enrichment = enrich_ave_only_candidates(
+        results,
+        per_chain_limit=ave_pair_limit,
+        scan_slot=max(0, int(started.timestamp() // 300)),
+    )
     errors.extend(ave_pair_enrichment.get("errors") or [])
     # Inspect up to three genuinely new pools per chain. This expands early-wallet
     # coverage beyond the single highest-liquidity pool while keeping the public
