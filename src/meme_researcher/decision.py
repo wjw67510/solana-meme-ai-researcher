@@ -1040,6 +1040,8 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         "launch_wallet_track": launch_wallet_track,
         "gem_score": gem_score,
         "gem_grade": grade,
+        "pool_age_hours": x.get("pool_age_hours"),
+        "ave_listing_age_hours": x.get("ave_listing_age_hours"),
         "short_window_signal": short,
         "wallet_risk": wallet_risk,
         "wallet_quality_gate": {
