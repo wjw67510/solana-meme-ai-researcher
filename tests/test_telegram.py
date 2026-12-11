@@ -233,7 +233,7 @@ class TelegramTests(unittest.TestCase):
             "generated_at": scanned_at.isoformat(),
             "decision_summary": {"top_candidates": [candidate]},
         }
-        clock_values = iter([scanned_at, scanned_at, delivered_at, delivered_at])
+        clock_values = iter([scanned_at, delivered_at])
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
             "TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"
         }), patch("meme_researcher.telegram._send_text") as sender:
