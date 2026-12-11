@@ -1114,7 +1114,7 @@ def build_decisions(results: list[dict[str, Any]]) -> dict[str, Any]:
         reverse=True,
     )
     fields = (
-        "chain", "token_name", "token_symbol", "token_address", "price_usd", "pool_age_hours", "security_provider",
+        "chain", "token_name", "token_symbol", "token_address", "price_usd", "pool_age_hours", "ave_listing_age_hours", "security_provider",
         "trade_action", "trade_action_reason", "buyer_decision", "buyer_action",
         "buyer_action_reason", "entry_momentum_confirmed", "entry_momentum_blockers", "early_entry_signal",
         "liquidity_usd", "volume_24h_usd", "decision", "gem_score", "gem_grade", "short_window_signal",
