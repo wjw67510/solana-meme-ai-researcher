@@ -1711,3 +1711,140 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
         tmp.replace(state_path)
     return {"status": "sent" if sent else "no_new_signal", "sent": sent}
 
+def send_cross_source_candidate_alerts(
+    results: list[dict[str, Any]], state_path: Path, limit: int = 10,
+) -> dict[str, Any]:
+    """Notify fresh multi-source and promising watch candidates without calling them golden or buy-ready."""
+    token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+    chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
+    if not token or not chat_id:
+        return {"status": "not_configured", "sent": 0, "eligible": 0}
+    try:
+        state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
+        if not isinstance(state, dict):
+            state = {}
+    except (OSError, ValueError):
+        state = {}
+    now = datetime.now(timezone.utc)
+    cutoff = now - timedelta(days=30)
+    for old_key, raw_value in list(state.items()):
+        raw_time = raw_value.get("sent_at") if isinstance(raw_value, dict) else raw_value
+        try:
+            recorded = datetime.fromisoformat(str(raw_time).replace("Z", "+00:00"))
+            if recorded.tzinfo is not None and recorded.astimezone(timezone.utc) < cutoff:
+                state.pop(old_key, None)
+        except (TypeError, ValueError, OverflowError):
+            continue
+
+    eligible: dict[str, dict[str, Any]] = {}
+    for row in results:
+        if not isinstance(row, dict):
+            continue
+        chain = str(row.get("chain") or "").strip().lower()
+        address = str(row.get("token_address") or "").strip()
+        if not chain or not address:
+            continue
+        # Use the oldest known age so a relisted old token is not disguised as a new launch.
+        known_ages = []
+        for field in ("token_age_hours", "pool_age_hours", "ave_listing_age_hours"):
+            try:
+                value = float(row.get(field))
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if math.isfinite(value) and value >= 0:
+                known_ages.append(value)
+        if not known_ages:
+            continue
+        age = max(known_ages)
+        if age > 2:
+            continue
+        sources = row.get("sources") if isinstance(row.get("sources"), list) else []
+        try:
+            source_count = int(row.get("source_count")) if row.get("source_count") is not None else len(set(str(x) for x in sources if x))
+        except (TypeError, ValueError, OverflowError):
+            source_count = len(set(str(x) for x in sources if x))
+        ave_matched = row.get("ave_market_crosscheck_status") == "matched_exact_token_pool"
+        gecko_trending = row.get("gecko_trending_pool") is True
+        gmgn_trending = row.get("gmgn_trending") is True
+        watch_grade = str(row.get("gem_grade") or "").upper() == "WATCH"
+        multi_source = source_count >= 2 or ave_matched or gecko_trending or gmgn_trending
+        if not (multi_source or watch_grade):
+            continue
+        if row.get("gem_grade") == "STRONG_WATCH" and row.get("trade_action") == "可考虑买入":
+            continue
+        key = f"{chain}:{normalize_chain_address(chain, address)}"
+        if key in state:
+            continue
+        item = dict(row)
+        item["_discovery_age_hours"] = age
+        item["_multi_source_candidate"] = multi_source
+        item["_ave_exact_match"] = ave_matched
+        item["_source_count_normalized"] = source_count
+        eligible[key] = item
+
+    ranked = sorted(
+        eligible.items(),
+        key=lambda pair: (
+            bool(pair[1].get("_multi_source_candidate")),
+            bool(pair[1].get("_ave_exact_match")),
+            pair[1].get("_source_count_normalized", 0),
+            float(pair[1].get("gem_score") or 0),
+            float(pair[1].get("research_score") or 0),
+            float(pair[1].get("liquidity_usd") or 0),
+        ),
+        reverse=True,
+    )
+    batch = ranked[:max(1, min(int(limit), 20))]
+    if not batch:
+        return {"status": "no_new_candidates", "sent": 0, "eligible": 0}
+
+    sent = 0
+    failures = 0
+    for key, row in batch:
+        chain = str(row.get("chain") or "unknown").lower()
+        address = str(row.get("token_address") or "").strip()
+        chart, explorer = _token_links(chain, address)
+        source_names = [str(x) for x in (row.get("sources") or []) if x]
+        if row.get("gecko_trending_pool") and "GeckoTerminal Trending" not in source_names:
+            source_names.append("GeckoTerminal Trending")
+        cross_status = "AVE 已匹配到同一代币的真实交易池" if row.get("_ave_exact_match") else (
+            "多个数据来源交叉发现" if row.get("_multi_source_candidate") else "单一来源观察候选"
+        )
+        risks = list(dict.fromkeys(
+            [str(x) for x in (row.get("risk_flags") or []) if x]
+            + [str(x) for x in (row.get("objections") or []) if x]
+            + [str(x) for x in ((row.get("wallet_quality_gate") or {}).get("blockers") or []) if x]
+        ))
+        message = "\n".join([
+            "🟡 早期候选推荐｜多源交叉发现优先",
+            f"【{chain.upper()}】\${escape(str(row.get('token_symbol') or '未知'))}｜{escape(str(row.get('token_name') or '未命名'))}",
+            f"发现依据：{cross_status}",
+            f"发现来源：{'、'.join(source_names) or '来源未注明'}｜来源数：{row.get('_source_count_normalized', 0)}",
+            f"代币/交易池最早可确认年龄：{row.get('_discovery_age_hours', 0) * 60:.1f} 分钟",
+            f"研究等级：{row.get('gem_grade') or '待评估'}｜研究分：{row.get('research_score', '未知')}｜信号分：{row.get('gem_score', '未知')}",
+            f"流动性：{_money(row.get('liquidity_usd'))}｜成交量：{_money(row.get('volume_24h_usd'))}｜价格变化24h：{row.get('price_change_24h_pct', '未知')}%",
+            f"AVE 精确池匹配：{'是' if row.get('_ave_exact_match') else '否/未确认'}｜Gecko 热门池：{'是' if row.get('gecko_trending_pool') else '否'}｜GMGN 热榜：{'是' if row.get('gmgn_trending') else '否/未接入'}",
+            f"当前证据：{'；'.join(str(x) for x in (row.get('reasons') or [])[:5]) or '已发现，等待更多成交与钱包证据'}",
+            f"风险/待核验：{'；'.join(risks[:8]) or '风险数据仍不完整，不能视为安全'}",
+            f"合约安全状态：{row.get('security_status') or '未知'}｜安全检查：{'完整' if row.get('security_complete') is True else '不完整/未完成'}",
+            f"行情图：{chart}",
+            f"链上查询：{explorer}",
+            f"合约地址：{address}",
+            "结论：这是值得关注的候选线索，不代表已确认金狗，也不是买入指令；是否成为金狗由后续真实走势验证；不会因未通过最高等级门槛而隐藏交叉匹配候选。",
+        ])
+        result = _send_text(token, chat_id, message[:3900])
+        if result.get("status") != "sent":
+            failures += 1
+            continue
+        state[key] = {"sent_at": now.isoformat(), "alert_type": "cross_source_candidate"}
+        sent += 1
+        try:
+            _atomic_write_json(state_path, state)
+        except OSError:
+            return {"status": "sent_checkpoint_failed", "sent": sent, "eligible": len(eligible),
+                    "deferred": max(0, len(ranked) - len(batch))}
+    return {
+        "status": "partial_or_failed" if failures else ("sent" if sent else "send_failed"),
+        "sent": sent, "eligible": len(eligible),
+        "deferred": max(0, len(ranked) - len(batch)), "failed": failures,
+    }
