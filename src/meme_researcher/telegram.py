@@ -241,14 +241,17 @@ def _candidate_within_recommendation_age(
     ages = []
     for key in ("pool_age_hours", "ave_listing_age_hours"):
         raw = item.get(key)
-        if raw is None or isinstance(raw, bool):
+        if raw is None:
             continue
+        if isinstance(raw, bool):
+            return False
         try:
             value = float(raw)
         except (TypeError, ValueError, OverflowError):
-            continue
-        if math.isfinite(value) and value >= 0:
-            ages.append(value)
+            return False
+        if not math.isfinite(value) or value < 0:
+            return False
+        ages.append(value)
     if not ages or not report_generated_at:
         return False
     try:
