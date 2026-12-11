@@ -53,11 +53,11 @@ class RecommendationAgeLimitTests(unittest.TestCase):
     def test_new_pool_precheck_uses_pool_age_not_older_listing_age(self):
         result = assess_token({
             "chain": "solana",
-            "pool_age_hours": 0.005,
+            "pool_age_hours": 0.01,
             "ave_listing_age_hours": 1.0,
         })
-        self.assertTrue(any("不足1分钟" in item for item in result["reasons"]))
-        self.assertFalse(any("1至15分钟极速早期筛选" in item for item in result["reasons"]))
+        self.assertTrue(any("真实交易池年龄约0.6分钟" in item for item in result["reasons"]))
+        self.assertFalse(any("交易池不足1分钟" in item for item in result["reasons"]))
 
     def test_telegram_rechecks_age_at_delivery_time(self):
         from datetime import datetime, timezone, timedelta
