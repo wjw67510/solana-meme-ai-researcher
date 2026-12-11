@@ -10,6 +10,8 @@ from meme_researcher.telegram import send_candidate_alerts, send_test_message, _
 
 def _complete_wallet_evidence_candidate(**overrides):
     candidate = {
+        # Telegram BUY-alert fixtures must carry a verified age; unknown age is blocked.
+        "pool_age_hours": 1.0,
         "wallet_quality_gate": {
             "passed": True, "evidence_complete": True,
             "creator_wallet_known": True,
