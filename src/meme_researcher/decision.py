@@ -43,6 +43,7 @@ def _invalid_numeric_observations(x: dict[str, Any]) -> list[str]:
         blockers.append("数据质量硬拦截：AVE 曾返回格式无效的24小时价格变化，不能用其他来源的数值掩盖该异常")
     nonnegative_fields = {
         "pool_age_hours": "交易池年龄",
+        "ave_listing_age_hours": "AVE代币上架年龄",
         "liquidity_usd": "流动性",
         "volume_24h_usd": "24小时成交量",
         "buys_24h": "24小时买入笔数",
