@@ -222,8 +222,6 @@ jobs:
           # tracked files remain dirty and make the subsequent rebase fail.
           if [ -f data/solana_launch_events.json ]; then git add data/solana_launch_events.json; fi
           if [ -f data/zora_launch_events.json ]; then git add data/zora_launch_events.json; fi
-          if [ -f data/solana_launch_events.json ]; then git add data/solana_launch_events.json; fi
-          if [ -f data/zora_launch_events.json ]; then git add data/zora_launch_events.json; fi
           if [ -f data/fourmeme_launch_events.json ]; then git add data/fourmeme_launch_events.json; fi
           if [ -f data/genius_launch_events.json ]; then git add data/genius_launch_events.json; fi
           if [ -f data/wallets.jsonl ]; then git add data/wallets.jsonl; fi
