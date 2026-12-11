@@ -1167,30 +1167,31 @@ class AvePoolEvidenceIsolationTests(unittest.TestCase):
             self.assertIsNotNone(result[f"ave_{field}"], field)
 
 
-    def test_research_notifications_only_send_no_buy_status_not_token_radar_noise(self):
+    def test_research_notifications_are_disabled_unless_strict_gold_candidate(self):
         from pathlib import Path
         from unittest.mock import patch
         from meme_researcher.pipeline import send_research_alert_channels
         report = {"results": [], "golden_tracker": {}}
-        with patch("meme_researcher.pipeline.send_no_recommendation_digest", return_value={"status": "sent", "sent": 1}) as digest:
+        with patch("meme_researcher.pipeline.send_no_recommendation_digest") as digest, \
+             patch("meme_researcher.pipeline.send_supply_scarcity_alerts") as supply, \
+             patch("meme_researcher.pipeline.send_x_public_signal_alerts") as social:
             send_research_alert_channels(report, Path("state"))
-        digest.assert_called_once()
-        self.assertEqual(report["no_recommendation_digest"]["status"], "sent")
-        self.assertNotIn("launchpad_discovery_alerts", report)
-        self.assertNotIn("golden_telegram", report)
-        self.assertNotIn("radar_activity_alerts", report)
-        self.assertNotIn("growth_alerts", report)
+        digest.assert_not_called()
+        supply.assert_not_called()
+        social.assert_not_called()
+        for name in ("no_recommendation_digest", "supply_scarcity_alerts", "x_public_signal_alerts"):
+            self.assertEqual(report[name]["status"], "disabled_non_recommendation")
+            self.assertEqual(report[name]["sent"], 0)
 
-    def test_research_notifications_test_mode_does_not_send_any_message(self):
+    def test_research_notifications_test_mode_also_sends_no_observation_alerts(self):
         from pathlib import Path
         from unittest.mock import patch
         from meme_researcher.pipeline import send_research_alert_channels
         report = {"results": [], "golden_tracker": {}}
         with patch("meme_researcher.pipeline.send_no_recommendation_digest") as digest:
             send_research_alert_channels(report, Path("state"), test_mode=True)
-        self.assertEqual(report["no_recommendation_digest"]["status"], "test_mode")
         digest.assert_not_called()
-
+        self.assertEqual(report["no_recommendation_digest"]["status"], "disabled_non_recommendation")
 
     def test_launchpad_market_enrichment_is_bounded_and_newest_first(self):
         from meme_researcher.pipeline import prioritize_launchpad_enrichment
