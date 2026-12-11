@@ -237,13 +237,24 @@ class TelegramTests(unittest.TestCase):
         self.assertTrue(_candidate_within_recommendation_age(candidate, report["generated_at"], scanned_at))
         self.assertFalse(_candidate_within_recommendation_age(candidate, report["generated_at"], delivered_at))
         clock_values = iter([scanned_at, delivered_at])
+        clock_calls = []
+        def frozen_clock():
+            value = next(clock_values)
+            clock_calls.append(value)
+            return value
+        from meme_researcher.telegram import _candidate_within_recommendation_age
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
             "TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"
-        }), patch("meme_researcher.telegram._send_text") as sender:
+        }), patch("meme_researcher.telegram._send_text") as sender, patch(
+            "meme_researcher.telegram._candidate_within_recommendation_age",
+            wraps=_candidate_within_recommendation_age,
+        ) as age_check:
             result = send_candidate_alerts(
                 report, Path(folder) / "sent.json",
-                now_provider=lambda: next(clock_values),
+                now_provider=frozen_clock,
             )
+        self.assertEqual(clock_calls, [scanned_at, delivered_at])
+        self.assertEqual(age_check.call_args_list[-1].args[2], delivered_at)
         self.assertEqual(result["status"], "age_limit_reached")
         sender.assert_not_called()
 
