@@ -67,6 +67,13 @@ class SupplyScarcityWatchlistTests(unittest.TestCase):
         ])
         self.assertEqual(len(result), 1)
         self.assertIn("不是买入信号", result[0]["watch_status"])
+        self.assertFalse(result[0]["supply_verified"])
+        self.assertEqual(result[0]["supply_verification_status"], "provider_reported_unverified")
+        verified = build_supply_scarcity_watchlist([{
+            "chain": "solana", "token_address": "VERIFIED", "total_supply": 100,
+            "supply_onchain_verified": True,
+        }])
+        self.assertTrue(verified[0]["supply_verified"])
 
 
 if __name__ == "__main__":
