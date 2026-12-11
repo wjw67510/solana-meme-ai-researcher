@@ -267,6 +267,51 @@ class GoldenTrackerTests(unittest.TestCase):
             self.assertEqual(row["initial_market_cap_usd"], 25000)
             self.assertEqual(row["observations"], 1)
             self.assertEqual(row["peak_multiple"], 1.0)
+            self.assertEqual(len(row["previous_epochs"]), 1)
+            self.assertEqual(
+                row["previous_epochs"][0]["baseline_status"],
+                "quarantined_placeholder_baseline",
+            )
+
+    def test_existing_fdv_proxy_keeps_same_basis_when_market_cap_recovers(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "golden.json"
+            update_golden_tracker(path, [{
+                "chain": "base", "token_address": "0xBasis",
+                "market_cap_usd": 0.01, "fdv_usd": 25000,
+            }], "2026-12-06T00:00:00Z")
+            result = update_golden_tracker(path, [{
+                "chain": "base", "token_address": "0xBasis",
+                "market_cap_usd": 500, "fdv_usd": 50000,
+            }], "2026-12-06T01:00:00Z")
+            row = result["tokens"]["base:0xbasis"]
+            self.assertEqual(row["metric"], "fdv_proxy")
+            self.assertEqual(row["observations"], 2)
+            self.assertEqual(row["forward_checkpoints"]["1h"]["multiple"], 2.0)
+
+    def test_existing_market_cap_series_records_drawdown_below_threshold(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "golden.json"
+            update_golden_tracker(path, [{
+                "chain": "base", "token_address": "0xDrawdown",
+                "market_cap_usd": 200,
+            }], "2026-12-06T00:00:00Z")
+            dropped = update_golden_tracker(path, [{
+                "chain": "base", "token_address": "0xDrawdown",
+                "market_cap_usd": 50,
+            }], "2026-12-06T01:00:00Z")
+            row = dropped["tokens"]["base:0xdrawdown"]
+            self.assertEqual(row["observations"], 2)
+            self.assertEqual(row["forward_checkpoints"]["1h"]["return_pct"], -75.0)
+            recovered = update_golden_tracker(path, [{
+                "chain": "base", "token_address": "0xDrawdown",
+                "market_cap_usd": 200,
+            }], "2026-12-06T02:00:00Z")
+            self.assertEqual(recovered["tokens"]["base:0xdrawdown"]["observations"], 3)
+            self.assertEqual(
+                recovered["tokens"]["base:0xdrawdown"]["forward_checkpoints"]["1h"]["return_pct"],
+                -75.0,
+            )
 
     def test_low_market_cap_falls_back_to_valid_fdv_proxy(self):
         with tempfile.TemporaryDirectory() as directory:
