@@ -43,6 +43,17 @@ DEX_BASE = "https://api.dexscreener.com"
 USER_AGENT = "solana-meme-ai-researcher/0.2 (+https://github.com/wjw67510/solana-meme-ai-researcher)"
 
 
+def _append_unique_candidate_values(candidate: dict[str, Any], field: str, values: list[str]) -> None:
+    """Append string evidence safely even when older persisted rows contain null or malformed fields."""
+    current = candidate.get(field)
+    if not isinstance(current, list):
+        current = []
+    for value in values:
+        if isinstance(value, str) and value and value not in current:
+            current.append(value)
+    candidate[field] = current
+
+
 def send_no_recommendation_diagnostic(
     report: dict[str, Any], state_path: Path, test_mode: bool = False
 ) -> dict[str, Any]:
@@ -1326,17 +1337,16 @@ def run_research(limit: int = 30) -> dict[str, Any]:
                 if existing:
                     existing["gecko_trending_pool"] = True
                     existing["gecko_trending_source"] = "GeckoTerminal"
-                    existing.setdefault("sources", []).append("GeckoTerminal Trending")
-                    existing["sources"] = sorted(set(existing["sources"]))
-                    existing.setdefault("research_notes", []).append(
+                     _append_unique_candidate_values(existing, "sources", ["GeckoTerminal Trending"])
+                    _append_unique_candidate_values(existing, "research_notes", [
                         "进入 GeckoTerminal 公开热门池榜；仅作发现/热度证据，不代表安全或买入建议"
-                    )
+                    ])
                 else:
                     candidate["gecko_trending_source"] = "GeckoTerminal"
-                    candidate.setdefault("sources", []).append("GeckoTerminal Trending")
-                    candidate.setdefault("research_notes", []).append(
+                    _append_unique_candidate_values(candidate, "sources", ["GeckoTerminal Trending"])
+                    _append_unique_candidate_values(candidate, "research_notes", [
                         "由 GeckoTerminal 公开热门池榜独立发现；仍需合约、流动性和资金流核验"
-                    )
+                    ])
                     candidate.update(summarize_social_presence())
                     results.append(candidate)
                     by_identity_gecko[key] = candidate
