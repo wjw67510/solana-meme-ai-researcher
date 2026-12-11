@@ -1174,32 +1174,10 @@ def analyze_pair(pair: dict[str, Any], chain: str | None = None, profile: dict[s
 
 
 def send_research_alert_channels(report: dict[str, Any], state_dir: Path, *, test_mode: bool = False) -> None:
-    """Run independent, deduplicated observation/research alerts outside BUY decisions."""
-    channel_senders = (
-        ("no_recommendation_digest", lambda: send_no_recommendation_digest(
-            report, state_dir / "no_recommendation_digest_state.json"
-        )),
-        ("supply_scarcity_alerts", lambda: send_supply_scarcity_alerts(
-            report, state_dir / "supply_scarcity_alert_state.json"
-        )),
-        ("x_public_signal_alerts", lambda: send_x_public_signal_alerts(
-            report.get("results") or [], state_dir / "x_public_signal_alert_state.json"
-        )),
-    )
-    if test_mode:
-        for name, _sender in channel_senders:
-            report[name] = {"status": "test_mode", "sent": 0}
-        return
-    for name, sender in channel_senders:
-        try:
-            report[name] = sender()
-        except Exception as exc:
-            # A local checkpoint/provider failure must not suppress other channels.
-            report[name] = {
-                "status": "channel_error",
-                "sent": 0,
-                "error": f"{type(exc).__name__}: {str(exc)[:180]}",
-            }
+    """Disable all observation-only Telegram channels; only strict gold recommendations may notify."""
+    disabled = {"status": "disabled_non_recommendation", "sent": 0}
+    for name in ("no_recommendation_digest", "supply_scarcity_alerts", "x_public_signal_alerts"):
+        report[name] = dict(disabled)
 
 
 def run_research(limit: int = 30) -> dict[str, Any]:
@@ -2745,9 +2723,12 @@ def main() -> int:
     report["wallet_watch_history"] = compare_wallet_history(wallet_history_path, report.get("wallet_watch") or {})
     append_wallet_snapshot(wallet_history_path, report.get("wallet_watch") or {})
     sent_path = history_path.parent / "telegram_sent.json"
-    if os.getenv("TELEGRAM_TEST_MESSAGE", "").strip().lower() != "true":
-        # On scheduled main scans, persist pending alert intent before delivery,
-        # then checkpoint each delivered chunk and acknowledge only the exact event.
+    test_mode = os.getenv("TELEGRAM_TEST_MESSAGE", "").strip().lower() == "true"
+
+    # Keep urgent follow-up alerts ONLY for tokens already admitted to the
+    # strict recommendation tracker. These are risk/exit alerts for prior gold
+    # recommendations, not general market/radar notifications.
+    if not test_mode:
         checkpoint_required = (
             os.getenv("GITHUB_ACTIONS", "").lower() == "true"
             and os.getenv("GITHUB_REF") == "refs/heads/main"
@@ -2799,27 +2780,15 @@ def main() -> int:
                         )
     else:
         report["recommendation_followup_alerts"] = {"status": "test_mode", "sent": 0}
-    test_mode = os.getenv("TELEGRAM_TEST_MESSAGE", "").strip().lower() == "true"
-    if test_mode:
-        report["radar_activity_alerts"] = {"status": "test_mode", "sent": 0}
-    else:
-        # This previously existed as a dead helper: the main scanner never called it.
-        # Send the earliest 1m/3m/5m activity signal before the slower strong-candidate alert.
-        report["radar_activity_alerts"] = send_radar_activity_alerts(
-            report.get("results", []),
-            history_path.parent / "radar_activity_alert_state.json",
-        )
+
+    # Only a strict fresh recommendation can create a new user-facing alert.
     notification = send_test_message() if test_mode else send_candidate_alerts(report, sent_path)
-    send_research_alert_channels(
-        report,
-        history_path.parent,
-        test_mode=test_mode,
-    )
-    report["no_recommendation_digest"] = send_no_recommendation_diagnostic(
-        report,
-        history_path.parent / "no_recommendation_digest_state.json",
-        test_mode=test_mode,
-    )
+    report["radar_activity_alerts"] = {"status": "disabled_non_recommendation", "sent": 0}
+    report["launchpad_discovery_alerts"] = {"status": "disabled_non_recommendation", "sent": 0}
+    report["golden_telegram"] = {"status": "disabled_non_recommendation", "sent": 0}
+    report["no_recommendation_digest"] = {"status": "disabled_non_recommendation", "sent": 0}
+    report["supply_scarcity_alerts"] = {"status": "disabled_non_recommendation", "sent": 0}
+    report["x_public_signal_alerts"] = {"status": "disabled_non_recommendation", "sent": 0}
     report["telegram_notification"] = notification
     report["notification_audit"] = {
         "candidate_alerts": notification,
