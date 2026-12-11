@@ -42,6 +42,26 @@ class RecommendationAgeLimitTests(unittest.TestCase):
     def test_telegram_rejects_unknown_age(self):
         self.assertFalse(_candidate_within_recommendation_age({}))
 
+    def test_new_pool_precheck_uses_pool_age_not_older_listing_age(self):
+        result = assess_token({
+            "chain": "solana",
+            "pool_age_hours": 0.005,
+            "ave_listing_age_hours": 1.0,
+        })
+        self.assertTrue(any("不足1分钟" in item for item in result["reasons"]))
+        self.assertFalse(any("1至15分钟极速早期筛选" in item for item in result["reasons"]))
+
+    def test_telegram_rechecks_age_at_delivery_time(self):
+        from datetime import datetime, timezone, timedelta
+        scanned_at = datetime(2026, 12, 11, 3, 0, tzinfo=timezone.utc)
+        candidate = {"pool_age_hours": 11.99, "ave_listing_age_hours": 11.8}
+        self.assertTrue(_candidate_within_recommendation_age(
+            candidate, scanned_at.isoformat(), scanned_at
+        ))
+        self.assertFalse(_candidate_within_recommendation_age(
+            candidate, scanned_at.isoformat(), scanned_at + timedelta(minutes=2)
+        ))
+
 
 if __name__ == "__main__":
     unittest.main()
