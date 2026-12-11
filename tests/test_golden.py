@@ -268,6 +268,18 @@ class GoldenTrackerTests(unittest.TestCase):
             self.assertEqual(row["observations"], 1)
             self.assertEqual(row["peak_multiple"], 1.0)
 
+    def test_low_market_cap_falls_back_to_valid_fdv_proxy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "golden.json"
+            result = update_golden_tracker(path, [{
+                "chain": "base",
+                "token_address": "0xFdVFallback",
+                "market_cap_usd": 0.01,
+                "fdv_usd": 25000,
+            }], "2026-12-06T00:00:00Z")
+            row = result["tokens"]["base:0xfdvfallback"]
+            self.assertEqual(row["metric"], "fdv_proxy")
+            self.assertEqual(row["initial_market_cap_usd"], 25000)
 
 if __name__ == "__main__":
     unittest.main()
