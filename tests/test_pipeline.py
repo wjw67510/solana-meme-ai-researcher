@@ -1371,3 +1371,70 @@ class AvePoolEvidenceIsolationTests(unittest.TestCase):
         self.assertIsNone(merged["token_age_hours"])
         self.assertEqual(merged["token_creation_time_status"], "unknown")
 
+
+
+    def test_security_target_rotation_prevents_early_pool_starvation(self):
+        from meme_researcher.pipeline import select_security_targets
+
+        rows = [
+            {
+                "chain": "solana",
+                "token_address": f"EARLY_{index}",
+                "pool_age_hours": 0.05 + index / 100,
+                "liquidity_usd": 100_000 - index * 1000,
+                "volume_5m_usd": 10_000 - index * 100,
+            }
+            for index in range(6)
+        ]
+        first = select_security_targets(
+            rows, per_chain_limit=3, newborn_limit=0, scan_slot=0
+        )
+        second = select_security_targets(
+            rows, per_chain_limit=3, newborn_limit=0, scan_slot=1
+        )
+        third = select_security_targets(
+            rows, per_chain_limit=3, newborn_limit=0, scan_slot=2
+        )
+        first_ids = [row["token_address"] for row in first]
+        second_ids = [row["token_address"] for row in second]
+        third_ids = [row["token_address"] for row in third]
+
+        self.assertEqual(first_ids, ["EARLY_0", "EARLY_1", "EARLY_2"])
+        self.assertEqual(second_ids, ["EARLY_0", "EARLY_2", "EARLY_3"])
+        self.assertEqual(third_ids, ["EARLY_0", "EARLY_3", "EARLY_4"])
+        self.assertEqual(len(set(first_ids + second_ids + third_ids)), 5)
+
+    def test_security_target_rotation_keeps_top_newborn_and_rotates_remaining(self):
+        from meme_researcher.pipeline import select_security_targets
+
+        rows = [
+            {
+                "chain": "bsc",
+                "token_address": f"NEW_{index}",
+                "pool_age_hours": 0.005 + index / 1000,
+                "liquidity_usd": 100_000 - index * 1000,
+                "volume_5m_usd": 20_000 - index * 100,
+                "buyers_5m": 20 - index,
+            }
+            for index in range(5)
+        ]
+        first = select_security_targets(
+            rows, per_chain_limit=2, newborn_limit=2, scan_slot=0
+        )
+        second = select_security_targets(
+            rows, per_chain_limit=2, newborn_limit=2, scan_slot=1
+        )
+        self.assertEqual(
+            [row["token_address"] for row in first], ["NEW_0", "NEW_1"]
+        )
+        self.assertEqual(
+            [row["token_address"] for row in second], ["NEW_0", "NEW_2"]
+        )
+
+    def test_gecko_trending_budget_keeps_solana_fresh_and_rotates_evm_chains(self):
+        from meme_researcher.pipeline import select_gecko_trending_chains
+
+        self.assertEqual(select_gecko_trending_chains(0), ("solana", "bsc"))
+        self.assertEqual(select_gecko_trending_chains(1), ("solana", "base"))
+        self.assertEqual(select_gecko_trending_chains(2), ("solana", "ethereum"))
+        self.assertEqual(select_gecko_trending_chains(3), ("solana", "bsc"))
