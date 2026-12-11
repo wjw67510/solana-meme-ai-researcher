@@ -480,14 +480,6 @@ def enrich_ave_only_candidates(
                 -_number(row.get("ave_liquidity_usd")),
             )
         )
-        backlog = [row for row in candidates if row not in fresh]
-        backlog.sort(
-            key=lambda row: (
-                -_number(row.get("ave_volume_24h_usd")),
-                -_number(row.get("ave_liquidity_usd")),
-                str(row.get("token_address") or ""),
-            )
-        )
         fresh_slots = min(per_chain_limit, max(1, (per_chain_limit * 2 + 2) // 3))
         picked = _rotating_pick(fresh, fresh_slots, scan_slot)
         picked_ids = {
