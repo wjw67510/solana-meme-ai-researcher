@@ -894,10 +894,19 @@ class EarlyTokenDecisionTests(unittest.TestCase):
         self.assertEqual(result["decision"], "SHORTLIST")
         self.assertEqual(result["gem_grade"], "WATCH")
 
-    def test_older_than_two_hours_is_never_early_recommended(self):
+    def test_tokens_over_twelve_hours_are_never_recommended(self):
         from meme_researcher.decision import assess_token
-        for age in (2.01, 6, 8, 24, 72):
-            self.assertNotEqual(assess_token(self.candidate(age))["decision"], "SHORTLIST")
+        for age in (12.01, 24, 72):
+            result = assess_token(self.candidate(age))
+            self.assertNotEqual(result["decision"], "SHORTLIST")
+            self.assertTrue(any("超过12小时硬性推荐上限" in item for item in result["objections"]))
+
+    def test_two_to_twelve_hour_tokens_receive_full_recheck_not_early_bonus(self):
+        from meme_researcher.decision import assess_token
+        for age in (2.01, 6, 8, 12):
+            result = assess_token(self.candidate(age))
+            self.assertFalse(any("超过12小时硬性推荐上限" in item for item in result["objections"]))
+            self.assertTrue(any("完整安全与当前买盘复核" in item for item in result["reasons"]))
 
     def test_unknown_age_is_never_early_recommended(self):
         from meme_researcher.decision import assess_token
