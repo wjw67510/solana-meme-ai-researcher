@@ -7,8 +7,8 @@ from .identity import normalize_chain_address
 
 
 def _is_fast_discovery_target(row: dict[str, Any]) -> bool:
-    """Prioritize only the three requested discovery lenses for early evidence checks."""
-    if row.get("gecko_new_pool") is True:
+    """Prioritize AVE New/Gainer, Gecko new pools, and GMGN trending discoveries."""
+    if row.get("gecko_new_pool") is True or row.get("gmgn_trending") is True:
         return True
     topics = row.get("ave_source_topics")
     return isinstance(topics, list) and bool({str(topic).strip().lower() for topic in topics} & {"new", "gainer"})
