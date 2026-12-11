@@ -185,7 +185,7 @@ def update_golden_tracker(
 
         metric = _num(item.get("market_cap_usd"))
         metric_name = "market_cap"
-        if metric is None:
+        if metric is None or metric < MIN_TRACKABLE_VALUATION_USD:
             metric = _num(item.get("fdv_usd"))
             metric_name = "fdv_proxy"
         if metric is None or metric < MIN_TRACKABLE_VALUATION_USD:
