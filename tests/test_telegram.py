@@ -247,15 +247,15 @@ class TelegramTests(unittest.TestCase):
             "TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"
         }), patch("meme_researcher.telegram._send_text") as sender, patch(
             "meme_researcher.telegram._candidate_within_recommendation_age",
-            side_effect=[True, False],
+            return_value=False,
         ) as age_check:
             result = send_candidate_alerts(
                 report, Path(folder) / "sent.json",
                 now_provider=frozen_clock,
             )
         self.assertEqual(clock_calls, [scanned_at, delivered_at])
-        self.assertEqual(len(age_check.call_args_list), 2)
-        self.assertEqual(age_check.call_args_list[-1].args[2], delivered_at)
+        self.assertEqual(len(age_check.call_args_list), 1)
+        self.assertEqual(age_check.call_args_list[0].args[2], delivered_at)
         self.assertEqual(result["status"], "age_limit_reached")
         sender.assert_not_called()
 
