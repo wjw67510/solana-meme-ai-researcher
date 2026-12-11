@@ -97,6 +97,21 @@ def strong_candidate(security_checked=True):
 
 class StrictGoldenGateTests(unittest.TestCase):
 
+    def test_strict_candidate_projection_preserves_ave_listing_age(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["ave_listing_age_hours"] = 11.5
+        summary = build_decisions([candidate])
+        self.assertEqual(summary["shortlist_count"], 1)
+        self.assertEqual(summary["top_candidates"][0]["ave_listing_age_hours"], 11.5)
+
+    def test_older_ave_listing_age_blocks_newer_pool_in_final_shortlist(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["pool_age_hours"] = 0.01
+        candidate["ave_listing_age_hours"] = 12.5
+        summary = build_decisions([candidate])
+        self.assertEqual(summary["shortlist_count"], 0)
+        self.assertTrue(any("超过12小时硬性推荐上限" in item for item in summary["near_misses"][0]["blockers"]))
+
     def test_clean_one_to_fifteen_minute_pool_can_pass_fast_early_gate(self):
         candidate = strong_candidate(security_checked=True)
         candidate["pool_age_hours"] = 0.10
