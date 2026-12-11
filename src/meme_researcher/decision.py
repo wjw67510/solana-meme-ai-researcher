@@ -421,7 +421,9 @@ def _early_wallet_entry_signal(wallet_flow: Any, use_rolling: bool = False) -> d
 
 def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     """Prioritize early 0–2h pools using first verified wallet flow, while retaining strict safety gates."""
-    # Use both pool age and token listing age; the older verified age wins.
+    # Pool age controls newborn/precheck and wallet-window routing. The older
+    # verified pool/listing age is used only for the hard 12-hour recommendation cap.
+    pool_age = _finite_number(x.get("pool_age_hours"))
     age = _verified_candidate_age_hours(x)
     liq, vol = _num(x.get("liquidity_usd")), _num(x.get("volume_24h_usd"))
     buys, sells = _num(x.get("buys_24h")), _num(x.get("sells_24h"))
@@ -455,23 +457,26 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         elif source_verified is not True:
             objections.append("安全硬拦截：EVM 合约源码验证状态未知，不能进入推荐")
 
-    fast_early_track = age is not None and 0 <= age < 0.25
-    launch_wallet_track = age is not None and 0 <= age < (5 / 60)
-    if age is None:
+    fast_early_track = pool_age is not None and 0 <= pool_age < 0.25
+    launch_wallet_track = pool_age is not None and 0 <= pool_age < (5 / 60)
+    if pool_age is None:
         objections.append("缺少真实交易池创建时间，不能确认是否为早期新币")
-    elif age < 0.25:
-        if age < (1 / 60):
-            reasons.append("交易池不足1分钟，进入极速安全预检；先发观察信号，不提前给买入就绪判断")
+    elif pool_age < 0:
+        objections.append("真实交易池年龄无效，不能确认早期资格")
+    elif pool_age < 0.25:
+        if pool_age < (1 / 60):
+            reasons.append("真实交易池不足1分钟，进入极速安全预检；先发观察信号，不提前给买入就绪判断")
         else:
-            reasons.append(f"真实交易池年龄约{age * 60:.1f}分钟，进入1至15分钟极速早期筛选")
+            reasons.append(f"真实交易池年龄约{pool_age * 60:.1f}分钟，进入1至15分钟极速早期筛选")
         points += 22
-    elif age <= 2:
-        reasons.append(f"真实交易池年龄约{age:.2f}小时，使用当前滚动钱包成交进行早期发现")
-        points += 20 if age <= 0.5 else 16 if age <= 1 else 12
-    elif age <= MAX_RECOMMENDATION_AGE_HOURS:
-        reasons.append(f"已验证代币/交易池年龄约{age:.2f}小时，仍在12小时推荐窗口内；执行完整安全与当前买盘复核")
+    elif pool_age <= 2:
+        reasons.append(f"真实交易池年龄约{pool_age:.2f}小时，使用当前滚动钱包成交进行早期发现")
+        points += 20 if pool_age <= 0.5 else 16 if pool_age <= 1 else 12
+    elif pool_age <= MAX_RECOMMENDATION_AGE_HOURS:
+        reasons.append(f"真实交易池年龄约{pool_age:.2f}小时，执行完整安全与当前买盘复核")
         points += 8
-    else:
+
+    if age is not None and age > MAX_RECOMMENDATION_AGE_HOURS:
         objections.append(f"已验证代币/交易池年龄约{age:.1f}小时，超过12小时硬性推荐上限")
 
     if liq >= 100000:
