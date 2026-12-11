@@ -24,7 +24,7 @@ from meme_researcher.genius_launch_stream import load_recent_genius_launches
 from meme_researcher.early_flow import track_early_flow
 from meme_researcher.launchpad_sources import discover_launchpad_tokens
 from meme_researcher.decision import build_decisions, classify_radar, build_radar_summary
-from meme_researcher.telegram import send_candidate_alerts, send_test_message, send_no_recommendation_digest, send_recommendation_followup_alerts, send_supply_scarcity_alerts, send_x_public_signal_alerts, send_radar_activity_alerts
+from meme_researcher.telegram import send_candidate_alerts, send_test_message, send_no_recommendation_digest, send_recommendation_followup_alerts, send_supply_scarcity_alerts, send_x_public_signal_alerts, send_radar_activity_alerts, send_cross_source_candidate_alerts
 from meme_researcher.socials import summarize_social_presence, annotate_reused_social_links
 from meme_researcher.x_social import collect_x_mentions, update_x_post_performance, load_x_followup_targets, load_recent_x_launch_leads
 from meme_researcher.wallets import monitor_smart_wallets, append_wallet_snapshot, compare_wallet_history
@@ -2956,9 +2956,23 @@ def main() -> int:
     else:
         report["recommendation_followup_alerts"] = {"status": "test_mode", "sent": 0}
 
-    # Only a strict fresh recommendation can create a new user-facing alert.
+    # Strict BUY-ready alerts remain separate from broad early-candidate discovery.
+    # Cross-source matches and WATCH-grade candidates are visible even when they
+    # have not passed the complete strict golden-token gate.
     notification = send_test_message() if test_mode else send_candidate_alerts(report, sent_path)
-    report["radar_activity_alerts"] = {"status": "disabled_non_recommendation", "sent": 0}
+    if test_mode:
+        report["cross_source_candidate_alerts"] = {"status": "test_mode", "sent": 0, "eligible": 0}
+        report["radar_activity_alerts"] = {"status": "test_mode", "sent": 0}
+    else:
+        report["cross_source_candidate_alerts"] = send_cross_source_candidate_alerts(
+            report.get("results", []),
+            history_path.parent / "telegram_cross_source_candidates.json",
+            limit=10,
+        )
+        report["radar_activity_alerts"] = send_radar_activity_alerts(
+            report.get("results", []),
+            history_path.parent / "telegram_radar_activity.json",
+        )
     report["launchpad_discovery_alerts"] = {"status": "disabled_non_recommendation", "sent": 0}
     report["golden_telegram"] = {"status": "disabled_non_recommendation", "sent": 0}
     report["no_recommendation_digest"] = {"status": "disabled_non_recommendation", "sent": 0}
@@ -2967,6 +2981,7 @@ def main() -> int:
     report["telegram_notification"] = notification
     report["notification_audit"] = {
         "candidate_alerts": notification,
+        "cross_source_candidate_alerts": report.get("cross_source_candidate_alerts", {"status": "not_run"}),
         "recommendation_followup_alerts": report.get("recommendation_followup_alerts", {"status": "not_run"}),
         "launchpad_discovery_alerts": report.get("launchpad_discovery_alerts", {"status": "not_run"}),
         "golden_leaderboard": report.get("golden_telegram", {"status": "not_run"}),
