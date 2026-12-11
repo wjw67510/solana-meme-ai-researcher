@@ -7,6 +7,14 @@ from meme_researcher.telegram import send_candidate_alerts
 from meme_researcher.pipeline import analyze_pair, render_markdown, build_launchpad_scanner_status, merge_launch_metadata, _pool_candidate_identity
 
 class PipelineTests(unittest.TestCase):
+    def test_trending_evidence_merge_repairs_null_fields_without_duplicates(self):
+        from meme_researcher.pipeline import _append_unique_candidate_values
+        candidate = {"sources": None, "research_notes": "legacy-malformed"}
+        _append_unique_candidate_values(candidate, "sources", ["GeckoTerminal Trending", "GeckoTerminal Trending"])
+        _append_unique_candidate_values(candidate, "research_notes", ["trend evidence"])
+        self.assertEqual(candidate["sources"], ["GeckoTerminal Trending"])
+        self.assertEqual(candidate["research_notes"], ["trend evidence"])
+
     def test_gmgn_homepage_trending_can_discover_new_exact_market_candidates(self):
         from meme_researcher.pipeline import add_gmgn_discovery_candidates
         results = [{"chain": "solana", "token_address": "ExistingMint", "sources": ["DexScreener"]}]
