@@ -227,6 +227,47 @@ class GoldenTrackerTests(unittest.TestCase):
             self.assertAlmostEqual(row["pool_age_hours_at_first_observation"], 2.5)
             self.assertEqual(row["discovery_lag_source"], "derived_from_provider_pool_age")
 
+    def test_placeholder_fdv_is_not_counted_as_a_golden_candidate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "golden.json"
+            result = update_golden_tracker(path, [{
+                "chain": "base",
+                "token_address": "0xPlaceholder",
+                "fdv_usd": 0.01,
+            }], "2026-12-06T00:00:00Z")
+            self.assertEqual(result["new_tokens"], 0)
+            self.assertNotIn("base:0xplaceholder", result["tokens"])
+
+    def test_legacy_placeholder_row_is_purged_before_valid_reobservation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "golden.json"
+            path.write_text(json.dumps({"tokens": {
+                "base:0xplaceholder": {
+                    "chain": "base",
+                    "address": "0xPlaceholder",
+                    "first_seen_at": "2026-12-06T00:00:00Z",
+                    "last_seen_at": "2026-12-06T00:10:00Z",
+                    "initial_market_cap_usd": 0.01,
+                    "peak_market_cap_usd": 50000,
+                    "current_market_cap_usd": 50000,
+                    "peak_multiple": 5000000,
+                    "current_multiple": 5000000,
+                    "metric": "fdv_proxy",
+                    "observations": 2,
+                    "forward_checkpoints": {},
+                }
+            }}), encoding="utf-8")
+            result = update_golden_tracker(path, [{
+                "chain": "base",
+                "token_address": "0xPlaceholder",
+                "fdv_usd": 25000,
+            }], "2026-12-06T00:20:00Z")
+            row = result["tokens"]["base:0xplaceholder"]
+            self.assertEqual(result["new_tokens"], 1)
+            self.assertEqual(row["initial_market_cap_usd"], 25000)
+            self.assertEqual(row["observations"], 1)
+            self.assertEqual(row["peak_multiple"], 1.0)
+
 
 if __name__ == "__main__":
     unittest.main()
