@@ -98,7 +98,7 @@ def send_supply_scarcity_alerts(
     report: dict[str, Any], state_path: Path,
     now_provider: Callable[[], datetime] | None = None,
 ) -> dict[str, Any]:
-    """Send a deduplicated low-supply WATCH alert; this is never a BUY signal."""
+    """Send bounded, per-token low-supply WATCH alerts with durable per-token delivery."""
     token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
     if not token or not chat_id:
@@ -113,6 +113,7 @@ def send_supply_scarcity_alerts(
             state = {}
     except (OSError, ValueError):
         state = {}
+
     pending = []
     for row in rows:
         if not isinstance(row, dict):
@@ -127,20 +128,6 @@ def send_supply_scarcity_alerts(
             continue
         if row.get("supply_source") != "AVE":
             continue
-        # Defense in depth: never alert on low supply without verified early-pool age
-        # and a known, bounded market cap, even if a stale/hand-built report slips through.
-        try:
-            pool_age_hours = float(row.get("pool_age_hours"))
-            market_cap_usd = float(row.get("market_cap_usd"))
-        except (TypeError, ValueError, OverflowError):
-            continue
-        if (
-            not math.isfinite(pool_age_hours) or not 0 <= pool_age_hours <= 24
-            or not math.isfinite(market_cap_usd) or not 0 < market_cap_usd <= 1_000_000
-        ):
-            continue
-        # Tokenized equities are not Meme launches and nominal supply is meaningless
-        # across different token denominations. Exclude known equity wrappers here.
         symbol = str(row.get("token_symbol") or "").strip().upper()
         name = str(row.get("token_name") or "").strip().lower()
         equity_symbols = {
@@ -160,6 +147,7 @@ def send_supply_scarcity_alerts(
             pending.append((key, row, supply))
     if not pending:
         return {"status": "already_sent_or_no_supply_candidates", "sent": 0}
+
     def display_number(value: Any, suffix: str = "") -> str:
         try:
             number = float(value)
@@ -169,36 +157,62 @@ def send_supply_scarcity_alerts(
         except (TypeError, ValueError, OverflowError):
             return "未知"
 
-    lines = [
-        "🐶【低供应量观察｜不是买入信号】",
-        f"扫描时间：{report.get('generated_at', '未知')}",
-        f"符合初筛的 Meme 候选：{min(len(pending), 8)} 个",
-        "硬条件：已核实交易池创建不超过24小时、市值不高于100万美元；币量少仍不能单独判断它会涨。",
-        "",
-    ]
-    for index, (_key, row, supply) in enumerate(pending[:8], 1):
+    sent = 0
+    failed = None
+    # One token per Telegram message: no batch truncation can hide later candidates.
+    # Only successfully delivered tokens are checkpointed; the next scan continues the queue.
+    for key, row, supply in pending[:8]:
         mintable = row.get("supply_mintable")
         mint_text = "有增发权限" if mintable is True else "未发现增发权限" if mintable is False else "权限未知"
-        lines.extend([
-            f"{index}. {row.get('token_symbol') or '未知代币'}（{str(row.get('chain') or '').upper()}）",
+        verified = row.get("supply_verified") is True
+        verification = "已链上核实" if verified else (
+            "来源估算/待链上核实" if row.get("supply_verification_status") == "estimated"
+            else "数据提供方报告/待链上核实"
+        )
+        blockers = row.get("watch_blockers") or []
+        blockers_text = "；".join(str(item)[:100] for item in blockers[:4]) or "仍需独立安全和买盘核验"
+        lines = [
+            "🐶【低供应量优先雷达｜不是买入信号】",
+            f"扫描时间：{report.get('generated_at', '未知')}",
+            f"代币：{str(row.get('token_symbol') or '未知代币')[:64]}（{chain.upper()}）",
             f"总发行量：{display_number(supply)} 枚",
             f"目前流通：{display_number(row.get('circulating_supply'))} 枚（{display_number(row.get('circulating_supply_pct'), '%')}）",
-            f"市值：{display_number(row.get('market_cap_usd'), ' 美元')}｜完全稀释估值：{display_number(row.get('fdv_usd'), ' 美元')}",
+            f"市值：{display_number(row.get('market_cap_usd'), ' 美元')}｜FDV：{display_number(row.get('fdv_usd'), ' 美元')}",
             f"增发情况：{mint_text}",
             f"交易池年龄：{display_number(row.get('pool_age_hours'))} 小时",
-            f"合约地址：{row.get('token_address')}",
-            "当前结论：只进入观察名单；安全、流动性和真实买盘未全部确认前，不建议买入。",
-            "",
-        ])
-    lines.append("提醒：不同代币的发行单位不同，不能只按枚数比较稀缺程度。")
-    result = _send_text(token, chat_id, "\n".join(lines)[:3900])
-    if result.get("status") == "sent":
+            f"供应量状态：{verification}",
+            f"观察备注：{blockers_text}",
+            f"合约地址：{address[:160]}",
+            "结论：只触发优先跟踪，不代表买入；安全、LP、创建者和真实买盘仍须独立核验。",
+        ]
+        result = _send_text(token, chat_id, "\n".join(lines))
+        if result.get("status") != "sent":
+            failed = result
+            break
         stamp = datetime.now(timezone.utc).isoformat()
-        for key, row, supply in pending[:8]:
-            state[key] = {"first_alerted_at": stamp, "total_supply": supply, "token_address": row.get("token_address")}
+        state[key] = {
+            "first_alerted_at": stamp,
+            "total_supply": supply,
+            "token_address": address,
+            "delivery_status": "sent",
+        }
         _atomic_write_json(state_path, state)
-        result["alerted_count"] = min(len(pending), 8)
-    return result
+        sent += 1
+
+    if failed is not None:
+        return {
+            "status": "partial" if sent else failed.get("status", "send_failed"),
+            "sent": sent,
+            "alerted_count": sent,
+            "remaining_count": len(pending) - sent,
+            "message": str(failed.get("message") or "Telegram send failed")[:180],
+        }
+    return {
+        "status": "sent",
+        "sent": sent,
+        "alerted_count": sent,
+        "remaining_count": max(0, len(pending) - sent),
+    }
 
 def send_test_message() -> dict[str, Any]:
     token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()

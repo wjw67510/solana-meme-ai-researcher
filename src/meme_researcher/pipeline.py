@@ -283,31 +283,46 @@ def merge_gecko_market_fields(existing: dict[str, Any], candidate: dict[str, Any
 
 
 def build_supply_scarcity_watchlist(
-    results: list[dict[str, Any]], *, limit: int = 30,
+    results: list[dict[str, Any]], *, limit: int = 100,
     max_pool_age_hours: float = 24.0, max_market_cap_usd: float = 1_000_000.0,
 ) -> list[dict[str, Any]]:
-    """Observe low nominal supply only for independently verified, genuinely early pools.
+    """Radar every low nominal-supply token; age/cap affect priority, never silent exclusion.
 
-    Supply units are arbitrary. Require a verified pool creation age and a known,
-    bounded market cap; missing age/cap is a fail-closed exclusion, not an assumption.
+    Supply units are provider-reported human units and are not comparable across
+    denominations. This list is an observation alert only, never a BUY decision.
     """
     watchlist = []
     for row in results:
         if not isinstance(row, dict):
             continue
         total = _optional_number(row.get("ave_total_supply", row.get("total_supply")))
-        age_hours = _optional_number(row.get("pool_age_hours"))
-        market_cap = _optional_number(row.get("ave_market_cap_usd", row.get("market_cap_usd")))
         if total is None or total <= 0 or total > 21_000_000:
             continue
-        if age_hours is None or age_hours < 0 or age_hours > max_pool_age_hours:
-            continue
-        if market_cap is None or market_cap <= 0 or market_cap > max_market_cap_usd:
-            continue
+        age_hours = _optional_number(row.get("pool_age_hours"))
+        market_cap = _optional_number(row.get("ave_market_cap_usd", row.get("market_cap_usd")))
+        age_verified = age_hours is not None and 0 <= age_hours <= max_pool_age_hours
+        cap_verified = market_cap is not None and 0 < market_cap <= max_market_cap_usd
         decimals = _optional_number(row.get("ave_supply_decimals", row.get("supply_decimals")))
         circulating = row.get("ave_circulating_supply", row.get("circulating_supply"))
         circulating_pct = row.get("ave_circulating_supply_pct", row.get("circulating_supply_pct"))
         mintable = row.get("ave_supply_mintable", row.get("supply_mintable"))
+        supply_basis = row.get("ave_circulating_supply_basis", row.get("circulating_supply_basis"))
+        blockers = []
+        if not age_verified:
+            blockers.append("交易池年龄未知或已超过早期窗口")
+        if not cap_verified:
+            blockers.append("市值未知或已超过早期低市值窗口")
+        if supply_basis == "estimated_from_ave_market_cap_div_price":
+            blockers.append("供应量为AVE按市值/价格估算，尚未链上核实")
+        elif not (
+            row.get("supply_onchain_verified") is True
+            or row.get("ave_supply_onchain_verified") is True
+            or row.get("supply_verification_status") == "onchain_verified"
+            or row.get("ave_supply_verification_status") == "onchain_verified"
+        ):
+            blockers.append("供应量仅为数据提供方报告，尚未链上核实")
+        if mintable is True:
+            blockers.append("存在继续增发可能")
         watchlist.append({
             "chain": row.get("chain"),
             "token_symbol": row.get("token_symbol"),
@@ -316,6 +331,24 @@ def build_supply_scarcity_watchlist(
             "total_supply": total,
             "supply_decimals": int(decimals) if decimals is not None and decimals >= 0 else None,
             "supply_unit_basis": "provider_human_units",
+            "supply_verified": (
+                row.get("supply_onchain_verified") is True
+                or row.get("ave_supply_onchain_verified") is True
+                or row.get("supply_verification_status") == "onchain_verified"
+                or row.get("ave_supply_verification_status") == "onchain_verified"
+            ),
+            "supply_verification_status": (
+                "onchain_verified"
+                if (
+                    row.get("supply_onchain_verified") is True
+                    or row.get("ave_supply_onchain_verified") is True
+                    or row.get("supply_verification_status") == "onchain_verified"
+                    or row.get("ave_supply_verification_status") == "onchain_verified"
+                )
+                else "estimated"
+                if supply_basis == "estimated_from_ave_market_cap_div_price"
+                else "provider_reported_unverified"
+            ),
             "max_supply": row.get("ave_max_supply", row.get("max_supply")),
             "circulating_supply": circulating,
             "circulating_supply_pct": circulating_pct,
@@ -323,14 +356,19 @@ def build_supply_scarcity_watchlist(
             "supply_source": row.get("ave_supply_source", row.get("supply_source")),
             "market_cap_usd": market_cap,
             "fdv_usd": row.get("ave_fdv_usd", row.get("fdv_usd")),
-            "pool_age_hours": round(age_hours, 2),
-            "watch_status": (
-                "已核实新池（24小时内）且市值不高于100万美元；低名义发行量仅作辅助观察；仍须通过全部安全与买盘门槛"
-                + ("；存在继续增发标记，不能视为固定总量" if mintable is True else "")
-            ),
+            "pool_age_hours": round(age_hours, 2) if age_hours is not None and age_hours >= 0 else None,
+            "early_pool_qualified": age_verified and cap_verified,
+            "watch_status": "低供应量优先雷达；仅观察，不是买入信号" + ("；" + "；".join(blockers) if blockers else "；早期池与市值条件已满足，仍须独立安全和买盘核验"),
+            "watch_blockers": blockers,
         })
-    watchlist.sort(key=lambda item: (item["pool_age_hours"], item["total_supply"], str(item.get("chain") or ""), str(item.get("token_address") or "")))
-    return watchlist[:max(0, min(int(limit), 100))]
+    watchlist.sort(key=lambda item: (
+        not item["early_pool_qualified"],
+        item["pool_age_hours"] if item["pool_age_hours"] is not None else float("inf"),
+        item["total_supply"],
+        str(item.get("chain") or ""),
+        str(item.get("token_address") or ""),
+    ))
+    return watchlist[:max(0, min(int(limit), 200))]
 
 
 def merge_ave_market_fields(existing: dict[str, Any], candidate: dict[str, Any]) -> dict[str, Any]:
