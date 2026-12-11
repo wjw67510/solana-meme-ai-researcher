@@ -232,6 +232,22 @@ def _candidate_report_is_fresh(report: dict[str, Any], now: datetime | None = No
     return True, "fresh"
 
 
+def _candidate_within_recommendation_age(item: dict[str, Any]) -> bool:
+    """Telegram defense-in-depth: reject unknown-age and over-12h tokens."""
+    ages = []
+    for key in ("pool_age_hours", "ave_listing_age_hours"):
+        raw = item.get(key)
+        if raw is None or isinstance(raw, bool):
+            continue
+        try:
+            value = float(raw)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if math.isfinite(value) and value >= 0:
+            ages.append(value)
+    return bool(ages) and max(ages) <= 12.0
+
+
 def _candidate_has_complete_wallet_evidence(item: dict[str, Any]) -> bool:
     """Recheck the wallet-flow gate before Telegram emits a BUY-style alert."""
     gate = item.get("wallet_quality_gate")
@@ -291,6 +307,7 @@ def send_candidate_alerts(
         and item.get("security_checked") is True
         and item.get("security_complete") is True
         and item.get("security_fresh") is True
+        and _candidate_within_recommendation_age(item)
         and _candidate_has_complete_wallet_evidence(item)
     ]
     if not candidates:
