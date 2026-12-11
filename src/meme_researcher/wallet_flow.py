@@ -532,7 +532,7 @@ def select_wallet_flow_scan_targets(
                     queue.append(rows[depth])
         return queue
 
-    # New AVE listings, AVE gainers and GeckoTerminal new pools get first access
+    # AVE New/Gainer, GeckoTerminal new pools and GMGN trending discoveries get first access
     # to the bounded wallet-flow budget; the remaining backlog still rotates.
     queue = interleave_group(True) + interleave_group(False)
     return queue[:request_limit], queue[request_limit:]
