@@ -226,8 +226,8 @@ def _wallet_flow_pool_ineligibility(row: dict[str, Any]) -> str | None:
         return "missing_or_invalid_pool_age"
     if age < 0:
         return "invalid_negative_pool_age"
-    if age > 2:
-        return "outside_two_hour_early_wallet_window"
+    if age > 12:
+        return "outside_twelve_hour_recommendation_window"
     return None
 
 
