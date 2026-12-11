@@ -37,6 +37,21 @@ class MarketBatchLookupTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             fetch_token_pairs_batch("solana", [f"Mint{i}" for i in range(31)])
 
+    @patch("meme_researcher.pipeline.get_json")
+    def test_batch_lookup_accepts_exactly_thirty_addresses_once(self, get_json):
+        get_json.return_value = []
+        addresses = [f"Mint{i}" for i in range(30)]
+        self.assertEqual(fetch_token_pairs_batch("solana", addresses), [])
+        get_json.assert_called_once_with(
+            "https://api.dexscreener.com/tokens/v1/solana/" + ",".join(addresses)
+        )
+
+    @patch("meme_researcher.pipeline.get_json")
+    def test_batch_lookup_rejects_empty_addresses_without_request(self, get_json):
+        with self.assertRaises(ValueError):
+            fetch_token_pairs_batch("solana", [])
+        get_json.assert_not_called()
+
     def test_default_launchpad_budget_covers_fifty_candidates_per_chain(self):
         now = 1_796_000_000.0
         launches = [
