@@ -2449,6 +2449,8 @@ def render_markdown(report: dict[str, Any]) -> str:
                   f"- 状态：{gmgn.get('status', 'unknown')}",
                   f"- 各链榜单收录：{gmgn.get('queried_by_chain', {})}",
                   f"- 与本轮候选匹配：{gmgn.get('matched_tokens', 0)} 个",
+                  f"- 首页榜独立发现并通过交易池核对：{(gmgn.get('discovery') or {}).get('new_market_confirmed', 0)} 个",
+                  f"- 未找到精确交易池：{(gmgn.get('discovery') or {}).get('no_exact_market_pair', 0)} 个（不进入推荐）",
                   f"- 说明：{gmgn.get('note', '未连接')}", ""])
     public_wallet_watch = report.get("public_wallet_watch") or {}
     lines.extend(["", "## 自定义公开钱包观察（只读）", "",
