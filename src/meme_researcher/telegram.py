@@ -232,8 +232,12 @@ def _candidate_report_is_fresh(report: dict[str, Any], now: datetime | None = No
     return True, "fresh"
 
 
-def _candidate_within_recommendation_age(item: dict[str, Any]) -> bool:
-    """Telegram defense-in-depth: reject unknown-age and over-12h tokens."""
+def _candidate_within_recommendation_age(
+    item: dict[str, Any],
+    report_generated_at: str | None = None,
+    now: datetime | None = None,
+) -> bool:
+    """Recompute token age at delivery time; never trust a frozen scan-time age."""
     ages = []
     for key in ("pool_age_hours", "ave_listing_age_hours"):
         raw = item.get(key)
@@ -245,7 +249,21 @@ def _candidate_within_recommendation_age(item: dict[str, Any]) -> bool:
             continue
         if math.isfinite(value) and value >= 0:
             ages.append(value)
-    return bool(ages) and max(ages) <= 12.0
+    if not ages or not report_generated_at:
+        return False
+    try:
+        generated = datetime.fromisoformat(str(report_generated_at).strip().replace("Z", "+00:00"))
+        if generated.tzinfo is None:
+            return False
+        current = now or datetime.now(timezone.utc)
+        if current.tzinfo is None:
+            return False
+        elapsed_hours = (current.astimezone(timezone.utc) - generated.astimezone(timezone.utc)).total_seconds() / 3600
+    except (TypeError, ValueError, OverflowError):
+        return False
+    if elapsed_hours < -2 / 60:
+        return False
+    return max(ages) + max(0.0, elapsed_hours) <= 12.0
 
 
 def _candidate_has_complete_wallet_evidence(item: dict[str, Any]) -> bool:
@@ -318,7 +336,7 @@ def send_candidate_alerts(
         and item.get("security_checked") is True
         and item.get("security_complete") is True
         and item.get("security_fresh") is True
-        and _candidate_within_recommendation_age(item)
+        and _candidate_within_recommendation_age(item, report.get("generated_at"), clock())
         and _candidate_has_complete_wallet_evidence(item)
     ]
     if not candidates:
@@ -359,6 +377,13 @@ def send_candidate_alerts(
                 "sent": sent_tokens,
                 "messages_sent": sent_messages,
                 "message": f"停止发送后续候选提醒：{freshness_reason}",
+            }
+        if not _candidate_within_recommendation_age(item, report.get("generated_at"), clock()):
+            return {
+                "status": "age_limit_reached",
+                "sent": sent_tokens,
+                "messages_sent": sent_messages,
+                "message": "停止发送后续候选提醒：候选在排队期间已超过12小时推荐上限",
             }
         chain = str(item.get("chain") or "unknown").lower()
         address = str(item.get("token_address") or "").strip()
