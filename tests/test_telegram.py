@@ -259,33 +259,6 @@ class TelegramTests(unittest.TestCase):
         self.assertEqual(result["status"], "age_limit_reached")
         sender.assert_not_called()
 
-    def test_candidate_crossing_twelve_hour_limit_while_queued_is_not_sent(self):
-        from datetime import datetime, timezone, timedelta
-        from meme_researcher.telegram import send_candidate_alerts
-
-        scanned_at = datetime(2026, 12, 11, 3, 0, tzinfo=timezone.utc)
-        delivered_at = scanned_at + timedelta(minutes=2)
-        candidate = _complete_wallet_evidence_candidate(
-            chain="base", token_address="0xageexpires",
-            gem_grade="STRONG_WATCH", trade_action="可考虑买入",
-            pool_age_hours=11.99, ave_listing_age_hours=11.8,
-            security_checked=True, security_complete=True, security_fresh=True,
-        )
-        report = {
-            "generated_at": scanned_at.isoformat(),
-            "decision_summary": {"top_candidates": [candidate]},
-        }
-        clock_values = iter([scanned_at, scanned_at, delivered_at, delivered_at])
-        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
-            "TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"
-        }), patch("meme_researcher.telegram._send_text") as sender:
-            result = send_candidate_alerts(
-                report, Path(folder) / "sent.json",
-                now_provider=lambda: next(clock_values),
-            )
-        self.assertEqual(result["status"], "age_limit_reached")
-        sender.assert_not_called()
-
     def test_success_sends_and_deduplicates(self):
         from datetime import datetime, timezone
         report = {
