@@ -21,6 +21,31 @@ class PipelineTests(unittest.TestCase):
             "outside_twelve_hour_recommendation_window",
         )
 
+    def test_wallet_flow_scheduler_includes_fresh_rolling_evidence_through_twelve_hours(self):
+        from meme_researcher.pipeline import _wallet_flow_pool_ineligibility
+        from meme_researcher.wallet_flow import select_wallet_flow_targets, select_wallet_flow_scan_targets
+
+        rows = [
+            {
+                "chain": "solana", "token_address": f"MintAge{age}",
+                "pair_address": f"PoolAge{age}", "pool_created_at_unix": 1000,
+                "pool_age_hours": age, "liquidity_usd": 50000,
+                "volume_24h_usd": 10000, "buyers_5m": 5,
+            }
+            for age in (0.1, 2.01, 6.0, 12.0, 12.01)
+        ]
+        eligible = [row for row in rows if _wallet_flow_pool_ineligibility(row) is None]
+        selected_by_lens = select_wallet_flow_targets(eligible, limit=len(eligible))
+        selected, deferred = select_wallet_flow_scan_targets(
+            {"solana": selected_by_lens}, request_limit=4, scan_slot=0
+        )
+        self.assertEqual(
+            {row["pool_age_hours"] for row in eligible},
+            {0.1, 2.01, 6.0, 12.0},
+        )
+        self.assertEqual({row["pool_age_hours"] for row in selected}, {0.1, 2.01, 6.0, 12.0})
+        self.assertEqual(deferred, [])
+
     def test_followup_market_row_uses_exact_tracked_pool(self):
         from meme_researcher.pipeline import _find_current_pool_row
         rows = [
