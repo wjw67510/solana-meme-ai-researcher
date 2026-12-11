@@ -113,7 +113,7 @@ class PipelineTests(unittest.TestCase):
         watch = build_supply_scarcity_watchlist(rows)
         self.assertEqual(len(watch), 1)
         self.assertEqual(watch[0]["token_address"], "MintA")
-        self.assertIn("仍须通过", watch[0]["watch_status"])
+        self.assertIn("仍须独立安全和买盘核验", watch[0]["watch_status"])
     def test_ave_supply_observations_stay_separate_from_pool_metrics(self):
         from meme_researcher.pipeline import merge_ave_market_fields, build_ave_only_radar_candidate
         merged = merge_ave_market_fields({"sources": ["DexScreener"]}, {
