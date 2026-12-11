@@ -218,6 +218,10 @@ jobs:
           fi
           if [ -f data/recommendation_followup_alerts.json ]; then git add data/recommendation_followup_alerts.json; fi
           if [ -f data/flap_launch_seen.json ]; then git add data/flap_launch_seen.json; fi
+          # Persist launch-event cursors for every active chain; otherwise these
+          # tracked files remain dirty and make the subsequent rebase fail.
+          if [ -f data/solana_launch_events.json ]; then git add data/solana_launch_events.json; fi
+          if [ -f data/zora_launch_events.json ]; then git add data/zora_launch_events.json; fi
           if [ -f data/solana_launch_events.json ]; then git add data/solana_launch_events.json; fi
           if [ -f data/zora_launch_events.json ]; then git add data/zora_launch_events.json; fi
           if [ -f data/fourmeme_launch_events.json ]; then git add data/fourmeme_launch_events.json; fi
