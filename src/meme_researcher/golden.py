@@ -24,6 +24,17 @@ def _num(value: Any) -> float | None:
         return None
 
 
+def _observed_metric(value: Any) -> float | None:
+    """Accept explicit zero for an existing series so pool drains remain measurable."""
+    if isinstance(value, bool) or value in (None, ""):
+        return None
+    try:
+        number = float(value)
+        return number if math.isfinite(number) and number >= 0 else None
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 def _dt(value: Any) -> datetime | None:
     if not isinstance(value, str) or not value.strip():
         return None
@@ -139,12 +150,13 @@ def update_golden_tracker(
         tokens = {}
     tokens = {key: value for key, value in tokens.items() if isinstance(key, str) and isinstance(value, dict)}
 
-    # Purge legacy placeholder valuations before they can keep inflating the
-    # golden board. Such rows are re-created only after a valid later observation.
-    for key, saved_row in list(tokens.items()):
+    # Keep legacy placeholder records for auditability, but quarantine them
+    # from performance rankings. A later valid baseline starts a new epoch.
+    for saved_row in tokens.values():
         saved_initial = _num(saved_row.get("initial_market_cap_usd"))
         if saved_initial is None or saved_initial < MIN_TRACKABLE_VALUATION_USD:
-            tokens.pop(key, None)
+            saved_row["baseline_status"] = "quarantined_placeholder_baseline"
+            saved_row["eligible_for_golden_ranking"] = False
 
     # Reconcile stored timing against immutable first_seen_at. A pool discovered
     # later than the first observation cannot be presented as that token's
@@ -183,35 +195,49 @@ def update_golden_tracker(
         if chain not in ("solana", "bsc", "base", "ethereum") or not address:
             continue
 
-        metric = _num(item.get("market_cap_usd"))
-        metric_name = "market_cap"
-        if metric is None or metric < MIN_TRACKABLE_VALUATION_USD:
-            metric = _num(item.get("fdv_usd"))
-            metric_name = "fdv_proxy"
-        if metric is None or metric < MIN_TRACKABLE_VALUATION_USD:
-            continue
-
         key = f"{chain}:{normalize_chain_address(chain, address)}"
         if key in processed:
             continue
         processed.add(key)
         row = tokens.get(key)
+        archived_epochs = []
+
         if row is not None:
             first_seen_existing = _dt(row.get("first_seen_at"))
             last_seen_existing = _dt(row.get("last_seen_at")) if row.get("last_seen_at") else first_seen_existing
             initial_existing = _num(row.get("initial_market_cap_usd"))
             observations_existing = row.get("observations", 0)
-            if (
-                first_seen_existing is None or last_seen_existing is None or initial_existing is None
-                or isinstance(observations_existing, bool)
-                or not isinstance(observations_existing, int) or observations_existing < 0
-            ):
-                # Discard a corrupted row and restart its history from this valid observation.
-                tokens.pop(key, None)
-                row = None
-            elif now < last_seen_existing:
+            valid_existing = (
+                first_seen_existing is not None and last_seen_existing is not None
+                and initial_existing is not None
+                and isinstance(observations_existing, int)
+                and not isinstance(observations_existing, bool)
+                and observations_existing >= 0
+                and row.get("metric") in {"market_cap", "fdv_proxy"}
+            )
+            if valid_existing and now < last_seen_existing:
                 continue
+            if not valid_existing or initial_existing < MIN_TRACKABLE_VALUATION_USD:
+                # Preserve the prior epoch instead of deleting historical evidence.
+                prior = row.get("previous_epochs")
+                if isinstance(prior, list):
+                    archived_epochs.extend(x for x in prior if isinstance(x, dict))
+                archived = dict(row)
+                archived.pop("previous_epochs", None)
+                archived_epochs.append(archived)
+                row = None
+
         if row is None:
+            market_cap = _num(item.get("market_cap_usd"))
+            fdv_proxy = _num(item.get("fdv_usd"))
+            if market_cap is not None and market_cap >= MIN_TRACKABLE_VALUATION_USD:
+                metric, metric_name = market_cap, "market_cap"
+            elif fdv_proxy is not None and fdv_proxy >= MIN_TRACKABLE_VALUATION_USD:
+                metric, metric_name = fdv_proxy, "fdv_proxy"
+            else:
+                # Retain quarantined legacy history until a trustworthy new
+                # baseline is available; never invent a replacement denominator.
+                continue
             row = {
                 "chain": chain,
                 "address": address,
@@ -223,11 +249,24 @@ def update_golden_tracker(
                 "peak_market_cap_usd": metric,
                 "peak_at": now.isoformat(),
                 "metric": metric_name,
+                "baseline_status": "valid",
+                "eligible_for_golden_ranking": True,
                 "observations": 0,
                 "forward_checkpoints": {},
             }
+            if archived_epochs:
+                row["previous_epochs"] = archived_epochs
             tokens[key] = row
             new_count += 1
+        else:
+            # Once a series is established, keep its valuation basis fixed.
+            # Include explicit zero/low observations so crashes and pool drains
+            # are not hidden by a stale prior price or a switch to FDV.
+            metric_name = row.get("metric")
+            metric_field = "market_cap_usd" if metric_name == "market_cap" else "fdv_usd"
+            metric = _observed_metric(item.get(metric_field))
+            if metric is None:
+                continue
 
         # Enrich old records only when the source proves the pool existed
         # by the immutable first_seen_at timestamp.
@@ -298,7 +337,8 @@ def update_golden_tracker(
     cutoff = now - timedelta(hours=24)
     cohort = [
         row for row in tokens.values()
-        if (first_seen := _dt(row.get("first_seen_at"))) is not None and first_seen <= now and first_seen >= cutoff
+        if row.get("eligible_for_golden_ranking") is not False
+        and (first_seen := _dt(row.get("first_seen_at"))) is not None and first_seen <= now and first_seen >= cutoff
     ]
     observed = [
         row for row in cohort
@@ -352,8 +392,8 @@ def update_golden_tracker(
         "forward_performance_24h_cohort": _forward_summary(cohort, now),
         "forward_performance_by_chain": by_chain,
         "note": (
-            f"仅追踪不低于USD {MIN_TRACKABLE_VALUATION_USD:,.0f}的市值/FDV代理，过滤占位值；"
-            "无市值时使用FDV代理并单独标记；包含失败样本。"
+            f"仅以不低于USD {MIN_TRACKABLE_VALUATION_USD:,.0f}的初始市值/FDV代理建立基准；"
+            "已建立序列继续记录同口径低价/零值快照，旧占位基准保留但不进入排名。"
             "1h/6h/24h表现取达到对应时长后的首个快照，不回填未来数据、不删除下跌样本。"
         ),
     }
