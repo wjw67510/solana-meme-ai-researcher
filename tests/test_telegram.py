@@ -180,20 +180,26 @@ class TelegramTests(unittest.TestCase):
             },
         }
         rejected.extend([wallet_gate_passed_but_coverage_unattested, wallet_gate_missing])
+        from datetime import datetime, timezone
         with tempfile.TemporaryDirectory() as folder:
             env = {"TELEGRAM_BOT_TOKEN": "x", "TELEGRAM_CHAT_ID": "1"}
+            report = {"generated_at": datetime.now(timezone.utc).isoformat(),
+                      "decision_summary": {"top_candidates": rejected}}
             with patch.dict(os.environ, env):
                 with patch("meme_researcher.telegram.urlopen") as mocked:
-                    result = send_candidate_alerts({"decision_summary": {"top_candidates": rejected}}, Path(folder) / "sent.json")
+                    result = send_candidate_alerts(report, Path(folder) / "sent.json")
             self.assertEqual(result["status"], "no_strict_golden_candidates")
             self.assertEqual(result["rejected_non_strict_count"], 5)
             mocked.assert_not_called()
 
     def test_no_candidates_does_not_send(self):
+        from datetime import datetime, timezone
         with tempfile.TemporaryDirectory() as folder:
             env = {"TELEGRAM_BOT_TOKEN": "x", "TELEGRAM_CHAT_ID": "1"}
+            report = {"generated_at": datetime.now(timezone.utc).isoformat(),
+                      "decision_summary": {"top_candidates": []}}
             with patch.dict(os.environ, env):
-                result = send_candidate_alerts({"decision_summary": {"top_candidates": []}}, Path(folder) / "sent.json")
+                result = send_candidate_alerts(report, Path(folder) / "sent.json")
         self.assertEqual(result["status"], "no_candidates")
 
 
@@ -221,7 +227,7 @@ class TelegramTests(unittest.TestCase):
                 "ave_risk_flags": [],
                 "volume_24h_usd": 80000, "buys_24h": 20, "sells_24h": 10,
                 "gem_score": 82, "gem_grade": "STRONG_WATCH",
-                "trade_action": "可考虑买入", "security_checked": True,
+                "trade_action": "可考虑买入", "pool_age_hours": 1.0, "security_checked": True,
                 "security_complete": True, "security_fresh": True,
                 "wallet_quality_gate": {
                     "passed": True, "evidence_complete": True,
