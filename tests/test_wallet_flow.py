@@ -688,7 +688,7 @@ class WalletFlowSamplingTests(unittest.TestCase):
                     select_wallet_flow_targets([], limit=invalid)
 
 
-    def test_three_requested_discovery_sources_get_first_wallet_flow_budget(self):
+    def test_selected_discovery_sources_get_first_wallet_flow_budget(self):
         from meme_researcher.wallet_flow import select_wallet_flow_targets, select_wallet_flow_scan_targets
         rows = [
             {"chain": "solana", "token_address": "deep", "liquidity_usd": 900000,
