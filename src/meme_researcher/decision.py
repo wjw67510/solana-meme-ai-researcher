@@ -23,6 +23,19 @@ def _finite_number(value: Any) -> float | None:
     return number if math.isfinite(number) else None
 
 
+MAX_RECOMMENDATION_AGE_HOURS = 12.0
+
+
+def _verified_candidate_age_hours(x: dict[str, Any]) -> float | None:
+    """Use the oldest provider-reported age so a newer pool cannot disguise an older token."""
+    ages = []
+    for key in ("pool_age_hours", "ave_listing_age_hours"):
+        value = _finite_number(x.get(key))
+        if value is not None and value >= 0:
+            ages.append(value)
+    return max(ages) if ages else None
+
+
 def _invalid_numeric_observations(x: dict[str, Any]) -> list[str]:
     """Hard-block malformed or impossible supplied market metrics from recommendation."""
     blockers: list[str] = []
@@ -408,8 +421,8 @@ def _early_wallet_entry_signal(wallet_flow: Any, use_rolling: bool = False) -> d
 
 def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     """Prioritize early 0–2h pools using first verified wallet flow, while retaining strict safety gates."""
-    age_raw = x.get("pool_age_hours")
-    age = _finite_number(age_raw)
+    # Use both pool age and token listing age; the older verified age wins.
+    age = _verified_candidate_age_hours(x)
     liq, vol = _num(x.get("liquidity_usd")), _num(x.get("volume_24h_usd"))
     buys, sells = _num(x.get("buys_24h")), _num(x.get("sells_24h"))
     change = abs(_num(x.get("price_change_24h_pct") or x.get("ave_price_change_24h_pct")))
@@ -455,8 +468,11 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     elif age <= 2:
         reasons.append(f"真实交易池年龄约{age:.2f}小时，使用当前滚动钱包成交进行早期发现")
         points += 20 if age <= 0.5 else 16 if age <= 1 else 12
+    elif age <= MAX_RECOMMENDATION_AGE_HOURS:
+        reasons.append(f"已验证代币/交易池年龄约{age:.2f}小时，仍在12小时推荐窗口内；执行完整安全与当前买盘复核")
+        points += 8
     else:
-        objections.append(f"交易池已创建{age:.1f}小时，超过2小时早期推荐窗口")
+        objections.append(f"已验证代币/交易池年龄约{age:.1f}小时，超过12小时硬性推荐上限")
 
     if liq >= 100000:
         reasons.append(f"流动性约USD {liq:,.0f}")
