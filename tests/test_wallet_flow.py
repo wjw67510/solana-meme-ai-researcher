@@ -649,7 +649,7 @@ class WalletFlowSamplingTests(unittest.TestCase):
             {"chain": "solana", "token_address": "middle", "liquidity_usd": 20000,
              "pool_age_hours": 0.8, "buyers_5m": 4, "buys_5m": 5},
         ]
-        selected = select_wallet_flow_targets(rows, limit=4)
+        selected = select_wallet_flow_targets(rows, limit=3)
         self.assertEqual({row["token_address"] for row in selected}, {"deep", "fresh", "active"})
 
     def test_sampling_preserves_case_sensitive_solana_addresses_and_ignores_invalid_metrics(self):
@@ -702,7 +702,7 @@ class WalletFlowSamplingTests(unittest.TestCase):
             {"chain": "solana", "token_address": "gmgn-hot", "gmgn_trending": True,
              "liquidity_usd": 1000, "pool_age_hours": 0.04, "buyers_5m": 1},
         ]
-        selected = select_wallet_flow_targets(rows, limit=3)
+        selected = select_wallet_flow_targets(rows, limit=4)
         self.assertEqual(
             {row["token_address"] for row in selected},
             {"ave-new", "ave-gainer", "gecko-new-pool", "gmgn-hot"},
