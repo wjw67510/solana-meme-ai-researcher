@@ -1780,11 +1780,27 @@ class CrossSourceActivityLaneRegressionTests(unittest.TestCase):
         }
         self.assertIn("缺失", _homepage_activity_gate(row, 0.2))
 
+    def test_early_launch_uses_verified_five_minute_activity_without_24h_history(self):
+        from meme_researcher.telegram import _homepage_activity_gate
+        row = {
+            "holders": 25, "liquidity_usd": 12000,
+            "volume_5m_usd": 12000, "buyers_5m": 20,
+        }
+        self.assertIsNone(_homepage_activity_gate(row, 0.2))
+
+    def test_early_launch_still_rejects_a_known_zero_transaction_counter(self):
+        from meme_researcher.telegram import _homepage_activity_gate
+        row = {
+            "tx_count_24h": 0, "holders": 25, "liquidity_usd": 12000,
+            "volume_5m_usd": 12000, "buyers_5m": 20,
+        }
+        self.assertIn("交易笔数为0", _homepage_activity_gate(row, 0.2))
+
     def test_gmgn_real_field_names_are_normalized_for_observation_gate(self):
         from meme_researcher.telegram import _homepage_activity_gate
         row = {
             "tx_count_24h": 80, "gmgn_holder_count": 25, "gmgn_liquidity": 12000,
-            "volume_24h_usd": 30000, "gmgn_volume_5m": 8000,
+            "gmgn_volume_5m": 8000,
         }
         self.assertIsNone(_homepage_activity_gate(row, 2.0))
 
