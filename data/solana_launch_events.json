@@ -42689,9 +42689,39 @@
       "timestamp": 1797097317,
       "discovered_at": 1797097332,
       "verification_status": "awaiting_market_and_security_checks"
+    },
+    "Meteora DBC（具体发行品牌未确认）:A7LZXt85MndETjwaZG5L8AcEBioRboMhyj7Un4Xzc4ZN": {
+      "chain": "solana",
+      "launchpad": "Meteora DBC（具体发行品牌未确认）",
+      "token_address": "A7LZXt85MndETjwaZG5L8AcEBioRboMhyj7Un4Xzc4ZN",
+      "signature": "2omV6cqDfVXB8fQ6ot6hpUbY1kGQjKRinWAko6nqgiNMmndLoafKPxp5GsjCptPRvtGtDttMLcixp8XBmYe8sUYK",
+      "slot": 480694070,
+      "timestamp": 1797097548,
+      "discovered_at": 1797097549,
+      "verification_status": "awaiting_market_and_security_checks"
+    },
+    "Meteora DBC（具体发行品牌未确认）:J8wCsYMmvfjiQFq2S5asvGC4gpdWzdvd8JiFPaiA4etc": {
+      "chain": "solana",
+      "launchpad": "Meteora DBC（具体发行品牌未确认）",
+      "token_address": "J8wCsYMmvfjiQFq2S5asvGC4gpdWzdvd8JiFPaiA4etc",
+      "signature": "3G9JpyuVmiMpTqy1wmeJAPn54MRh4hLLfkBQEqmMGEJUXggqejzy2cBDetFR1wY6f8r1MpbSBHZabwj4YoGK4jAR",
+      "slot": 480694086,
+      "timestamp": 1797097552,
+      "discovered_at": 1797097553,
+      "verification_status": "awaiting_market_and_security_checks"
+    },
+    "Meteora DBC（具体发行品牌未确认）:DkZYqHRNCcPd2eSF11VtjU1xa2BTgiKuLcMxzTzFjtb1": {
+      "chain": "solana",
+      "launchpad": "Meteora DBC（具体发行品牌未确认）",
+      "token_address": "DkZYqHRNCcPd2eSF11VtjU1xa2BTgiKuLcMxzTzFjtb1",
+      "signature": "5zbeNreoLJuqaAb9bavRUqWEW1kwRPAbW7J2E8TqSWedZ3pmffrzuvc6QeSA8cSqptqBg4VnNk72zaeNgaVjsMLt",
+      "slot": 480694095,
+      "timestamp": 1797097554,
+      "discovered_at": 1797097554,
+      "verification_status": "awaiting_market_and_security_checks"
     }
   },
-  "updated_at": 1797097332,
+  "updated_at": 1797097569,
   "last_gap_replay_at": 1797097304,
   "gap_replay": {
     "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P": {
@@ -42739,13 +42769,19 @@
       "retry_pending": true
     }
   },
-  "pending_launch_signatures": {},
+  "pending_launch_signatures": {
+    "LanMV9sAd7wArD4vJFi2qDdfnVhFxYSUg6eADduJ3uj": [
+      "qPRFcUmCTEs1EfgnSFeXi74N4D3sRUNf15PsfAu6sEsip68FAPZYbwB1owUXfhMj8mbdeLQdoS5aW22RCkfkkKh"
+    ]
+  },
   "pending_launch_retry": {
     "queued_before": 0,
     "attempted": 0,
     "failed": 0,
     "remaining": 0,
-    "remaining_by_program": {},
+    "remaining_by_program": {
+      "LanMV9sAd7wArD4vJFi2qDdfnVhFxYSUg6eADduJ3uj": 1
+    },
     "unrecognized_programs": [],
     "new_launch_tokens": 0
   }
