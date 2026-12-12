@@ -1760,8 +1760,8 @@ def send_cross_source_candidate_alerts(
             if math.isfinite(value) and value >= 0:
                 known_ages.append(value)
         age = max(known_ages) if known_ages else None
-        if age is not None and age > 12:
-            continue
+        # Homepage observation is not a new-token recommendation: retain older
+        # listings as clearly labelled context instead of silently dropping them.
         sources = row.get("sources") if isinstance(row.get("sources"), list) else []
         try:
             source_count = int(row.get("source_count")) if row.get("source_count") is not None else len(set(str(x) for x in sources if x))
@@ -1777,14 +1777,25 @@ def send_cross_source_candidate_alerts(
         multi_source = source_count >= 2 or ave_matched or gecko_trending or gmgn_trending
         if age is None and not (ave_matched or ave_board_match or binance_board_match or multi_source):
             continue
-        if not (multi_source or ave_board_match or binance_board_match or watch_grade):
+        homepage_listed = bool(ave_board_match or binance_board_match or row.get("gmgn_trending") is True or row.get("coinwings_homepage_listed") is True or row.get("coinwings_homepage") is True or row.get("coinwings_homepage_boards"))
+        if not (homepage_listed or multi_source or watch_grade):
             continue
         if row.get("gem_grade") == "STRONG_WATCH" and row.get("trade_action") == "可考虑买入":
             continue
         key = f"{chain}:{normalize_chain_address(chain, address)}"
-        if key in state:
+        stage = "security_verified" if row.get("security_checked") is True and row.get("security_complete") is True and row.get("security_fresh") is True else ("market_enriched" if rank_number(row.get("price_usd")) > 0 and rank_number(row.get("liquidity_usd")) > 0 else "observed")
+        stage_rank = {"observed": 1, "market_enriched": 2, "security_verified": 3}
+        previous = state.get(key)
+        if isinstance(previous, dict):
+            previous_stage = str(previous.get("alert_stage") or "observed")
+            if stage_rank.get(stage, 0) <= stage_rank.get(previous_stage, 0):
+                continue
+        elif key in state:
             continue
         item = dict(row)
+        item["_alert_stage"] = stage
+        item["_alert_stage_label"] = {"observed": "首页观察（数据未补全）", "market_enriched": "数据补全中（已有行情/流动性）", "security_verified": "安全数据完整（仍非自动买入）"}[stage]
+        item["_homepage_listed"] = homepage_listed
         item["_discovery_age_hours"] = age
         item["_discovery_age_label"] = f"{age * 60:.1f} 分钟" if age is not None else "未知（平台/交叉候选，不能当作新池）"
         item["_multi_source_candidate"] = multi_source
@@ -1832,7 +1843,7 @@ def send_cross_source_candidate_alerts(
         ]
         if row.get("gmgn_trending") is True and "GMGN 5分钟热榜" not in source_names:
             source_names.append("GMGN 5分钟热榜")
-        if binance_board_match and "Binance Web3" not in source_names:
+        if (bool(row.get("binance_web3_boards")) or row.get("binance_web3_trending") is True) and "Binance Web3" not in source_names:
             source_names.append("Binance Web3")
         if homepage_boards:
             source_names.extend(f"AVE首页:{board}" for board in homepage_boards if f"AVE首页:{board}" not in source_names)
@@ -1846,7 +1857,8 @@ def send_cross_source_candidate_alerts(
             + [str(x) for x in ((row.get("wallet_quality_gate") or {}).get("blockers") or []) if x]
         ))
         message = "\n".join([
-            "🟡 早期候选推荐｜多源交叉发现优先",
+            ("🟡 首页上榜观察｜已超过12小时，不属于早期新发现" if row.get("_discovery_age_hours") is not None and row.get("_discovery_age_hours") > 12 else "🟡 首页哨兵观察｜发现即登记，非买入信号"),
+            f"提醒阶段：{row.get('_alert_stage_label', '首页观察')}",
             f"【{chain.upper()}】" + "$" + f"{escape(str(row.get('token_symbol') or '未知'))}｜{escape(str(row.get('token_name') or '未命名'))}",
             f"发现依据：{cross_status}",
             f"首页榜单：{'、'.join(homepage_boards) if homepage_boards else ('GMGN 5分钟热榜' if row.get('gmgn_trending') is True else '未返回具体榜单名称')}",
@@ -1870,7 +1882,7 @@ def send_cross_source_candidate_alerts(
         if result.get("status") != "sent":
             failures += 1
             continue
-        state[key] = {"sent_at": now.isoformat(), "alert_type": "cross_source_candidate"}
+        state[key] = {"sent_at": now.isoformat(), "alert_type": "homepage_observation", "alert_stage": row.get("_alert_stage", "observed")}
         sent += 1
         try:
             _atomic_write_json(state_path, state)
