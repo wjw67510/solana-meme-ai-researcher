@@ -94,6 +94,7 @@ for attempt in 1 2 3; do
     git add -- "$state_file"
     if git diff --cached --quiet; then
       echo "Remote already contains all merged workflow state"
+      dispatch_solana_continuation
       exit 0
     fi
     git commit -m "$commit_message (merge concurrent state)"
