@@ -1101,6 +1101,42 @@ class RadarActivityAlertTests(unittest.TestCase):
         self.assertIn("交易池年龄：4.8 分钟", calls[0])
         self.assertEqual(calls[1], "0xearly")
 
+    def test_radar_requires_more_than_ten_buyers_unless_sol_buy_amount_is_at_least_five(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from meme_researcher.telegram import send_radar_activity_alerts
+
+        base = {
+            "chain": "base", "token_address": "0xthreshold", "token_symbol": "GATE",
+            "pool_age_hours": 0.8, "token_age_hours": 0.8, "liquidity_usd": 12000,
+            "buyers_5m": 10, "buys_5m": 12, "sells_5m": 3,
+        }
+        env = {"TELEGRAM_BOT_TOKEN": "test", "TELEGRAM_CHAT_ID": "chat"}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
+            with patch("meme_researcher.telegram._send_text") as sender:
+                rejected = send_radar_activity_alerts([base], Path(folder) / "under.json")
+            self.assertEqual(rejected["status"], "no_new_signal")
+            sender.assert_not_called()
+            with patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as sender:
+                accepted = send_radar_activity_alerts([{**base, "token_address": "0xthreshold11", "buyers_5m": 11}], Path(folder) / "over.json")
+            self.assertEqual(accepted["status"], "sent")
+            self.assertEqual(sender.call_count, 2)
+
+        solana_row = {
+            "chain": "solana", "token_address": "MintFiveSol", "token_symbol": "FIVESOL",
+            "pool_age_hours": 0.8, "token_age_hours": 0.8, "liquidity_usd": 12000,
+            "wallet_flow": {"rolling_windows": {"5m": {
+                "independent_buyers": 3, "buy_transactions": 4, "sell_transactions": 1,
+                "buy_amount_sol": 5.0,
+            }}},
+        }
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
+            with patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as sender:
+                accepted_by_amount = send_radar_activity_alerts([solana_row], Path(folder) / "five-sol.json")
+        self.assertEqual(accepted_by_amount["status"], "sent")
+        self.assertEqual(sender.call_count, 2)
+
     def test_first_minutes_radar_rejects_weak_buy_side(self):
         import tempfile
         from pathlib import Path
@@ -1668,7 +1704,7 @@ class EarlyAnomalyObservationTests(unittest.TestCase):
         message = sender.call_args.args[2]
         self.assertIn("早期异动·数据待核", message)
         self.assertIn("数据待核，禁止视为买入", message)
-        self.assertIn("2547", message)
+        self.assertIn("2,547", message)
         self.assertIn("$2.18M", message)
         self.assertIn("LP Locked 未知", message)
         self.assertIn("9h3RGJuV4reMdpWmohhR3A2voNhCJjcQc6Qi9sTUpump", message)
