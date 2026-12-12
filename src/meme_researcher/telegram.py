@@ -1940,12 +1940,12 @@ def send_cross_source_candidate_alerts(
         )
         if dead_reason or audit_critical:
             headline = "🚨 高风险/极低活跃｜不推荐"
+        elif score_value is not None and score_value <= 0 or row.get("trade_action") in {"不买", "NO_RECOMMENDATION"}:
+            headline = "🚨 研究结论不推荐｜仅保留来源记录"
         elif row.get("_discovery_age_hours") is not None and row.get("_discovery_age_hours") > 12:
             headline = "🟡 首页上榜观察｜已超过12小时，不属于早期新发现"
         elif score_value is None:
             headline = "🟡 首页观察线索｜研究分未计算"
-        elif score_value <= 0 or row.get("trade_action") in {"不买", "NO_RECOMMENDATION"}:
-            headline = "🚨 研究结论不推荐｜仅保留来源记录"
         elif score_value > 40 and not risks and _homepage_security_fresh(row, now):
             headline = "🟢 早期观察候选｜非买入信号"
         else:
