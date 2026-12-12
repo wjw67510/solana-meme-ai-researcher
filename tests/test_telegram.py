@@ -701,8 +701,8 @@ class NoRecommendationDigestTests(unittest.TestCase):
     def test_cross_source_candidate_rejects_old_or_unmatched_single_source(self):
         from meme_researcher.telegram import send_cross_source_candidate_alerts
         rows = [
-            {"chain": "solana", "token_address": "OLD", "token_age_hours": 4,
-             "pool_age_hours": 1, "source_count": 3, "gem_grade": "WATCH"},
+            {"chain": "solana", "token_address": "OLD", "token_age_hours": 13,
+             "pool_age_hours": 13, "source_count": 3, "gem_grade": "WATCH"},
             {"chain": "base", "token_address": "SOLO", "token_age_hours": 0.5,
              "pool_age_hours": 0.4, "source_count": 1, "sources": ["DexScreener"],
              "gem_grade": "NO_RECOMMENDATION"},
