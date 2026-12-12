@@ -138,6 +138,22 @@ class TelegramTests(unittest.TestCase):
         self.assertEqual(result["blocked_dead_pool"], 1)
         sender.assert_not_called()
 
+    def test_dead_pool_alias_metrics_are_suppressed_even_when_cross_listed(self):
+        from meme_researcher.telegram import send_cross_source_candidate_alerts
+        row = {
+            "chain": "solana", "token_address": "MintDeadAlias", "token_symbol": "CV13",
+            "binance_web3_boards": ["meme_rush_new"], "sources": ["Bags", "GeckoTerminal"],
+            "holder_count": 2, "tx_count": 1, "volume_usd_24h": 0.666,
+            "liquidityUsd": 100,
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            with patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "token", "TELEGRAM_CHAT_ID": "chat"}):
+                with patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as sender:
+                    result = send_cross_source_candidate_alerts([row], Path(folder) / "home.json")
+        self.assertEqual(result["sent"], 0)
+        self.assertEqual(result["blocked_dead_pool"], 1)
+        sender.assert_not_called()
+
     def test_binance_board_is_not_mislabelled_as_ave_homepage(self):
         from meme_researcher.telegram import send_cross_source_candidate_alerts
         row = {
