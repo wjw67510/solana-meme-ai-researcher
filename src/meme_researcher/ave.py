@@ -111,85 +111,89 @@ def _token_supply_observations(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def discover_market_tokens(limit_per_chain: int = 50) -> tuple[list[dict[str, Any]], list[str]]:
-    """Sweep AVE's documented discovery/ranking boards; deduplicate by chain + address."""
+    """Sweep AVE production ranking boards and per-chain trending tokens.
+
+    Production v2 documents rank topics (hot, meme, new and gainer) plus the
+    independent /tokens/trending?chain=... endpoint. Failures are isolated by board.
+    """
     errors: list[str] = []
     if not os.getenv("AVE_API_KEY", "").strip():
         return [], ["AVE 未连接：缺少 AVE_API_KEY"]
 
-    # User-selected AVE discovery lenses only: New and Gainer.
-    # GeckoTerminal's new-pools feed is the third discovery source in the pipeline.
-    topics = ("new", "gainer")
     merged: dict[tuple[str, str], dict[str, Any]] = {}
-    for topic in topics:
+    boards: list[tuple[str, list[dict[str, Any]], str | None]] = []
+    for topic in ("hot", "meme", "new", "gainer"):
         try:
             rows = _items(_request("/ranks", {"topic": topic, "limit": min(300, limit_per_chain * 4)}))
+            boards.append((topic, rows, None))
         except (AveAPIError, HTTPError, URLError, TimeoutError, ValueError) as exc:
             errors.append(f"AVE {topic} 榜单获取失败：{type(exc).__name__}: {exc}")
-            continue
+
+    # Dedicated trending endpoint is chain-scoped and independent from rank topics.
+    for chain in ("solana", "bsc", "base", "eth"):
+        normalized_chain = "ethereum" if chain == "eth" else chain
+        try:
+            rows = _items(_request("/tokens/trending", {
+                "chain": chain, "current_page": 0, "page_size": min(50, max(1, limit_per_chain)),
+            }))
+            boards.append((f"trending:{normalized_chain}", rows, normalized_chain))
+        except (AveAPIError, HTTPError, URLError, TimeoutError, ValueError) as exc:
+            errors.append(f"AVE {normalized_chain} Trending 获取失败：{type(exc).__name__}: {exc}")
+
+    for board, rows, forced_chain in boards:
         counts = {"solana": 0, "bsc": 0, "base": 0, "ethereum": 0}
         for row in rows:
-            chain = str(row.get("chain") or row.get("chain_name") or "").lower()
+            chain = forced_chain or str(row.get("chain") or row.get("chain_name") or "").lower()
             if chain in {"bnb", "bnb chain", "binance-smart-chain", "binance_smart_chain"}:
                 chain = "bsc"
             elif chain in {"eth", "ethereum-mainnet"}:
                 chain = "ethereum"
-            elif chain in {"base-mainnet"}:
+            elif chain == "base-mainnet":
                 chain = "base"
-            if chain not in counts:
-                # Some chain-specific rank boards omit the chain field.
-                if topic in counts:
-                    chain = topic
-                else:
-                    continue
-            if counts[chain] >= limit_per_chain:
+            if chain not in counts or counts[chain] >= limit_per_chain:
                 continue
-            address = str(row.get("token") or row.get("address") or row.get("token_address") or "").strip()
+            address = str(row.get("target_token") or row.get("token") or row.get("address") or row.get("token_address") or row.get("target_token_address") or "").strip()
+            if not address:
+                address = str(row.get("token0_address") or "").strip()
             if not address:
                 continue
+
             key = (chain, normalize_chain_address(chain, address))
-            created = row.get("created_at") or row.get("launch_at")
-            raw_change_24h = (
-                row.get("token_price_change_24h")
-                if row.get("token_price_change_24h") is not None
-                else row.get("price_change_24h")
-            )
+            created = row.get("created_at") or row.get("launch_at") or row.get("createdAt")
+            raw_change_24h = row.get("token_price_change_24h") if row.get("token_price_change_24h") is not None else row.get("price_change_24h")
             change_24h_value = _strict_num(raw_change_24h)
             change_24h_invalid = raw_change_24h not in (None, "") and change_24h_value is None
             item = merged.get(key)
             if item is None:
                 item = {
-                    "chain": chain,
-                    "token_address": address,
-                    "token_name": row.get("name") or row.get("token_name") or "Unknown",
-                    "token_symbol": row.get("symbol") or "N/A",
-                    "price_usd": _strict_num(row.get("current_price_usd") if row.get("current_price_usd") is not None else row.get("price")),
-                    "liquidity_usd": _strict_num(row.get("main_pair_tvl") if row.get("main_pair_tvl") is not None else row.get("tvl")),
-                    "volume_24h_usd": _strict_num(row.get("token_tx_volume_usd_24h") if row.get("token_tx_volume_usd_24h") is not None else row.get("tx_volume_u_24h")),
+                    "chain": chain, "token_address": address,
+                    "token_name": row.get("name") or row.get("token_name") or row.get("target_token_name") or "Unknown",
+                    "token_symbol": row.get("symbol") or row.get("token_symbol") or row.get("target_token_symbol") or "N/A",
+                    "price_usd": _strict_num(row.get("current_price_usd") if row.get("current_price_usd") is not None else row.get("price_usd", row.get("price"))),
+                    "liquidity_usd": _strict_num(row.get("main_pair_tvl") if row.get("main_pair_tvl") is not None else row.get("tvl", row.get("liquidity_usd"))),
+                    "volume_24h_usd": _strict_num(row.get("token_tx_volume_usd_24h") if row.get("token_tx_volume_usd_24h") is not None else row.get("tx_volume_u_24h", row.get("volume_24h_usd"))),
                     "buys_24h": _strict_count(row.get("token_buy_tx_count_24h") if row.get("token_buy_tx_count_24h") is not None else row.get("buy_tx_count_24h")),
                     "sells_24h": _strict_count(row.get("token_sell_tx_count_24h") if row.get("token_sell_tx_count_24h") is not None else row.get("sell_tx_count_24h")),
                     "price_change_1h_pct": _strict_num(row.get("token_price_change_1h") if row.get("token_price_change_1h") is not None else row.get("price_change_1h")),
-                    "price_change_24h_pct": change_24h_value,
-                    "ave_price_change_24h_invalid": change_24h_invalid,
+                    "price_change_24h_pct": change_24h_value, "ave_price_change_24h_invalid": change_24h_invalid,
                     "fdv_usd": _strict_num(row.get("fdv")),
                     "market_cap_usd": _strict_num(row.get("market_cap") if row.get("market_cap") is not None else row.get("market_cap_usd")),
                     **_token_supply_observations(row),
-                    "pool_age_hours": None,  # AVE token listing time is not verified pool creation time
-                    "ave_listing_age_hours": _age_hours(created),
-                    "holders": _strict_count(row.get("holders")),
-                    "ave_created_at": created,
-                    "ave_source_topics": [],
-                    "research_score": 0,
-                    "risk_flags": [],
-                    "source": ["AVE"],
+                    "pool_age_hours": None, "ave_listing_age_hours": _age_hours(created),
+                    "holders": _strict_count(row.get("holders")), "ave_created_at": created,
+                    "ave_source_topics": [], "ave_discovery_boards": [],
+                    "research_score": 0, "risk_flags": [], "source": ["AVE"],
                     "url": f"https://pro.ave.ai/token/{address}-{chain}",
                 }
                 merged[key] = item
-            item["ave_source_topics"].append(topic)
-            # Keep the freshest non-empty board values without erasing known values.
+            if board not in item["ave_source_topics"]:
+                item["ave_source_topics"].append(board)
+            if board not in item["ave_discovery_boards"]:
+                item["ave_discovery_boards"].append(board)
             for field, value in (
-                ("price_usd", _strict_num(row.get("current_price_usd") if row.get("current_price_usd") is not None else row.get("price"))),
-                ("liquidity_usd", _strict_num(row.get("main_pair_tvl") if row.get("main_pair_tvl") is not None else row.get("tvl"))),
-                ("volume_24h_usd", _strict_num(row.get("token_tx_volume_usd_24h") if row.get("token_tx_volume_usd_24h") is not None else row.get("tx_volume_u_24h"))),
+                ("price_usd", _strict_num(row.get("current_price_usd") if row.get("current_price_usd") is not None else row.get("price_usd", row.get("price")))),
+                ("liquidity_usd", _strict_num(row.get("main_pair_tvl") if row.get("main_pair_tvl") is not None else row.get("tvl", row.get("liquidity_usd")))),
+                ("volume_24h_usd", _strict_num(row.get("token_tx_volume_usd_24h") if row.get("token_tx_volume_usd_24h") is not None else row.get("tx_volume_u_24h", row.get("volume_24h_usd")))),
                 ("price_change_24h_pct", change_24h_value),
                 ("market_cap_usd", _strict_num(row.get("market_cap") if row.get("market_cap") is not None else row.get("market_cap_usd"))),
             ):
@@ -197,11 +201,8 @@ def discover_market_tokens(limit_per_chain: int = 50) -> tuple[list[dict[str, An
                     item[field] = value
             if change_24h_invalid:
                 item["ave_price_change_24h_invalid"] = True
-            else:
-                item.setdefault("ave_price_change_24h_invalid", False)
             counts[chain] += 1
     return list(merged.values()), errors
-
 
 def discover_new_tokens(limit_per_chain: int = 50) -> tuple[list[dict[str, Any]], list[str]]:
     """Backward-compatible alias; discovery now sweeps all supported AVE boards."""
