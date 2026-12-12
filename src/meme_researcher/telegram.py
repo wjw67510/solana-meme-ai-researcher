@@ -1899,6 +1899,20 @@ def send_cross_source_candidate_alerts(
     sent = 0
     failures = 0
     for key, row in batch:
+        # Revalidate security freshness immediately before delivery. If the
+        # 15-minute evidence window expired while queued, downgrade the stage
+        # rather than consuming a stale security_verified checkpoint.
+        delivery_now = datetime.now(timezone.utc)
+        stage = str(row.get("_alert_stage") or "observed")
+        if stage == "security_verified" and not _homepage_security_fresh(row, delivery_now):
+            stage = "market_enriched" if rank_number(row.get("price_usd")) > 0 and rank_number(row.get("liquidity_usd")) > 0 else "observed"
+            previous = state.get(key)
+            previous_stage = str(previous.get("alert_stage") or "observed") if isinstance(previous, dict) else ("observed" if previous is not None else "")
+            stage_rank = {"observed": 1, "market_enriched": 2, "security_verified": 3}
+            if previous is not None and stage_rank.get(stage, 0) <= stage_rank.get(previous_stage, 0):
+                continue
+            row["_alert_stage"] = stage
+            row["_alert_stage_label"] = {"observed": "首页观察（数据未补全）", "market_enriched": "数据补全中（已有行情/流动性）", "security_verified": "安全数据完整（仍非自动买入）"}[stage]
         chain = str(row.get("chain") or "unknown").lower()
         address = str(row.get("token_address") or "").strip()
         chart, explorer = _token_links(chain, address)
