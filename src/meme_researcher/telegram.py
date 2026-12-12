@@ -1835,7 +1835,10 @@ def _homepage_activity_gate(row: dict[str, Any], age_hours: float | None, old_pu
     # Verified provider mappings: Binance Web3 normalizes to volume_5m_usd;
     # GMGN trending's 5m interval exposes gmgn_volume_5m.
     volume_5m = number("volume_5m_usd", "vol_5m_usd", "volume5m", "volume_5m", "gmgn_volume_5m")
-    buyers_5m = number("buyers_5m", "unique_buyers_5m", "independent_buyers_5m", "buy_wallets_5m")
+    buyers_5m = number(
+        "buyers_5m", "unique_buyers_5m", "independent_buyers_5m",
+        "buy_wallets_5m", "gmgn_buyers_5m",
+    )
     if buyers_5m is None:
         flow = row.get("wallet_flow") if isinstance(row.get("wallet_flow"), dict) else {}
         windows = flow.get("windows") if isinstance(flow.get("windows"), dict) else {}
