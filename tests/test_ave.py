@@ -220,6 +220,8 @@ class AveTests(unittest.TestCase):
     def test_market_discovery_sweeps_and_deduplicates_topics(self):
         calls = []
         def fake_request(path, params=None):
+            if path == "/tokens/trending":
+                return []
             calls.append(params["topic"])
             if params["topic"] == "new":
                 return [{"chain":"solana","token":"MintA","name":"Alpha","symbol":"A","price_change_24h":12,"created_at":1700000000}]
@@ -230,9 +232,9 @@ class AveTests(unittest.TestCase):
         with patch.dict(os.environ, {"AVE_API_KEY":"test-key"}):
             with patch("meme_researcher.ave._request", side_effect=fake_request):
                 rows, errors = discover_market_tokens()
-        self.assertEqual(set(calls), {"new", "gainer"})
+        self.assertEqual(set(calls), {"hot", "meme", "new", "gainer"})
         self.assertEqual(len(rows), 2)
-        self.assertEqual(rows[0]["ave_source_topics"], ["new","gainer"])
+        self.assertEqual(rows[0]["ave_source_topics"], ["new", "gainer"])
         self.assertIsNone(rows[0]["pool_age_hours"])
         self.assertIsNotNone(rows[0]["ave_listing_age_hours"])
         self.assertEqual(errors, [])
@@ -464,6 +466,25 @@ class AveTests(unittest.TestCase):
         self.assertEqual(oversized_result["ave_holder_distribution_status"], "partial_invalid_rows")
         self.assertFalse(oversized_result["ave_security_complete"])
 
+
+    def test_ave_homepage_hot_meme_and_trending_boards_are_swept(self):
+        payload = [{"chain": "solana", "token": "MintHot", "name": "Hot", "symbol": "HOT"}]
+        def fake_request(path, params=None):
+            if path == "/ranks" and params and params.get("topic") in {"hot", "meme", "new", "gainer"}:
+                return payload if params["topic"] == "hot" else []
+            if path == "/tokens/trending" and params and params.get("chain") == "solana":
+                return [{"token_address": "MintTrend", "token_symbol": "TREND"}]
+            return []
+        with patch.dict(os.environ, {"AVE_API_KEY": "test-key"}):
+            with patch("meme_researcher.ave._request", side_effect=fake_request) as request:
+                rows, errors = discover_market_tokens(limit_per_chain=20)
+        self.assertEqual({row["token_address"] for row in rows}, {"MintHot", "MintTrend"})
+        hot = next(row for row in rows if row["token_address"] == "MintHot")
+        trend = next(row for row in rows if row["token_address"] == "MintTrend")
+        self.assertIn("hot", hot["ave_source_topics"])
+        self.assertIn("trending:solana", trend["ave_source_topics"])
+        self.assertTrue(any(call.args[0] == "/tokens/trending" for call in request.call_args_list))
+        self.assertEqual(errors, [])
 
 if __name__ == "__main__":
     unittest.main()

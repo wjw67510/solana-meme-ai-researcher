@@ -701,8 +701,8 @@ class NoRecommendationDigestTests(unittest.TestCase):
     def test_cross_source_candidate_rejects_old_or_unmatched_single_source(self):
         from meme_researcher.telegram import send_cross_source_candidate_alerts
         rows = [
-            {"chain": "solana", "token_address": "OLD", "token_age_hours": 4,
-             "pool_age_hours": 1, "source_count": 3, "gem_grade": "WATCH"},
+            {"chain": "solana", "token_address": "OLD", "token_age_hours": 13,
+             "pool_age_hours": 13, "source_count": 3, "gem_grade": "WATCH"},
             {"chain": "base", "token_address": "SOLO", "token_age_hours": 0.5,
              "pool_age_hours": 0.4, "source_count": 1, "sources": ["DexScreener"],
              "gem_grade": "NO_RECOMMENDATION"},
@@ -735,6 +735,39 @@ class NoRecommendationDigestTests(unittest.TestCase):
         self.assertEqual(result["deferred"], 2)
         self.assertIn("MINT11", calls[0])
 
+
+    def test_cross_source_candidate_allows_three_and_eleven_hours_but_rejects_over_twelve(self):
+        from meme_researcher.telegram import send_cross_source_candidate_alerts
+        rows = [
+            {"chain": "solana", "token_address": "AGE3", "token_age_hours": 3, "pool_age_hours": 3, "source_count": 2, "sources": ["AVE", "DexScreener"]},
+            {"chain": "solana", "token_address": "AGE11", "token_age_hours": 11, "pool_age_hours": 11, "source_count": 2, "sources": ["AVE", "DexScreener"]},
+            {"chain": "solana", "token_address": "AGE13", "token_age_hours": 13, "pool_age_hours": 13, "source_count": 2, "sources": ["AVE", "DexScreener"]},
+        ]
+        calls = []
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "test", "TELEGRAM_CHAT_ID": "chat"}):
+            with patch("meme_researcher.telegram._send_text", side_effect=lambda token, chat, message, parse_mode=None: calls.append(message) or {"status": "sent"}):
+                result = send_cross_source_candidate_alerts(rows, Path(folder) / "cross.json")
+        self.assertEqual(result["eligible"], 2)
+        self.assertEqual(result["sent"], 2)
+        self.assertTrue(any("AGE3" in message for message in calls))
+        self.assertTrue(any("AGE11" in message for message in calls))
+        self.assertFalse(any("AGE13" in message for message in calls))
+
+    def test_cross_source_candidate_allows_unknown_age_for_exact_ave_or_multisource(self):
+        from meme_researcher.telegram import send_cross_source_candidate_alerts
+        rows = [
+            {"chain": "solana", "token_address": "UNKNOWNAVE", "ave_market_crosscheck_status": "matched_exact_token_pool", "sources": ["AVE"]},
+            {"chain": "solana", "token_address": "UNKNOWNMULTI", "source_count": 2, "sources": ["AVE", "DexScreener"]},
+            {"chain": "solana", "token_address": "UNKNOWNSOLO", "source_count": 1, "sources": ["DexScreener"]},
+        ]
+        calls = []
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "test", "TELEGRAM_CHAT_ID": "chat"}):
+            with patch("meme_researcher.telegram._send_text", side_effect=lambda token, chat, message, parse_mode=None: calls.append(message) or {"status": "sent"}):
+                result = send_cross_source_candidate_alerts(rows, Path(folder) / "cross.json")
+        self.assertEqual(result["eligible"], 2)
+        self.assertEqual(result["sent"], 2)
+        self.assertTrue(all("最早可确认年龄：未知" in message for message in calls))
+        self.assertFalse(any("UNKNOWNSOLO" in message for message in calls))
 
 if __name__ == "__main__":
     unittest.main()
