@@ -2023,10 +2023,13 @@ def send_cross_source_candidate_alerts(
         except (TypeError, ValueError, OverflowError):
             pass
         for risk in risks:
-            if len(short_risks) >= 2: break
+            if len(short_risks) >= 2:
+                break
             clean = " ".join(str(risk).split())
-            if clean and clean not in short_risks: short_risks.append(clean[:72])
-        if not short_risks: short_risks.append("安全数据未完整核验")
+            if clean and clean not in short_risks:
+                short_risks.append(clean[:72])
+        if not short_risks:
+            short_risks.append("安全数据未完整核验")
         holders = row.get("holders", row.get("holder_count", "未知"))
         tx_count = row.get("tx_count_24h")
         if tx_count is None and (
@@ -2035,8 +2038,9 @@ def send_cross_source_candidate_alerts(
             tx_count = rank_number(row.get("buys_24h")) + rank_number(row.get("sells_24h"))
         boards = "、".join(dict.fromkeys([*(f"AVE {x}" for x in ave_boards if str(x).strip()), *(f"GMGN {x}" for x in gmgn_boards if str(x).strip()), *(f"Binance Web3 {x}" for x in binance_boards if str(x).strip()), *(f"CoinWings {x}" for x in coinwings_boards if str(x).strip())])) or "多源发现"
         age_text = age_label(discovery_age_value)
-        if discovery_age_value is not None and discovery_age_value > 12: age_text += "（老盘异动，不属于新币）"
-        message = "\\n".join([
+        if discovery_age_value is not None and discovery_age_value > 12:
+            age_text += "（老盘异动，不属于新币）"
+        message = "\n".join([
             f"<b>{escape(headline)}｜${escape(display_symbol)} ({escape(display_name)})</b>",
             "━━━━━━━━━━━━━━",
             f"💰 价格：{_money(row.get('price_usd'))}｜市值：{_money(row.get('market_cap_usd'))}",
@@ -2046,7 +2050,7 @@ def send_cross_source_candidate_alerts(
             f"🏷️ 上榜：{escape(boards)}", f"🛡️ 风险：{escape('；'.join(short_risks[:2]))}",
             f"🔗 合约：<code>{escape(address)}</code>",
             f'📈 <a href="{escape(chart, quote=True)}">查看K线</a>｜<a href="{escape(explorer, quote=True)}">链上浏览器</a>',
-            "⚠️ 本提醒仅供观察，不是买入指令。",
+            "⚠️ 本提醒不代表买入；仅供观察，不是买入指令。",
         ])
         result = _send_text(token, chat_id, message, parse_mode="HTML")
         if result.get("status") != "sent" and len(message) > 3900:
