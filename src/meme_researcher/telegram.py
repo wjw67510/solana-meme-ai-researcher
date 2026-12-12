@@ -1832,7 +1832,6 @@ def _homepage_activity_gate(row: dict[str, Any], age_hours: float | None, old_pu
         return None
 
     liquidity = number("liquidity_usd", "liquidity", "liquidityUsd", "gmgn_liquidity")
-    volume_24h = number("volume_24h_usd", "vol_24h_usd", "volume_24h", "volume24h")
     # Verified provider mappings: Binance Web3 normalizes to volume_5m_usd;
     # GMGN trending's 5m interval exposes gmgn_volume_5m.
     volume_5m = number("volume_5m_usd", "vol_5m_usd", "volume5m", "volume_5m", "gmgn_volume_5m")
@@ -1855,27 +1854,32 @@ def _homepage_activity_gate(row: dict[str, Any], age_hours: float | None, old_pu
     if tx_24h is None and buys_24h is not None and sells_24h is not None:
         tx_24h = buys_24h + sells_24h
     holders = number("holders", "holder_count", "holders_count", "holderCount", "gmgn_holder_count")
-    if tx_24h is None:
-        return "24小时交易笔数未知，等待真实交易数据"
+    # A known zero is a hard veto. For a pool younger than 30 minutes,
+    # verified 5m volume and independent buyers are the relevant activity
+    # proof; 24h counters/volume may legitimately be absent at launch.
     if tx_24h == 0:
         return "24小时交易笔数为0，绝对死盘"
     if holders is None:
         return "持币人数未知，等待真实持币数据"
     if holders < 5:
         return "持币人数少于5，绝对死盘"
-    if liquidity is None or volume_24h is None:
-        return "流动性或24小时成交量缺失，等待行情补全"
+    if liquidity is None:
+        return "流动性未知，等待真实行情补全"
     if liquidity < 2000:
         return "流动性低于2000美元，绝对死盘"
 
     # New-launch push: pool younger than 30 minutes AND strong current
-    # 5-minute turnover AND more than 15 independent buyers.
+    # 5-minute turnover AND more than 15 independent buyers. These verified
+    # short-window metrics can qualify a launch without a 24h history yet.
     if age_hours is not None and 0 <= age_hours < 0.5:
         if volume_5m is None or buyers_5m is None:
             return "5分钟成交额或独立买家数据缺失，暂缓推送"
         if volume_5m < 10000 or buyers_5m <= 15:
             return "未达到早期异动门槛（5分钟成交额≥10000美元且独立买家>15）"
         return None
+
+    if tx_24h is None:
+        return "24小时交易笔数未知，等待真实交易数据"
 
     rank = number(
         "ave_rank", "ave_trending_rank", "gmgn_rank", "gmgn_trending_rank",
