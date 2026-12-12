@@ -521,6 +521,7 @@ def enrich_ave_only_candidates(
     summary: dict[str, Any] = {
         "attempted": 0, "matched": 0, "unmatched": 0, "errors": [],
         "scan_rotation_slot": scan_slot, "selected_by_chain": {},
+        "rate_limited": False,
     }
     token_metric_fields = (
         ("price_usd", "ave_price_usd"),
@@ -584,7 +585,7 @@ def enrich_ave_only_candidates(
         ))
         summary["selected_by_chain"][chain] = len(picked)
 
-        for candidate in picked:
+        for candidate_index, candidate in enumerate(picked):
             address = str(candidate.get("token_address") or "").strip()
             identity = token_identity(chain, address)
             summary["attempted"] += 1
@@ -632,11 +633,20 @@ def enrich_ave_only_candidates(
                 candidate["risk_flags"] = sorted(set(prior_flags + (best.get("risk_flags") or [])))
                 summary["matched"] += 1
             except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError, KeyError, TypeError) as exc:
-                candidate["ave_market_crosscheck_status"] = "provider_error"
+                rate_limited = isinstance(exc, HTTPError) and exc.code == 429
+                candidate["ave_market_crosscheck_status"] = "rate_limited" if rate_limited else "provider_error"
                 candidate["ave_market_crosscheck_checked_at"] = datetime.now(timezone.utc).isoformat()
                 summary["errors"].append(
-                    f"{chain}:{address[:8]}… AVE pool cross-check: {type(exc).__name__}: {str(exc)[:140]}"
+                    f"{chain}:{address[:8]}… AVE discovery live-pool cross-check: {type(exc).__name__}: {str(exc)[:140]}"
                 )
+                if rate_limited:
+                    # This lookup is backed by the shared DexScreener pair API.
+                    # Once it returns 429, stop all remaining chain/token lookups
+                    # in this scan; rotating discovery candidates are retried later.
+                    summary["rate_limited"] = True
+                    break
+        if summary["rate_limited"]:
+            break
     return summary
 
 
