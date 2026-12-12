@@ -1771,11 +1771,13 @@ def send_cross_source_candidate_alerts(
         ave_board_match = bool(row.get("ave_source_topics") or row.get("ave_discovery_boards"))
         gecko_trending = row.get("gecko_trending_pool") is True
         gmgn_trending = row.get("gmgn_trending") is True
+        binance_boards = row.get("binance_web3_boards") if isinstance(row.get("binance_web3_boards"), list) else []
+        binance_board_match = bool(binance_boards) or row.get("binance_web3_trending") is True
         watch_grade = str(row.get("gem_grade") or "").upper() == "WATCH"
         multi_source = source_count >= 2 or ave_matched or gecko_trending or gmgn_trending
-        if age is None and not (ave_matched or ave_board_match or multi_source):
+        if age is None and not (ave_matched or ave_board_match or binance_board_match or multi_source):
             continue
-        if not (multi_source or ave_board_match or watch_grade):
+        if not (multi_source or ave_board_match or binance_board_match or watch_grade):
             continue
         if row.get("gem_grade") == "STRONG_WATCH" and row.get("trade_action") == "可考虑买入":
             continue
@@ -1825,15 +1827,17 @@ def send_cross_source_candidate_alerts(
         homepage_boards = [
             str(x) for x in (
                 row.get("ave_source_topics") or row.get("ave_discovery_boards")
-                or row.get("gmgn_boards") or row.get("coinwings_homepage_boards") or []
+                or row.get("gmgn_boards") or row.get("binance_web3_boards") or row.get("coinwings_homepage_boards") or []
             ) if str(x).strip()
         ]
         if row.get("gmgn_trending") is True and "GMGN 5分钟热榜" not in source_names:
             source_names.append("GMGN 5分钟热榜")
+        if binance_board_match and "Binance Web3" not in source_names:
+            source_names.append("Binance Web3")
         if homepage_boards:
             source_names.extend(f"AVE首页:{board}" for board in homepage_boards if f"AVE首页:{board}" not in source_names)
         cross_status = "AVE 已匹配到同一代币的真实交易池" if row.get("_ave_exact_match") else (
-            "专业平台首页/榜单发现" if homepage_boards or row.get("gmgn_trending") is True
+            "专业平台首页/榜单发现" if homepage_boards or row.get("gmgn_trending") is True or binance_board_match
             else "多个数据来源交叉发现" if row.get("_multi_source_candidate") else "单一来源观察候选"
         )
         risks = list(dict.fromkeys(
@@ -1846,11 +1850,12 @@ def send_cross_source_candidate_alerts(
             f"【{chain.upper()}】" + "$" + f"{escape(str(row.get('token_symbol') or '未知'))}｜{escape(str(row.get('token_name') or '未命名'))}",
             f"发现依据：{cross_status}",
             f"首页榜单：{'、'.join(homepage_boards) if homepage_boards else ('GMGN 5分钟热榜' if row.get('gmgn_trending') is True else '未返回具体榜单名称')}",
+            f"Binance Web3聪明钱净流入：{_money(row.get('binance_web3_smart_money_inflow_usd'))}｜参与钱包：{row.get('binance_web3_smart_money_traders', '未知')}",
             f"发现来源：{'、'.join(dict.fromkeys(source_names)) or '来源未注明'}｜来源数：{row.get('_source_count_normalized', 0)}",
             f"代币/交易池最早可确认年龄：{row.get('_discovery_age_label', '未知')}",
             f"研究等级：{row.get('gem_grade') or '待评估'}｜研究分：{row.get('research_score', '未知')}｜信号分：{row.get('gem_score', '未知')}",
             f"流动性：{_money(row.get('liquidity_usd'))}｜成交量：{_money(row.get('volume_24h_usd'))}｜价格变化24h：{row.get('price_change_24h_pct', '未知')}%",
-            f"AVE 精确池匹配：{'是' if row.get('_ave_exact_match') else '否/未确认'}｜Gecko 热门池：{'是' if row.get('gecko_trending_pool') else '否'}｜GMGN 热榜：{'是' if row.get('gmgn_trending') else '否/未接入'}",
+            f"AVE 精确池匹配：{'是' if row.get('_ave_exact_match') else '否/未确认'}｜Gecko 热门池：{'是' if row.get('gecko_trending_pool') else '否'}｜GMGN 热榜：{'是' if row.get('gmgn_trending') else '否/未接入'}｜Binance Web3榜单：{'、'.join(binance_boards) if binance_boards else '未上榜'}",
             f"当前证据：{'；'.join(str(x) for x in (row.get('reasons') or [])[:5]) or '已发现，等待更多成交与钱包证据'}",
             f"风险/待核验：{'；'.join(risks[:8]) or '风险数据仍不完整，不能视为安全'}",
             f"合约安全状态：{row.get('security_status') or '未知'}｜安全检查：{'完整' if row.get('security_complete') is True else '不完整/未完成'}",
