@@ -46,8 +46,12 @@ class BinanceWeb3DiscoveryTests(unittest.TestCase):
         self.assertIn("smart_money_inflow_5m", rows[0]["binance_web3_boards"])
         self.assertEqual(rows[0]["binance_web3_smart_money_inflow_usd"], 1250)
         self.assertEqual(rows[0]["price_change_5m_pct"], 3.2)
-        self.assertEqual(len(calls), 4)
+        self.assertEqual(len(calls), 7)
         self.assertTrue(all(body.get("period") == 20 for url, body in calls if url == RANK_URL))
+        launch_calls = [(url, body) for url, body in calls if url.endswith("/token/pulse/rank/list/ai")]
+        self.assertEqual({body["rankType"] for _, body in launch_calls}, {10, 20, 30})
+        self.assertTrue(all(body["tokenAgeMax"] == 720 for _, body in launch_calls))
+        self.assertTrue(all("liquidityMin" not in body for _, body in launch_calls))
 
     def test_provider_failure_is_isolated_and_reported(self):
         def fake_request(url, body):
@@ -56,7 +60,7 @@ class BinanceWeb3DiscoveryTests(unittest.TestCase):
             chains=("solana",), limit=5, request_fn=fake_request
         )
         self.assertEqual(rows, [])
-        self.assertEqual(len(errors), 4)
+        self.assertEqual(len(errors), 7)
         self.assertTrue(all("Binance Web3" in error for error in errors))
 
 
