@@ -1584,3 +1584,41 @@ class XPublicSignalAlertTests(unittest.TestCase):
             result = send_x_public_signal_alerts([row], Path(folder) / "state.json")
         self.assertEqual(result["status"], "no_new_signals")
         sender.assert_not_called()
+
+
+class EarlyAnomalyObservationTests(unittest.TestCase):
+    def test_briefed_like_early_burst_with_unknown_lp_is_alerted_as_data_pending_not_rejected(self):
+        from meme_researcher.telegram import send_cross_source_candidate_alerts
+        row = {
+            "chain": "solana",
+            "token_address": "9h3RGJuV4reMdpWmohhR3A2voNhCJjcQc6Qi9sTUpump",
+            "token_name": "briefed", "token_symbol": "BRIEFED",
+            "pool_age_hours": 37 / 60,
+            "ave_listing_age_hours": 37 / 60,
+            "holders": 2547,
+            "volume_24h_usd": 2_177_200,
+            "volume_5m_usd": None,
+            "liquidity_usd": None,
+            "sources": ["AVE"],
+            "ave_source_topics": ["new"],
+            "gem_grade": "NO_RECOMMENDATION",
+            "trade_action": "不买",
+            "research_score": 0,
+            "rugcheck_lp_locked_pct": None,
+            "security_checked": False,
+            "security_complete": False,
+            "objections": ["LP Locked 未知", "合约安全数据未知"],
+        }
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"
+        }), patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as sender:
+            result = send_cross_source_candidate_alerts([row], Path(folder) / "state.json")
+        self.assertEqual(result["status"], "sent")
+        self.assertEqual(result["sent"], 1)
+        message = sender.call_args.args[2]
+        self.assertIn("早期异动·数据待核", message)
+        self.assertIn("数据待核，禁止视为买入", message)
+        self.assertIn("2547", message)
+        self.assertIn("2,177,200", message)
+        self.assertIn("LP Locked 未知", message)
+        self.assertIn("9h3RGJuV4reMdpWmohhR3A2voNhCJjcQc6Qi9sTUpump", message)
