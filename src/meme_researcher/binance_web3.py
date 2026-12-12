@@ -89,7 +89,10 @@ def _normalize(row: dict[str, Any], board: str, chain: str) -> dict[str, Any] | 
         age_hours = max(0.0, (time.time() * 1000 - launch_ms) / 3_600_000)
     else:
         # Binance tokenAge is a duration in minutes, not an epoch timestamp.
-        token_age_minutes = _number(_first(row, "tokenAge") or meta.get("tokenAge"))
+        token_age_raw = _first(row, "tokenAge")
+        if token_age_raw is None:
+            token_age_raw = meta.get("tokenAge")
+        token_age_minutes = _number(token_age_raw)
         age_hours = token_age_minutes / 60 if token_age_minutes is not None and token_age_minutes >= 0 else None
     def val(*keys: str) -> float | None:
         return _number(_first(row, *keys) if _first(row, *keys) is not None else _first(market, *keys))
@@ -333,6 +336,19 @@ def discover_homepage_tokens(
         if not isinstance(audit, dict) or audit.get("hasResult") is not True or audit.get("isSupported") is not True:
             item["binance_web3_audit_status"] = "unavailable"
             continue
+        risk_items = audit.get("riskItems", [])
+        if not isinstance(risk_items, list):
+            item["binance_web3_audit_status"] = "malformed"
+            errors.append(f"Binance Web3 {item.get('chain')} audit {str(item.get('token_address'))[:8]}…: malformed riskItems")
+            continue
+        if any(
+            isinstance(group, dict) and group.get("details") is not None
+            and not isinstance(group.get("details"), list)
+            for group in risk_items
+        ):
+            item["binance_web3_audit_status"] = "malformed"
+            errors.append(f"Binance Web3 {item.get('chain')} audit {str(item.get('token_address'))[:8]}…: malformed risk details")
+            continue
         item["binance_web3_audit_status"] = "complete"
         item["binance_web3_audit_risk"] = audit.get("riskLevelEnum")
         item["binance_web3_audit_risk_num"] = _number(audit.get("riskLevel"))
@@ -341,7 +357,7 @@ def discover_homepage_tokens(
         item["binance_web3_audit_sell_tax_pct"] = _number(extra.get("sellTax"))
         item["binance_web3_contract_verified"] = extra.get("isVerified") if isinstance(extra.get("isVerified"), bool) else None
         audit_flags = []
-        for group in audit.get("riskItems") or []:
+        for group in risk_items:
             if not isinstance(group, dict):
                 continue
             for detail in group.get("details") or []:
