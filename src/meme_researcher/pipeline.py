@@ -43,6 +43,35 @@ DEX_BASE = "https://api.dexscreener.com"
 USER_AGENT = "solana-meme-ai-researcher/0.2 (+https://github.com/wjw67510/solana-meme-ai-researcher)"
 
 
+
+
+def is_homepage_whitelist_candidate(candidate: dict[str, Any]) -> bool:
+    """Only explicit professional-homepage provenance can enter recommendation alerts."""
+    if not isinstance(candidate, dict):
+        return False
+
+    def has_board(value: Any) -> bool:
+        if isinstance(value, str):
+            return bool(value.strip())
+        if isinstance(value, (list, tuple, set)):
+            return any(isinstance(item, str) and item.strip() for item in value)
+        return False
+
+    if has_board(candidate.get("ave_source_topics")) or has_board(candidate.get("ave_discovery_boards")):
+        return True
+    if candidate.get("gmgn_trending") is True:
+        return True
+    if candidate.get("coinwings_homepage_listed") is True or candidate.get("coinwings_homepage") is True:
+        return True
+    if has_board(candidate.get("coinwings_homepage_boards")):
+        return True
+    return False
+
+
+def homepage_whitelist_candidates(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return only candidates explicitly listed on AVE, GMGN or CoinWings homepages."""
+    return [row for row in results if is_homepage_whitelist_candidate(row)]
+
 def _append_unique_candidate_values(candidate: dict[str, Any], field: str, values: list[str]) -> None:
     """Append string evidence safely even when older persisted rows contain null or malformed fields."""
     current = candidate.get(field)
@@ -2303,7 +2332,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "analyzed_tokens": len(results),
         "radar_summary": radar_summary,
         "supply_scarcity_watchlist": build_supply_scarcity_watchlist(results),
-        "scan_audit": {"profiles_discovered": sum(discovered_by_chain.values()) + sum(gecko_discovered_by_chain.values()), "dexscreener_profiles_discovered": sum(discovered_by_chain.values()), "gecko_new_pools_discovered": sum(gecko_discovered_by_chain.values()), "tokens_analyzed": len(results), "provider_errors": len(errors), "provider_error_details": errors[:20], "security_checks_total": total_security_checks, "security_checks_by_provider": security_checks_by_provider, "security_check_errors": security_check_errors[:20], "recommendation_count": sum(int((part or {}).get("shortlist_count") or 0) for part in ({chain: build_decisions([x for x in results if x.get("chain") == chain]) for chain in ("solana", "bsc", "base", "ethereum")}).values())},
+        "scan_audit": {"profiles_discovered": sum(discovered_by_chain.values()) + sum(gecko_discovered_by_chain.values()), "dexscreener_profiles_discovered": sum(discovered_by_chain.values()), "gecko_new_pools_discovered": sum(gecko_discovered_by_chain.values()), "tokens_analyzed": len(results), "provider_errors": len(errors), "provider_error_details": errors[:20], "security_checks_total": total_security_checks, "security_checks_by_provider": security_checks_by_provider, "security_check_errors": security_check_errors[:20], "recommendation_count": sum(int((part or {}).get("shortlist_count") or 0) for part in ({chain: build_decisions([x for x in homepage_whitelist_candidates(results) if x.get("chain") == chain]) for chain in ("solana", "bsc", "base", "ethereum")}).values())},
         "errors": errors,
         "methodology": "Separate Solana, BNB Chain, Base and Ethereum screening. DexScreener public market data plus optional AVE discovery and contract risk reports. Not an investment recommendation.",
         "community_link_audit": community_link_audit,
@@ -2311,11 +2340,12 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "cross_token_wallet_performance": cross_token_wallet_performance,
         "cross_token_association_graph": cross_token_association_graph,
         "results": results,
+        "homepage_gate": {"eligible_count": len(homepage_whitelist_candidates(results)), "blocked_non_homepage_count": len(results) - len(homepage_whitelist_candidates(results)), "allowed_sources": ["AVE homepage", "GMGN homepage", "CoinWings homepage (only when explicit provenance exists)"], "coinwings_integration_available": any(x.get("coinwings_homepage_listed") is True or x.get("coinwings_homepage") is True or x.get("coinwings_homepage_boards") for x in results)},
         "decision_summary": {
-            "summary": "Solana、BNB Chain、Base、Ethereum 四链独立筛选；只有通过短线买盘、多源交叉和合约风险检查的重点候选才会进入推荐榜。",
-            "status": "STRONG_CANDIDATES_AVAILABLE" if any(build_decisions([x for x in results if x.get("chain") == chain])["status"] == "STRONG_CANDIDATES_AVAILABLE" for chain in ("solana", "bsc", "base", "ethereum")) else "NO_STRONG_CANDIDATES",
-            "by_chain": {chain: build_decisions([x for x in results if x.get("chain") == chain]) for chain in ("solana", "bsc", "base", "ethereum")},
-            "top_candidates": [dict(candidate, chain=chain) for chain in ("solana", "bsc", "base", "ethereum") for candidate in build_decisions([x for x in results if x.get("chain") == chain])["top_candidates"]],
+            "summary": "推荐资格只来自 AVE、GMGN、CoinWings 专业平台首页明确入选；新池、发射事件、DexScreener/Gecko 单独发现和单纯涨幅不能触发推荐。首页入选仍须通过原有独立安全、流动性和真实买盘门槛。",
+            "status": "STRONG_CANDIDATES_AVAILABLE" if any(build_decisions([x for x in homepage_whitelist_candidates(results) if x.get("chain") == chain])["status"] == "STRONG_CANDIDATES_AVAILABLE" for chain in ("solana", "bsc", "base", "ethereum")) else "NO_STRONG_CANDIDATES",
+            "by_chain": {chain: build_decisions([x for x in homepage_whitelist_candidates(results) if x.get("chain") == chain]) for chain in ("solana", "bsc", "base", "ethereum")},
+            "top_candidates": [dict(candidate, chain=chain) for chain in ("solana", "bsc", "base", "ethereum") for candidate in build_decisions([x for x in homepage_whitelist_candidates(results) if x.get("chain") == chain])["top_candidates"]],
         },
         "historical_review": {"sample_count": 0, "average_forward_return_pct": None, "positive_rate_pct": None, "note": "尚无足够连续快照"},
     }
@@ -2698,8 +2728,20 @@ def main() -> int:
     report["creator_history_review"] = analyze_creator_history(report.get("results", []), history_path)
     # Apply creator-history hard blocks before recommendation alerts and persistence.
     creator_history_blocked = sum(1 for item in report.get("results", []) if item.get("creator_history_hard_block") is True)
+    homepage_results = homepage_whitelist_candidates(report.get("results", []))
+    report["homepage_gate"] = {
+        "eligible_count": len(homepage_results),
+        "blocked_non_homepage_count": len(report.get("results", [])) - len(homepage_results),
+        "allowed_sources": ["AVE homepage", "GMGN homepage", "CoinWings homepage (only when explicit provenance exists)"],
+        "coinwings_integration_available": any(
+            item.get("coinwings_homepage_listed") is True
+            or item.get("coinwings_homepage") is True
+            or bool(item.get("coinwings_homepage_boards"))
+            for item in report.get("results", [])
+        ),
+    }
     by_chain = {
-        chain: build_decisions([item for item in report.get("results", []) if item.get("chain") == chain])
+        chain: build_decisions([item for item in homepage_results if item.get("chain") == chain])
         for chain in ("solana", "bsc", "base", "ethereum")
     }
     top_candidates = [
@@ -2708,7 +2750,7 @@ def main() -> int:
         for candidate in decision.get("top_candidates", [])
     ]
     report["decision_summary"] = {
-        "summary": "创建者历史重复严重回撤也属于硬拦截；只展示通过严格多源、安全、流动性和钱包风险门槛的重点候选。",
+        "summary": "只允许 AVE/GMGN/CoinWings 首页明确入选的币进入推荐决策；创建者历史、安全、流动性和钱包风险仍执行硬拦截。",
         "status": "STRONG_CANDIDATES_AVAILABLE" if top_candidates else "NO_STRONG_CANDIDATES",
         "by_chain": by_chain,
         "top_candidates": top_candidates,
@@ -2717,7 +2759,7 @@ def main() -> int:
     # Review only after creator-history hard blocks and final chain decisions are applied.
     total_shortlist = sum(int((part or {}).get("shortlist_count") or 0) for part in by_chain.values())
     report["team_review"] = run_team_review(
-        report.get("results", []),
+        homepage_results,
         {"shortlist_count": total_shortlist},
         report.get("historical_review") or {},
         report.get("wallet_watch") or {},
@@ -2956,21 +2998,24 @@ def main() -> int:
     else:
         report["recommendation_followup_alerts"] = {"status": "test_mode", "sent": 0}
 
-    # Strict BUY-ready alerts remain separate from broad early-candidate discovery.
-    # Cross-source matches and WATCH-grade candidates are visible even when they
-    # have not passed the complete strict golden-token gate.
+    # Every recommendation/early-candidate Telegram route is restricted to explicit homepage provenance.
+    # Other sources remain research-only and cannot independently trigger a Telegram candidate alert.
+    report["decision_summary"]["top_candidates"] = [
+        item for item in report["decision_summary"].get("top_candidates", [])
+        if is_homepage_whitelist_candidate(item)
+    ]
     notification = send_test_message() if test_mode else send_candidate_alerts(report, sent_path)
     if test_mode:
         report["cross_source_candidate_alerts"] = {"status": "test_mode", "sent": 0, "eligible": 0}
         report["radar_activity_alerts"] = {"status": "test_mode", "sent": 0}
     else:
         report["cross_source_candidate_alerts"] = send_cross_source_candidate_alerts(
-            report.get("results", []),
+            homepage_results,
             history_path.parent / "telegram_cross_source_candidates.json",
             limit=10,
         )
         report["radar_activity_alerts"] = send_radar_activity_alerts(
-            report.get("results", []),
+            homepage_results,
             history_path.parent / "telegram_radar_activity.json",
         )
     report["launchpad_discovery_alerts"] = {"status": "disabled_non_recommendation", "sent": 0}
