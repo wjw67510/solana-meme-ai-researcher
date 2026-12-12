@@ -1921,6 +1921,12 @@ def send_cross_source_candidate_alerts(
         chain = str(row.get("chain") or "unknown").lower()
         address = str(row.get("token_address") or "").strip()
         chart, explorer = _token_links(chain, address)
+        # Provider board labels can occasionally leak into token metadata.
+        # Never display a keyword soup as a verified token name or ticker.
+        raw_symbol = " ".join(str(row.get("token_symbol") or "").split())
+        raw_name = " ".join(str(row.get("token_name") or "").split())
+        display_symbol = raw_symbol if 0 < len(raw_symbol) <= 18 else "未知代号"
+        display_name = raw_name if 0 < len(raw_name) <= 48 else "名称待核验"
         source_names = [str(x) for x in (row.get("sources") or []) if x]
         if row.get("gecko_trending_pool") and "GeckoTerminal Trending" not in source_names:
             source_names.append("GeckoTerminal Trending")
@@ -2001,7 +2007,7 @@ def send_cross_source_candidate_alerts(
             audit_line = f"🛡️ Binance 审计：{audit_risk_label}（{audit_risk_value}/5）｜买税 {buy_tax}%｜卖税 {sell_tax}%｜源码 {verified_label}"
         message = "\n".join([
             f"<b>{escape(headline)}</b>",
-            f"<b>{chain.upper()}｜{escape(str(row.get('token_symbol') or '未知'))}｜{escape(str(row.get('token_name') or '未命名'))}</b>",
+            f"<b>{chain.upper()}｜{escape(display_symbol)}｜{escape(display_name)}</b>",
             f"结论：<b>{'数据待核，禁止视为买入' if early_anomaly else escape(str(row.get('trade_action') or '不买/待确认'))}</b>（本提醒不代表买入）",
             f"阶段：{escape(str(row.get('_alert_stage_label') or '首页观察'))}",
             f"最早可确认年龄：{escape(str(row.get('_discovery_age_label') or '未知'))}",
