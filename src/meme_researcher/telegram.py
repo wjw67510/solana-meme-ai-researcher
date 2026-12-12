@@ -2187,7 +2187,11 @@ def send_cross_source_candidate_alerts(
             "审计RISK" in str(flag) for flag in (row.get("binance_web3_audit_risk_items") or [])
         )
         holders_value = rank_number(row.get("holders", row.get("holder_count")))
-        volume_5m_value = rank_number(row.get("volume_5m_usd"))
+        volume_5m_value = rank_number(
+            row.get("volume_5m_usd")
+            if row.get("volume_5m_usd") is not None
+            else row.get("gmgn_volume_5m")
+        )
         volume_24h_value = rank_number(row.get("volume_24h_usd"))
         discovery_age = row.get("_discovery_age_hours")
         try:
@@ -2264,9 +2268,9 @@ def send_cross_source_candidate_alerts(
             f"🔎 观察线索：{escape(cross_status)}｜最早可确认年龄：{escape(earliest_age)}",
             f"💰 价格：{_price(row.get('price_usd'))}｜市值：{_money(row.get('market_cap_usd'))}",
             f"💧 流动性：{_money(row.get('liquidity_usd'))}",
-            f"📊 成交：24h {_money(row.get('volume_24h_usd'))}｜5m {_money(row.get('volume_5m_usd'))}｜24h {_display_count(tx_count, '笔数未知')}笔",
+            f"📊 成交：24h {_money(row.get('volume_24h_usd'))}｜5m {_money(row.get('volume_5m_usd') if row.get('volume_5m_usd') is not None else row.get('gmgn_volume_5m'))}｜24h {_display_count(tx_count, '笔数未知')}笔",
             f"⏳ 池龄：{escape(age_text)}",
-            f"👥 持币人数：{escape(_display_count(holders))}",
+            f"👥 持币人数：{escape(_display_count(holders))}｜GMGN 5m独立买家：{escape(_display_count(row.get('buyers_5m') if row.get('buyers_5m') is not None else row.get('gmgn_buyers_5m')))}",
             f"🏷️ 上榜：{escape(boards)}",
             f"🛡️ 风险：{escape('；'.join(short_risks[:2]))}",
             f"🔗 合约：<code>{escape(address)}</code>",
