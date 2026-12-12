@@ -1903,8 +1903,6 @@ def send_cross_source_candidate_alerts(
             source_names.append("GMGN 5分钟热榜")
         if (bool(row.get("binance_web3_boards")) or row.get("binance_web3_trending") is True) and "Binance Web3" not in source_names:
             source_names.append("Binance Web3")
-        if homepage_boards:
-            source_names.extend(f"AVE首页:{board}" for board in homepage_boards if f"AVE首页:{board}" not in source_names)
         cross_status = "AVE 已匹配到同一代币的真实交易池" if row.get("_ave_exact_match") else (
             "专业平台首页/榜单发现" if homepage_boards or row.get("gmgn_trending") is True or bool(row.get("binance_web3_boards")) or row.get("binance_web3_trending") is True
             else "多个数据来源交叉发现" if row.get("_multi_source_candidate") else "单一来源观察候选"
