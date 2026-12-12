@@ -699,6 +699,7 @@ class NoRecommendationDigestTests(unittest.TestCase):
         self.assertIn("LP 锁仓信息未知", calls[0])
 
     def test_cross_source_candidate_cooldown_expires_after_48_hours(self):
+        import json
         from datetime import datetime, timezone, timedelta
         from meme_researcher.telegram import send_cross_source_candidate_alerts
         row = {
@@ -720,6 +721,7 @@ class NoRecommendationDigestTests(unittest.TestCase):
         self.assertIn("new", calls[0])
 
     def test_cross_source_candidate_does_not_repeat_within_48_hours(self):
+        import json
         from datetime import datetime, timezone, timedelta
         from meme_researcher.telegram import send_cross_source_candidate_alerts
         row = {
