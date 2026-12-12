@@ -49,6 +49,7 @@ class LaunchStreamWorkflowQueueTests(unittest.TestCase):
         self.assertIn("repository_dispatch:", workflow)
         self.assertIn("types: [solana_launch_continue]", workflow)
         self.assertIn("event_type=solana_launch_continue", script)
+        self.assertIn('if [[ "$state_file" == "data/solana_launch_events.json" ]]', script)
         self.assertLess(script.index('git push "--force-with-lease='), script.index("event_type=solana_launch_continue"))
         self.assertIn('SOLANA_LAUNCH_STREAM_SECONDS: "270"', workflow)
         self.assertIn('cron: "*/5 * * * *"', workflow)
