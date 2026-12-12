@@ -519,7 +519,7 @@ def enrich_ave_only_candidates(
         ]
         fresh = [
             row for row in candidates
-            if "new" in {str(topic).strip().lower() for topic in (row.get("ave_source_topics") or [])}
+            if {str(topic).strip().lower() for topic in (row.get("ave_source_topics") or [])} & {"new", "hot", "meme", "gainer", "trending:solana", "trending:bsc", "trending:base", "trending:ethereum"}
         ]
         fresh.sort(
             key=lambda row: (
