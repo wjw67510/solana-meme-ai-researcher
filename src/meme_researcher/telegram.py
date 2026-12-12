@@ -1856,6 +1856,14 @@ def send_cross_source_candidate_alerts(
         homepage_listed = bool(ave_board_match or binance_board_match or gmgn_trending or coinwings_board_match)
         if age is None and not (ave_matched or homepage_listed or multi_source):
             continue
+        # Critical audit findings suppress every alert category, including old-coin
+        # second-wave and early-anomaly observations.
+        audit_risk = rank_number(row.get("binance_web3_audit_risk_num"))
+        audit_critical = audit_risk >= 4 or any(
+            "审计RISK" in str(flag) for flag in (row.get("binance_web3_audit_risk_items") or [])
+        )
+        if audit_critical:
+            continue
         # A homepage re-listing does not make an old token an early discovery.
         # The user's 12-hour window applies to every Telegram early-candidate alert.
         old_pump = classify_old_coin_pump_watch(row)
@@ -1980,23 +1988,40 @@ def send_cross_source_candidate_alerts(
         # lock blockers for an observation alert only. They never become BUY.
         early_anomaly = chain == "solana" and discovery_age_value is not None and 0 <= discovery_age_value <= 12 and holders_value >= 100 and (volume_5m_value >= 10_000 or volume_24h_value >= 100_000)
         old_coin_pump = row.get("_old_coin_pump_watch") is True
-        if old_coin_pump: headline = "🔥 老币二波异动｜热点追踪"
-        elif early_anomaly: headline = "🟠 早期异动｜数据待核观察"
-        elif dead_reason or audit_critical: headline = "🚨 高危标的｜明确拒绝"
-        elif row.get("_homepage_listed"): headline = "🔥 榜单热点观察"
-        else: headline = "🟡 多源异动观察"
+        if old_coin_pump:
+            headline = "🔥 老币二波异动｜热点追踪"
+        elif early_anomaly:
+            headline = "🟠 早期异动｜数据待核观察"
+        elif dead_reason:
+            headline = "🚨 高危标的｜明确拒绝"
+        elif row.get("_homepage_listed"):
+            headline = "🔥 榜单热点观察"
+        else:
+            headline = "🟡 多源异动观察"
+
         def age_label(hours):
-            if hours is None: return "待核实"
+            if hours is None:
+                return "待核实"
             if hours >= 24:
                 days = hours / 24
-                return f"{days:.0f}天" if abs(days-round(days)) < 0.05 else f"{days:.1f}天"
-            if hours >= 1: return f"{hours:.1f}小时"
-            return f"{hours*60:.0f}分钟"
+                if abs(days - round(days)) < 0.05:
+                    return f"{days:.0f}天"
+                return f"{days:.1f}天"
+            if hours >= 1:
+                return f"{hours:.1f}小时"
+            return f"{hours * 60:.0f}分钟"
         short_risks = []
-        if row.get("rugcheck_lp_locked_pct") is None: short_risks.append("LP锁仓未知")
+        if row.get("rugcheck_lp_locked_pct") is None:
+            short_risks.append("LP锁仓未知")
         try:
-            if row.get("buys_5m") is not None and row.get("sells_5m") is not None and float(row["sells_5m"]) > float(row["buys_5m"]): short_risks.append("5分钟卖盘笔数高于买盘")
-        except (TypeError, ValueError, OverflowError): pass
+            if (
+                row.get("buys_5m") is not None
+                and row.get("sells_5m") is not None
+                and float(row["sells_5m"]) > float(row["buys_5m"])
+            ):
+                short_risks.append("5分钟卖盘笔数高于买盘")
+        except (TypeError, ValueError, OverflowError):
+            pass
         for risk in risks:
             if len(short_risks) >= 2: break
             clean = " ".join(str(risk).split())
@@ -2004,7 +2029,10 @@ def send_cross_source_candidate_alerts(
         if not short_risks: short_risks.append("安全数据未完整核验")
         holders = row.get("holders", row.get("holder_count", "未知"))
         tx_count = row.get("tx_count_24h")
-        if tx_count is None and (row.get("buys_24h") is not None or row.get("sells_24h") is not None): tx_count = rank_number(row.get("buys_24h")) + rank_number(row.get("sells_24h"))
+        if tx_count is None and (
+            row.get("buys_24h") is not None or row.get("sells_24h") is not None
+        ):
+            tx_count = rank_number(row.get("buys_24h")) + rank_number(row.get("sells_24h"))
         boards = "、".join(dict.fromkeys([*(f"AVE {x}" for x in ave_boards if str(x).strip()), *(f"GMGN {x}" for x in gmgn_boards if str(x).strip()), *(f"Binance Web3 {x}" for x in binance_boards if str(x).strip()), *(f"CoinWings {x}" for x in coinwings_boards if str(x).strip())])) or "多源发现"
         age_text = age_label(discovery_age_value)
         if discovery_age_value is not None and discovery_age_value > 12: age_text += "（老盘异动，不属于新币）"
@@ -2017,9 +2045,18 @@ def send_cross_source_candidate_alerts(
             f"⏳ 池龄：{escape(age_text)}", f"👥 持币：{escape(str(holders))}人",
             f"🏷️ 上榜：{escape(boards)}", f"🛡️ 风险：{escape('；'.join(short_risks[:2]))}",
             f"🔗 合约：<code>{escape(address)}</code>",
-            f"📈 <a href=\\"{escape(chart, quote=True)}\\">查看K线</a>｜<a href=\\"{escape(explorer, quote=True)}\\">链上浏览器</a>",
+            f'📈 <a href="{escape(chart, quote=True)}">查看K线</a>｜<a href="{escape(explorer, quote=True)}">链上浏览器</a>',
+            "⚠️ 本提醒仅供观察，不是买入指令。",
         ])
         result = _send_text(token, chat_id, message, parse_mode="HTML")
+        if result.get("status") != "sent" and len(message) > 3900:
+            # Bounded fallback retains the contract address and non-buy disclaimer.
+            fallback = "\n".join([
+                f"{escape(headline)}｜{escape(display_symbol)}",
+                f"合约：<code>{escape(address)}</code>",
+                "⚠️ 本提醒仅供观察，不是买入指令。",
+            ])
+            result = _send_text(token, chat_id, fallback, parse_mode="HTML")
         if result.get("status") != "sent":
             failures += 1
             continue
