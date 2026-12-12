@@ -1744,7 +1744,7 @@ def send_cross_source_candidate_alerts(
         address = str(row.get("token_address") or "").strip()
         if not chain or not address:
             continue
-        # Use the oldest known age so a relisted old token is not disguised as a new launch.
+        # Use the oldest known age so a relisted old token is not disguised as new.
         known_ages = []
         for field in ("token_age_hours", "pool_age_hours", "ave_listing_age_hours"):
             try:
@@ -1753,10 +1753,8 @@ def send_cross_source_candidate_alerts(
                 continue
             if math.isfinite(value) and value >= 0:
                 known_ages.append(value)
-        if not known_ages:
-            continue
-        age = max(known_ages)
-        if age > 2:
+        age = max(known_ages) if known_ages else None
+        if age is not None and age > 12:
             continue
         sources = row.get("sources") if isinstance(row.get("sources"), list) else []
         try:
@@ -1764,11 +1762,14 @@ def send_cross_source_candidate_alerts(
         except (TypeError, ValueError, OverflowError):
             source_count = len(set(str(x) for x in sources if x))
         ave_matched = row.get("ave_market_crosscheck_status") == "matched_exact_token_pool"
+        ave_board_match = bool(row.get("ave_source_topics") or row.get("ave_discovery_boards"))
         gecko_trending = row.get("gecko_trending_pool") is True
         gmgn_trending = row.get("gmgn_trending") is True
         watch_grade = str(row.get("gem_grade") or "").upper() == "WATCH"
         multi_source = source_count >= 2 or ave_matched or gecko_trending or gmgn_trending
-        if not (multi_source or watch_grade):
+        if age is None and not (ave_matched or ave_board_match or multi_source):
+            continue
+        if not (multi_source or ave_board_match or watch_grade):
             continue
         if row.get("gem_grade") == "STRONG_WATCH" and row.get("trade_action") == "可考虑买入":
             continue
@@ -1777,6 +1778,7 @@ def send_cross_source_candidate_alerts(
             continue
         item = dict(row)
         item["_discovery_age_hours"] = age
+        item["_discovery_age_label"] = f"{age * 60:.1f} 分钟" if age is not None else "未知（平台/交叉候选，不能当作新池）"
         item["_multi_source_candidate"] = multi_source
         item["_ave_exact_match"] = ave_matched
         item["_source_count_normalized"] = source_count
@@ -1827,7 +1829,7 @@ def send_cross_source_candidate_alerts(
             f"【{chain.upper()}】" + "$" + f"{escape(str(row.get('token_symbol') or '未知'))}｜{escape(str(row.get('token_name') or '未命名'))}",
             f"发现依据：{cross_status}",
             f"发现来源：{'、'.join(source_names) or '来源未注明'}｜来源数：{row.get('_source_count_normalized', 0)}",
-            f"代币/交易池最早可确认年龄：{row.get('_discovery_age_hours', 0) * 60:.1f} 分钟",
+            f"代币/交易池最早可确认年龄：{row.get('_discovery_age_label', '未知')}",
             f"研究等级：{row.get('gem_grade') or '待评估'}｜研究分：{row.get('research_score', '未知')}｜信号分：{row.get('gem_score', '未知')}",
             f"流动性：{_money(row.get('liquidity_usd'))}｜成交量：{_money(row.get('volume_24h_usd'))}｜价格变化24h：{row.get('price_change_24h_pct', '未知')}%",
             f"AVE 精确池匹配：{'是' if row.get('_ave_exact_match') else '否/未确认'}｜Gecko 热门池：{'是' if row.get('gecko_trending_pool') else '否'}｜GMGN 热榜：{'是' if row.get('gmgn_trending') else '否/未接入'}",
