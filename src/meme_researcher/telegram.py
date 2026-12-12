@@ -1681,17 +1681,23 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
         name = escape(str(row.get("token_name") or "未知"))
         chart, explorer = _token_links(chain, address)
         coverage_note = "成交覆盖已由来源声明完整" if coverage_attested else "成交覆盖尚未完整验证，卖压仍可能有遗漏"
+        stage_label = str(row.get("_alert_stage_label") or "观察（数据待补全）")
+        earliest_age = age_text if discovery_age_value is not None else "未知"
         message = "\n".join([
-            f"🟠 新币初始买盘提醒｜{selected['label']}首次出现早期买家",
-            f"${symbol}（{name}）｜{chain.upper()}",
-            f"流动性：{_money(liquidity)}",
-            f"代币年龄：{token_age * 60:.1f} 分钟｜交易池年龄：{age * 60:.1f} 分钟",
-            f"独立买家：{selected['buyers']}｜买卖笔数：{selected['buys']}/{selected['sells']}｜买入占比：{selected['buy_share_pct']}%",
-            f"单一买家占比：{selected['top1_share_pct'] if selected['top1_share_pct'] is not None else '未知'}%｜买入/卖出代币量比：{selected['buy_sell_amount_ratio'] if selected['buy_sell_amount_ratio'] is not None else '未知'}",
-            f"数据状态：{coverage_note}",
-            f"行情图：{chart}",
-            f"链上查询：{explorer}",
-            "提醒：这是最早期活动信号，不代表合约安全或推荐买入；未观察到卖出不等于没有卖压。",
+            f"<b>{escape(headline)}｜${escape(display_symbol)} ({escape(display_name)})</b>",
+            "━━━━━━━━━━━━━━",
+            f"📌 状态：{escape(stage_label)}",
+            f"🔎 观察线索：{escape(cross_status)}｜最早可确认年龄：{escape(earliest_age)}",
+            f"💰 价格：{_money(row.get('price_usd'))}｜市值：{_money(row.get('market_cap_usd'))}",
+            f"💧 流动性：{_money(row.get('liquidity_usd'))}",
+            f"📊 成交：24h {_money(row.get('volume_24h_usd'))}｜5m {_money(row.get('volume_5m_usd'))}｜24h {escape(str(tx_count if tx_count is not None else '笔数未知'))}笔",
+            f"⏳ 池龄：{escape(age_text)}",
+            f"👥 持币：{escape(str(holders))}人",
+            f"🏷️ 上榜：{escape(boards)}",
+            f"🛡️ 风险：{escape('；'.join(short_risks[:2]))}",
+            f"🔗 合约：<code>{escape(address)}</code>",
+            f'📈 <a href="{escape(chart, quote=True)}">查看K线</a>｜<a href="{escape(explorer, quote=True)}">链上浏览器</a>',
+            "⚠️ 本提醒不代表买入；仅供观察，不是买入指令。",
         ])
         first = _send_text(token, chat_id, message)
         if first.get("status") != "sent":
@@ -1991,7 +1997,7 @@ def send_cross_source_candidate_alerts(
         if old_coin_pump:
             headline = "🔥 老币二波异动｜热点追踪"
         elif early_anomaly:
-            headline = "🟠 早期异动｜数据待核观察"
+            headline = "🟠 早期异动·数据待核观察"
         elif dead_reason:
             headline = "🚨 高危标的｜明确拒绝"
         elif row.get("_homepage_listed"):
