@@ -46,6 +46,8 @@ class BinanceWeb3DiscoveryTests(unittest.TestCase):
         self.assertIn("smart_money_inflow_5m", rows[0]["binance_web3_boards"])
         self.assertEqual(rows[0]["binance_web3_smart_money_inflow_usd"], 1250)
         self.assertEqual(rows[0]["price_change_5m_pct"], 3.2)
+        self.assertEqual(rows[0]["volume_5m_usd"], 25000)
+        self.assertIsNone(rows[0]["volume_24h_usd"])
         self.assertEqual(len(calls), 7)
         self.assertTrue(all(body.get("period") == 20 for url, body in calls if url == RANK_URL))
         launch_calls = [(url, body) for url, body in calls if url.endswith("/token/pulse/rank/list/ai")]
