@@ -448,8 +448,7 @@ def launch_safety_hard_blockers(x: dict[str, Any]) -> list[str]:
             if math.isfinite(value) and value >= 0: return value
         return None
     liquidity = number("liquidity_usd", "ave_liquidity_usd", "gmgn_liquidity")
-    if liquidity is None: blockers.append("内盘硬拦截：流动性数据缺失，未达到1万美元最低验证线")
-    elif liquidity < 10000: blockers.append(f"内盘硬拦截：流动性仅${liquidity:,.0f}，低于$10,000")
+    if liquidity is not None and liquidity < 10000: blockers.append(f"内盘硬拦截：流动性仅${liquidity:,.0f}，低于$10,000")
     sniper_count = number("sniper_count", "sniper_wallet_count", "sniper_wallets_count", "sniper_num")
     bundler_count = number("bundler_count", "bundler_wallet_count", "bundled_wallet_count", "bundle_count")
     evidence_parts: list[str] = []
@@ -470,6 +469,7 @@ def launch_safety_hard_blockers(x: dict[str, Any]) -> list[str]:
     if bundler_rate is not None and bundler_rate > 0.30: blockers.append(f"内盘硬拦截：GMGN Bundler占比{bundler_rate:.1%}，超过30%")
     launchpad_values = [x.get("launchpad"), x.get("launchpad_platform"), x.get("gmgn_launchpad_platform")]
     launchpad_values.extend(x.get("launchpads") if isinstance(x.get("launchpads"), list) else [])
+    launchpad_values.extend(x.get("sources") if isinstance(x.get("sources"), list) else [])
     launchpad = " ".join(str(value).strip().lower() for value in launchpad_values if value)
     bonding_progress = number("bonding_curve_progress", "bonding_progress_pct", "bonding_curve_progress_pct")
     migrated_raw = x.get("is_migrated", x.get("migrated"))
