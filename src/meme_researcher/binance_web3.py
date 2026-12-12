@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import math
 import time
+from uuid import uuid4
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -12,6 +13,7 @@ from meme_researcher.identity import token_identity
 BASE = "https://web3.binance.com/bapi/defi/v1/public/wallet-direct"
 RANK_URL = f"{BASE}/buw/wallet/market/token/pulse/unified/rank/list/ai"
 INFLOW_URL = f"{BASE}/tracker/wallet/token/inflow/rank/query/ai"
+AUDIT_URL = f"{BASE}/security/token/audit"
 MEME_RUSH_URL = f"{BASE}/buw/wallet/market/token/pulse/rank/list/ai"
 CHAIN_IDS = {"solana": "CT_501", "bsc": "56", "base": "8453"}
 CHAIN_NAMES = {value: key for key, value in CHAIN_IDS.items()}
@@ -195,7 +197,7 @@ def _normalize_meme_rush(row: dict[str, Any], board: str, chain: str, rank_type:
 
 def discover_homepage_tokens(
     *, chains: tuple[str, ...] = ("solana", "bsc", "base"), limit: int = 50,
-    request_fn=None,
+    audit_limit: int = 8, request_fn=None,
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """Read Binance Web3's public 5m trending, newest-launch and volume boards.
 
@@ -295,4 +297,61 @@ def discover_homepage_tokens(
                 current["binance_web3_smart_money_inflow_usd"] = _number(raw.get("inflow"))
                 current["binance_web3_smart_money_traders"] = _number(raw.get("traders"))
                 current["binance_web3_risk_level"] = raw.get("tokenRiskLevel")
+    # Deep-audit only a small, bounded set per scan. This adds independent
+    # Binance security evidence without multiplying requests across every row.
+    # Audit absence/unsupported responses remain UNKNOWN, never "safe".
+    audit_candidates = sorted(
+        merged.values(),
+        key=lambda row: (
+            row.get("token_age_hours") is None,
+            row.get("token_age_hours") if row.get("token_age_hours") is not None else float("inf"),
+            -len(row.get("binance_web3_boards") or []),
+            -(_number(row.get("liquidity_usd")) or 0.0),
+        ),
+    )[:max(0, min(int(audit_limit), 20))]
+    for item in audit_candidates:
+        chain_id = CHAIN_IDS.get(str(item.get("chain") or "").lower())
+        if not chain_id:
+            continue
+        try:
+            audit = call(AUDIT_URL, {
+                "binanceChainId": chain_id,
+                "contractAddress": item["token_address"],
+                "requestId": str(uuid4()),
+            })
+        except BinanceWeb3Error as exc:
+            errors.append(f"Binance Web3 {item.get('chain')} audit {str(item.get('token_address'))[:8]}…: {exc}")
+            item["binance_web3_audit_status"] = "error"
+            continue
+        if not isinstance(audit, dict) or audit.get("hasResult") is not True or audit.get("isSupported") is not True:
+            item["binance_web3_audit_status"] = "unavailable"
+            continue
+        item["binance_web3_audit_status"] = "complete"
+        item["binance_web3_audit_risk"] = audit.get("riskLevelEnum")
+        item["binance_web3_audit_risk_num"] = _number(audit.get("riskLevel"))
+        extra = audit.get("extraInfo") if isinstance(audit.get("extraInfo"), dict) else {}
+        item["binance_web3_audit_buy_tax_pct"] = _number(extra.get("buyTax"))
+        item["binance_web3_audit_sell_tax_pct"] = _number(extra.get("sellTax"))
+        item["binance_web3_contract_verified"] = extra.get("isVerified") if isinstance(extra.get("isVerified"), bool) else None
+        audit_flags = []
+        for group in audit.get("riskItems") or []:
+            if not isinstance(group, dict):
+                continue
+            for detail in group.get("details") or []:
+                if isinstance(detail, dict) and detail.get("isHit") is True:
+                    title = str(detail.get("title") or group.get("name") or "风险项")
+                    severity = str(detail.get("riskType") or "CAUTION")
+                    audit_flags.append(f"Binance审计{severity}：{title[:120]}")
+        risk_num = item["binance_web3_audit_risk_num"]
+        if risk_num is not None and risk_num >= 4:
+            audit_flags.append(f"Binance Web3 风险等级 {risk_num:g}/5（高风险）")
+        for field, label in (("binance_web3_audit_buy_tax_pct", "买税"), ("binance_web3_audit_sell_tax_pct", "卖税")):
+            tax = item.get(field)
+            if tax is not None and tax > 10:
+                audit_flags.append(f"Binance Web3 {label}超过10%（{tax:g}%）")
+        if item.get("binance_web3_contract_verified") is False:
+            audit_flags.append("Binance Web3 未验证合约源码")
+        if audit_flags:
+            item["risk_flags"] = sorted(set((item.get("risk_flags") or []) + audit_flags))
+        item["binance_web3_audit_risk_items"] = audit_flags
     return list(merged.values()), errors
