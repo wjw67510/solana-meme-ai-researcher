@@ -1748,8 +1748,8 @@ def _homepage_dead_pool_reason(row: dict[str, Any]) -> str | None:
         return "持币人数不足5、交易不足5笔且成交额不足5美元"
     if tx is not None and tx <= 1 and volume is not None and volume < 5:
         return "交易不超过1笔且成交额不足5美元，缺乏真实市场活动"
-    if liquidity is not None and liquidity < 100 and holders is not None and holders < 5:
-        return "流动性不足100美元且持币人数不足5"
+    if liquidity is not None and liquidity < 1000 and holders is not None and holders < 5 and tx is not None and tx < 5:
+        return "流动性不足1000美元、持币人数不足5且交易不足5笔"
     if net_buy is not None and net_buy <= 1 and holders is not None and holders < 5 and tx is not None and tx < 5:
         return "Binance Web3净买入不超过1美元，且持币和交易活跃度极低"
     return None
@@ -1954,7 +1954,9 @@ def send_cross_source_candidate_alerts(
             f"<b>{escape(headline)}</b>",
             f"<b>{chain.upper()}｜{escape(str(row.get('token_symbol') or '未知'))}｜{escape(str(row.get('token_name') or '未命名'))}</b>",
             f"结论：<b>{escape(str(row.get('trade_action') or '不买/待确认'))}</b>（本提醒不代表买入）",
-            f"阶段：{escape(str(row.get('_alert_stage_label') or '首页观察'))}｜池龄：{escape(str(row.get('_discovery_age_label') or '未知'))}",
+            f"阶段：{escape(str(row.get('_alert_stage_label') or '首页观察'))}",
+            f"最早可确认年龄：{escape(str(row.get('_discovery_age_label') or '未知'))}",
+            f"发现类型：{escape(cross_status)}",
             "",
             f"💧 流动性：{_money(row.get('liquidity_usd'))}",
             f"📊 成交额：24h {_money(row.get('volume_24h_usd'))}｜5m {_money(row.get('volume_5m_usd'))}",
@@ -1979,7 +1981,7 @@ def send_cross_source_candidate_alerts(
             f"合约：<code>{escape(address)}</code>",
             f"行情：{escape(chart)}",
             f"浏览器：{escape(explorer)}",
-            "<i>平台上榜只代表被发现；多源匹配不代表真实买盘、合约安全或金狗。</i>",
+            "<i>平台上榜只代表被发现；多源匹配不代表真实买盘、合约安全或金狗。本提醒不是买入指令。</i>",
         ])
         result = _send_text(token, chat_id, message[:3900], parse_mode="HTML")
         if result.get("status") != "sent":
