@@ -156,7 +156,9 @@ class TelegramTests(unittest.TestCase):
             result = send_cross_source_candidate_alerts([row], Path(folder) / "gmgn.json")
         self.assertEqual(result["sent"], 1)
         self.assertIn("GM5", sender.call_args.args[2])
-        self.assertIn("5分钟成交额", sender.call_args.args[2])
+        self.assertIn("5m", sender.call_args.args[2])
+        self.assertIn("18", sender.call_args.args[2])
+        self.assertIn("$12,000", sender.call_args.args[2])
         self.assertIn("本提醒不代表买入", sender.call_args.args[2])
 
     def test_homepage_observation_sends_unknown_security_as_observation(self):
