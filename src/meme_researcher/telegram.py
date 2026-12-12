@@ -1841,7 +1841,7 @@ def _homepage_activity_gate(row: dict[str, Any], age_hours: float | None, old_pu
         flow = row.get("wallet_flow") if isinstance(row.get("wallet_flow"), dict) else {}
         windows = flow.get("windows") if isinstance(flow.get("windows"), dict) else {}
         five_minute = windows.get("5m") if isinstance(windows.get("5m"), dict) else {}
-        buyers_5m = number_from_flow = None
+        buyers_5m = None
         raw_buyers = five_minute.get("independent_buyers")
         try:
             parsed_buyers = float(raw_buyers) if raw_buyers is not None and not isinstance(raw_buyers, bool) else None
@@ -2088,6 +2088,9 @@ def send_cross_source_candidate_alerts(
         item["_old_coin_pump_watch"] = bool(old_pump.get("eligible"))
         item["_alert_lane"] = lane
         eligible[key] = item
+
+    if pending_changed:
+        _atomic_write_json(state_path, state)
 
     ranked = sorted(
         eligible.items(),
