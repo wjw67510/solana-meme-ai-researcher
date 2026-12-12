@@ -2026,6 +2026,9 @@ def send_cross_source_candidate_alerts(
             is_unknown = any(word in activity_block for word in ("未知", "缺失", "等待", "暂缓"))
             if is_unknown:
                 prior_pending = state.get(pending_key) if isinstance(state.get(pending_key), dict) else {}
+                if prior_pending.get("status") == "stale_unknown":
+                    stale_unknown_count += 1
+                    continue
                 first_seen = prior_pending.get("first_seen_at")
                 try:
                     first_seen_dt = datetime.fromisoformat(str(first_seen).replace("Z", "+00:00"))
