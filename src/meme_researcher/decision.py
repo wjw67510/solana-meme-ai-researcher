@@ -469,11 +469,12 @@ def launch_safety_hard_blockers(x: dict[str, Any]) -> list[str]:
     if bundler_rate is not None and bundler_rate > 0.30: blockers.append(f"内盘硬拦截：GMGN Bundler占比{bundler_rate:.1%}，超过30%")
     launchpad_values = [x.get("launchpad"), x.get("launchpad_platform"), x.get("gmgn_launchpad_platform")]
     launchpad_values.extend(x.get("launchpads") if isinstance(x.get("launchpads"), list) else [])
-    launchpad_values.extend(x.get("sources") if isinstance(x.get("sources"), list) else [])
     launchpad = " ".join(str(value).strip().lower() for value in launchpad_values if value)
+    source_text = " ".join(str(value).strip().lower() for value in (x.get("sources") or []))
+    known_launchpad_source = any(name in source_text for name in ("pump.fun", "pumpfun", "bags", "letsbonk", "moonshot", "launchlab", "heaven", "meteora dbc"))
     bonding_progress = number("bonding_curve_progress", "bonding_progress_pct", "bonding_curve_progress_pct")
     migrated_raw = x.get("is_migrated", x.get("migrated"))
-    is_launchpad = bool(launchpad) or x.get("launchpad_discovered") is True or bonding_progress is not None or migrated_raw is not None
+    is_launchpad = bool(launchpad) or known_launchpad_source or x.get("launchpad_discovered") is True or bonding_progress is not None or migrated_raw is not None
     if is_launchpad:
         if migrated_raw is not True and str(migrated_raw).strip().lower() not in {"true", "1", "yes", "migrated"}:
             blockers.append("内盘硬拦截：尚未确认毕业/迁移到外部交易池")
