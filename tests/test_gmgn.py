@@ -55,6 +55,24 @@ class GmgnTests(unittest.TestCase):
         self.assertIn("security", calls[1])
         self.assertTrue(all("swap" not in call for call in calls))
 
+    def test_token_diligence_normalizes_migration_sniper_and_bundler_fields(self):
+        payload = {"data": {"security": {
+            "is_migrated": True, "bonding_curve_progress": 100,
+            "sniper_count": 1, "bundler_count": 2,
+            "risk_info": ["sniper_count=1", "bundler_count=2"],
+        }}}
+        calls = []
+        def runner(command, **kwargs):
+            calls.append(command)
+            return SimpleNamespace(returncode=0, stdout=json.dumps(payload), stderr="")
+        with patch.dict(os.environ, {"GMGN_API_KEY": "test-key"}):
+            details, errors = fetch_token_diligence(chain="solana", address="Mint1", runner=runner)
+        self.assertEqual(errors, [])
+        self.assertIs(details["is_migrated"], True)
+        self.assertEqual(details["bonding_curve_progress"], 100)
+        self.assertEqual(details["sniper_count"], 1)
+        self.assertEqual(details["bundler_count"], 2)
+
     def test_enrichment_matches_chain_and_address_and_caps_diligence(self):
         candidates = [
             {"chain": "solana", "token_address": "Mint1", "research_score": 90},
