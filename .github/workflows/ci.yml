@@ -10,7 +10,6 @@ on:
       - "data/golden_tracker.json"
       - "data/telegram_sent.json"
       - "data/telegram_cross_source_candidates.json"
-      - "data/telegram_cross_source_candidates.json"
       - "data/growth_alert_state.json"
       - "data/golden_telegram_state.json"
       - "data/radar_activity_alert_state.json"
@@ -192,7 +191,6 @@ jobs:
             data/recommendation_tracker.json
             data/recommendation_followup_alerts.json
             data/telegram_sent.json
-            data/telegram_cross_source_candidates.json
             data/telegram_cross_source_candidates.json
             data/x_public_signal_alert_state.json
             data/x_public_launch_leads.json
