@@ -1712,7 +1712,7 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
     return {"status": "sent" if sent else "no_new_signal", "sent": sent}
 
 def _homepage_dead_pool_reason(row: dict[str, Any]) -> str | None:
-    """Block only a corroborated dead pool; unknown provider fields remain unknown."""
+    """Suppress demonstrably dead/near-zero-activity pools; missing metrics are never treated as zero."""
     def metric(*keys: str) -> float | None:
         for key in keys:
             value = row.get(key)
@@ -1725,17 +1725,33 @@ def _homepage_dead_pool_reason(row: dict[str, Any]) -> str | None:
             if math.isfinite(number) and number >= 0:
                 return number
         return None
-    holders = metric("holders", "holder_count", "holders_count")
-    buys, sells = metric("buys_24h", "tx_buys_24h"), metric("sells_24h", "tx_sells_24h")
-    tx = metric("tx_count_24h", "transactions_24h", "txns_24h")
+
+    holders = metric("holders", "holder_count", "holders_count", "holderCount", "holdersCount")
+    buys = metric("buys_24h", "tx_buys_24h", "buy_count_24h", "buys24h")
+    sells = metric("sells_24h", "tx_sells_24h", "sell_count_24h", "sells24h")
+    tx = metric("tx_count_24h", "transactions_24h", "txns_24h", "tx_count", "transactions", "txns", "trade_count")
     if tx is None and (buys is not None or sells is not None):
         tx = (buys or 0) + (sells or 0)
-    volume = metric("volume_24h_usd", "vol_24h_usd", "volume_24h")
-    liquidity = metric("liquidity_usd", "liquidity")
+    # Binance Meme Rush counts are kept separate from 24h DEX counters, but
+    # still provide independent evidence that a listed launch has no activity.
+    binance_buys = metric("binance_web3_buys")
+    binance_sells = metric("binance_web3_sells")
+    if tx is None and (binance_buys is not None or binance_sells is not None):
+        tx = (binance_buys or 0) + (binance_sells or 0)
+    volume = metric("volume_24h_usd", "vol_24h_usd", "volume_24h", "volume24h", "volume_usd_24h")
+    liquidity = metric("liquidity_usd", "liquidity", "liquidityUsd")
+    net_buy = metric("binance_web3_net_buy_usd", "net_buy_usd", "netBuy")
+    # Tiny holders + tiny turnover is a dead-pool signature even if it appears
+    # on several launch/index boards. Two corroborating low-activity signals
+    # are required; a missing field alone never triggers this rule.
     if holders is not None and holders < 5 and tx is not None and tx < 5 and volume is not None and volume < 5:
-        return "持币少于5、24小时交易少于5笔且成交额不足5美元"
-    if liquidity is not None and liquidity < 250 and holders is not None and holders < 5:
-        return "流动性不足250美元且持币少于5"
+        return "持币人数不足5、交易不足5笔且成交额不足5美元"
+    if tx is not None and tx <= 1 and volume is not None and volume < 5:
+        return "交易不超过1笔且成交额不足5美元，缺乏真实市场活动"
+    if liquidity is not None and liquidity < 100 and holders is not None and holders < 5:
+        return "流动性不足100美元且持币人数不足5"
+    if net_buy is not None and net_buy <= 1 and holders is not None and holders < 5 and tx is not None and tx < 5:
+        return "Binance Web3净买入不超过1美元，且持币和交易活跃度极低"
     return None
 
 
@@ -1917,10 +1933,15 @@ def send_cross_source_candidate_alerts(
             score_value = float(score) if score is not None else None
         except (TypeError, ValueError, OverflowError):
             score_value = None
-        if row.get("_discovery_age_hours") is not None and row.get("_discovery_age_hours") > 12:
+        dead_reason = _homepage_dead_pool_reason(row)
+        if dead_reason:
+            headline = "🚨 高风险/极低活跃｜不推荐"
+        elif row.get("_discovery_age_hours") is not None and row.get("_discovery_age_hours") > 12:
             headline = "🟡 首页上榜观察｜已超过12小时，不属于早期新发现"
         elif score_value is None:
             headline = "🟡 首页观察线索｜研究分未计算"
+        elif score_value <= 0 or row.get("trade_action") in {"不买", "NO_RECOMMENDATION"}:
+            headline = "🚨 研究结论不推荐｜仅保留来源记录"
         elif score_value > 40 and not risks and _homepage_security_fresh(row, now):
             headline = "🟢 早期观察候选｜非买入信号"
         else:
