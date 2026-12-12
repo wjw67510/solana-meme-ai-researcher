@@ -574,6 +574,14 @@ class TelegramTests(unittest.TestCase):
                 self.assertEqual(second["status"], "already_sent")
         self.assertEqual(mocked.call_count, 2)
 
+    def test_money_preserves_tiny_scientific_notation_prices(self):
+        from meme_researcher.telegram import _money, _price, _display_count
+        self.assertEqual(_money("1.23e-8"), "$0.0000000123")
+        self.assertEqual(_price("1.23e-8"), "$0.0000000123")
+        self.assertEqual(_price(0), "待核实")
+        self.assertEqual(_display_count(7181.0), "7,181")
+        self.assertEqual(_display_count(None), "获取中")
+
     def test_golden_message_sends_token_and_address_as_separate_messages(self):
         self.assertEqual(_money(42629), "$42.6K")
         chart, explorer = _token_links("solana", "So111111")
@@ -1077,7 +1085,7 @@ class RadarActivityAlertTests(unittest.TestCase):
             "gecko_new_pool": True, "chain": "base", "token_address": "0xearly",
             "token_symbol": "EARLY", "token_name": "Early pool",
             "pool_age_hours": 0.08, "token_age_hours": 0.08, "liquidity_usd": 12000,
-            "buyers_5m": 8, "buys_5m": 9, "sells_5m": 3,
+            "buyers_5m": 11, "buys_5m": 9, "sells_5m": 3,
             "price_change_5m_pct": 8.5, "price_change_15m_pct": 12,
         }
         calls = []
@@ -1092,6 +1100,42 @@ class RadarActivityAlertTests(unittest.TestCase):
         self.assertIn("近5分钟·早期买盘", calls[0])
         self.assertIn("交易池年龄：4.8 分钟", calls[0])
         self.assertEqual(calls[1], "0xearly")
+
+    def test_radar_requires_more_than_ten_buyers_unless_sol_buy_amount_is_at_least_five(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from meme_researcher.telegram import send_radar_activity_alerts
+
+        base = {
+            "chain": "base", "token_address": "0xthreshold", "token_symbol": "GATE",
+            "pool_age_hours": 0.8, "token_age_hours": 0.8, "liquidity_usd": 12000,
+            "buyers_5m": 10, "buys_5m": 12, "sells_5m": 3,
+        }
+        env = {"TELEGRAM_BOT_TOKEN": "test", "TELEGRAM_CHAT_ID": "chat"}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
+            with patch("meme_researcher.telegram._send_text") as sender:
+                rejected = send_radar_activity_alerts([base], Path(folder) / "under.json")
+            self.assertEqual(rejected["status"], "no_new_signal")
+            sender.assert_not_called()
+            with patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as sender:
+                accepted = send_radar_activity_alerts([{**base, "token_address": "0xthreshold11", "buyers_5m": 11}], Path(folder) / "over.json")
+            self.assertEqual(accepted["status"], "sent")
+            self.assertEqual(sender.call_count, 2)
+
+        solana_row = {
+            "chain": "solana", "token_address": "MintFiveSol", "token_symbol": "FIVESOL",
+            "pool_age_hours": 0.8, "token_age_hours": 0.8, "liquidity_usd": 12000,
+            "wallet_flow": {"rolling_windows": {"5m": {
+                "independent_buyers": 3, "buy_transactions": 4, "sell_transactions": 1,
+                "buy_amount_sol": 5.0,
+            }}},
+        }
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env):
+            with patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as sender:
+                accepted_by_amount = send_radar_activity_alerts([solana_row], Path(folder) / "five-sol.json")
+        self.assertEqual(accepted_by_amount["status"], "sent")
+        self.assertEqual(sender.call_count, 2)
 
     def test_first_minutes_radar_rejects_weak_buy_side(self):
         import tempfile
@@ -1121,7 +1165,7 @@ class RadarActivityAlertTests(unittest.TestCase):
         row = {
             "gecko_new_pool": True, "chain": "bsc", "token_address": "0xabc",
             "token_symbol": "ALM", "token_name": "Example",
-            "pool_age_hours": 1.0, "token_age_hours": 1.0, "liquidity_usd": 12000, "buyers_5m": 2, "buys_5m": 2, "sells_5m": 1,
+            "pool_age_hours": 1.0, "token_age_hours": 1.0, "liquidity_usd": 12000, "buyers_5m": 11, "buys_5m": 2, "sells_5m": 1,
             "price_change_5m_pct": 12.5, "price_change_15m_pct": 20
         }
         calls = []
@@ -1169,7 +1213,7 @@ class RadarActivityAlertTests(unittest.TestCase):
         base = {
             "chain": "base", "token_address": "0xcrash", "token_symbol": "CRASH",
             "pool_age_hours": 0.8, "token_age_hours": 0.8, "liquidity_usd": 12000,
-            "buyers_5m": 8, "buys_5m": 9, "sells_5m": 3,
+            "buyers_5m": 11, "buys_5m": 9, "sells_5m": 3,
         }
         env = {"TELEGRAM_BOT_TOKEN": "test", "TELEGRAM_CHAT_ID": "chat"}
         for field, value in (
@@ -1194,7 +1238,7 @@ class RadarActivityAlertTests(unittest.TestCase):
         base = {
             "chain": "base", "token_address": "0xrecover-observation", "token_symbol": "REC",
             "pool_age_hours": 0.8, "token_age_hours": 0.8, "liquidity_usd": 12000,
-            "buyers_5m": 8, "buys_5m": 9, "sells_5m": 3,
+            "buyers_5m": 11, "buys_5m": 9, "sells_5m": 3,
             "price_change_5m_pct": -99.99,
         }
         env = {"TELEGRAM_BOT_TOKEN": "test", "TELEGRAM_CHAT_ID": "chat"}
@@ -1221,7 +1265,7 @@ class RadarActivityAlertTests(unittest.TestCase):
         row = {
             "chain": "ethereum", "token_address": "0xold-pei", "token_symbol": "PEI",
             "pool_age_hours": 33.2 / 60, "token_age_hours": 15 * 24 + 6,
-            "liquidity_usd": 3800, "buyers_5m": 6, "buys_5m": 7, "sells_5m": 4,
+            "liquidity_usd": 3800, "buyers_5m": 11, "buys_5m": 7, "sells_5m": 4,
             "price_change_5m_pct": 78.01, "price_change_15m_pct": 323.83,
         }
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
@@ -1239,7 +1283,7 @@ class RadarActivityAlertTests(unittest.TestCase):
         row = {
             "chain": "base", "token_address": "0xunknown-age", "token_symbol": "UNKNOWN",
             "pool_age_hours": 0.2, "liquidity_usd": 12000,
-            "buyers_5m": 8, "buys_5m": 9, "sells_5m": 3,
+            "buyers_5m": 11, "buys_5m": 9, "sells_5m": 3,
             "price_change_5m_pct": 8.0, "price_change_15m_pct": 12.0,
         }
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
@@ -1260,10 +1304,10 @@ class RadarWalletFlowFallbackTests(unittest.TestCase):
             "chain": "solana", "token_address": "MintFromLaunchpad",
             "token_symbol": "FLOW", "token_name": "Launchpad pool",
             "pool_age_hours": 0.8, "token_age_hours": 0.8, "liquidity_usd": 12000,
-            "buyers_5m": 3, "buys_5m": 4, "sells_5m": 1,
+            "buyers_5m": 11, "buys_5m": 4, "sells_5m": 1,
             "wallet_flow": {"windows": {
-                "5m": {"independent_buyers": 3, "buy_transactions": 4, "sell_transactions": 1},
-                "15m": {"independent_buyers": 5, "buy_transactions": 8, "sell_transactions": 3},
+                "5m": {"independent_buyers": 11, "buy_transactions": 4, "sell_transactions": 1},
+                "15m": {"independent_buyers": 11, "buy_transactions": 8, "sell_transactions": 3},
             }},
         }
         calls = []
@@ -1291,7 +1335,7 @@ class RadarWalletFlowFallbackTests(unittest.TestCase):
             "chain": "base", "token_address": "0xunknown-sells",
             "pool_age_hours": 1.0, "token_age_hours": 1.0, "liquidity_usd": 12000,
             "wallet_flow": {"windows": {
-                "5m": {"independent_buyers": 5, "buy_transactions": 9},
+                "5m": {"independent_buyers": 11, "buy_transactions": 9},
             }},
         }
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
@@ -1318,7 +1362,7 @@ class RadarDataQualityGateTests(unittest.TestCase):
         return {
             "chain": "base", "token_address": "0xquality", "token_symbol": "QUALITY",
             "pool_age_hours": 0.8, "token_age_hours": 0.8, "liquidity_usd": 12000,
-            "buyers_5m": 8, "buys_5m": 9, "sells_5m": 3,
+            "buyers_5m": 11, "buys_5m": 9, "sells_5m": 3,
             "price_change_5m_pct": 3.0, "price_change_15m_pct": 5.0,
         }
 
@@ -1329,7 +1373,7 @@ class RadarDataQualityGateTests(unittest.TestCase):
             "pool_age_hours": 0.005, "token_age_hours": 0.005, "liquidity_usd": 12000,
             "wallet_flow": {
                 "windows": {"1m": {
-                    "independent_buyers": 2, "independent_sellers": 1,
+                    "independent_buyers": 11, "independent_sellers": 1,
                     "buy_transactions": 2, "sell_transactions": 1,
                     "buy_sell_amount_ratio": 2.0,
                     "token_amount_concentration": {"top1_share_pct": 40},
@@ -1357,12 +1401,12 @@ class RadarDataQualityGateTests(unittest.TestCase):
     def test_rejected_early_wallet_window_cannot_fall_back_to_looser_aggregate(self):
         row = {**self._base(), "pool_age_hours": 0.08, "token_age_hours": 0.08}
         row["wallet_flow"] = {"windows": {"5m": {
-            "independent_buyers": 8, "buy_transactions": 9, "sell_transactions": 3,
+            "independent_buyers": 11, "buy_transactions": 9, "sell_transactions": 3,
             "buy_sell_amount_ratio": 0.62,
         }}}
         # The row-level aggregate looks positive; the more specific verified
         # swap window is sell-dominated and must win.
-        row.update({"buyers_5m": 20, "buys_5m": 30, "sells_5m": 2})
+        row.update({"buyers_5m": 110, "buys_5m": 30, "sells_5m": 2})
         result, mocked = self._send(row)
         self.assertEqual(result["status"], "no_new_signal")
         mocked.assert_not_called()
@@ -1370,7 +1414,7 @@ class RadarDataQualityGateTests(unittest.TestCase):
     def test_radar_rejects_whale_dominated_buy_amount_concentration(self):
         row = {**self._base(), "pool_age_hours": 0.08, "token_age_hours": 0.08}
         row["wallet_flow"] = {"windows": {"5m": {
-            "independent_buyers": 8, "buy_transactions": 9, "sell_transactions": 3,
+            "independent_buyers": 11, "buy_transactions": 9, "sell_transactions": 3,
             "token_amount_concentration": {"top1_share_pct": 76.0, "top3_share_pct": 94.0},
         }}}
         result, mocked = self._send(row)
@@ -1380,7 +1424,7 @@ class RadarDataQualityGateTests(unittest.TestCase):
     def test_radar_rejects_materially_sell_dominated_token_flow(self):
         row = {**self._base(), "pool_age_hours": 0.08, "token_age_hours": 0.08}
         row["wallet_flow"] = {"windows": {"5m": {
-            "independent_buyers": 8, "buy_transactions": 9, "sell_transactions": 3,
+            "independent_buyers": 11, "buy_transactions": 9, "sell_transactions": 3,
             "buy_sell_amount_ratio": 0.62,
         }}}
         result, mocked = self._send(row)
@@ -1390,7 +1434,7 @@ class RadarDataQualityGateTests(unittest.TestCase):
     def test_radar_keeps_unknown_concentration_as_unknown_not_zero(self):
         row = self._base()
         row["wallet_flow"] = {"windows": {"5m": {
-            "independent_buyers": 8, "buy_transactions": 9, "sell_transactions": 3,
+            "independent_buyers": 11, "buy_transactions": 9, "sell_transactions": 3,
         }}}
         result, mocked = self._send(row)
         self.assertEqual(result["status"], "sent")
@@ -1412,16 +1456,16 @@ class RadarIntegratedFlowQualityTests(unittest.TestCase):
         return {
             "chain": "base", "token_address": "0xquality-integrated", "token_symbol": "QUALITY",
             "pool_age_hours": 0.8, "token_age_hours": 0.8, "liquidity_usd": 12000,
-            "buyers_5m": 8, "buys_5m": 9, "sells_5m": 3,
+            "buyers_5m": 11, "buys_5m": 9, "sells_5m": 3,
             "price_change_5m_pct": 3.0, "price_change_15m_pct": 5.0,
             "wallet_flow": {
                 "windows": {"5m": {
-                    "independent_buyers": 8, "buy_transactions": 9, "sell_transactions": 3,
+                    "independent_buyers": 11, "buy_transactions": 9, "sell_transactions": 3,
                     "buy_sell_amount_ratio": 1.25,
                     "token_amount_concentration": {"top1_share_pct": 35.0, "top3_share_pct": 72.0},
                 }},
                 "rolling_windows": {"5m": {
-                    "independent_buyers": 8, "buy_transactions": 9, "sell_transactions": 3,
+                    "independent_buyers": 11, "buy_transactions": 9, "sell_transactions": 3,
                     "buy_sell_amount_ratio": 1.25,
                     "token_amount_concentration": {"top1_share_pct": 35.0, "top3_share_pct": 72.0},
                 }},
@@ -1660,7 +1704,7 @@ class EarlyAnomalyObservationTests(unittest.TestCase):
         message = sender.call_args.args[2]
         self.assertIn("早期异动·数据待核", message)
         self.assertIn("数据待核，禁止视为买入", message)
-        self.assertIn("2547", message)
+        self.assertIn("2,547", message)
         self.assertIn("$2.18M", message)
         self.assertIn("LP Locked 未知", message)
         self.assertIn("9h3RGJuV4reMdpWmohhR3A2voNhCJjcQc6Qi9sTUpump", message)
