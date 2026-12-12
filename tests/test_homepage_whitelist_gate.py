@@ -14,6 +14,10 @@ class HomepageWhitelistGateTests(unittest.TestCase):
     def test_gmgn_homepage_exact_match_is_eligible(self):
         self.assertTrue(is_homepage_whitelist_candidate({"gmgn_trending": True}))
 
+    def test_binance_web3_homepage_boards_are_eligible(self):
+        self.assertTrue(is_homepage_whitelist_candidate({"binance_web3_boards": ["trending_5m"]}))
+        self.assertTrue(is_homepage_whitelist_candidate({"binance_web3_trending": True}))
+
     def test_coinwings_requires_explicit_homepage_provenance(self):
         self.assertTrue(is_homepage_whitelist_candidate({"coinwings_homepage_listed": True}))
         self.assertTrue(is_homepage_whitelist_candidate({"coinwings_homepage_boards": ["trending"]}))

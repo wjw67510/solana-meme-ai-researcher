@@ -16,6 +16,7 @@ from meme_researcher.golden import update_golden_tracker
 from meme_researcher.ave import discover_market_tokens, fetch_contract_risk, fetch_pair_swap_transactions, summarize_contract_risk
 from meme_researcher.security_fallbacks import fetch_goplus_security, fetch_goplus_solana_security, fetch_rugcheck_security, fetch_honeypot_is_security, fetch_solana_mint_authority_rpc
 from meme_researcher.gmgn import enrich_with_gmgn, fetch_trending
+from meme_researcher.binance_web3 import discover_homepage_tokens
 from meme_researcher.gecko import discover_gecko_new_pools, fetch_gecko_pool_trades
 from meme_researcher.wallet_flow import analyze_early_wallet_flow, select_wallet_flow_targets, select_wallet_flow_scan_targets
 from meme_researcher.solana_launch_stream import fetch_direct_funding_edges, _rpc_http_endpoints
@@ -61,6 +62,8 @@ def is_homepage_whitelist_candidate(candidate: dict[str, Any]) -> bool:
         return True
     if candidate.get("gmgn_trending") is True:
         return True
+    if has_board(candidate.get("binance_web3_boards")) or candidate.get("binance_web3_trending") is True:
+        return True
     if candidate.get("coinwings_homepage_listed") is True or candidate.get("coinwings_homepage") is True:
         return True
     if has_board(candidate.get("coinwings_homepage_boards")):
@@ -69,7 +72,7 @@ def is_homepage_whitelist_candidate(candidate: dict[str, Any]) -> bool:
 
 
 def homepage_whitelist_candidates(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Return only candidates explicitly listed on AVE, GMGN or CoinWings homepages."""
+    """Return only candidates explicitly listed on AVE, GMGN, Binance Web3 or CoinWings homepages."""
     return [row for row in results if is_homepage_whitelist_candidate(row)]
 
 def _append_unique_candidate_values(candidate: dict[str, Any], field: str, values: list[str]) -> None:
@@ -1316,6 +1319,83 @@ def add_gmgn_discovery_candidates(
     summary["lookup_errors"] = summary["lookup_errors"][:20]
     return summary
 
+def add_binance_web3_discovery_candidates(
+    results: list[dict[str, Any]],
+    observations: list[dict[str, Any]],
+    *,
+    pair_fetcher=fetch_token_pairs,
+    analyzer=analyze_pair,
+    social_summarizer=summarize_social_presence,
+) -> dict[str, Any]:
+    """Attach Binance Web3 board provenance to exact token identities.
+
+    When Binance lists a token without a matching indexed DEX pool, retain it as
+    an observation-only homepage lead with explicit unknown-market/security state.
+    It can trigger a WATCH alert but cannot qualify as a BUY recommendation.
+    """
+    by_identity = {
+        token_identity(row.get("chain"), row.get("token_address")): row
+        for row in results
+        if isinstance(row, dict) and row.get("chain") and row.get("token_address")
+    }
+    summary = {"listed": len(observations), "matched_existing": 0, "new_market_confirmed": 0,
+               "homepage_only_no_pair": 0, "lookup_errors": []}
+    for observation in observations:
+        if not isinstance(observation, dict):
+            continue
+        chain = str(observation.get("chain") or "").lower()
+        address = str(observation.get("token_address") or "").strip()
+        identity = token_identity(chain, address)
+        if not address or not identity[1]:
+            continue
+        candidate = by_identity.get(identity)
+        if candidate is not None:
+            candidate["binance_web3_boards"] = sorted(set(
+                (candidate.get("binance_web3_boards") or []) + (observation.get("binance_web3_boards") or [])
+            ))
+            candidate["binance_web3_trending"] = bool(candidate.get("binance_web3_trending") or observation.get("binance_web3_trending"))
+            for key, value in observation.items():
+                if key.startswith("binance_web3_") and value is not None:
+                    candidate[key] = value
+            candidate["sources"] = sorted(set(candidate.get("sources") or []) | {"Binance Web3"})
+            summary["matched_existing"] += 1
+            continue
+        analyzed = []
+        try:
+            pairs = pair_fetcher(address, chain)
+            analyzed = [
+                analyzer(pair, chain) for pair in pairs
+                if isinstance(pair, dict)
+                and token_identity(chain, pair.get("baseToken", {}).get("address") if isinstance(pair.get("baseToken"), dict) else pair.get("token_address")) == identity
+            ]
+        except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError, KeyError, TypeError) as exc:
+            summary["lookup_errors"].append(f"{chain}:{address[:8]}… Binance Web3 pool lookup: {type(exc).__name__}")
+        if analyzed:
+            candidate = max(analyzed, key=_pair_rank_key)
+            summary["new_market_confirmed"] += 1
+        else:
+            candidate = dict(observation)
+            candidate["binance_web3_market_pair_status"] = "not_confirmed"
+            candidate["security_status"] = "未知"
+            candidate["security_complete"] = False
+            candidate["risk_flags"] = sorted(set(candidate.get("risk_flags") or []) | {"Binance Web3 首页上榜，但尚未确认可交易DEX池；仅观察"})
+            candidate.setdefault("research_notes", []).append("Binance Web3 首页发现；未匹配到已索引交易池，不进入买入判断")
+            summary["homepage_only_no_pair"] += 1
+        candidate["binance_web3_boards"] = sorted(set(
+            (candidate.get("binance_web3_boards") or []) + (observation.get("binance_web3_boards") or [])
+        ))
+        candidate["binance_web3_trending"] = bool(candidate.get("binance_web3_trending") or observation.get("binance_web3_trending"))
+        for key, value in observation.items():
+            if key.startswith("binance_web3_") and value is not None:
+                candidate[key] = value
+        candidate["sources"] = sorted(set(candidate.get("sources") or []) | {"Binance Web3"})
+        candidate.update(social_summarizer())
+        results.append(candidate)
+        by_identity[identity] = candidate
+    summary["lookup_errors"] = summary["lookup_errors"][:20]
+    return summary
+
+
 def run_research(limit: int = 30) -> dict[str, Any]:
     started = datetime.now(timezone.utc)
     errors: list[str] = []
@@ -1697,6 +1777,13 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             results, gmgn_trending_cache
         )
         errors.extend(gmgn_discovery_summary.get("lookup_errors") or [])
+    # Binance Web3 public read-only homepage boards: 5m trending, newest launches,
+    # 5m volume and 5m smart-money inflow. This feed is not a buy signal by itself.
+    binance_web3_observations, binance_web3_errors = discover_homepage_tokens(limit=50)
+    errors.extend(binance_web3_errors)
+    binance_web3_discovery_summary = add_binance_web3_discovery_candidates(
+        results, binance_web3_observations
+    )
     try:
         ave_pair_limit = max(1, min(10, int(os.getenv("AVE_PAIR_ENRICH_LIMIT_PER_CHAIN", "10"))))
     except (TypeError, ValueError):
@@ -2309,6 +2396,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "started_at": started.isoformat(),
         "source": "First-party launchpad discovery + DexScreener + GeckoTerminal + independent security checks (GoPlus, Honeypot.is, RugCheck, GoPlus Solana Beta) + optional AVE/GMGN",
         "gmgn": gmgn_summary,
+        "binance_web3": {"status": "connected" if binance_web3_observations else "no_data_or_unavailable", **binance_web3_discovery_summary},
         "x_social_watch": x_social_summary,
         "x_launch_lead_replay": {"loaded": len(x_launch_leads), "max_age_hours": 2},
         "x_post_performance": x_post_performance_summary,
@@ -2325,7 +2413,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "gecko_new_pools_by_chain": gecko_discovered_by_chain,
         "gecko_trending_pools_by_chain": gecko_trending_by_chain,
         "gecko_trending_scan_chains": list(gecko_trending_scan_chains),
-        "discovery_sources": ["Bags public launch feed", "Raydium LaunchLab newest mints + dedicated LetsBonk public index", "Solana on-chain listener: Pump.fun, Raydium LaunchLab, Meteora DBC (brand unconfirmed), Heaven", "Moonshot new-token view", "Pump.fun + Raydium LaunchLab + Meteora DBC (brand unconfirmed) + Heaven on-chain creation events", "Clanker deployed-token ledger (Base/Ethereum)", "Flap live launch stream", "Four.Meme TokenCreate on-chain events", "DexScreener latest token profiles", "GeckoTerminal new pools", "GeckoTerminal trending pools (public no-key ranking substitute)", "AVE (when configured)", "GMGN trending (requires optional key; skipped by default)"],
+        "discovery_sources": ["Bags public launch feed", "Raydium LaunchLab newest mints + dedicated LetsBonk public index", "Solana on-chain listener: Pump.fun, Raydium LaunchLab, Meteora DBC (brand unconfirmed), Heaven", "Moonshot new-token view", "Pump.fun + Raydium LaunchLab + Meteora DBC (brand unconfirmed) + Heaven on-chain creation events", "Clanker deployed-token ledger (Base/Ethereum)", "Flap live launch stream", "Four.Meme TokenCreate on-chain events", "DexScreener latest token profiles", "GeckoTerminal new pools", "GeckoTerminal trending pools (public no-key ranking substitute)", "AVE (when configured)", "GMGN trending (requires optional key; skipped by default)", "Binance Web3 Meme Rush (public new/finalizing/migrated launch boards)", "Binance Web3 5m Trending/Newest/Volume boards", "Binance Web3 5m Smart Money Inflow"],
         "launchpad_scanner_status": launchpad_scanner_status,
         "launchpad_discovered_by_source": launchpad_discovered_by_source,
         "launchpad_market_enrichment": launchpad_market_enrichment,
@@ -2340,9 +2428,9 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "cross_token_wallet_performance": cross_token_wallet_performance,
         "cross_token_association_graph": cross_token_association_graph,
         "results": results,
-        "homepage_gate": {"eligible_count": len(homepage_whitelist_candidates(results)), "blocked_non_homepage_count": len(results) - len(homepage_whitelist_candidates(results)), "allowed_sources": ["AVE homepage", "GMGN homepage", "CoinWings homepage (only when explicit provenance exists)"], "coinwings_integration_available": any(x.get("coinwings_homepage_listed") is True or x.get("coinwings_homepage") is True or x.get("coinwings_homepage_boards") for x in results)},
+        "homepage_gate": {"eligible_count": len(homepage_whitelist_candidates(results)), "blocked_non_homepage_count": len(results) - len(homepage_whitelist_candidates(results)), "allowed_sources": ["AVE homepage", "GMGN homepage", "Binance Web3 homepage", "CoinWings homepage (only when explicit provenance exists)"], "coinwings_integration_available": any(x.get("coinwings_homepage_listed") is True or x.get("coinwings_homepage") is True or x.get("coinwings_homepage_boards") for x in results)},
         "decision_summary": {
-            "summary": "推荐资格只来自 AVE、GMGN、CoinWings 专业平台首页明确入选；新池、发射事件、DexScreener/Gecko 单独发现和单纯涨幅不能触发推荐。首页入选仍须通过原有独立安全、流动性和真实买盘门槛。",
+            "summary": "推荐资格只来自 AVE、GMGN、Binance Web3、CoinWings 专业平台首页明确入选；新池、发射事件、DexScreener/Gecko 单独发现和单纯涨幅不能触发推荐。Binance Web3 首页未确认交易池的币只可观察，不可买入。",
             "status": "STRONG_CANDIDATES_AVAILABLE" if any(build_decisions([x for x in homepage_whitelist_candidates(results) if x.get("chain") == chain])["status"] == "STRONG_CANDIDATES_AVAILABLE" for chain in ("solana", "bsc", "base", "ethereum")) else "NO_STRONG_CANDIDATES",
             "by_chain": {chain: build_decisions([x for x in homepage_whitelist_candidates(results) if x.get("chain") == chain]) for chain in ("solana", "bsc", "base", "ethereum")},
             "top_candidates": [dict(candidate, chain=chain) for chain in ("solana", "bsc", "base", "ethereum") for candidate in build_decisions([x for x in homepage_whitelist_candidates(results) if x.get("chain") == chain])["top_candidates"]],
@@ -2732,7 +2820,7 @@ def main() -> int:
     report["homepage_gate"] = {
         "eligible_count": len(homepage_results),
         "blocked_non_homepage_count": len(report.get("results", [])) - len(homepage_results),
-        "allowed_sources": ["AVE homepage", "GMGN homepage", "CoinWings homepage (only when explicit provenance exists)"],
+        "allowed_sources": ["AVE homepage", "GMGN homepage", "Binance Web3 homepage", "CoinWings homepage (only when explicit provenance exists)"],
         "coinwings_integration_available": any(
             item.get("coinwings_homepage_listed") is True
             or item.get("coinwings_homepage") is True
