@@ -3,6 +3,7 @@ from unittest.mock import patch
 
 from meme_researcher.binance_web3 import (
     CHAIN_IDS,
+    BinanceWeb3Error,
     INFLOW_URL,
     RANK_URL,
     discover_homepage_tokens,
@@ -50,7 +51,7 @@ class BinanceWeb3DiscoveryTests(unittest.TestCase):
 
     def test_provider_failure_is_isolated_and_reported(self):
         def fake_request(url, body):
-            raise RuntimeError("temporary outage")
+            raise BinanceWeb3Error("temporary outage")
         rows, errors = discover_homepage_tokens(
             chains=("solana",), limit=5, request_fn=fake_request
         )
