@@ -1934,7 +1934,11 @@ def send_cross_source_candidate_alerts(
         except (TypeError, ValueError, OverflowError):
             score_value = None
         dead_reason = _homepage_dead_pool_reason(row)
-        if dead_reason:
+        audit_risk = rank_number(row.get("binance_web3_audit_risk_num"))
+        audit_critical = audit_risk >= 4 or any(
+            "审计RISK" in str(flag) for flag in (row.get("binance_web3_audit_risk_items") or [])
+        )
+        if dead_reason or audit_critical:
             headline = "🚨 高风险/极低活跃｜不推荐"
         elif row.get("_discovery_age_hours") is not None and row.get("_discovery_age_hours") > 12:
             headline = "🟡 首页上榜观察｜已超过12小时，不属于早期新发现"
@@ -1969,8 +1973,8 @@ def send_cross_source_candidate_alerts(
                 else []
             ),
             *(
-                [f"🛡️ Binance 审计：{escape(str(row.get('binance_web3_audit_risk') or '尚未返回'))}｜风险值：{escape(str(row.get('binance_web3_audit_risk_num') if row.get('binance_web3_audit_risk_num') is not None else '未知'))}"]
-                if row.get("binance_web3_audit_risk") is not None or row.get("binance_web3_audit_risk_num") is not None
+                [f"🛡️ Binance 审计：{escape(str(row.get('binance_web3_audit_risk') or '未知'))}（{escape(str(row.get('binance_web3_audit_risk_num') if row.get('binance_web3_audit_risk_num') is not None else '无数据'))}/5）｜买税 {escape(str(row.get('binance_web3_audit_buy_tax_pct') if row.get('binance_web3_audit_buy_tax_pct') is not None else '未知')}%｜卖税 {escape(str(row.get('binance_web3_audit_sell_tax_pct') if row.get('binance_web3_audit_sell_tax_pct') is not None else '未知')}%｜源码 {'已验证' if row.get('binance_web3_contract_verified') is True else '未验证' if row.get('binance_web3_contract_verified') is False else '未知'}"]
+                if row.get("binance_web3_audit_status") is not None
                 else []
             ),
             "",
