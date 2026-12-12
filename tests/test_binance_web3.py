@@ -20,19 +20,19 @@ class BinanceWeb3DiscoveryTests(unittest.TestCase):
         def fake_request(url, body):
             calls.append((url, body))
             if url == INFLOW_URL:
-                return {"code": "000000", "data": [{
+                return [{
                     "ca": "So11111111111111111111111111111111111111112",
                     "tokenName": "Wrapped SOL", "tokenName": "Wrapped SOL",
                     "tokenRiskLevel": 1, "inflow": 1250, "traders": 4,
                     "launchTime": 1760000000000,
-                }]}
-            return {"code": "000000", "data": {"tokens": [{
+                }]
+            return {"tokens": [{
                 "contractAddress": "So11111111111111111111111111111111111111112",
                 "symbol": "SOL", "name": "Wrapped SOL",
                 "price": "150", "marketCap": "1000000", "liquidity": "50000",
                 "volume": "25000", "percentChange5m": "3.2",
                 "holders": "500", "launchTime": 1760000000000,
-            }]}}
+            }]}
 
         rows, errors = discover_homepage_tokens(
             chains=("solana",), limit=10, request_fn=fake_request
