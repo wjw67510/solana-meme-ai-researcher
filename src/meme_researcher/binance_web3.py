@@ -12,6 +12,7 @@ from meme_researcher.identity import token_identity
 BASE = "https://web3.binance.com/bapi/defi/v1/public/wallet-direct"
 RANK_URL = f"{BASE}/buw/wallet/market/token/pulse/unified/rank/list/ai"
 INFLOW_URL = f"{BASE}/tracker/wallet/token/inflow/rank/query/ai"
+MEME_RUSH_URL = f"{BASE}/buw/wallet/market/token/pulse/rank/list/ai"
 CHAIN_IDS = {"solana": "CT_501", "bsc": "56", "base": "8453"}
 CHAIN_NAMES = {value: key for key, value in CHAIN_IDS.items()}
 
@@ -116,6 +117,73 @@ def _normalize(row: dict[str, Any], board: str, chain: str) -> dict[str, Any] | 
     }
 
 
+def _normalize_meme_rush(row: dict[str, Any], board: str, chain: str, rank_type: int) -> dict[str, Any] | None:
+    meta = row.get("metaInfo") if isinstance(row.get("metaInfo"), dict) else {}
+    address = str(_first(row, "contractAddress", "address", "ca") or meta.get("contractAddress") or "").strip()
+    if not address:
+        return None
+    create_ms = _number(row.get("createTime"))
+    migrate_ms = _number(row.get("migrateTime"))
+    age_source = create_ms if create_ms and create_ms > 0 else None
+    if age_source is not None and age_source < 10**12:
+        age_source *= 1000
+    age_hours = max(0.0, (time.time() * 1000 - age_source) / 3_600_000) if age_source else None
+    if age_hours is None and rank_type in (10, 20):
+        token_age_minutes = _number(row.get("tokenAge"))
+        age_hours = token_age_minutes / 60 if token_age_minutes is not None and token_age_minutes >= 0 else None
+    def pct(field: str) -> float | None:
+        value = _number(row.get(field))
+        return value
+    flags = []
+    if row.get("tagDevWashTrading") == 1:
+        flags.append("Binance Web3 标记开发者疑似刷量")
+    if row.get("tagInsiderWashTrading") == 1:
+        flags.append("Binance Web3 标记内幕交易/刷量")
+    if row.get("devPosition") == 2:
+        flags.append("Binance Web3 显示开发者已清仓")
+    return {
+        "chain": chain, "token_address": address,
+        "token_name": str(row.get("name") or meta.get("name") or "Unknown"),
+        "token_symbol": str(row.get("symbol") or "N/A"),
+        "price_usd": _number(row.get("price")),
+        "market_cap_usd": _number(row.get("marketCap")),
+        "liquidity_usd": _number(row.get("liquidity")),
+        "volume_24h_usd": _number(row.get("volume")),
+        "price_change_24h_pct": pct("priceChange"),
+        "holders": _number(row.get("holders")),
+        "top10_holder_percent": pct("holdersTop10Percent"),
+        "token_age_hours": age_hours,
+        "binance_launch_time_ms": age_source,
+        "binance_migrate_time_ms": migrate_ms,
+        "binance_web3_boards": [board],
+        "binance_web3_trending": False,
+        "binance_web3_source": "Binance Web3 Meme Rush",
+        "binance_web3_lifecycle": {10: "new_bonding_curve", 20: "finalizing_migration", 30: "recently_migrated"}.get(rank_type),
+        "binance_web3_progress_pct": pct("progress"),
+        "binance_web3_net_buy_usd": _number(row.get("netBuy")),
+        "binance_web3_buys": _number(row.get("countBuy")),
+        "binance_web3_sells": _number(row.get("countSell")),
+        "binance_web3_dev_percent": pct("holdersDevPercent"),
+        "binance_web3_sniper_percent": pct("holdersSniperPercent"),
+        "binance_web3_insider_percent": pct("holdersInsiderPercent"),
+        "binance_web3_bundler_percent": pct("bundlerHoldingPercent"),
+        "binance_web3_new_wallet_percent": pct("newWalletHoldingPercent"),
+        "binance_web3_smart_money_holders": _number(row.get("smartMoneyHolders")),
+        "binance_web3_dev_address": row.get("devAddress"),
+        "binance_web3_dev_sell_percent": pct("devSellPercent"),
+        "binance_web3_dev_position": row.get("devPosition"),
+        "binance_web3_migrate_status": row.get("migrateStatus"),
+        "binance_web3_tax_buy": row.get("taxRateBuy"),
+        "binance_web3_tax_sell": row.get("taxRateSell"),
+        "binance_web3_protocol": row.get("protocol"),
+        "binance_web3_dev_wash_tag": row.get("tagDevWashTrading"),
+        "binance_web3_insider_wash_tag": row.get("tagInsiderWashTrading"),
+        "risk_flags": flags,
+        "sources": ["Binance Web3"],
+        "url": f"https://web3.binance.com/en/token/{address}?chain={CHAIN_IDS[chain]}",
+    }
+
+
 def discover_homepage_tokens(
     *, chains: tuple[str, ...] = ("solana", "bsc", "base"), limit: int = 50,
     request_fn=None,
@@ -152,6 +220,32 @@ def discover_homepage_tokens(
                 "uniqueTraderMin": 0, "volumeMin": 0, "tagFilter": [],
             }),
         )
+        # Binance Meme Rush exposes the launch lifecycle directly: brand-new
+        # bonding-curve tokens, near-migration tokens, and newly migrated tokens.
+        for rank_type, board in ((10, "meme_rush_new"), (20, "meme_rush_finalizing"), (30, "meme_rush_migrated")):
+            try:
+                launch_rows = _rows(call(MEME_RUSH_URL, {
+                    "chainId": chain_id, "rankType": rank_type,
+                    "tokenAgeMax": 720, "limit": min(100, max(1, limit)),
+                }))
+            except BinanceWeb3Error as exc:
+                errors.append(f"Binance Web3 {chain} {board}: {exc}")
+                launch_rows = []
+            for raw in launch_rows:
+                item = _normalize_meme_rush(raw, board, chain, rank_type)
+                if not item:
+                    continue
+                key = token_identity(chain, item["token_address"])
+                current = merged.get(key)
+                if current is None:
+                    merged[key] = item
+                else:
+                    current["binance_web3_boards"] = sorted(set(current["binance_web3_boards"] + [board]))
+                    for field, value in item.items():
+                        if field == "risk_flags":
+                            current[field] = sorted(set(current.get(field) or []) | set(value or []))
+                        elif current.get(field) is None and value is not None:
+                            current[field] = value
         for board, url, body in queries:
             try:
                 rows = _rows(call(url, body))
