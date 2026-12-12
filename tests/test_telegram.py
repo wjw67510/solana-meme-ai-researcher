@@ -164,7 +164,7 @@ class TelegramTests(unittest.TestCase):
         row = {
             "chain": "solana", "token_address": "MintPartialCounts", "token_symbol": "PART",
             "ave_source_topics": ["new"], "holders": 2, "buys_24h": 1,
-            "sells_24h": None, "volume_24h_usd": None, "liquidity_usd": 100,
+            "sells_24h": None, "volume_24h_usd": None, "liquidity_usd": 12000,
         }
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
             "TELEGRAM_BOT_TOKEN": "token", "TELEGRAM_CHAT_ID": "chat"
@@ -211,7 +211,7 @@ class TelegramTests(unittest.TestCase):
         from meme_researcher.telegram import send_cross_source_candidate_alerts
         row = {
             "chain": "solana", "token_address": "MintStageExpiry", "token_symbol": "EXP",
-            "ave_source_topics": ["new"], "price_usd": 0.01, "liquidity_usd": 5000,
+            "ave_source_topics": ["new"], "price_usd": 0.01, "liquidity_usd": 15000,
             "security_checked": True, "security_complete": True,
             "security_checked_at": datetime.now(timezone.utc).isoformat(),
             "research_score": 10,
@@ -362,7 +362,7 @@ class TelegramTests(unittest.TestCase):
             with patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "token", "TELEGRAM_CHAT_ID": "chat"}):
                 with patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as sender:
                     first = send_cross_source_candidate_alerts([row], state)
-                    enriched = dict(row, price_usd=0.00001, liquidity_usd=2500)
+                    enriched = dict(row, price_usd=0.00001, liquidity_usd=12000)
                     second = send_cross_source_candidate_alerts([enriched], state)
                     third = send_cross_source_candidate_alerts([enriched], state)
         self.assertEqual(first["sent"], 1)
