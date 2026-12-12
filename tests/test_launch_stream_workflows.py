@@ -49,8 +49,9 @@ class LaunchStreamWorkflowQueueTests(unittest.TestCase):
         self.assertIn("repository_dispatch:", workflow)
         self.assertIn("types: [solana_launch_continue]", workflow)
         self.assertIn("event_type=solana_launch_continue", script)
-        self.assertIn('if [[ "$state_file" == "data/solana_launch_events.json" ]]', script)
-        self.assertLess(script.index('git push "--force-with-lease='), script.index("event_type=solana_launch_continue"))
+        self.assertIn('[[ "$target_branch" == "main" && "$state_file" == "data/solana_launch_events.json"', script)
+        push_index = script.index('if git push "--force-with-lease=')
+        self.assertLess(push_index, script.index("dispatch_solana_continuation", push_index))
         self.assertIn('SOLANA_LAUNCH_STREAM_SECONDS: "270"', workflow)
         self.assertIn('cron: "17 * * * *"', workflow)
 
@@ -68,7 +69,9 @@ class LaunchStreamWorkflowQueueTests(unittest.TestCase):
     def test_event_dispatch_waits_until_launch_ledger_is_persisted(self):
         script = (ROOT / ".github/scripts/persist-launchpad-state.sh").read_text(encoding="utf-8")
         self.assertIn('if [[ "$target_branch" == "main"', script)
-        self.assertLess(script.index('git push "--force-with-lease='), script.index("gh api --method POST"))
+        push_index = script.index('if git push "--force-with-lease=')
+        dispatch_index = script.index("dispatch_solana_continuation", script.index("Workflow state persisted"))
+        self.assertGreater(dispatch_index, push_index)
         for module in (
             "flap_stream.py", "solana_launch_stream.py", "fourmeme_launch_stream.py",
             "genius_launch_stream.py", "zora_launch_stream.py",
