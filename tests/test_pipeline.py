@@ -249,6 +249,27 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(result["ave_liquidity_usd"], 90000)
         self.assertEqual(result["ave_volume_24h_usd"], 250000)
 
+    def test_ave_discovery_pair_crosscheck_stops_after_dexscreener_429(self):
+        from urllib.error import HTTPError
+        from unittest.mock import patch
+        from meme_researcher.pipeline import enrich_ave_only_candidates
+        rows = [
+            {
+                "chain": "solana", "token_address": f"MintRateLimit{i}",
+                "sources": ["AVE"], "ave_source_topics": ["new"],
+                "ave_listing_age_hours": float(i + 1),
+            }
+            for i in range(3)
+        ]
+        error = HTTPError("https://api.dexscreener.com/latest/dex/tokens/MintRateLimit0", 429, "Too Many Requests", {}, None)
+        with patch("meme_researcher.pipeline.fetch_token_pairs", side_effect=error) as lookup:
+            summary = enrich_ave_only_candidates(rows, per_chain_limit=5)
+        self.assertEqual(lookup.call_count, 1)
+        self.assertEqual(summary["attempted"], 1)
+        self.assertTrue(summary["rate_limited"])
+        self.assertEqual(len(summary["errors"]), 1)
+        self.assertEqual(rows[0]["ave_market_crosscheck_status"], "rate_limited")
+
     def test_ave_only_discovery_is_radar_only_without_pool_age_or_market_metrics(self):
         from meme_researcher.pipeline import build_ave_only_radar_candidate
         result = build_ave_only_radar_candidate({
