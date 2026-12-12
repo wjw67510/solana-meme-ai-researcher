@@ -1,14 +1,374 @@
 {
   "program_cursors": {
-    "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P": "3CEHT2GCwzf48MUk2ozAHtvLPmDWQXEw8cocqaGTAofDjUz1SKob28JrBvNQR8RwKStzAbiUAMPahXe55Gjkmumu",
-    "LanMV9sAd7wArD4vJFi2qDdfnVhFxYSUg6eADduJ3uj": "3iWpkysRmamXDbG4hh4M44b58nFy9EcSbVcHfqf4nXLXMCvQeffVGPRvN3AiwwVoLJp2MtrFvDeunjj8X6tnuAWZ",
-    "dbcij3LWUppWqq96dh6gJWwBifmcGfLSB5D4DuSMaqN": "2KSHzBSiTtrp7yYJQFRHjFNXZCd7eW99FU4fnCp6siJSGLKmJJ3RidTpL9oDpAgtLVsPRkH9G36L4aPApjSWiP1N"
+    "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P": "E4XHTuYfXDQtPiudEmeLwwKTAxo9bi6XMuMgsndjRGRsbYnNZKjyJiUDq2RVFxzTEHGPB5pejLMaSv1FKChYmvW",
+    "LanMV9sAd7wArD4vJFi2qDdfnVhFxYSUg6eADduJ3uj": "4NbefKDaCk4NmhpghuSDRSedzZuxqdhmnZRondLSLdUzc1KPRXCXCrmZYJ6fzYc9LNCtqVhYkc2fLaHTcG4rAt2D",
+    "dbcij3LWUppWqq96dh6gJWwBifmcGfLSB5D4DuSMaqN": "5paDQF3U4vv7npg3AdZkb7SVd23m4EpQbbMEKZ5xwMFeUfYPGNQbi3G6xD3Pzkth4AtCD7EVsd7p2VYJs516L6zU"
   },
   "gap_backfill": {
     "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P": {
-      "before_signature": "2TSDiUziXitXUTPZFxHXPjaNfBf4cDXZsqysdRr9cx3f4gsqaVZPerpQfFALkwPrEMZNfVURqCkAdqbnkTTf1JzW",
+      "before_signature": "sVTt1LHVyo2cKYCgefeWfnoEksz4xEBicmS9PRsHtEmCmCTNyekdaS3yTeu5ihpZHtLCdLeot2TxyrVvXxciQbR",
       "latest_signature": "5mYLTfw3AVRbNHQea9Y4S3M44VT3W81DbV4RSqWWwH2W4qrU5Wc72zX7WjfP2SQYfMYVEX3ghNfY9Z1VFMqj2tvL",
       "signatures": [
+        {
+          "blockTime": 1796700974,
+          "confirmationStatus": "finalized",
+          "err": null,
+          "memo": null,
+          "signature": "3c3KPtz73v3LhMthTJFkAmEh7s5okGkWLLEMsS66YeaPvZvAerXN7rTTJpuMnxv1C6z38cTKu9LHXkMGvtXT6z3c",
+          "slot": 478842210,
+          "transactionIndex": 156
+        },
+        {
+          "blockTime": 1796700974,
+          "confirmationStatus": "finalized",
+          "err": null,
+          "memo": null,
+          "signature": "2rujhWTVdZroMPWVJkM7TWYLuTNP265VfiiFWYbJWPzAxzGfB9eeFLAnDvAzqq4RGDF14Z8BWyi5e9eDTfDWXVjQ",
+          "slot": 478842210,
+          "transactionIndex": 158
+        },
+        {
+          "blockTime": 1796700974,
+          "confirmationStatus": "finalized",
+          "err": null,
+          "memo": null,
+          "signature": "5s45KP5FDJSQpsZ9VpQV4QrcRfovkEUTh2DwvEoqk3mG5gxqjEH7ZZJo37WU7sgMJUBDj6w1wiyTNWcQSiB6BgHF",
+          "slot": 478842210,
+          "transactionIndex": 161
+        },
+        {
+          "blockTime": 1796700974,
+          "confirmationStatus": "finalized",
+          "err": null,
+          "memo": null,
+          "signature": "3seT1PFb9NMpfbwDi27UghhqiXK7hVrp4ByquFds9BMK4PmNiXhY3AW7D77p9g5jbxZ1DTNu75y3iRpemZDetvfi",
+          "slot": 478842210,
+          "transactionIndex": 167
+        },
+        {
+          "blockTime": 1796700974,
+          "confirmationStatus": "finalized",
+          "err": null,
+          "memo": null,
+          "signature": "38fRn3X532UumQ4vorUStESkaWbxLkMFggM23Skz3XCGWHG5ZPhnQ3MUzpHeHguWZJMvLBDUAhjuu1XSrtouuzjZ",
+          "slot": 478842210,
+          "transactionIndex": 181
+        },
+        {
+          "blockTime": 1796700974,
+          "confirmationStatus": "finalized",
+          "err": null,
+          "memo": null,
+          "signature": "3cPaHDF6H1EPA7SLLbiHx7KNEsq1tW2GBnnqYtzd8tNeghLq9WWbnqX4P3AbKryNeZ7RmeniQnZ4ftGdJq5Cmv5W",
+          "slot": 478842210,
+          "transactionIndex": 205
+        },
+        {
+          "blockTime": 1796700974,
+          "confirmationStatus": "finalized",
+          "err": null,
+          "memo": null,
+          "signature": "vtrcHYPdLWnyxNPtw6p8f8PcfEwGWdwxe8a3NHneELYZtXSPi2EH5jcFp1vcSkicss41EYUwg5ZQT5iXgjAUxC3",
+          "slot": 478842210,
+          "transactionIndex": 240
+        },
+        {
+          "blockTime": 1796700974,
+          "confirmationStatus": "finalized",
+          "err": null,
+          "memo": null,
+          "signature": "65CVPFYZdK8frf5JjVE95zBAMchQFhKBBgFMRNeaQFT17de5xh1vq14KpBcciSGQZFiKea3iddSj9oJtrnseaXLD",
+          "slot": 478842210,
+          "transactionIndex": 250
+        },
+        {
+          "blockTime": 1796700974,
+          "confirmationStatus": "finalized",
+          "err": null,
+          "memo": null,
+          "signature": "DPPSKibUXWfTyKqkz6DqhgbcYbfdNsuryUXXFZ9fHLEyf2Vt4YHoJPJQGzYZozJHgZaEKjs7w3qG7eKi8F36iBN",
+          "slot": 478842210,
+          "transactionIndex": 255
+        },
+        {
+          "blockTime": 1796700974,
+          "confirmationStatus": "finalized",
+          "err": null,
+          "memo": null,
+          "signature": "471hrzYueewuSU87NG1J88S1taKMpd7Rx7ZBYAb1P2H566T3EfUksoodpQ1rZYw7hef4imSV64Jkrk6Cek2z6juX",
+          "slot": 478842210,
+          "transactionIndex": 259
+        },
+        {
+          "blockTime": 1796700974,
+          "confirmationStatus": "finalized",
+          "err": null,
+          "memo": null,
+          "signature": "2qy2uJTfoU2f97arcrEqRDXAZcZ9ZVbMg1A71qRYiYG6gRyyvczdGZnzg1BWfPLGJZg1tPhwukPvcGmazVypzon2",
+          "slot": 478842210,
+          "transactionIndex": 266
+        },
+        {
+          "blockTime": 1796700974,
+          "confirmationStatus": "finalized",
+          "err": null,
+          "memo": null,
+          "signature": "2w7M9gke2JNBxayz4DRNBxgz6ehqYP9YBHRksJiR3u3oNKDmtRSYU5ZM46AewLoWNJ4eDwwC42sNAokWiTdgu71c",
+          "slot": 478842211,
+          "transactionIndex": 12
+        },
+        {
+          "blockTime": 1796700974,
+          "confirmationStatus": "finalized",
+          "err": null,
+          "memo": null,
+          "signature": "2UZEKzxoRD1shHdJDHy7JqDXVCiKiZfyqSrfE7bxSR8GSuumUgCKU96LrGjzMRudbY4V1Qufm6GNfgD8aqc2UNwp",
+          "slot": 478842211,
+          "transactionIndex": 24
+        },
+        {
+          "blockTime": 1796700974,
+          "confirmationStatus": "finalized",
+          "err": null,
+          "memo": null,
+          "signature": "5EQNGXJ3CD48VHG7K9JtG6zxuWnykiHCaiSWk4wvKtUNB2dcPWmbveA6XcqjPdnC3cefdf9D8HC4PqPQALs44cT9",
+          "slot": 478842211,
+          "transactionIndex": 34
+        },
+        {
+          "blockTime": 1796700974,
+          "confirmationStatus": "finalized",
+          "err": null,
+          "memo": null,
+          "signature": "3iTnx1MQkQEpZkVEZ1ztWwGgaCRT8wPQNobnCyL36jsAjsuUTKSkzcx8DDJ2FGUU6exqZ5fQf7J6YLFwuL68Lue8",
+          "slot": 478842211,
+          "transactionIndex": 36
+        },
+        {
+          "blockTime": 1796700974,
+          "confirmationStatus": "finalized",
+          "err": null,
+          "memo": null,
+          "signature": "3XfXdiSUXdViFhpk6rPbFjayTSXdjRu5Fs45Har4WuxCzeTTdfkfnxAgMD8SMR4oS4u4G2UCcuo6wShuk766Hh7S",
+          "slot": 478842211,
+          "transactionIndex": 77
+        },
+        {
+          "blockTime": 1796700974,
+          "confirmationStatus": "finalized",
+          "err": null,
+          "memo": null,
+          "signature": "62C3GajA81Bpe8PGTznxAd3rmHt2tRLiCA2EFT3V4kQsVYMQTY1H1MZnXerek8qtfGBTMXoFecQSasHrWVchbAjN",
+          "slot": 478842211,
+          "transactionIndex": 89
+        },
+        {
+          "blockTime": 1796700974,
+          "confirmationStatus": "finalized",
+          "err": null,
+          "memo": null,
+          "signature": "49pSMZuWmnAx2rkBvNvBAmtEQQoqKostXsK5pBFUivhFAz2GGriZSd1WEutuVhbXU35Xc7rxaV9EKBFWc9HYgggg",
+          "slot": 478842211,
+          "transactionIndex": 130
+        },
+        {
+          "blockTime": 1796700974,
+          "confirmationStatus": "finalized",
+          "err": null,
+          "memo": null,
+          "signature": "yvnAZkVdUckhi4FDjVsc7WzCL7HYbHXamfzYVj772xEgguW42QfvUKC4VHFKobd7oxfhtyeQCGzyye1fryhHW8b",
+          "slot": 478842211,
+          "transactionIndex": 134
+        },
+        {
+          "blockTime": 1796700974,
+          "confirmationStatus": "finalized",
+          "err": null,
+          "memo": null,
+          "signature": "pGnP5yDN67B5qs6vud9f2TLoncY4Riwm88Wbn8co3NKKQNzrjFPPCwVftH5PumKdMe7RJsWWNyRmQZmjc51ZW8Q",
+          "slot": 478842211,
+          "transactionIndex": 136
+        },
+        {
+          "blockTime": 1796700974,
+          "confirmationStatus": "finalized",
+          "err": null,
+          "memo": null,
+          "signature": "4MafFwXw63mW7cLGqUN3J44iGLCpdhuHsbbZyxpDxBYDZMqLCkQm4fpBUe1FeH8soCx1z72aeGZ7UTL7RcchTzNP",
+          "slot": 478842211,
+          "transactionIndex": 169
+        },
+        {
+          "blockTime": 1796700974,
+          "confirmationStatus": "finalized",
+          "err": null,
+          "memo": null,
+          "signature": "3dK5qDNAFzYwaS6Fc7fY6N1WtdWmNyKaFJnpzVJgDZFd9TiDqZZcuJ8SAS8BtjxDczXApdcyb1UCM2tnQS6t8rcC",
+          "slot": 478842211,
+          "transactionIndex": 178
+        },
+        {
+          "blockTime": 1796700974,
+          "confirmationStatus": "finalized",
+          "err": null,
+          "memo": null,
+          "signature": "2WzTnUh85SEufLc5aBQG1ExZpMeoReUqjFj9ZarcgUS7BVp7qUP3HBcxUG6kuqMuncCVDVse9o36wSDKyFXgb8Tn",
+          "slot": 478842211,
+          "transactionIndex": 181
+        },
+        {
+          "blockTime": 1796700974,
+          "confirmationStatus": "finalized",
+          "err": null,
+          "memo": null,
+          "signature": "4iM8fiPanfpWjNw1uFdAAAFsSUefGQoGmzimAe9UVBikJziYFm6cNxYoWzg9K7rNy3GjEHp61KSxr2Hg2kZPsyay",
+          "slot": 478842211,
+          "transactionIndex": 210
+        },
+        {
+          "blockTime": 1796700974,
+          "confirmationStatus": "finalized",
+          "err": null,
+          "memo": null,
+          "signature": "4hFVqob4pbfPZ2MSCDfWZVehxFvnkWoR9hNxmikaUHdHoqRn6y6zZ7Ry9EwtfZYiQmGJPpu53iVcXfZBMLFQVPjb",
+          "slot": 478842211,
+          "transactionIndex": 221
+        },
+        {
+          "blockTime": 1796700974,
+          "confirmationStatus": "finalized",
+          "err": null,
+          "memo": null,
+          "signature": "63d3M3FBNLsWJH6wictACJom2UMuq4uDD2r2iR76AV1Q5GuQHmDTER42Azc8XpHwcRSqZELyTG91mktMWDfJE4nP",
+          "slot": 478842211,
+          "transactionIndex": 231
+        },
+        {
+          "blockTime": 1796700974,
+          "confirmationStatus": "finalized",
+          "err": null,
+          "memo": null,
+          "signature": "5X8YiSU7gvttLBitaWQFyFmym5HqNpfKMqZhkfJURdPVAj5Ye94YzghHVf8vFGXPsmpEwQYBYizFs3pXyrsAPMD5",
+          "slot": 478842212,
+          "transactionIndex": 53
+        },
+        {
+          "blockTime": 1796700974,
+          "confirmationStatus": "finalized",
+          "err": null,
+          "memo": null,
+          "signature": "5esiSX6zzE9AwKoMTp4EvZeBR9gQbpPuVEQviboTEjvcFzNiB8wjsUKijN23g9fwUNuEYxNNGf8AwWXy15j5L1oe",
+          "slot": 478842212,
+          "transactionIndex": 71
+        },
+        {
+          "blockTime": 1796700974,
+          "confirmationStatus": "finalized",
+          "err": null,
+          "memo": null,
+          "signature": "3SXT7MYZPxpxSe7aa3PoLZSpnie1UW7FZTNiTu4E3YKMR9QGbTniEAo2KGcZajksihZPwS27MietF9R92eAzMJaZ",
+          "slot": 478842212,
+          "transactionIndex": 77
+        },
+        {
+          "blockTime": 1796700974,
+          "confirmationStatus": "finalized",
+          "err": null,
+          "memo": null,
+          "signature": "5H6aC6CHDXYt42RN4F5gsfQF14LXvuooQivhnoRoL6EogERZTp5XKKfUSi9xircGGryC7WEDo4RYSKh5MQetmpxB",
+          "slot": 478842212,
+          "transactionIndex": 79
+        },
+        {
+          "blockTime": 1796700974,
+          "confirmationStatus": "finalized",
+          "err": null,
+          "memo": null,
+          "signature": "5tKaLDHxNoW8GxvbCWBVTYbSDsqEZYV8GJ66MYnsFLA8jCDYiUCTyKBZkjH2YwDxSs8xnWkz7pzN33XQzp9CQxfg",
+          "slot": 478842212,
+          "transactionIndex": 80
+        },
+        {
+          "blockTime": 1796700974,
+          "confirmationStatus": "finalized",
+          "err": null,
+          "memo": null,
+          "signature": "5TDgGko7wCpWKKUZQa7SCWkM4VS5phkST8tKvCYz7wJC4po7oVbf223LQ7myHAAqKG7KsC337Qxff5hWcaLqhJbM",
+          "slot": 478842212,
+          "transactionIndex": 81
+        },
+        {
+          "blockTime": 1796700974,
+          "confirmationStatus": "finalized",
+          "err": null,
+          "memo": null,
+          "signature": "3aZtYkXoCBKWk524SyfUmRSTTn6aj3Xgk6Txhvc5TbBLjR4FitBgFfSrjSSzdKnJwxEphDiwxWw86HTSUx9hZKyA",
+          "slot": 478842212,
+          "transactionIndex": 116
+        },
+        {
+          "blockTime": 1796700974,
+          "confirmationStatus": "finalized",
+          "err": null,
+          "memo": null,
+          "signature": "5sppP48xrHCVM9Tr6BRGccb3c1gNhK3vFkC9uqB4iUvVxfpz2CLvBKVUhRezAjZVm83CpJYvTy3HckbrSjMdJz3a",
+          "slot": 478842212,
+          "transactionIndex": 120
+        },
+        {
+          "blockTime": 1796700974,
+          "confirmationStatus": "finalized",
+          "err": null,
+          "memo": null,
+          "signature": "5wfeheSKSf86WMLSgfcnCv9PpPLiQVEyeC1gHVurCRDLiUMkcU7cRNFGoPCrfNhoNRHHkAJLiEznjXewg6cvWMfj",
+          "slot": 478842212,
+          "transactionIndex": 194
+        },
+        {
+          "blockTime": 1796700974,
+          "confirmationStatus": "finalized",
+          "err": null,
+          "memo": null,
+          "signature": "2isxPPKVkxvMTN6afUqkJduxQ2wAHjWtQXU6ErwbMgizvYWMvUQoXvttqpL722GsSDNagcjx5tVsh7rvhADTHnfu",
+          "slot": 478842212,
+          "transactionIndex": 206
+        },
+        {
+          "blockTime": 1796700974,
+          "confirmationStatus": "finalized",
+          "err": null,
+          "memo": null,
+          "signature": "4QYKW5M8Vyt3zsZCBcCcMAxQhQv683TgMnghuiAyti44zqJ2ViGk5Qs1VeKWMXFys7ziTeTW32unjyWgFN26Jheu",
+          "slot": 478842212,
+          "transactionIndex": 208
+        },
+        {
+          "blockTime": 1796700974,
+          "confirmationStatus": "finalized",
+          "err": null,
+          "memo": null,
+          "signature": "4qgAfHGUzNw8D26TnfkChEDiFz6XHaiC1mzP1PAutodcSTQggXrqCFHLVQ3jmU9kY6PZZPZNmCQuAdVFJUF9gFo8",
+          "slot": 478842212,
+          "transactionIndex": 210
+        },
+        {
+          "blockTime": 1796700974,
+          "confirmationStatus": "finalized",
+          "err": null,
+          "memo": null,
+          "signature": "4C2fPMarEKxXbcmuPcMC7mKkojACgiw66KJS2DAbAVqQtLJT5mQRM52N2yAcmoix6gsGhFg6w8F2CzeUpSKGHQ2Z",
+          "slot": 478842212,
+          "transactionIndex": 213
+        },
+        {
+          "blockTime": 1796700974,
+          "confirmationStatus": "finalized",
+          "err": null,
+          "memo": null,
+          "signature": "3221yXqdv6qQnysgxg2ciCUmM9zg7CpLp6kkPUv8owdviRX9ZwrMnH9DX4R7RvHrXCS61J9gsVznKFQpYiHACqrb",
+          "slot": 478842212,
+          "transactionIndex": 215
+        },
         {
           "blockTime": 1796700974,
           "confirmationStatus": "finalized",
@@ -17758,10 +18118,10 @@
           "transactionIndex": 268
         }
       ],
-      "pages": 41
+      "pages": 42
     },
     "LanMV9sAd7wArD4vJFi2qDdfnVhFxYSUg6eADduJ3uj": {
-      "before_signature": "5Q9GVPPkiqJfZ7JAsDV71ZUktSZZbLtaLHxVQcKzxBPz2HfE8WXnojTFLVeQSDJBLTBLRLTck2Fi2hVJMWtqcom5",
+      "before_signature": "EzCzi2X3gFekfEyaEKzqR3uYAQB4EvctG8FCc2MUPQdqEKwavpZxnBgs8CMPRssKN1q3k8o6FsfWJjmmjP8rnnf",
       "latest_signature": "38FY3Z56EKKFD9v9bshk1m8Wbab7d9nVGpiTi1YZ6T5jwatitNCpinmmtMYpePw7uuUZGWa5rroKQtUEH9puo5Y",
       "signatures": [
         {
@@ -28790,12 +29150,30 @@
           "transactionIndex": 127
         }
       ],
-      "pages": 41
+      "pages": 42
     },
     "dbcij3LWUppWqq96dh6gJWwBifmcGfLSB5D4DuSMaqN": {
-      "before_signature": "36TpJQSXY2ecSbkGFvGKBmgXSxCiAeDvENntVE81jDHueR55LSmuSeyLGowpo2fdDLjR6CiKjZJ88a8fKHr5awwk",
+      "before_signature": "A5ZDDW68QECtwPjAZLsWM1JwL79F8vd2QbyuQkgfoS7XeX1aM1ijyj1qya2wSw2qqBKyYCRtsW9WWPjPDS7uLZ1",
       "latest_signature": "59ksNjHiQxaptCkvDwNJ9Fjimoi1rdNKXA7zf7b2Rkxp5w5wdZ9UFhpCzvXnYZdRRzxxzw26PCV9rdf6RfSBcBGA",
       "signatures": [
+        {
+          "blockTime": 1796698850,
+          "confirmationStatus": "finalized",
+          "err": null,
+          "memo": null,
+          "signature": "5tyNMSkQ9LLvRnM7qYTHBr7H3SjJZha8rjiFPWXC4u52a54eR5oeX6k9jEpd7uVux7Vicu1Bx1Yo3QW54dCeGSeM",
+          "slot": 478832253,
+          "transactionIndex": 134
+        },
+        {
+          "blockTime": 1796698850,
+          "confirmationStatus": "finalized",
+          "err": null,
+          "memo": null,
+          "signature": "67i15peVYJDfVNzKGgz94xaLocc1XYjiAaAeGXk3kXoL88AKpf59Bn9A4WwZDbNZFbmxtk2wSVrA1EWXkTLzRtfN",
+          "slot": 478832254,
+          "transactionIndex": 21
+        },
         {
           "blockTime": 1796698851,
           "confirmationStatus": "finalized",
@@ -55959,7 +56337,7 @@
           "transactionIndex": 8
         }
       ],
-      "pages": 41
+      "pages": 42
     },
     "HEAVENoP2qxoeuF8Dj2oT1GHEnu49U5mJYkdeC8BAX2o": {
       "before_signature": null,
@@ -61330,17 +61708,327 @@
       "timestamp": 1797103827,
       "discovered_at": 1797103829,
       "verification_status": "awaiting_market_and_security_checks"
+    },
+    "Pump.fun:AgrPwbUStNs7LhEmwdjd7zgJdLFA3n3StQPsXJgNkVUb": {
+      "chain": "solana",
+      "launchpad": "Pump.fun",
+      "token_address": "AgrPwbUStNs7LhEmwdjd7zgJdLFA3n3StQPsXJgNkVUb",
+      "signature": "Lpfs2ywtaKEjtjMPoTjCQZ2CHrKEhaJjSwCQjaDhL4SBcgyjBwED39S5gVb7mk9pwMuh4N4G7Yeyi2gL7Pw1wZM",
+      "slot": 480723437,
+      "timestamp": 1797103857,
+      "discovered_at": 1797103860,
+      "verification_status": "awaiting_market_and_security_checks"
+    },
+    "Pump.fun:Aif7VbceDM9v2sz7Wwyg2rfPBcKTy7hw1N1W6dsFpump": {
+      "chain": "solana",
+      "launchpad": "Pump.fun",
+      "token_address": "Aif7VbceDM9v2sz7Wwyg2rfPBcKTy7hw1N1W6dsFpump",
+      "signature": "5q1LV2ednacEH6hwagZmcagbxLMGGmr9XNHfC3NoQWqdj5YBAzSX9wWEh342Wbzgaiuy9Nn5j1sUK829MoNEStxH",
+      "slot": 480723440,
+      "timestamp": 1797103857,
+      "discovered_at": 1797103862,
+      "verification_status": "awaiting_market_and_security_checks"
+    },
+    "Meteora DBC（具体发行品牌未确认）:4GzGM5NQ5t1NZ3AF35vFrjqW6DgN5JABUaw3NKssquig": {
+      "chain": "solana",
+      "launchpad": "Meteora DBC（具体发行品牌未确认）",
+      "token_address": "4GzGM5NQ5t1NZ3AF35vFrjqW6DgN5JABUaw3NKssquig",
+      "signature": "4heMZtdcXnwQcQSfbjbzxw3QUXw68Dp6hoTG9oq4DBJvptqWpMb7fWfQ3a92mNMcieMP99QjooPDiRjHRhhWLUZy",
+      "slot": 480723450,
+      "timestamp": 1797103860,
+      "discovered_at": 1797103870,
+      "verification_status": "awaiting_market_and_security_checks"
+    },
+    "Pump.fun:3mKNo6GxP5L59tXfEeVjqY2nkkowPc2dtFhMsEz2ketv": {
+      "chain": "solana",
+      "launchpad": "Pump.fun",
+      "token_address": "3mKNo6GxP5L59tXfEeVjqY2nkkowPc2dtFhMsEz2ketv",
+      "signature": "3RCg5U1kMfJbUngtyumYsn2zJFz2vEqMWBhEiQXXPHHQTuC33CCGQm1ArweU4pGzKXBMgoNgSHcW2UvBZGoezeAG",
+      "slot": 480723449,
+      "timestamp": 1797103859,
+      "discovered_at": 1797103870,
+      "verification_status": "awaiting_market_and_security_checks"
+    },
+    "Pump.fun:5wmmkPygqs1nf5CkiUZxxZNrgmaBRTNQmYDzihJrPhhC": {
+      "chain": "solana",
+      "launchpad": "Pump.fun",
+      "token_address": "5wmmkPygqs1nf5CkiUZxxZNrgmaBRTNQmYDzihJrPhhC",
+      "signature": "3AzHUmw3FhnjyHrYKE5ZL2ba4wCJg5DewxyJLB9e6i72SjVwqUeANRwE8UxrnauPZGue1trzSJrdnqK91FHHVxLQ",
+      "slot": 480723450,
+      "timestamp": 1797103860,
+      "discovered_at": 1797103870,
+      "verification_status": "awaiting_market_and_security_checks"
+    },
+    "Pump.fun:BsUaajLK5Axz121rJMmi2zvCzHeHCre7frY2jNAfpump": {
+      "chain": "solana",
+      "launchpad": "Pump.fun",
+      "token_address": "BsUaajLK5Axz121rJMmi2zvCzHeHCre7frY2jNAfpump",
+      "signature": "2svS74ZhtFuNAHtoDsagrQWMPoLqEznfqyCGVNg3xaL3XYnjUCtvugRzKW8pkKPesduNeArzqEAK1xwPziKPLKvX",
+      "slot": 480723452,
+      "timestamp": 1797103860,
+      "discovered_at": 1797103873,
+      "verification_status": "awaiting_market_and_security_checks"
+    },
+    "Pump.fun:6ywRcf78ckugj9RDTHKZxaWKPGf35awMgnVDG7espump": {
+      "chain": "solana",
+      "launchpad": "Pump.fun",
+      "token_address": "6ywRcf78ckugj9RDTHKZxaWKPGf35awMgnVDG7espump",
+      "signature": "4NZksGgg7HXujHdm3hVNvDu9ksKbdqKnGoJrMerXG55CT31Y1m2S9D3LpWYPYd1HLhpptvcwfPe49AQmGHDYdXn8",
+      "slot": 480723463,
+      "timestamp": 1797103863,
+      "discovered_at": 1797103884,
+      "verification_status": "awaiting_market_and_security_checks"
+    },
+    "Meteora DBC（具体发行品牌未确认）:HHZXAXWwrf1siMizB2j8CskWxgJd9LvbLBRuGRWmorph": {
+      "chain": "solana",
+      "launchpad": "Meteora DBC（具体发行品牌未确认）",
+      "token_address": "HHZXAXWwrf1siMizB2j8CskWxgJd9LvbLBRuGRWmorph",
+      "signature": "3h98pZTQsQ29j6irgRTmQPFhRXxAzqw3fRUAAPwvxszZU3rYaKuJFp2TVcxyZXCNd7aCgowrtSbnUwbyRCLhwGwf",
+      "slot": 480723481,
+      "timestamp": 1797103867,
+      "discovered_at": 1797103889,
+      "verification_status": "awaiting_market_and_security_checks"
+    },
+    "Pump.fun:4HKZtzUfRY3AzAkYYNYDBcbZUNk3m83zbXL9XJmCpump": {
+      "chain": "solana",
+      "launchpad": "Pump.fun",
+      "token_address": "4HKZtzUfRY3AzAkYYNYDBcbZUNk3m83zbXL9XJmCpump",
+      "signature": "2GDKFxjZdv7JL5qAsVJSf8A2swBEyzpfpSgEiyJkHrRogV6saLReASaM6aBH7P887Gt9owrgtyGSyRfKUiBbrfJH",
+      "slot": 480723469,
+      "timestamp": 1797103864,
+      "discovered_at": 1797103890,
+      "verification_status": "awaiting_market_and_security_checks"
+    },
+    "Pump.fun:AbE1AwZpzbkKd9KTw5WzgBwwiF7TwsTfnmQ2TvYVpump": {
+      "chain": "solana",
+      "launchpad": "Pump.fun",
+      "token_address": "AbE1AwZpzbkKd9KTw5WzgBwwiF7TwsTfnmQ2TvYVpump",
+      "signature": "3Px48KxYyUNwo9L4h2beiFHxhU9USGWPAsRH8J7tAPH16gwPZCZggB5akW25gDGV1LrWUFcMknUDRJZyumtd8iYE",
+      "slot": 480723472,
+      "timestamp": 1797103865,
+      "discovered_at": 1797103891,
+      "verification_status": "awaiting_market_and_security_checks"
+    },
+    "Pump.fun:7JDmiHBwBGj5bzxe4ZK4DhK1HvK9jBGHLM5Xyyyfpump": {
+      "chain": "solana",
+      "launchpad": "Pump.fun",
+      "token_address": "7JDmiHBwBGj5bzxe4ZK4DhK1HvK9jBGHLM5Xyyyfpump",
+      "signature": "5PTX8RzUtNHpSLF2a9YwJfXixbNrPYQ6AurbDgdZitXA8kHzDMBKQvC6owLUkReqA8uXWSEJtbKbt8M9j7D4zgGM",
+      "slot": 480723473,
+      "timestamp": 1797103865,
+      "discovered_at": 1797103893,
+      "verification_status": "awaiting_market_and_security_checks"
+    },
+    "Pump.fun:D6oKFpLxf66ovGGsejwGwNGB4Qacnqd5sogAQk3Fpump": {
+      "chain": "solana",
+      "launchpad": "Pump.fun",
+      "token_address": "D6oKFpLxf66ovGGsejwGwNGB4Qacnqd5sogAQk3Fpump",
+      "signature": "21SYjPWxwW96TS4ZVxptmCu2hJ2Ha4vwXZS1jSXPNL8w2SuUV8qE6iqni72hXhfzzHEQ5EcknuxvtwJNWTZzgxaq",
+      "slot": 480723474,
+      "timestamp": 1797103865,
+      "discovered_at": 1797103894,
+      "verification_status": "awaiting_market_and_security_checks"
+    },
+    "Pump.fun:83kEFGUgpwB7hxqm8os7ipfNLZbanbVMoAD7QWQHpump": {
+      "chain": "solana",
+      "launchpad": "Pump.fun",
+      "token_address": "83kEFGUgpwB7hxqm8os7ipfNLZbanbVMoAD7QWQHpump",
+      "signature": "2H25gfroJbWdcsZ1vY69jyHLrTaKo5XCiKzjpjuExtdzhiESsPu8wuqXGVfe43xWHWLdzxcWFvvpHuVDovLMMqbQ",
+      "slot": 480723474,
+      "timestamp": 1797103865,
+      "discovered_at": 1797103894,
+      "verification_status": "awaiting_market_and_security_checks"
+    },
+    "Pump.fun:7Rxa6MuyDu1zzbhYVyPA1daGY14oM4xKmEBMVCZ3pMCe": {
+      "chain": "solana",
+      "launchpad": "Pump.fun",
+      "token_address": "7Rxa6MuyDu1zzbhYVyPA1daGY14oM4xKmEBMVCZ3pMCe",
+      "signature": "VqCEMM5Jz2EJXa8of2pqHzqQZBDSn7e3FSeMnWX8SwXPELTqeV4Pjjez6m6XXBgrWaZgcLsCw916HjCRSwAkkpB",
+      "slot": 480723476,
+      "timestamp": 1797103865,
+      "discovered_at": 1797103896,
+      "verification_status": "awaiting_market_and_security_checks"
+    },
+    "Pump.fun:9od7asv4GZV8uVPSGSFsAVEnHGGJfpcy5x8UGecHpump": {
+      "chain": "solana",
+      "launchpad": "Pump.fun",
+      "token_address": "9od7asv4GZV8uVPSGSFsAVEnHGGJfpcy5x8UGecHpump",
+      "signature": "VqCEMM5Jz2EJXa8of2pqHzqQZBDSn7e3FSeMnWX8SwXPELTqeV4Pjjez6m6XXBgrWaZgcLsCw916HjCRSwAkkpB",
+      "slot": 480723476,
+      "timestamp": 1797103865,
+      "discovered_at": 1797103896,
+      "verification_status": "awaiting_market_and_security_checks"
+    },
+    "Pump.fun:3opTHhVz7UxFcwb8E9mMQN44grCfcjDeQaCrauMJpump": {
+      "chain": "solana",
+      "launchpad": "Pump.fun",
+      "token_address": "3opTHhVz7UxFcwb8E9mMQN44grCfcjDeQaCrauMJpump",
+      "signature": "BT4pNCxwq3EMa1KDJNGCKtgBmJ6fTc9eEWLqCcGCC5DDx9XE7XrPUgnPf5ycD3JsmSBGrAMF3FEkArLSAL9Mt7y",
+      "slot": 480723484,
+      "timestamp": 1797103867,
+      "discovered_at": 1797103903,
+      "verification_status": "awaiting_market_and_security_checks"
+    },
+    "Pump.fun:HCqdNJDVh4EzSfJnAzoR2oiTbY1ZpkYbx56uXCEZpump": {
+      "chain": "solana",
+      "launchpad": "Pump.fun",
+      "token_address": "HCqdNJDVh4EzSfJnAzoR2oiTbY1ZpkYbx56uXCEZpump",
+      "signature": "4ZZ78EZu49bs5bDbrDxtNwpMGoUAobGfQgt1wyxecAZWByKMcYamBA6Z1XXzQTQZqRjttLu9Bfr6at53Z1aMkkQo",
+      "slot": 480723687,
+      "timestamp": 1797103910,
+      "discovered_at": 1797103920,
+      "verification_status": "awaiting_market_and_security_checks"
+    },
+    "Pump.fun:DFcue9Svav6wBAjwSvzqLfDXLdcJ5y8Pq9f6H955pump": {
+      "chain": "solana",
+      "launchpad": "Pump.fun",
+      "token_address": "DFcue9Svav6wBAjwSvzqLfDXLdcJ5y8Pq9f6H955pump",
+      "signature": "5jMvu8tS2Cap8gcHVHBmsn6LvmpsEP2CZttAQFkCdVMDX1DvRCfg5pUH7rE3z7ZNyujapbDJeUGQvAXsbFhQgLUu",
+      "slot": 480723691,
+      "timestamp": 1797103911,
+      "discovered_at": 1797103934,
+      "verification_status": "awaiting_market_and_security_checks"
+    },
+    "Pump.fun:3Q2Fzy4eogtFHKmB4cW1fqJ2DCSt3iPKmfp5amDVpump": {
+      "chain": "solana",
+      "launchpad": "Pump.fun",
+      "token_address": "3Q2Fzy4eogtFHKmB4cW1fqJ2DCSt3iPKmfp5amDVpump",
+      "signature": "2e8f9X3svAhAYQzmPiacC4ygG6h5zRfv6LQmwevDXgb4XTBvsNsGA21AApJYz48mPygVdD7jrmwcgRuv3xS6X7fm",
+      "slot": 480723696,
+      "timestamp": 1797103911,
+      "discovered_at": 1797103945,
+      "verification_status": "awaiting_market_and_security_checks"
+    },
+    "Pump.fun:2Meq5KvsbwnpV4a2Qd865e8uhXNeksZYXqtm8rMST2wB": {
+      "chain": "solana",
+      "launchpad": "Pump.fun",
+      "token_address": "2Meq5KvsbwnpV4a2Qd865e8uhXNeksZYXqtm8rMST2wB",
+      "signature": "vv5PVgfW5kPgPMtH4QzsTkNgBPnNpF1XvGyaV7pwPXQjGp4xzhxJHJ9rzTBZVPoPbbzwNFxBYhN7WmSNAZpPKBS",
+      "slot": 480723699,
+      "timestamp": 1797103911,
+      "discovered_at": 1797103953,
+      "verification_status": "awaiting_market_and_security_checks"
+    },
+    "Pump.fun:4Mv3txpJ8Ao4r5eMQKNjsxcTuvnEWgZfBPgTe5HQpump": {
+      "chain": "solana",
+      "launchpad": "Pump.fun",
+      "token_address": "4Mv3txpJ8Ao4r5eMQKNjsxcTuvnEWgZfBPgTe5HQpump",
+      "signature": "vv5PVgfW5kPgPMtH4QzsTkNgBPnNpF1XvGyaV7pwPXQjGp4xzhxJHJ9rzTBZVPoPbbzwNFxBYhN7WmSNAZpPKBS",
+      "slot": 480723699,
+      "timestamp": 1797103911,
+      "discovered_at": 1797103953,
+      "verification_status": "awaiting_market_and_security_checks"
+    },
+    "Pump.fun:534ABKQek2T4Fy9cVw4BQFgSRMk5MSML7rbwSSo7pump": {
+      "chain": "solana",
+      "launchpad": "Pump.fun",
+      "token_address": "534ABKQek2T4Fy9cVw4BQFgSRMk5MSML7rbwSSo7pump",
+      "signature": "5Pmd4xheuoMJQQZNkTULKS38QA4xgv8rf2FfoqHrSYdjWYESJkQJdeJLtN3J6iXs6s4XGwneAJSd687b7br2Zua8",
+      "slot": 480723657,
+      "timestamp": 1797103904,
+      "discovered_at": 1797103966,
+      "verification_status": "awaiting_market_and_security_checks"
+    },
+    "Pump.fun:61fqto7RjefoxPx52gMJff2qJHtKv1VNuBoSSjutPPZH": {
+      "chain": "solana",
+      "launchpad": "Pump.fun",
+      "token_address": "61fqto7RjefoxPx52gMJff2qJHtKv1VNuBoSSjutPPZH",
+      "signature": "2uJDRG4jnJCoLeAcGprYuyX3MR49UociHya6B1S8vMTCSCuCVnbuBppQ7WuuUTdw9UDjXhcsujgpKQzKpMXvN2Tb",
+      "slot": 480723660,
+      "timestamp": 1797103904,
+      "discovered_at": 1797103972,
+      "verification_status": "awaiting_market_and_security_checks"
+    },
+    "Pump.fun:AYEHKbGooTCishm755ArC88YZPJ29Rfh3b4q2hpyJPAQ": {
+      "chain": "solana",
+      "launchpad": "Pump.fun",
+      "token_address": "AYEHKbGooTCishm755ArC88YZPJ29Rfh3b4q2hpyJPAQ",
+      "signature": "64q89fcrgwAxaNGMoMpJd714nnjpeS9hznwbtaWu4QCnJAV7PpwXmDchjFTnrxmATYmupiTiDMUyAcS8BKA6cgjR",
+      "slot": 480723661,
+      "timestamp": 1797103904,
+      "discovered_at": 1797103974,
+      "verification_status": "awaiting_market_and_security_checks"
+    },
+    "Pump.fun:6CWYTN1KhS619Rm5VZ1eKGjYfJ13jrix86KxXosbpump": {
+      "chain": "solana",
+      "launchpad": "Pump.fun",
+      "token_address": "6CWYTN1KhS619Rm5VZ1eKGjYfJ13jrix86KxXosbpump",
+      "signature": "5RzG7DLUaqAQPAH5epHAVu6CgzdvUJeRPXt8kNaPH32jAdn9Yn4CXYK7nqRDBNyET7tZJH3W6AvRkoHgMonAZvQg",
+      "slot": 480724206,
+      "timestamp": 1797104020,
+      "discovered_at": 1797104030,
+      "verification_status": "awaiting_market_and_security_checks"
+    },
+    "Pump.fun:CcsukRa1WCKTu2CcPsd7ydcTceXxT9Hmr91717Epump": {
+      "chain": "solana",
+      "launchpad": "Pump.fun",
+      "token_address": "CcsukRa1WCKTu2CcPsd7ydcTceXxT9Hmr91717Epump",
+      "signature": "3EiZyBRGFhjjLtoaXQrRwUXJ3F4FbVhaBLcgDF3zYAwG7rzJ7Xh48WT7mqfxjJj2AR2SL4YpfvYAwQ2bgjjdEyWJ",
+      "slot": 480724221,
+      "timestamp": 1797104023,
+      "discovered_at": 1797104055,
+      "verification_status": "awaiting_market_and_security_checks"
+    },
+    "Pump.fun:GfcJ1HS5ksPqgZXRxb6F9qAhQuapqqX27ZM1Q1RLEwPf": {
+      "chain": "solana",
+      "launchpad": "Pump.fun",
+      "token_address": "GfcJ1HS5ksPqgZXRxb6F9qAhQuapqqX27ZM1Q1RLEwPf",
+      "signature": "ncA9p58hE4A26KjfvfWK4srxXG5cYmHHJvKaJPizYUCi9i8wqd8QXs3zJPoRK7YRnKHWQp1hET7YsCCoAvvWM11",
+      "slot": 480724223,
+      "timestamp": 1797104024,
+      "discovered_at": 1797104057,
+      "verification_status": "awaiting_market_and_security_checks"
+    },
+    "Pump.fun:BX9pY2ARzam6Yy6mxLs4wfhAAYLpffTNjXcDT4yepump": {
+      "chain": "solana",
+      "launchpad": "Pump.fun",
+      "token_address": "BX9pY2ARzam6Yy6mxLs4wfhAAYLpffTNjXcDT4yepump",
+      "signature": "5NtrQe1iooSAyE3Pyv8gqW9LpZ7gAVZk36qAXiFGbSwu2LFmZxBDXw1mzHDgRU1XwWDphCZJXULWK34GaCaU9jUm",
+      "slot": 480724229,
+      "timestamp": 1797104025,
+      "discovered_at": 1797104065,
+      "verification_status": "awaiting_market_and_security_checks"
+    },
+    "Meteora DBC（具体发行品牌未确认）:2km63t9SqPPDGU22tp98TDXXuDyS1ex9BcCxTJpoTqvZ": {
+      "chain": "solana",
+      "launchpad": "Meteora DBC（具体发行品牌未确认）",
+      "token_address": "2km63t9SqPPDGU22tp98TDXXuDyS1ex9BcCxTJpoTqvZ",
+      "signature": "4HPp3DqGh9S2mVtipuaxY3AyG1LiWxw9VfJ6VxMQgwDw1Hdn3PVXeYuB7xdjnCHmNDhrbH16Vnd6HArZgwQcKnwW",
+      "slot": 480724234,
+      "timestamp": 1797104026,
+      "discovered_at": 1797104072,
+      "verification_status": "awaiting_market_and_security_checks"
+    },
+    "Meteora DBC（具体发行品牌未确认）:9bGUXnZ9a34C3e43V1S21GQ9Nge2a2pS13LT4WEc7cZg": {
+      "chain": "solana",
+      "launchpad": "Meteora DBC（具体发行品牌未确认）",
+      "token_address": "9bGUXnZ9a34C3e43V1S21GQ9Nge2a2pS13LT4WEc7cZg",
+      "signature": "4oja5HQQ1qZLXRNz857cvHXoecQWNF5K3KLKpW3TMmznsqPjYVzeLDf7bYTQbbY5sZLEsmVDz14AfHqaU8bqvk6J",
+      "slot": 480724529,
+      "timestamp": 1797104090,
+      "discovered_at": 1797104090,
+      "verification_status": "awaiting_market_and_security_checks"
+    },
+    "Meteora DBC（具体发行品牌未确认）:AoakRqp77rpzo4kEJRPxCBSNDXD4TRtke3EQNw2fdGJP": {
+      "chain": "solana",
+      "launchpad": "Meteora DBC（具体发行品牌未确认）",
+      "token_address": "AoakRqp77rpzo4kEJRPxCBSNDXD4TRtke3EQNw2fdGJP",
+      "signature": "8Hs19xnvZwzcjcrCsmpBmgAB3hA67Ew82AojkEUiStRRNywFrSRakYfU2N6Np78k4Qh1WyDKamo7E8qT4wpYm7m",
+      "slot": 480724532,
+      "timestamp": 1797104090,
+      "discovered_at": 1797104091,
+      "verification_status": "awaiting_market_and_security_checks"
     }
   },
-  "updated_at": 1797103830,
-  "last_gap_replay_at": 1797103566,
+  "updated_at": 1797104121,
+  "last_gap_replay_at": 1797103856,
   "gap_replay": {
     "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P": {
       "status": "truncated",
       "checked": 100,
       "replayed": 0,
-      "buffered": 1972,
-      "pages": 41,
+      "buffered": 2012,
+      "pages": 42,
       "new_launch_tokens": 0,
       "cursor_found": false,
       "retry_errors": 0,
@@ -61351,7 +62039,7 @@
       "checked": 100,
       "replayed": 0,
       "buffered": 1225,
-      "pages": 41,
+      "pages": 42,
       "new_launch_tokens": 0,
       "cursor_found": false,
       "retry_errors": 0,
@@ -61361,8 +62049,8 @@
       "status": "truncated",
       "checked": 100,
       "replayed": 0,
-      "buffered": 3018,
-      "pages": 41,
+      "buffered": 3020,
+      "pages": 42,
       "new_launch_tokens": 0,
       "cursor_found": false,
       "retry_errors": 0,
@@ -61382,8 +62070,8 @@
   },
   "pending_launch_signatures": {},
   "pending_launch_retry": {
-    "queued_before": 3,
-    "attempted": 3,
+    "queued_before": 0,
+    "attempted": 0,
     "failed": 0,
     "remaining": 0,
     "remaining_by_program": {},
