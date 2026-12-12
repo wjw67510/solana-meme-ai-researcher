@@ -217,6 +217,20 @@ class AveTests(unittest.TestCase):
         result = summarize_contract_risk(payload)
         self.assertFalse(result["ave_security_complete"])
 
+    def test_ave_rate_limit_stops_remaining_board_requests_for_this_scan(self):
+        from urllib.error import HTTPError
+        calls = []
+        def rate_limited(path, params=None):
+            calls.append((path, params))
+            raise HTTPError("https://prod.ave-api.com/v2/ranks", 429, "Too Many Requests", {}, None)
+        with patch.dict(os.environ, {"AVE_API_KEY": "test-key"}):
+            with patch("meme_researcher.ave._request", side_effect=rate_limited):
+                rows, errors = discover_market_tokens()
+        self.assertEqual(rows, [])
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][1]["topic"], "hot")
+        self.assertTrue(any("429" in error for error in errors))
+
     def test_market_discovery_sweeps_and_deduplicates_topics(self):
         calls = []
         def fake_request(path, params=None):

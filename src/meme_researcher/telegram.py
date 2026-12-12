@@ -1835,7 +1835,10 @@ def _homepage_activity_gate(row: dict[str, Any], age_hours: float | None, old_pu
     # Verified provider mappings: Binance Web3 normalizes to volume_5m_usd;
     # GMGN trending's 5m interval exposes gmgn_volume_5m.
     volume_5m = number("volume_5m_usd", "vol_5m_usd", "volume5m", "volume_5m", "gmgn_volume_5m")
-    buyers_5m = number("buyers_5m", "unique_buyers_5m", "independent_buyers_5m", "buy_wallets_5m")
+    buyers_5m = number(
+        "buyers_5m", "unique_buyers_5m", "independent_buyers_5m",
+        "buy_wallets_5m", "gmgn_buyers_5m",
+    )
     if buyers_5m is None:
         flow = row.get("wallet_flow") if isinstance(row.get("wallet_flow"), dict) else {}
         windows = flow.get("windows") if isinstance(flow.get("windows"), dict) else {}
@@ -2184,7 +2187,11 @@ def send_cross_source_candidate_alerts(
             "审计RISK" in str(flag) for flag in (row.get("binance_web3_audit_risk_items") or [])
         )
         holders_value = rank_number(row.get("holders", row.get("holder_count")))
-        volume_5m_value = rank_number(row.get("volume_5m_usd"))
+        volume_5m_value = rank_number(
+            row.get("volume_5m_usd")
+            if row.get("volume_5m_usd") is not None
+            else row.get("gmgn_volume_5m")
+        )
         volume_24h_value = rank_number(row.get("volume_24h_usd"))
         discovery_age = row.get("_discovery_age_hours")
         try:
@@ -2244,6 +2251,14 @@ def send_cross_source_candidate_alerts(
         if tx_count is None and row.get("buys_24h") is not None and row.get("sells_24h") is not None:
             tx_count = rank_number(row.get("buys_24h")) + rank_number(row.get("sells_24h"))
         boards = "、".join(dict.fromkeys([*(f"AVE {x}" for x in ave_boards if str(x).strip()), *(f"GMGN {x}" for x in gmgn_boards if str(x).strip()), *(f"Binance Web3 {x}" for x in binance_boards if str(x).strip()), *(f"CoinWings {x}" for x in coinwings_boards if str(x).strip())])) or "多源发现"
+        binance_inflow = row.get("binance_web3_smart_money_inflow_usd")
+        binance_traders = row.get("binance_web3_smart_money_traders")
+        binance_smart_money_line = None
+        if binance_inflow is not None or binance_traders is not None:
+            binance_smart_money_line = (
+                f"🧠 币安Web3 5m聪明钱净流入：{_money(binance_inflow)}"
+                f"｜参与钱包数：{_display_count(binance_traders, '未知')}"
+            )
         age_text = age_label(discovery_age_value)
         if discovery_age_value is not None and discovery_age_value > 12:
             age_text += "（老盘异动，不属于新币）"
@@ -2261,9 +2276,10 @@ def send_cross_source_candidate_alerts(
             f"🔎 观察线索：{escape(cross_status)}｜最早可确认年龄：{escape(earliest_age)}",
             f"💰 价格：{_price(row.get('price_usd'))}｜市值：{_money(row.get('market_cap_usd'))}",
             f"💧 流动性：{_money(row.get('liquidity_usd'))}",
-            f"📊 成交：24h {_money(row.get('volume_24h_usd'))}｜5m {_money(row.get('volume_5m_usd'))}｜24h {_display_count(tx_count, '笔数未知')}笔",
+            f"📊 成交：24h {_money(row.get('volume_24h_usd'))}｜5m {_money(row.get('volume_5m_usd') if row.get('volume_5m_usd') is not None else row.get('gmgn_volume_5m'))}｜24h {_display_count(tx_count, '笔数未知')}笔",
             f"⏳ 池龄：{escape(age_text)}",
-            f"👥 持币人数：{escape(_display_count(holders))}",
+            f"👥 持币人数：{escape(_display_count(holders))}｜GMGN 5m独立买家：{escape(_display_count(row.get('buyers_5m') if row.get('buyers_5m') is not None else row.get('gmgn_buyers_5m')))}",
+            *([escape(binance_smart_money_line)] if binance_smart_money_line else []),
             f"🏷️ 上榜：{escape(boards)}",
             f"🛡️ 风险：{escape('；'.join(short_risks[:2]))}",
             f"🔗 合约：<code>{escape(address)}</code>",

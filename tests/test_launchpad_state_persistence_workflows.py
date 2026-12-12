@@ -145,6 +145,7 @@ class LaunchpadStatePersistenceWorkflowTests(unittest.TestCase):
         names = [step.get("name", "") for step in steps]
         four_index = names.index("Refresh Four.Meme BNB launch events before market analysis")
         genius_index = names.index("Refresh Genius.fun BNB factory events before market analysis")
+        self.assertNotIn("Live smoke-test Solana launchpad stream", names)
         market_index = names.index("Collect public multi-chain market snapshot")
         self.assertLess(four_index, market_index)
         self.assertLess(genius_index, market_index)

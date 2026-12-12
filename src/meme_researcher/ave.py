@@ -122,23 +122,32 @@ def discover_market_tokens(limit_per_chain: int = 50) -> tuple[list[dict[str, An
 
     merged: dict[tuple[str, str], dict[str, Any]] = {}
     boards: list[tuple[str, list[dict[str, Any]], str | None]] = []
+    rate_limited = False
     for topic in ("hot", "meme", "new", "gainer"):
         try:
             rows = _items(_request("/ranks", {"topic": topic, "limit": min(300, limit_per_chain * 4)}))
             boards.append((topic, rows, None))
         except (AveAPIError, HTTPError, URLError, TimeoutError, ValueError) as exc:
             errors.append(f"AVE {topic} 榜单获取失败：{type(exc).__name__}: {exc}")
+            if isinstance(exc, HTTPError) and exc.code == 429:
+                rate_limited = True
+                break
 
-    # Dedicated trending endpoint is chain-scoped and independent from rank topics.
-    for chain in ("solana", "bsc", "base", "eth"):
-        normalized_chain = "ethereum" if chain == "eth" else chain
-        try:
-            rows = _items(_request("/tokens/trending", {
-                "chain": chain, "current_page": 0, "page_size": min(50, max(1, limit_per_chain)),
-            }))
-            boards.append((f"trending:{normalized_chain}", rows, normalized_chain))
-        except (AveAPIError, HTTPError, URLError, TimeoutError, ValueError) as exc:
-            errors.append(f"AVE {normalized_chain} Trending 获取失败：{type(exc).__name__}: {exc}")
+    # Do not hammer the provider after an explicit 429. Preserve successful
+    # boards from this scan and resume the remaining topics on the next cycle.
+    if not rate_limited:
+        for chain in ("solana", "bsc", "base", "eth"):
+            normalized_chain = "ethereum" if chain == "eth" else chain
+            try:
+                rows = _items(_request("/tokens/trending", {
+                    "chain": chain, "current_page": 0, "page_size": min(50, max(1, limit_per_chain)),
+                }))
+                boards.append((f"trending:{normalized_chain}", rows, normalized_chain))
+            except (AveAPIError, HTTPError, URLError, TimeoutError, ValueError) as exc:
+                errors.append(f"AVE {normalized_chain} Trending 获取失败：{type(exc).__name__}: {exc}")
+                if isinstance(exc, HTTPError) and exc.code == 429:
+                    rate_limited = True
+                    break
 
     for board, rows, forced_chain in boards:
         counts = {"solana": 0, "bsc": 0, "base": 0, "ethereum": 0}

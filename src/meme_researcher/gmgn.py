@@ -53,6 +53,59 @@ def _find(payload: Any, names: tuple[str, ...]) -> Any:
     return None
 
 
+def _metric_number(value: Any, *, integer: bool = False) -> int | float | None:
+    if isinstance(value, bool) or value in (None, ""):
+        return None
+    try:
+        number = float(str(value).replace(",", "").strip())
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not (number == number and abs(number) != float("inf")) or number < 0:
+        return None
+    return int(number) if integer and number.is_integer() else (None if integer else number)
+
+
+def _five_minute_metric(row: dict[str, Any], metric: str) -> int | float | None:
+    """Normalize explicit GMGN 5m aliases without borrowing a different time window."""
+    aliases = {
+        "volume": (
+            "volume_5m_usd", "volume_usd_5m", "volume_5m", "vol_5m",
+            "volume5m", "volume",
+        ),
+        "buyers": (
+            "independent_buyers_5m", "unique_buyers_5m", "buyers_5m",
+            "independent_buyer_count_5m", "unique_buyer_count_5m",
+            "buyer_count_5m", "buyers5m",
+        ),
+        "sellers": (
+            "independent_sellers_5m", "unique_sellers_5m", "sellers_5m",
+            "independent_seller_count_5m", "unique_seller_count_5m",
+            "seller_count_5m", "sellers5m",
+        ),
+        "buys": ("buy_tx_count_5m", "buy_count_5m", "buys_5m", "buys5m"),
+        "sells": ("sell_tx_count_5m", "sell_count_5m", "sells_5m", "sells5m"),
+    }
+    names = aliases.get(metric, ())
+    value = _find(row, names)
+    # Some GMGN responses nest interval values under txns/transactions or volume.
+    if isinstance(value, dict):
+        value = value.get("m5", value.get("5m"))
+    if value is None:
+        for container_name in ("txns", "transactions", "volume", "stats"):
+            container = row.get(container_name)
+            if not isinstance(container, dict):
+                continue
+            bucket = container.get("m5", container.get("5m"))
+            if isinstance(bucket, dict) and metric in bucket:
+                value = bucket.get(metric)
+                break
+    if value is None and metric == "volume":
+        # The trending endpoint is explicitly queried with --interval 5m;
+        # its unsuffixed scalar volume is therefore scoped to that request.
+        value = row.get("volume")
+    return _metric_number(value, integer=metric in {"buyers", "sellers", "buys", "sells"})
+
+
 def _run_cli(args: list[str], *, runner=subprocess.run) -> tuple[Any | None, str | None]:
     api_key = os.getenv("GMGN_API_KEY", "").strip()
     if not api_key:
@@ -105,10 +158,23 @@ def fetch_trending(*, chain: str, limit: int = 30, interval: str = "5m",
             "gmgn_rank": row.get("rank"),
             "gmgn_smart_degen_count": row.get("smart_degen_count"),
             "gmgn_renowned_count": row.get("renowned_count"),
-            "gmgn_holder_count": row.get("holder_count"),
-            "gmgn_market_cap": row.get("market_cap"),
-            "gmgn_liquidity": row.get("liquidity"),
-            "gmgn_volume_5m": row.get("volume"),
+            "gmgn_holder_count": _metric_number(
+                row.get("holder_count") if row.get("holder_count") is not None
+                else row.get("holders"), integer=True
+            ),
+            "gmgn_market_cap": _metric_number(
+                row.get("market_cap") if row.get("market_cap") is not None
+                else row.get("market_cap_usd")
+            ),
+            "gmgn_liquidity": _metric_number(
+                row.get("liquidity") if row.get("liquidity") is not None
+                else row.get("liquidity_usd")
+            ),
+            "gmgn_volume_5m": _five_minute_metric(row, "volume"),
+            "gmgn_buyers_5m": _five_minute_metric(row, "buyers"),
+            "gmgn_sellers_5m": _five_minute_metric(row, "sellers"),
+            "gmgn_buys_5m": _five_minute_metric(row, "buys"),
+            "gmgn_sells_5m": _five_minute_metric(row, "sells"),
             "gmgn_top10_holder_rate": (row.get("top_10_holder_rate") if row.get("top_10_holder_rate") is not None else row.get("top10_holder_rate")),
             "gmgn_insider_rate": (row.get("insider_rate") if row.get("insider_rate") is not None else row.get("rat_trader_amount_rate")),
             "gmgn_bundler_rate": row.get("bundler_rate"),

@@ -95,6 +95,15 @@ for attempt in 1 2 3; do
         -f client_payload[source]=launchpad_state_persisted \
         -f client_payload[reason]="New launchpad events persisted to main" \
         >/dev/null || echo "Immediate research dispatch failed; scheduled scan remains fallback" >&2
+      if [[ "$state_file" == "data/solana_launch_events.json" ]]; then
+        # Continue the on-chain listener only after its own event ledger is durable.
+        # Other launchpad workflows must not start extra Solana listener runs.
+        gh api --method POST "repos/${GITHUB_REPOSITORY}/dispatches" \
+          -f event_type=solana_launch_continue \
+          -f client_payload[source]=solana_listener_continuation \
+          -f client_payload[reason]="Continue Solana launch monitoring after state checkpoint" \
+          >/dev/null || echo "Solana continuation dispatch failed; scheduled scan remains fallback" >&2
+      fi
     fi
     exit 0
   fi

@@ -35,6 +35,46 @@ class GmgnTests(unittest.TestCase):
         self.assertNotIn("GMGN_PRIVATE_KEY", calls[0])
         self.assertNotIn("GMGN_PRIVATE_KEY", calls[0])
 
+    def test_trending_normalizes_5m_aliases_and_preserves_unknown_metrics(self):
+        payload = {"data": [{"tokens": [{
+            "address": "Mint5m", "symbol": "EARLY",
+            "volume_5m_usd": "1234.50",
+            "independent_buyers_5m": "19",
+            "unique_sellers_5m": 4,
+            "buy_tx_count_5m": "23",
+            "sell_count_5m": 7,
+            "holder_count": "88",
+        }]}]}
+        def runner(command, **kwargs):
+            return SimpleNamespace(returncode=0, stdout=json.dumps(payload), stderr="")
+        with patch.dict(os.environ, {"GMGN_API_KEY": "test-key"}):
+            rows, error = fetch_trending(chain="solana", runner=runner)
+        self.assertIsNone(error)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["gmgn_volume_5m"], 1234.5)
+        self.assertEqual(rows[0]["gmgn_buyers_5m"], 19)
+        self.assertEqual(rows[0]["gmgn_sellers_5m"], 4)
+        self.assertEqual(rows[0]["gmgn_buys_5m"], 23)
+        self.assertEqual(rows[0]["gmgn_sells_5m"], 7)
+        self.assertEqual(rows[0]["gmgn_holder_count"], 88)
+
+    def test_trending_reads_nested_5m_metrics_without_using_24h_counts(self):
+        payload = {"data": [{"tokens": [{
+            "address": "MintNested",
+            "transactions": {"m5": {"buyers": 11, "sellers": 3, "buys": 14, "sells": 4}},
+            "volume": {"m5": "987.6", "h24": "999999"},
+        }]}]}
+        def runner(command, **kwargs):
+            return SimpleNamespace(returncode=0, stdout=json.dumps(payload), stderr="")
+        with patch.dict(os.environ, {"GMGN_API_KEY": "test-key"}):
+            rows, error = fetch_trending(chain="solana", runner=runner)
+        self.assertIsNone(error)
+        self.assertEqual(rows[0]["gmgn_volume_5m"], 987.6)
+        self.assertEqual(rows[0]["gmgn_buyers_5m"], 11)
+        self.assertEqual(rows[0]["gmgn_sellers_5m"], 3)
+        self.assertEqual(rows[0]["gmgn_buys_5m"], 14)
+        self.assertEqual(rows[0]["gmgn_sells_5m"], 4)
+
     def test_token_diligence_uses_only_info_and_security(self):
         payload = {"data": {"dev": {"creator_address": "Creator1", "creator_token_status": "hold"},
                             "stat": {"top_10_holder_rate": 0.31, "dev_team_hold_rate": 0.12,

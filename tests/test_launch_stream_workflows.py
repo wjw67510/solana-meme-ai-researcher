@@ -43,6 +43,17 @@ class LaunchStreamWorkflowQueueTests(unittest.TestCase):
         self.assertIn("Target branch does not exist", script)
         self.assertIn("refusing stale state write", script)
 
+    def test_solana_listener_self_continues_only_after_durable_persist(self):
+        workflow = (ROOT / ".github/workflows/solana-launch-stream.yml").read_text(encoding="utf-8")
+        script = (ROOT / ".github/scripts/persist-launchpad-state.sh").read_text(encoding="utf-8")
+        self.assertIn("repository_dispatch:", workflow)
+        self.assertIn("types: [solana_launch_continue]", workflow)
+        self.assertIn("event_type=solana_launch_continue", script)
+        self.assertIn('if [[ "$state_file" == "data/solana_launch_events.json" ]]', script)
+        self.assertLess(script.index('git push "--force-with-lease='), script.index("event_type=solana_launch_continue"))
+        self.assertIn('SOLANA_LAUNCH_STREAM_SECONDS: "270"', workflow)
+        self.assertIn('cron: "17 * * * *"', workflow)
+
     def test_event_dispatch_waits_until_launch_ledger_is_persisted(self):
         script = (ROOT / ".github/scripts/persist-launchpad-state.sh").read_text(encoding="utf-8")
         self.assertIn('if [[ "$target_branch" == "main"', script)
