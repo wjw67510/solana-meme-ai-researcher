@@ -50,6 +50,57 @@ class ResearchStateMergeTests(unittest.TestCase):
         self.assertEqual(merged["next_block"], 1250)
         self.assertEqual(merged["last_scan_at"], 1200)
 
+    def test_solana_launch_ledger_unions_events_and_uses_newer_program_cursors(self):
+        upstream = {
+            "updated_at": 1000,
+            "program_cursors": {"pump": "signature-old", "dbc": "dbc-old"},
+            "events": {
+                "Pump.fun:old": {"token_address": "MintOld", "discovered_at": 900}
+            },
+        }
+        incoming = {
+            "updated_at": 1200,
+            "program_cursors": {"pump": "signature-new", "launchlab": "launchlab-new"},
+            "events": {
+                "Pump.fun:new": {"token_address": "MintNew", "discovered_at": 1100}
+            },
+        }
+        merged = json.loads(merge_state_contents(
+            "data/solana_launch_events.json",
+            json.dumps(upstream).encode(),
+            json.dumps(incoming).encode(),
+        ))
+        self.assertEqual(
+            merged["program_cursors"],
+            {
+                "pump": "signature-new",
+                "dbc": "dbc-old",
+                "launchlab": "launchlab-new",
+            },
+        )
+        self.assertEqual(set(merged["events"]), {"Pump.fun:old", "Pump.fun:new"})
+        self.assertEqual(merged["updated_at"], 1200)
+
+    def test_older_solana_snapshot_cannot_rewind_program_cursor(self):
+        upstream = {
+            "updated_at": 1200,
+            "program_cursors": {"pump": "signature-new"},
+            "events": {"Pump.fun:new": {"token_address": "MintNew", "discovered_at": 1100}},
+        }
+        incoming = {
+            "updated_at": 1000,
+            "program_cursors": {"pump": "signature-old", "dbc": "dbc-old"},
+            "events": {"Pump.fun:old": {"token_address": "MintOld", "discovered_at": 900}},
+        }
+        merged = json.loads(merge_state_contents(
+            "data/solana_launch_events.json",
+            json.dumps(upstream).encode(),
+            json.dumps(incoming).encode(),
+        ))
+        self.assertEqual(merged["program_cursors"]["pump"], "signature-new")
+        self.assertEqual(merged["program_cursors"]["dbc"], "dbc-old")
+        self.assertEqual(set(merged["events"]), {"Pump.fun:old", "Pump.fun:new"})
+
     def test_golden_tracker_preserves_earliest_baseline_latest_values_and_peak(self):
         upstream = {
             "updated_at": "2026-12-08T09:00:00+00:00",
