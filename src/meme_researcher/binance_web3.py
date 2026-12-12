@@ -96,13 +96,20 @@ def _normalize(row: dict[str, Any], board: str, chain: str) -> dict[str, Any] | 
         "price_usd": val("price"),
         "market_cap_usd": val("marketCap", "market_cap"),
         "liquidity_usd": val("liquidity"),
-        "volume_24h_usd": val("volume24h", "volume"),
+        # Rank requests use period=20 (5m); generic "volume" is therefore
+        # short-window turnover and must never be mislabeled as 24h volume.
+        "volume_5m_usd": val("volume5m", "volume_5m", "volume"),
+        "volume_24h_usd": val("volume24h", "volume_24h"),
         "price_change_5m_pct": val("percentChange5m"),
         "price_change_1h_pct": val("percentChange1h"),
         "price_change_24h_pct": val("percentChange24h", "priceChange"),
         "buys_5m": val("count5mBuy", "buys5m"),
         "sells_5m": val("count5mSell", "sells5m"),
+        "buyers_5m": val("uniqueTrader5m", "uniqueTraders5m", "traders5m"),
         "holders": val("holders"),
+        "binance_web3_net_buy_usd": val("netBuy", "netBuy5m"),
+        "binance_web3_smart_money_inflow_usd": val("inflow"),
+        "binance_web3_smart_money_traders": val("traders"),
         "top10_holder_percent": val("holdersTop10Percent"),
         "token_age_hours": age_hours,
         "binance_launch_time_ms": launch_ms,
@@ -148,7 +155,9 @@ def _normalize_meme_rush(row: dict[str, Any], board: str, chain: str, rank_type:
         "price_usd": _number(row.get("price")),
         "market_cap_usd": _number(row.get("marketCap")),
         "liquidity_usd": _number(row.get("liquidity")),
-        "volume_24h_usd": _number(row.get("volume")),
+        # Meme Rush lifecycle payloads do not consistently document the
+        # volume window. Preserve the raw metric separately; do not call it 24h.
+        "binance_web3_reported_volume_usd": _number(row.get("volume")),
         "price_change_24h_pct": pct("priceChange"),
         "holders": _number(row.get("holders")),
         "top10_holder_percent": pct("holdersTop10Percent"),
