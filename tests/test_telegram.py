@@ -102,7 +102,7 @@ class TelegramTests(unittest.TestCase):
         self.assertEqual(result["sent"], 1)
         message = sender.call_args.args[2]
         self.assertIn("已超过12小时", message)
-        self.assertIn("不是买入信号", message)
+        self.assertIn("不是买入指令", message)
         self.assertIn("MOONCAT", message)
 
     def test_homepage_observation_sends_unknown_security_as_observation(self):
