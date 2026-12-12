@@ -1742,6 +1742,13 @@ def send_cross_source_candidate_alerts(
             # Preserve unreadable legacy state rather than risk duplicate spam.
             continue
 
+    def rank_number(value: Any) -> float:
+        try:
+            number = float(value)
+        except (TypeError, ValueError, OverflowError):
+            return 0.0
+        return number if math.isfinite(number) else 0.0
+
     eligible: dict[str, dict[str, Any]] = {}
     for row in results:
         if not isinstance(row, dict):
@@ -1802,13 +1809,6 @@ def send_cross_source_candidate_alerts(
         item["_ave_exact_match"] = ave_matched
         item["_source_count_normalized"] = source_count
         eligible[key] = item
-
-    def rank_number(value: Any) -> float:
-        try:
-            number = float(value)
-        except (TypeError, ValueError, OverflowError):
-            return 0.0
-        return number if math.isfinite(number) else 0.0
 
     ranked = sorted(
         eligible.items(),
