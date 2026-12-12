@@ -145,7 +145,7 @@ class TelegramTests(unittest.TestCase):
         row = {
             "chain": "solana", "token_address": "MintGmgn5m", "token_symbol": "GM5",
             "ave_source_topics": ["new"], "token_age_hours": 0.1, "pool_age_hours": 0.1,
-            "holders": 12, "liquidity_usd": 5000,
+            "holders": 12, "liquidity_usd": 15000,
             "gmgn_volume_5m": 12000, "gmgn_buyers_5m": 18,
             "security_complete": False, "security_checked": False,
             "risk_flags": ["安全核验仍在补全"],
