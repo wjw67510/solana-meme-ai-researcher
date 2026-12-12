@@ -25,6 +25,21 @@ def _finite_number(value: Any) -> float | None:
 
 MAX_RECOMMENDATION_AGE_HOURS = 12.0
 
+def classify_old_coin_pump_watch(x: dict[str, Any]) -> dict[str, Any]:
+    """Classify older active tokens separately from early-launch discovery."""
+    ages = [_finite_number(x.get(k)) for k in ("token_age_hours", "pool_age_hours", "ave_listing_age_hours")]
+    ages = [v for v in ages if v is not None and v >= 0]
+    age = max(ages) if ages else None
+    volume = _finite_number(x.get("volume_24h_usd"))
+    holders = _finite_number(x.get("holders", x.get("holder_count")))
+    buys, sells = _finite_number(x.get("buys_24h")), _finite_number(x.get("sells_24h"))
+    tx = _finite_number(x.get("tx_count_24h"))
+    if tx is None and buys is not None and sells is not None: tx = buys + sells
+    active = volume is not None and volume >= 50_000 and ((holders is not None and holders >= 100) or (tx is not None and tx >= 100))
+    eligible = age is not None and age > MAX_RECOMMENDATION_AGE_HOURS and active
+    return {"eligible": eligible, "age_hours": age, "label": "老币二波异动" if eligible else None}
+
+
 
 def _verified_candidate_age_hours(x: dict[str, Any]) -> float | None:
     """Use the oldest provider-reported age so a newer pool cannot disguise an older token."""
