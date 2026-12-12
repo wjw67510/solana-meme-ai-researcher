@@ -473,6 +473,8 @@ def launch_safety_hard_blockers(x: dict[str, Any]) -> list[str]:
     source_text = " ".join(str(value).strip().lower() for value in (x.get("sources") or []))
     known_launchpad_source = any(name in source_text for name in ("pump.fun", "pumpfun", "bags", "letsbonk", "moonshot", "launchlab", "heaven", "meteora dbc"))
     bonding_progress = number("bonding_curve_progress", "bonding_progress_pct", "bonding_curve_progress_pct")
+    if bonding_progress is not None and bonding_progress <= 1:
+        bonding_progress *= 100
     migrated_raw = x.get("is_migrated", x.get("migrated"))
     is_launchpad = bool(launchpad) or known_launchpad_source or x.get("launchpad_discovered") is True or bonding_progress is not None or migrated_raw is not None
     if is_launchpad:
