@@ -122,6 +122,20 @@ class TelegramTests(unittest.TestCase):
         self.assertIn("本提醒不代表买入", sender.call_args.args[2])
         self.assertIn("creator=unknown", sender.call_args.args[2])
 
+    def test_unknown_sell_count_does_not_become_zero_for_dead_pool_filter(self):
+        from meme_researcher.telegram import send_cross_source_candidate_alerts
+        row = {
+            "chain": "solana", "token_address": "MintPartialCounts", "token_symbol": "PART",
+            "ave_source_topics": ["new"], "holders": 2, "buys_24h": 1,
+            "sells_24h": None, "volume_24h_usd": None, "liquidity_usd": 100,
+        }
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "token", "TELEGRAM_CHAT_ID": "chat"
+        }), patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as sender:
+            result = send_cross_source_candidate_alerts([row], Path(folder) / "partial.json")
+        self.assertEqual(result["sent"], 1)
+        sender.assert_called_once()
+
     def test_dead_pool_with_correlated_metrics_is_suppressed_even_when_multi_source(self):
         from meme_researcher.telegram import send_cross_source_candidate_alerts
         row = {
