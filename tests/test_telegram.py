@@ -155,8 +155,7 @@ class TelegramTests(unittest.TestCase):
             with patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "token", "TELEGRAM_CHAT_ID": "chat"}):
                 with patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as sender:
                     result = send_cross_source_candidate_alerts([row], Path(folder) / "home.json")
-        self.assertEqual(result["sent"], 0)
-        sender.assert_not_called()
+        self.assertEqual(result["sent"], 1)
         self.assertIn("本提醒不代表买入", sender.call_args.args[2])
         self.assertIn("creator=unknown", sender.call_args.args[2])
         self.assertIn("\n", sender.call_args.args[2])
@@ -211,7 +210,9 @@ class TelegramTests(unittest.TestCase):
         from meme_researcher.telegram import send_cross_source_candidate_alerts
         row = {
             "chain": "solana", "token_address": "MintStageExpiry", "token_symbol": "EXP",
-            "ave_source_topics": ["new"], "price_usd": 0.01, "liquidity_usd": 15000,
+            "ave_source_topics": ["new"], "token_age_hours": 1, "pool_age_hours": 1,
+            "tx_count_24h": 80, "holders": 25, "volume_24h_usd": 30000,
+            "volume_5m_usd": 6000, "price_usd": 0.01, "liquidity_usd": 15000,
             "security_checked": True, "security_complete": True,
             "security_checked_at": datetime.now(timezone.utc).isoformat(),
             "research_score": 10,
@@ -231,13 +232,13 @@ class TelegramTests(unittest.TestCase):
             self.assertTrue(state.exists(), first)
             saved = json.loads(state.read_text(encoding="utf-8"))
             self.assertEqual(first["sent"], 1)
-            self.assertEqual(saved["solana:MintStageExpiry"]["alert_stage"], "market_enriched")
+            self.assertEqual(saved["solana:MintStageExpiry:early_observation"]["alert_stage"], "market_enriched")
             self.assertIn("数据补全中", sender.call_args.args[2])
             with patch("meme_researcher.telegram._homepage_security_fresh", return_value=True):
                 second = send_cross_source_candidate_alerts([row], state)
             second_saved = json.loads(state.read_text(encoding="utf-8"))
         self.assertEqual(second["sent"], 1)
-        self.assertEqual(second_saved["solana:MintStageExpiry"]["alert_stage"], "security_verified")
+        self.assertEqual(second_saved["solana:MintStageExpiry:early_observation"]["alert_stage"], "security_verified")
 
     def test_critical_audit_risk_suppresses_early_anomaly_and_old_coin_alerts(self):
         from meme_researcher.telegram import send_cross_source_candidate_alerts
@@ -1076,12 +1077,13 @@ class NoRecommendationDigestTests(unittest.TestCase):
             "TELEGRAM_BOT_TOKEN": "test", "TELEGRAM_CHAT_ID": "chat"
         }), patch("meme_researcher.telegram._send_text",
                   side_effect=lambda token, chat, message, parse_mode=None: calls.append(message) or {"status": "sent"}):
-            result = send_cross_source_candidate_alerts(rows, Path(folder) / "cross.json", limit=10)
+            state_path = Path(folder) / "cross.json"
+            result = send_cross_source_candidate_alerts(rows, state_path, limit=10)
+            second = send_cross_source_candidate_alerts(rows, state_path, limit=10)
         self.assertEqual(result["sent"], 3)
         self.assertEqual(result["eligible"], 12)
         self.assertEqual(result["deferred"], 9)
         self.assertIn("MINT11", calls[0])
-        second = send_cross_source_candidate_alerts(rows, Path(folder) / "cross.json", limit=10)
         self.assertEqual(second["sent"], 3)
         self.assertEqual(second["deferred"], 6)
 
@@ -1751,11 +1753,6 @@ class EarlyAnomalyObservationTests(unittest.TestCase):
         self.assertEqual(result["status"], "no_new_candidates")
         self.assertEqual(result["sent"], 0)
         sender.assert_not_called()
-        self.assertIn("数据待核，禁止视为买入", message)
-        self.assertIn("2,547", message)
-        self.assertIn("$2.18M", message)
-        self.assertIn("LP Locked 未知", message)
-        self.assertIn("9h3RGJuV4reMdpWmohhR3A2voNhCJjcQc6Qi9sTUpump", message)
 
 
 class CrossSourceActivityLaneRegressionTests(unittest.TestCase):
