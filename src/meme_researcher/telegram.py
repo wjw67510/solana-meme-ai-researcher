@@ -1711,6 +1711,54 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
         tmp.replace(state_path)
     return {"status": "sent" if sent else "no_new_signal", "sent": sent}
 
+def _homepage_dead_pool_reason(row: dict[str, Any]) -> str | None:
+    """Block only a corroborated dead pool; unknown provider fields remain unknown."""
+    def metric(*keys: str) -> float | None:
+        for key in keys:
+            value = row.get(key)
+            if value is None or isinstance(value, bool):
+                continue
+            try:
+                number = float(value)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if math.isfinite(number) and number >= 0:
+                return number
+        return None
+    holders = metric("holders", "holder_count", "holders_count")
+    buys, sells = metric("buys_24h", "tx_buys_24h"), metric("sells_24h", "tx_sells_24h")
+    tx = metric("tx_count_24h", "transactions_24h", "txns_24h")
+    if tx is None and (buys is not None or sells is not None):
+        tx = (buys or 0) + (sells or 0)
+    volume = metric("volume_24h_usd", "vol_24h_usd", "volume_24h")
+    liquidity = metric("liquidity_usd", "liquidity")
+    if holders is not None and holders < 5 and tx is not None and tx < 5 and volume is not None and volume < 5:
+        return "持币少于5、24小时交易少于5笔且成交额不足5美元"
+    if liquidity is not None and liquidity < 250 and holders is not None and holders < 5:
+        return "流动性不足250美元且持币少于5"
+    return None
+
+
+def _homepage_security_fresh(row: dict[str, Any], now: datetime) -> bool:
+    if row.get("security_checked") is not True or row.get("security_complete") is not True:
+        return False
+    raw = row.get("security_checked_at") or row.get("security_last_checked_at") or row.get("security_checked_at_unix")
+    try:
+        if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+            checked = datetime.fromtimestamp(float(raw), tz=timezone.utc)
+        elif isinstance(raw, str) and raw.strip():
+            checked = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+            if checked.tzinfo is None:
+                return False
+            checked = checked.astimezone(timezone.utc)
+        else:
+            return False
+    except (TypeError, ValueError, OverflowError, OSError):
+        return False
+    age = (now.astimezone(timezone.utc) - checked).total_seconds()
+    return 0 <= age <= 900
+
+
 def send_cross_source_candidate_alerts(
     results: list[dict[str, Any]], state_path: Path, limit: int = 10,
 ) -> dict[str, Any]:
@@ -1750,6 +1798,7 @@ def send_cross_source_candidate_alerts(
         return number if math.isfinite(number) else 0.0
 
     eligible: dict[str, dict[str, Any]] = {}
+    blocked_dead_pool = 0
     for row in results:
         if not isinstance(row, dict):
             continue
@@ -1789,10 +1838,13 @@ def send_cross_source_candidate_alerts(
             continue
         if not (homepage_listed or multi_source or watch_grade):
             continue
+        if _homepage_dead_pool_reason(row):
+            blocked_dead_pool += 1
+            continue
         if row.get("gem_grade") == "STRONG_WATCH" and row.get("trade_action") == "可考虑买入":
             continue
         key = f"{chain}:{normalize_chain_address(chain, address)}"
-        stage = "security_verified" if row.get("security_checked") is True and row.get("security_complete") is True and row.get("security_fresh") is True else ("market_enriched" if rank_number(row.get("price_usd")) > 0 and rank_number(row.get("liquidity_usd")) > 0 else "observed")
+        stage = "security_verified" if _homepage_security_fresh(row, now) else ("market_enriched" if rank_number(row.get("price_usd")) > 0 and rank_number(row.get("liquidity_usd")) > 0 else "observed")
         stage_rank = {"observed": 1, "market_enriched": 2, "security_verified": 3}
         previous = state.get(key)
         if isinstance(previous, dict):
@@ -1826,7 +1878,7 @@ def send_cross_source_candidate_alerts(
     )
     batch = ranked[:max(1, min(int(limit), 20))]
     if not batch:
-        return {"status": "no_new_candidates", "sent": 0, "eligible": 0}
+        return {"status": "no_new_candidates", "sent": 0, "eligible": 0, "blocked_dead_pool": blocked_dead_pool}
 
     sent = 0
     failures = 0
@@ -1837,12 +1889,16 @@ def send_cross_source_candidate_alerts(
         source_names = [str(x) for x in (row.get("sources") or []) if x]
         if row.get("gecko_trending_pool") and "GeckoTerminal Trending" not in source_names:
             source_names.append("GeckoTerminal Trending")
-        homepage_boards = [
-            str(x) for x in (
-                row.get("ave_source_topics") or row.get("ave_discovery_boards")
-                or row.get("gmgn_boards") or row.get("binance_web3_boards") or row.get("coinwings_homepage_boards") or []
-            ) if str(x).strip()
-        ]
+        ave_boards = row.get("ave_source_topics") or row.get("ave_discovery_boards") or []
+        gmgn_boards = row.get("gmgn_boards") or []
+        binance_boards = row.get("binance_web3_boards") if isinstance(row.get("binance_web3_boards"), list) else []
+        coinwings_boards = row.get("coinwings_homepage_boards") or []
+        homepage_boards = (
+            [f"AVE:{x}" for x in ave_boards if str(x).strip()]
+            + [f"GMGN:{x}" for x in gmgn_boards if str(x).strip()]
+            + [f"Binance Web3:{x}" for x in binance_boards if str(x).strip()]
+            + [f"CoinWings:{x}" for x in coinwings_boards if str(x).strip()]
+        )
         if row.get("gmgn_trending") is True and "GMGN 5分钟热榜" not in source_names:
             source_names.append("GMGN 5分钟热榜")
         if (bool(row.get("binance_web3_boards")) or row.get("binance_web3_trending") is True) and "Binance Web3" not in source_names:
@@ -1858,29 +1914,45 @@ def send_cross_source_candidate_alerts(
             + [str(x) for x in (row.get("objections") or []) if x]
             + [str(x) for x in ((row.get("wallet_quality_gate") or {}).get("blockers") or []) if x]
         ))
+        score = row.get("research_score")
+        try:
+            score_value = float(score) if score is not None else None
+        except (TypeError, ValueError, OverflowError):
+            score_value = None
+        if row.get("_discovery_age_hours") is not None and row.get("_discovery_age_hours") > 12:
+            headline = "🟡 首页上榜观察｜已超过12小时，不属于早期新发现"
+        elif score_value is None:
+            headline = "🟡 首页观察线索｜研究分未计算"
+        elif score_value > 40 and not risks and _homepage_security_fresh(row, now):
+            headline = "🟢 早期观察候选｜非买入信号"
+        else:
+            headline = f"🟡 观察线索｜研究分 {score_value:g}，尚未达到推荐条件" if score_value is not None else "🟡 首页观察线索｜非买入信号"
+        holders = row.get("holders", row.get("holder_count", "未知"))
+        tx_count = row.get("tx_count_24h")
+        if tx_count is None and (row.get("buys_24h") is not None or row.get("sells_24h") is not None):
+            tx_count = rank_number(row.get("buys_24h")) + rank_number(row.get("sells_24h"))
         message = "\n".join([
-            ("🟡 首页上榜观察｜已超过12小时，不属于早期新发现" if row.get("_discovery_age_hours") is not None and row.get("_discovery_age_hours") > 12 else "🟡 早期候选推荐｜首页观察（非买入信号）"),
-            f"提醒阶段：{row.get('_alert_stage_label', '首页观察')}",
-            f"【{chain.upper()}】" + "$" + f"{escape(str(row.get('token_symbol') or '未知'))}｜{escape(str(row.get('token_name') or '未命名'))}",
-            f"发现依据：{cross_status}",
-            f"首页榜单：{'、'.join(homepage_boards) if homepage_boards else ('GMGN 5分钟热榜' if row.get('gmgn_trending') is True else '未返回具体榜单名称')}",
-            f"Binance Web3生命周期：{row.get('binance_web3_lifecycle') or '榜单观察'}｜Bonding进度：{row.get('binance_web3_progress_pct', '未知')}%｜净买入：{_money(row.get('binance_web3_net_buy_usd'))}",
-            f"聪明钱净流入：{_money(row.get('binance_web3_smart_money_inflow_usd'))}｜参与钱包：{row.get('binance_web3_smart_money_traders', '未知')}｜Dev持仓：{row.get('binance_web3_dev_percent', '未知')}%｜Sniper：{row.get('binance_web3_sniper_percent', '未知')}%｜内幕：{row.get('binance_web3_insider_percent', '未知')}%｜Bundler：{row.get('binance_web3_bundler_percent', '未知')}%",
-            f"买税：{row.get('binance_web3_tax_buy', '未知')}｜卖税：{row.get('binance_web3_tax_sell', '未知')}｜开发者状态：{row.get('binance_web3_dev_position', '未知')}｜平台风险标签：Dev刷量={row.get('binance_web3_dev_wash_tag', '未知')} / Insider刷量={row.get('binance_web3_insider_wash_tag', '未知')}",
-            f"发现来源：{'、'.join(dict.fromkeys(source_names)) or '来源未注明'}｜来源数：{row.get('_source_count_normalized', 0)}",
-            f"代币/交易池最早可确认年龄：{row.get('_discovery_age_label', '未知')}",
-            f"研究等级：{row.get('gem_grade') or '待评估'}｜研究分：{row.get('research_score', '未知')}｜信号分：{row.get('gem_score', '未知')}",
-            f"流动性：{_money(row.get('liquidity_usd'))}｜成交量：{_money(row.get('volume_24h_usd'))}｜价格变化24h：{row.get('price_change_24h_pct', '未知')}%",
-            f"AVE 精确池匹配：{'是' if row.get('_ave_exact_match') else '否/未确认'}｜Gecko 热门池：{'是' if row.get('gecko_trending_pool') else '否'}｜GMGN 热榜：{'是' if row.get('gmgn_trending') else '否/未接入'}｜Binance Web3榜单：{'、'.join(binance_boards) if binance_boards else '未上榜'}",
-            f"当前证据：{'；'.join(str(x) for x in (row.get('reasons') or [])[:5]) or '已发现，等待更多成交与钱包证据'}",
-            f"风险/待核验：{'；'.join(risks[:8]) or '风险数据仍不完整，不能视为安全'}",
-            f"合约安全状态：{row.get('security_status') or '未知'}｜安全检查：{'完整' if row.get('security_complete') is True else '不完整/未完成'}",
-            f"行情图：{chart}",
-            f"链上查询：{explorer}",
-            f"合约地址：{address}",
-            "结论：这是值得关注的候选线索，不代表已确认金狗，也不是买入指令；是否成为金狗由后续真实走势验证；不会因未通过最高等级门槛而隐藏交叉匹配候选。",
+            f"<b>{escape(headline)}</b>",
+            f"<b>{chain.upper()}｜{escape(str(row.get('token_symbol') or '未知'))}｜{escape(str(row.get('token_name') or '未命名'))}</b>",
+            f"结论：<b>{escape(str(row.get('trade_action') or '不买/待确认'))}</b>（本提醒不代表买入）",
+            f"阶段：{escape(str(row.get('_alert_stage_label') or '首页观察'))}｜池龄：{escape(str(row.get('_discovery_age_label') or '未知'))}",
+            "",
+            f"💧 流动性：{_money(row.get('liquidity_usd'))}",
+            f"📊 成交额：24h {_money(row.get('volume_24h_usd'))}｜5m {_money(row.get('volume_5m_usd'))}",
+            f"🛒 交易笔数：24h {escape(str(tx_count if tx_count is not None else '未知'))}｜5m 买/卖 {escape(str(row.get('buys_5m', '未知')))}/{escape(str(row.get('sells_5m', '未知')))}",
+            f"👥 持币人数：{escape(str(holders))}｜5m独立买家：{escape(str(row.get('buyers_5m', '未知')))}",
+            f"📈 研究分：{escape(str(score if score is not None else '未知'))}｜信号分：{escape(str(row.get('gem_score', '未知')))}",
+            "",
+            f"🔎 来源：{escape('、'.join(dict.fromkeys(source_names)) or '未知')}｜榜单：{escape('；'.join(homepage_boards) or '未知')}",
+            f"证据：{escape('；'.join(str(x) for x in (row.get('reasons') or [])[:3]) or '平台发现，等待真实成交验证')}",
+            f"⚠️ 风险：{escape('；'.join(risks[:4]) or '风险数据不完整，不能视为安全')}",
+            "",
+            f"合约：<code>{escape(address)}</code>",
+            f"行情：{escape(chart)}",
+            f"浏览器：{escape(explorer)}",
+            "<i>平台上榜只代表被发现；多源匹配不代表真实买盘、合约安全或金狗。</i>",
         ])
-        result = _send_text(token, chat_id, message[:3900])
+        result = _send_text(token, chat_id, message[:3900], parse_mode="HTML")
         if result.get("status") != "sent":
             failures += 1
             continue
@@ -1889,7 +1961,7 @@ def send_cross_source_candidate_alerts(
         try:
             _atomic_write_json(state_path, state)
         except OSError:
-            return {"status": "sent_checkpoint_failed", "sent": sent, "eligible": len(eligible),
+            return {"status": "sent_checkpoint_failed", "sent": sent, "eligible": len(eligible), "blocked_dead_pool": blocked_dead_pool,
                     "deferred": max(0, len(ranked) - len(batch))}
     return {
         "status": "partial_or_failed" if failures else ("sent" if sent else "send_failed"),
