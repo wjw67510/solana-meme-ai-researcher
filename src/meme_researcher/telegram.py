@@ -1914,9 +1914,6 @@ def send_cross_source_candidate_alerts(
         homepage_listed = bool(ave_board_match or binance_board_match or gmgn_trending or coinwings_board_match)
         if age is None and not (ave_matched or homepage_listed or multi_source):
             continue
-        # Shared launch-safety gates apply before any candidate is queued or categorized.
-        if launch_safety_hard_blockers(row):
-            continue
         # Critical audit findings suppress every alert category, including old-coin
         # second-wave and early-anomaly observations.
         audit_risk = rank_number(row.get("binance_web3_audit_risk_num"))
@@ -1934,6 +1931,9 @@ def send_cross_source_candidate_alerts(
             continue
         if _homepage_dead_pool_reason(row):
             blocked_dead_pool += 1
+            continue
+        # Shared launch-safety gates apply before any candidate is queued or categorized.
+        if launch_safety_hard_blockers(row):
             continue
         if row.get("gem_grade") == "STRONG_WATCH" and row.get("trade_action") == "可考虑买入":
             continue
