@@ -71,6 +71,11 @@ class BinanceWeb3DiscoveryTests(unittest.TestCase):
         }, "trending_5m", "solana")
         self.assertEqual(row["token_age_hours"], 0.5)
         self.assertIsNone(row["binance_launch_time_ms"])
+        zero_age = _normalize({
+            "contractAddress": "So11111111111111111111111111111111111111112",
+            "tokenAge": 0,
+        }, "trending_5m", "solana")
+        self.assertEqual(zero_age["token_age_hours"], 0.0)
 
     def test_provider_failure_is_isolated_and_reported(self):
         def fake_request(url, body):
