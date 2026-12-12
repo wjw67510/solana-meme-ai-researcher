@@ -2251,6 +2251,14 @@ def send_cross_source_candidate_alerts(
         if tx_count is None and row.get("buys_24h") is not None and row.get("sells_24h") is not None:
             tx_count = rank_number(row.get("buys_24h")) + rank_number(row.get("sells_24h"))
         boards = "、".join(dict.fromkeys([*(f"AVE {x}" for x in ave_boards if str(x).strip()), *(f"GMGN {x}" for x in gmgn_boards if str(x).strip()), *(f"Binance Web3 {x}" for x in binance_boards if str(x).strip()), *(f"CoinWings {x}" for x in coinwings_boards if str(x).strip())])) or "多源发现"
+        binance_inflow = row.get("binance_web3_smart_money_inflow_usd")
+        binance_traders = row.get("binance_web3_smart_money_traders")
+        binance_smart_money_line = None
+        if binance_inflow is not None or binance_traders is not None:
+            binance_smart_money_line = (
+                f"🧠 币安Web3 5m聪明钱净流入：{_money(binance_inflow)}"
+                f"｜参与钱包数：{_display_count(binance_traders, '未知')}"
+            )
         age_text = age_label(discovery_age_value)
         if discovery_age_value is not None and discovery_age_value > 12:
             age_text += "（老盘异动，不属于新币）"
@@ -2271,6 +2279,7 @@ def send_cross_source_candidate_alerts(
             f"📊 成交：24h {_money(row.get('volume_24h_usd'))}｜5m {_money(row.get('volume_5m_usd') if row.get('volume_5m_usd') is not None else row.get('gmgn_volume_5m'))}｜24h {_display_count(tx_count, '笔数未知')}笔",
             f"⏳ 池龄：{escape(age_text)}",
             f"👥 持币人数：{escape(_display_count(holders))}｜GMGN 5m独立买家：{escape(_display_count(row.get('buyers_5m') if row.get('buyers_5m') is not None else row.get('gmgn_buyers_5m')))}",
+            *([escape(binance_smart_money_line)] if binance_smart_money_line else []),
             f"🏷️ 上榜：{escape(boards)}",
             f"🛡️ 风险：{escape('；'.join(short_risks[:2]))}",
             f"🔗 合约：<code>{escape(address)}</code>",
