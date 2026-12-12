@@ -3,6 +3,8 @@ name: Solana first-party launchpad on-chain radar
 on:
   schedule:
     - cron: "*/5 * * * *"
+  repository_dispatch:
+    types: [solana_launch_continue]
   workflow_dispatch:
 
 permissions:
