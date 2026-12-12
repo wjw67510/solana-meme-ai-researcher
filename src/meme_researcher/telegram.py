@@ -1961,6 +1961,16 @@ def send_cross_source_candidate_alerts(
             f"🛒 交易笔数：24h {escape(str(tx_count if tx_count is not None else '未知'))}｜5m 买/卖 {escape(str(row.get('buys_5m', '未知')))}/{escape(str(row.get('sells_5m', '未知')))}",
             f"👥 持币人数：{escape(str(holders))}｜5m独立买家：{escape(str(row.get('buyers_5m', '未知')))}",
             f"📈 研究分：{escape(str(score if score is not None else '未知'))}｜信号分：{escape(str(row.get('gem_score', '未知')))}",
+            *(
+                [f"🟠 Binance Web3：{escape(str(row.get('binance_web3_lifecycle') or '榜单发现'))}｜净买入：{_money(row.get('binance_web3_net_buy_usd'))}｜聪明钱流入：{_money(row.get('binance_web3_smart_money_inflow_usd'))}"]
+                if any(row.get(k) is not None for k in ("binance_web3_lifecycle", "binance_web3_net_buy_usd", "binance_web3_smart_money_inflow_usd"))
+                else []
+            ),
+            *(
+                [f"🛡️ Binance 审计：{escape(str(row.get('binance_web3_audit_risk') or '尚未返回'))}｜风险值：{escape(str(row.get('binance_web3_audit_risk_num') if row.get('binance_web3_audit_risk_num') is not None else '未知'))}"]
+                if row.get("binance_web3_audit_risk") is not None or row.get("binance_web3_audit_risk_num") is not None
+                else []
+            ),
             "",
             f"🔎 来源：{escape('、'.join(dict.fromkeys(source_names)) or '未知')}｜榜单：{escape('；'.join(homepage_boards) or '未知')}",
             f"证据：{escape('；'.join(str(x) for x in (row.get('reasons') or [])[:3]) or '平台发现，等待真实成交验证')}",
