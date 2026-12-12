@@ -82,13 +82,15 @@ def _normalize(row: dict[str, Any], board: str, chain: str) -> dict[str, Any] | 
     address = str(_first(row, "contractAddress", "ca", "tokenAddress", "address") or meta.get("contractAddress") or "").strip()
     if not address:
         return None
-    launch_ms = _number(_first(row, "launchTime", "createTime", "tokenAge") or meta.get("tokenAge"))
+    launch_ms = _number(_first(row, "launchTime", "createTime") or _first(meta, "launchTime", "createTime"))
     if launch_ms is not None and launch_ms > 0:
         if launch_ms < 10**12:
             launch_ms *= 1000
         age_hours = max(0.0, (time.time() * 1000 - launch_ms) / 3_600_000)
     else:
-        age_hours = None
+        # Binance tokenAge is a duration in minutes, not an epoch timestamp.
+        token_age_minutes = _number(_first(row, "tokenAge") or meta.get("tokenAge"))
+        age_hours = token_age_minutes / 60 if token_age_minutes is not None and token_age_minutes >= 0 else None
     def val(*keys: str) -> float | None:
         return _number(_first(row, *keys) if _first(row, *keys) is not None else _first(market, *keys))
     return {
