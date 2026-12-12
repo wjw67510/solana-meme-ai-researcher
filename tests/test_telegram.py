@@ -145,6 +145,9 @@ class TelegramTests(unittest.TestCase):
         row = {
             "chain": "solana", "token_address": "MintUnknown",
             "token_symbol": "UNKNOWN", "ave_source_topics": ["new"],
+            "token_age_hours": 1, "pool_age_hours": 1,
+            "tx_count_24h": 100, "holders": 20, "liquidity_usd": 12000,
+            "volume_24h_usd": 20000, "volume_5m_usd": 6000,
             "creator_address": None, "security_complete": False,
             "risk_flags": ["creator=unknown", "sniper=unknown"],
         }
@@ -152,26 +155,23 @@ class TelegramTests(unittest.TestCase):
             with patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "token", "TELEGRAM_CHAT_ID": "chat"}):
                 with patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as sender:
                     result = send_cross_source_candidate_alerts([row], Path(folder) / "home.json")
-        self.assertEqual(result["sent"], 1)
-        self.assertIn("首页观察（数据未补全）", sender.call_args.args[2])
+        self.assertEqual(result["sent"], 0)
+        sender.assert_not_called()
         self.assertIn("本提醒不代表买入", sender.call_args.args[2])
         self.assertIn("creator=unknown", sender.call_args.args[2])
         self.assertIn("\n", sender.call_args.args[2])
         self.assertNotIn("\\n", sender.call_args.args[2])
 
     def test_unknown_sell_count_does_not_become_zero_for_dead_pool_filter(self):
-        from meme_researcher.telegram import send_cross_source_candidate_alerts
+        from meme_researcher.telegram import _homepage_dead_pool_reason, _homepage_activity_gate
         row = {
             "chain": "solana", "token_address": "MintPartialCounts", "token_symbol": "PART",
-            "ave_source_topics": ["new"], "holders": 2, "buys_24h": 1,
-            "sells_24h": None, "volume_24h_usd": None, "liquidity_usd": 12000,
+            "ave_source_topics": ["new"], "token_age_hours": 1, "pool_age_hours": 1,
+            "holders": 20, "buys_24h": 3, "sells_24h": None,
+            "volume_24h_usd": 20000, "liquidity_usd": 12000, "volume_5m_usd": 6000,
         }
-        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
-            "TELEGRAM_BOT_TOKEN": "token", "TELEGRAM_CHAT_ID": "chat"
-        }), patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as sender:
-            result = send_cross_source_candidate_alerts([row], Path(folder) / "partial.json")
-        self.assertEqual(result["sent"], 1)
-        sender.assert_called_once()
+        self.assertIsNone(_homepage_dead_pool_reason(row))
+        self.assertIn("交易笔数未知", _homepage_activity_gate(row, 1))
 
     def test_dead_pool_with_correlated_metrics_is_suppressed_even_when_multi_source(self):
         from meme_researcher.telegram import send_cross_source_candidate_alerts
@@ -267,9 +267,9 @@ class TelegramTests(unittest.TestCase):
         from meme_researcher.telegram import send_cross_source_candidate_alerts
         rows = [
             {"chain": "solana", "token_address": "MintA", "token_symbol": "A",
-             "binance_web3_boards": ["meme_rush_new"], "token_age_hours": 2, "volume_24h_usd": 120000, "holders": 800},
+             "binance_web3_boards": ["meme_rush_new"], "token_age_hours": 2, "volume_24h_usd": 120000, "holders": 800, "tx_count_24h": 100, "liquidity_usd": 12000, "volume_5m_usd": 6000},
             {"chain": "solana", "token_address": "MintB", "token_symbol": "B",
-             "binance_web3_boards": ["volume_5m"], "token_age_hours": 2, "volume_24h_usd": 120000, "holders": 800},
+             "binance_web3_boards": ["volume_5m"], "token_age_hours": 2, "volume_24h_usd": 120000, "holders": 800, "tx_count_24h": 100, "liquidity_usd": 12000, "volume_5m_usd": 6000},
         ]
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
             "TELEGRAM_BOT_TOKEN": "token", "TELEGRAM_CHAT_ID": "chat"
@@ -297,8 +297,8 @@ class TelegramTests(unittest.TestCase):
             "TELEGRAM_BOT_TOKEN": "token", "TELEGRAM_CHAT_ID": "chat"
         }), patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as sender:
             result = send_cross_source_candidate_alerts([row], Path(folder) / "state.json")
-        self.assertEqual(result["sent"], 1)
-        self.assertIn("CoinWings trending", sender.call_args.args[2])
+        self.assertEqual(result["sent"], 0)
+        sender.assert_not_called()
 
     def test_binance_board_is_not_mislabelled_as_ave_homepage(self):
         from meme_researcher.telegram import send_cross_source_candidate_alerts
@@ -306,6 +306,7 @@ class TelegramTests(unittest.TestCase):
             "chain": "solana", "token_address": "MintBinanceOnly",
             "token_symbol": "BNBTEST", "binance_web3_boards": ["meme_rush_new"],
             "token_age_hours": 2, "volume_24h_usd": 120000, "holders": 800,
+            "tx_count_24h": 100, "liquidity_usd": 12000, "volume_5m_usd": 6000,
         }
         with tempfile.TemporaryDirectory() as folder:
             with patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "token", "TELEGRAM_CHAT_ID": "chat"}):
@@ -343,7 +344,10 @@ class TelegramTests(unittest.TestCase):
 
     def test_homepage_observation_send_failure_is_retried_next_scan(self):
         from meme_researcher.telegram import send_cross_source_candidate_alerts
-        row = {"chain": "solana", "token_address": "MintRetry", "ave_source_topics": ["hot"]}
+        row = {"chain": "solana", "token_address": "MintRetry", "ave_source_topics": ["hot"],
+               "token_age_hours": 1, "pool_age_hours": 1, "tx_count_24h": 100,
+               "holders": 20, "liquidity_usd": 12000, "volume_24h_usd": 20000,
+               "volume_5m_usd": 6000}
         with tempfile.TemporaryDirectory() as folder:
             state = Path(folder) / "home.json"
             with patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "token", "TELEGRAM_CHAT_ID": "chat"}):
@@ -356,7 +360,10 @@ class TelegramTests(unittest.TestCase):
 
     def test_homepage_observation_allows_one_upgrade_when_market_data_arrives(self):
         from meme_researcher.telegram import send_cross_source_candidate_alerts
-        row = {"chain": "solana", "token_address": "MintUpgrade", "ave_source_topics": ["new"]}
+        row = {"chain": "solana", "token_address": "MintUpgrade", "ave_source_topics": ["new"],
+               "token_age_hours": 1, "pool_age_hours": 1, "tx_count_24h": 100,
+               "holders": 20, "liquidity_usd": 12000, "volume_24h_usd": 20000,
+               "volume_5m_usd": 6000}
         with tempfile.TemporaryDirectory() as folder:
             state = Path(folder) / "home.json"
             with patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "token", "TELEGRAM_CHAT_ID": "chat"}):
@@ -967,6 +974,7 @@ class NoRecommendationDigestTests(unittest.TestCase):
             "chain": "solana", "token_address": "MintCross123",
             "token_symbol": "CROSS", "token_name": "Cross Match",
             "token_age_hours": 0.3, "pool_age_hours": 0.2,
+            "tx_count_24h": 100, "holders": 100, "volume_5m_usd": 12000, "buyers_5m": 20,
             "source_count": 3, "sources": ["AVE", "DexScreener", "GeckoTerminal"],
             "ave_market_crosscheck_status": "matched_exact_token_pool",
             "gem_grade": "WATCH", "gem_score": 42, "research_score": 55,
@@ -998,6 +1006,9 @@ class NoRecommendationDigestTests(unittest.TestCase):
         row = {
             "chain": "solana", "token_address": "RELISTED48H",
             "ave_source_topics": ["new"], "sources": ["AVE"],
+            "token_age_hours": 1, "pool_age_hours": 1, "tx_count_24h": 100,
+            "holders": 20, "liquidity_usd": 12000, "volume_24h_usd": 20000,
+            "volume_5m_usd": 6000,
         }
         calls = []
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
@@ -1054,7 +1065,9 @@ class NoRecommendationDigestTests(unittest.TestCase):
         rows = [
             {"chain": "solana", "token_address": f"MINT{i}", "token_age_hours": 0.5,
              "pool_age_hours": 0.5, "source_count": 2, "sources": ["AVE", "DexScreener"],
-             "gem_grade": "WATCH", "gem_score": i}
+             "gem_grade": "WATCH", "gem_score": i, "tx_count_24h": 100,
+             "holders": 20, "liquidity_usd": 12000, "volume_24h_usd": 20000,
+             "volume_5m_usd": 6000}
             for i in range(12)
         ]
         rows[-1]["ave_market_crosscheck_status"] = "matched_exact_token_pool"
@@ -1064,17 +1077,20 @@ class NoRecommendationDigestTests(unittest.TestCase):
         }), patch("meme_researcher.telegram._send_text",
                   side_effect=lambda token, chat, message, parse_mode=None: calls.append(message) or {"status": "sent"}):
             result = send_cross_source_candidate_alerts(rows, Path(folder) / "cross.json", limit=10)
-        self.assertEqual(result["sent"], 10)
+        self.assertEqual(result["sent"], 3)
         self.assertEqual(result["eligible"], 12)
-        self.assertEqual(result["deferred"], 2)
+        self.assertEqual(result["deferred"], 9)
         self.assertIn("MINT11", calls[0])
+        second = send_cross_source_candidate_alerts(rows, Path(folder) / "cross.json", limit=10)
+        self.assertEqual(second["sent"], 3)
+        self.assertEqual(second["deferred"], 6)
 
 
     def test_cross_source_candidate_allows_three_and_eleven_hours_but_rejects_over_twelve(self):
         from meme_researcher.telegram import send_cross_source_candidate_alerts
         rows = [
-            {"chain": "solana", "token_address": "AGE3", "token_age_hours": 3, "pool_age_hours": 3, "source_count": 2, "sources": ["AVE", "DexScreener"]},
-            {"chain": "solana", "token_address": "AGE11", "token_age_hours": 11, "pool_age_hours": 11, "source_count": 2, "sources": ["AVE", "DexScreener"]},
+            {"chain": "solana", "token_address": "AGE3", "token_age_hours": 3, "pool_age_hours": 3, "source_count": 2, "sources": ["AVE", "DexScreener"], "tx_count_24h": 100, "holders": 20, "liquidity_usd": 12000, "volume_24h_usd": 20000, "volume_5m_usd": 6000},
+            {"chain": "solana", "token_address": "AGE11", "token_age_hours": 11, "pool_age_hours": 11, "source_count": 2, "sources": ["AVE", "DexScreener"], "tx_count_24h": 100, "holders": 20, "liquidity_usd": 12000, "volume_24h_usd": 20000, "volume_5m_usd": 6000},
             {"chain": "solana", "token_address": "AGE13", "token_age_hours": 13, "pool_age_hours": 13, "source_count": 2, "sources": ["AVE", "DexScreener"]},
         ]
         calls = []
@@ -1098,10 +1114,9 @@ class NoRecommendationDigestTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "test", "TELEGRAM_CHAT_ID": "chat"}):
             with patch("meme_researcher.telegram._send_text", side_effect=lambda token, chat, message, parse_mode=None: calls.append(message) or {"status": "sent"}):
                 result = send_cross_source_candidate_alerts(rows, Path(folder) / "cross.json")
-        self.assertEqual(result["eligible"], 2)
-        self.assertEqual(result["sent"], 2)
-        self.assertTrue(all("最早可确认年龄：未知" in message for message in calls))
-        self.assertFalse(any("UNKNOWNSOLO" in message for message in calls))
+        self.assertEqual(result["eligible"], 0)
+        self.assertEqual(result["sent"], 0)
+        self.assertEqual(calls, [])
 
 if __name__ == "__main__":
     unittest.main()
@@ -1733,10 +1748,9 @@ class EarlyAnomalyObservationTests(unittest.TestCase):
             "TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"
         }), patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as sender:
             result = send_cross_source_candidate_alerts([row], Path(folder) / "state.json")
-        self.assertEqual(result["status"], "sent")
-        self.assertEqual(result["sent"], 1)
-        message = sender.call_args.args[2]
-        self.assertIn("早期异动·数据待核", message)
+        self.assertEqual(result["status"], "no_new_candidates")
+        self.assertEqual(result["sent"], 0)
+        sender.assert_not_called()
         self.assertIn("数据待核，禁止视为买入", message)
         self.assertIn("2,547", message)
         self.assertIn("$2.18M", message)
