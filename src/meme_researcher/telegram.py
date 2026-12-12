@@ -1957,7 +1957,25 @@ def send_cross_source_candidate_alerts(
         audit_critical = audit_risk >= 4 or any(
             "审计RISK" in str(flag) for flag in (row.get("binance_web3_audit_risk_items") or [])
         )
-        if dead_reason or audit_critical:
+        holders_value = rank_number(row.get("holders", row.get("holder_count")))
+        volume_5m_value = rank_number(row.get("volume_5m_usd"))
+        volume_24h_value = rank_number(row.get("volume_24h_usd"))
+        discovery_age = row.get("_discovery_age_hours")
+        try:
+            discovery_age_value = float(discovery_age) if discovery_age is not None else None
+        except (TypeError, ValueError, OverflowError):
+            discovery_age_value = None
+        # High-activity early anomalies bypass missing/unknown security and LP
+        # lock blockers for an observation alert only. They never become BUY.
+        early_anomaly = (
+            chain == "solana"
+            and discovery_age_value is not None and 0 <= discovery_age_value <= 12
+            and holders_value >= 100
+            and (volume_5m_value >= 10_000 or volume_24h_value >= 100_000)
+        )
+        if early_anomaly and not dead_reason and not audit_critical:
+            headline = "🟠 早期异动·数据待核｜高风险观察"
+        elif dead_reason or audit_critical:
             headline = "🚨 高风险/极低活跃｜不推荐"
         elif score_value is not None and score_value <= 0 or row.get("trade_action") in {"不买", "NO_RECOMMENDATION"}:
             headline = "🚨 研究结论不推荐｜仅保留来源记录"
@@ -1976,7 +1994,7 @@ def send_cross_source_candidate_alerts(
         message = "\n".join([
             f"<b>{escape(headline)}</b>",
             f"<b>{chain.upper()}｜{escape(str(row.get('token_symbol') or '未知'))}｜{escape(str(row.get('token_name') or '未命名'))}</b>",
-            f"结论：<b>{escape(str(row.get('trade_action') or '不买/待确认'))}</b>（本提醒不代表买入）",
+            f"结论：<b>{'数据待核，禁止视为买入' if early_anomaly else escape(str(row.get('trade_action') or '不买/待确认'))}</b>（本提醒不代表买入）",
             f"阶段：{escape(str(row.get('_alert_stage_label') or '首页观察'))}",
             f"最早可确认年龄：{escape(str(row.get('_discovery_age_label') or '未知'))}",
             f"发现类型：{escape(cross_status)}",
