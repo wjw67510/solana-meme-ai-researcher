@@ -52,7 +52,7 @@ class LaunchStreamWorkflowQueueTests(unittest.TestCase):
         self.assertIn('if [[ "$state_file" == "data/solana_launch_events.json" ]]', script)
         self.assertLess(script.index('git push "--force-with-lease='), script.index("event_type=solana_launch_continue"))
         self.assertIn('SOLANA_LAUNCH_STREAM_SECONDS: "270"', workflow)
-        self.assertIn('cron: "*/5 * * * *"', workflow)
+        self.assertIn('cron: "17 * * * *"', workflow)
 
     def test_event_dispatch_waits_until_launch_ledger_is_persisted(self):
         script = (ROOT / ".github/scripts/persist-launchpad-state.sh").read_text(encoding="utf-8")
