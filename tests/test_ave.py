@@ -220,6 +220,8 @@ class AveTests(unittest.TestCase):
     def test_market_discovery_sweeps_and_deduplicates_topics(self):
         calls = []
         def fake_request(path, params=None):
+            if path == "/tokens/trending":
+                return []
             calls.append(params["topic"])
             if params["topic"] == "new":
                 return [{"chain":"solana","token":"MintA","name":"Alpha","symbol":"A","price_change_24h":12,"created_at":1700000000}]
@@ -230,9 +232,9 @@ class AveTests(unittest.TestCase):
         with patch.dict(os.environ, {"AVE_API_KEY":"test-key"}):
             with patch("meme_researcher.ave._request", side_effect=fake_request):
                 rows, errors = discover_market_tokens()
-        self.assertEqual(set(calls), {"new", "gainer"})
+        self.assertEqual(set(calls), {"hot", "meme", "new", "gainer"})
         self.assertEqual(len(rows), 2)
-        self.assertEqual(rows[0]["ave_source_topics"], ["new","gainer"])
+        self.assertEqual(rows[0]["ave_source_topics"], ["new", "gainer"])
         self.assertIsNone(rows[0]["pool_age_hours"])
         self.assertIsNotNone(rows[0]["ave_listing_age_hours"])
         self.assertEqual(errors, [])
