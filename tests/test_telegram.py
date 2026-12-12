@@ -264,7 +264,7 @@ class TelegramTests(unittest.TestCase):
         }), patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as sender:
             result = send_cross_source_candidate_alerts([row], Path(folder) / "state.json")
         self.assertEqual(result["sent"], 1)
-        self.assertIn("CoinWings:trending", sender.call_args.args[2])
+        self.assertIn("CoinWings trending", sender.call_args.args[2])
 
     def test_binance_board_is_not_mislabelled_as_ave_homepage(self):
         from meme_researcher.telegram import send_cross_source_candidate_alerts
