@@ -26,6 +26,10 @@ class LaunchSafetyHardGateTests(unittest.TestCase):
             "liquidity_usd": 20000, "launchpad": "Bags", "is_migrated": True,
             "bonding_curve_progress": 42
         })))
+        self.assertTrue(any("低于60%" in x for x in launch_safety_hard_blockers({
+            "liquidity_usd": 20000, "launchpad": "Pump.fun", "is_migrated": False,
+            "bonding_curve_progress": 0.42
+        })))
 
     def test_migrated_external_pool_with_good_liquidity_passes_launch_gate(self):
         from meme_researcher.decision import launch_safety_hard_blockers
