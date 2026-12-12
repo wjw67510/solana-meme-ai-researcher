@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import math
 import time
+from uuid import uuid4
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -12,6 +13,7 @@ from meme_researcher.identity import token_identity
 BASE = "https://web3.binance.com/bapi/defi/v1/public/wallet-direct"
 RANK_URL = f"{BASE}/buw/wallet/market/token/pulse/unified/rank/list/ai"
 INFLOW_URL = f"{BASE}/tracker/wallet/token/inflow/rank/query/ai"
+AUDIT_URL = f"{BASE}/security/token/audit"
 MEME_RUSH_URL = f"{BASE}/buw/wallet/market/token/pulse/rank/list/ai"
 CHAIN_IDS = {"solana": "CT_501", "bsc": "56", "base": "8453"}
 CHAIN_NAMES = {value: key for key, value in CHAIN_IDS.items()}
@@ -29,7 +31,8 @@ def _request(url: str, body: dict[str, Any], timeout: int = 12) -> Any:
             "Accept": "application/json",
             "Accept-Encoding": "identity",
             "Content-Type": "application/json",
-            "User-Agent": "solana-meme-ai-researcher/1.0",
+            "User-Agent": "binance-web3/1.4 (Skill)",
+            "source": "agent",
         },
         method="POST",
     )
@@ -79,13 +82,18 @@ def _normalize(row: dict[str, Any], board: str, chain: str) -> dict[str, Any] | 
     address = str(_first(row, "contractAddress", "ca", "tokenAddress", "address") or meta.get("contractAddress") or "").strip()
     if not address:
         return None
-    launch_ms = _number(_first(row, "launchTime", "createTime", "tokenAge") or meta.get("tokenAge"))
+    launch_ms = _number(_first(row, "launchTime", "createTime") or _first(meta, "launchTime", "createTime"))
     if launch_ms is not None and launch_ms > 0:
         if launch_ms < 10**12:
             launch_ms *= 1000
         age_hours = max(0.0, (time.time() * 1000 - launch_ms) / 3_600_000)
     else:
-        age_hours = None
+        # Binance tokenAge is a duration in minutes, not an epoch timestamp.
+        token_age_raw = _first(row, "tokenAge")
+        if token_age_raw is None:
+            token_age_raw = meta.get("tokenAge")
+        token_age_minutes = _number(token_age_raw)
+        age_hours = token_age_minutes / 60 if token_age_minutes is not None and token_age_minutes >= 0 else None
     def val(*keys: str) -> float | None:
         return _number(_first(row, *keys) if _first(row, *keys) is not None else _first(market, *keys))
     return {
@@ -96,13 +104,20 @@ def _normalize(row: dict[str, Any], board: str, chain: str) -> dict[str, Any] | 
         "price_usd": val("price"),
         "market_cap_usd": val("marketCap", "market_cap"),
         "liquidity_usd": val("liquidity"),
-        "volume_24h_usd": val("volume24h", "volume"),
+        # Rank requests use period=20 (5m); generic "volume" is therefore
+        # short-window turnover and must never be mislabeled as 24h volume.
+        "volume_5m_usd": val("volume5m", "volume_5m", "volume"),
+        "volume_24h_usd": val("volume24h", "volume_24h"),
         "price_change_5m_pct": val("percentChange5m"),
         "price_change_1h_pct": val("percentChange1h"),
         "price_change_24h_pct": val("percentChange24h", "priceChange"),
         "buys_5m": val("count5mBuy", "buys5m"),
         "sells_5m": val("count5mSell", "sells5m"),
+        "buyers_5m": val("uniqueTrader5m", "uniqueTraders5m", "traders5m"),
         "holders": val("holders"),
+        "binance_web3_net_buy_usd": val("netBuy", "netBuy5m"),
+        "binance_web3_smart_money_inflow_usd": val("inflow"),
+        "binance_web3_smart_money_traders": val("traders"),
         "top10_holder_percent": val("holdersTop10Percent"),
         "token_age_hours": age_hours,
         "binance_launch_time_ms": launch_ms,
@@ -148,7 +163,13 @@ def _normalize_meme_rush(row: dict[str, Any], board: str, chain: str, rank_type:
         "price_usd": _number(row.get("price")),
         "market_cap_usd": _number(row.get("marketCap")),
         "liquidity_usd": _number(row.get("liquidity")),
-        "volume_24h_usd": _number(row.get("volume")),
+        # Keep the normalized schema stable when a Meme Rush row is the
+        # first source for a token; its reported volume window is unspecified.
+        "volume_5m_usd": None,
+        "volume_24h_usd": None,
+        # Meme Rush lifecycle payloads do not consistently document the
+        # volume window. Preserve the raw metric separately; do not call it 24h.
+        "binance_web3_reported_volume_usd": _number(row.get("volume")),
         "price_change_24h_pct": pct("priceChange"),
         "holders": _number(row.get("holders")),
         "top10_holder_percent": pct("holdersTop10Percent"),
@@ -186,7 +207,7 @@ def _normalize_meme_rush(row: dict[str, Any], board: str, chain: str, rank_type:
 
 def discover_homepage_tokens(
     *, chains: tuple[str, ...] = ("solana", "bsc", "base"), limit: int = 50,
-    request_fn=None,
+    audit_limit: int = 8, request_fn=None,
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """Read Binance Web3's public 5m trending, newest-launch and volume boards.
 
@@ -286,4 +307,74 @@ def discover_homepage_tokens(
                 current["binance_web3_smart_money_inflow_usd"] = _number(raw.get("inflow"))
                 current["binance_web3_smart_money_traders"] = _number(raw.get("traders"))
                 current["binance_web3_risk_level"] = raw.get("tokenRiskLevel")
+    # Deep-audit only a small, bounded set per scan. This adds independent
+    # Binance security evidence without multiplying requests across every row.
+    # Audit absence/unsupported responses remain UNKNOWN, never "safe".
+    audit_candidates = sorted(
+        merged.values(),
+        key=lambda row: (
+            row.get("token_age_hours") is None,
+            row.get("token_age_hours") if row.get("token_age_hours") is not None else float("inf"),
+            -len(row.get("binance_web3_boards") or []),
+            -(_number(row.get("liquidity_usd")) or 0.0),
+        ),
+    )[:max(0, min(int(audit_limit), 20))]
+    for item in audit_candidates:
+        chain_id = CHAIN_IDS.get(str(item.get("chain") or "").lower())
+        if not chain_id:
+            continue
+        try:
+            audit = call(AUDIT_URL, {
+                "binanceChainId": chain_id,
+                "contractAddress": item["token_address"],
+                "requestId": str(uuid4()),
+            })
+        except BinanceWeb3Error as exc:
+            errors.append(f"Binance Web3 {item.get('chain')} audit {str(item.get('token_address'))[:8]}…: {exc}")
+            item["binance_web3_audit_status"] = "error"
+            continue
+        if not isinstance(audit, dict) or audit.get("hasResult") is not True or audit.get("isSupported") is not True:
+            item["binance_web3_audit_status"] = "unavailable"
+            continue
+        risk_items = audit.get("riskItems", [])
+        if not isinstance(risk_items, list):
+            item["binance_web3_audit_status"] = "malformed"
+            errors.append(f"Binance Web3 {item.get('chain')} audit {str(item.get('token_address'))[:8]}…: malformed riskItems")
+            continue
+        if any(
+            isinstance(group, dict) and group.get("details") is not None
+            and not isinstance(group.get("details"), list)
+            for group in risk_items
+        ):
+            item["binance_web3_audit_status"] = "malformed"
+            errors.append(f"Binance Web3 {item.get('chain')} audit {str(item.get('token_address'))[:8]}…: malformed risk details")
+            continue
+        item["binance_web3_audit_status"] = "complete"
+        item["binance_web3_audit_risk"] = audit.get("riskLevelEnum")
+        item["binance_web3_audit_risk_num"] = _number(audit.get("riskLevel"))
+        extra = audit.get("extraInfo") if isinstance(audit.get("extraInfo"), dict) else {}
+        item["binance_web3_audit_buy_tax_pct"] = _number(extra.get("buyTax"))
+        item["binance_web3_audit_sell_tax_pct"] = _number(extra.get("sellTax"))
+        item["binance_web3_contract_verified"] = extra.get("isVerified") if isinstance(extra.get("isVerified"), bool) else None
+        audit_flags = []
+        for group in risk_items:
+            if not isinstance(group, dict):
+                continue
+            for detail in group.get("details") or []:
+                if isinstance(detail, dict) and detail.get("isHit") is True:
+                    title = str(detail.get("title") or group.get("name") or "风险项")
+                    severity = str(detail.get("riskType") or "CAUTION")
+                    audit_flags.append(f"Binance审计{severity}：{title[:120]}")
+        risk_num = item["binance_web3_audit_risk_num"]
+        if risk_num is not None and risk_num >= 4:
+            audit_flags.append(f"Binance Web3 风险等级 {risk_num:g}/5（高风险）")
+        for field, label in (("binance_web3_audit_buy_tax_pct", "买税"), ("binance_web3_audit_sell_tax_pct", "卖税")):
+            tax = item.get(field)
+            if tax is not None and tax > 10:
+                audit_flags.append(f"Binance Web3 {label}超过10%（{tax:g}%）")
+        if item.get("binance_web3_contract_verified") is False:
+            audit_flags.append("Binance Web3 未验证合约源码")
+        if audit_flags:
+            item["risk_flags"] = sorted(set((item.get("risk_flags") or []) + audit_flags))
+        item["binance_web3_audit_risk_items"] = audit_flags
     return list(merged.values()), errors
