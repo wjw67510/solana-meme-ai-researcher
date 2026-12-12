@@ -1730,14 +1730,14 @@ def _homepage_dead_pool_reason(row: dict[str, Any]) -> str | None:
     buys = metric("buys_24h", "tx_buys_24h", "buy_count_24h", "buys24h")
     sells = metric("sells_24h", "tx_sells_24h", "sell_count_24h", "sells24h")
     tx = metric("tx_count_24h", "transactions_24h", "txns_24h", "tx_count", "transactions", "txns", "trade_count")
-    if tx is None and (buys is not None or sells is not None):
-        tx = (buys or 0) + (sells or 0)
+    if tx is None and buys is not None and sells is not None:
+        tx = buys + sells
     # Binance Meme Rush counts are kept separate from 24h DEX counters, but
     # still provide independent evidence that a listed launch has no activity.
     binance_buys = metric("binance_web3_buys")
     binance_sells = metric("binance_web3_sells")
-    if tx is None and (binance_buys is not None or binance_sells is not None):
-        tx = (binance_buys or 0) + (binance_sells or 0)
+    if tx is None and binance_buys is not None and binance_sells is not None:
+        tx = binance_buys + binance_sells
     volume = metric("volume_24h_usd", "vol_24h_usd", "volume_24h", "volume24h", "volume_usd_24h")
     liquidity = metric("liquidity_usd", "liquidity", "liquidityUsd")
     net_buy = metric("binance_web3_net_buy_usd", "net_buy_usd", "netBuy")
@@ -2034,7 +2034,17 @@ def send_cross_source_candidate_alerts(
             f"浏览器：{escape(explorer)}",
             "<i>平台上榜只代表被发现；多源匹配不代表真实买盘、合约安全或金狗。Binance LOW 风险也不等于安全。本提醒不是买入指令。</i>",
         ])
-        result = _send_text(token, chat_id, message[:3900], parse_mode="HTML")
+        if len(message) > 3900:
+            # Rebuild a compact, balanced message instead of slicing HTML entities
+            # or cutting off the copyable contract address.
+            message = "\n".join([
+                f"<b>{escape(headline[:100])}</b>",
+                f"<b>{chain.upper()}｜名称待核验</b>",
+                "结论：观察，不是买入指令",
+                f"池龄：{escape(str(row.get('_discovery_age_label') or '未知'))}",
+                f"合约：<code>{escape(address)}</code>",
+            ])
+        result = _send_text(token, chat_id, message, parse_mode="HTML")
         if result.get("status") != "sent":
             failures += 1
             continue
