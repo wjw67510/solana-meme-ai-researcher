@@ -140,6 +140,25 @@ class TelegramTests(unittest.TestCase):
         self.assertEqual(result["status"], "no_new_candidates")
         sender.assert_not_called()
 
+    def test_homepage_early_gate_accepts_verified_gmgn_five_minute_buyers(self):
+        from meme_researcher.telegram import send_cross_source_candidate_alerts
+        row = {
+            "chain": "solana", "token_address": "MintGmgn5m", "token_symbol": "GM5",
+            "ave_source_topics": ["new"], "token_age_hours": 0.1, "pool_age_hours": 0.1,
+            "holders": 12, "liquidity_usd": 5000,
+            "gmgn_volume_5m": 12000, "gmgn_buyers_5m": 18,
+            "security_complete": False, "security_checked": False,
+            "risk_flags": ["安全核验仍在补全"],
+        }
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "token", "TELEGRAM_CHAT_ID": "chat"
+        }), patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as sender:
+            result = send_cross_source_candidate_alerts([row], Path(folder) / "gmgn.json")
+        self.assertEqual(result["sent"], 1)
+        self.assertIn("GM5", sender.call_args.args[2])
+        self.assertIn("5分钟成交额", sender.call_args.args[2])
+        self.assertIn("本提醒不代表买入", sender.call_args.args[2])
+
     def test_homepage_observation_sends_unknown_security_as_observation(self):
         from meme_researcher.telegram import send_cross_source_candidate_alerts
         row = {
