@@ -85,6 +85,71 @@ class TelegramTests(unittest.TestCase):
         self.assertIn("数据提供方报告/待链上核实", sender.call_args.args[2])
         self.assertNotIn("TSLAc", sender.call_args.args[2])
 
+
+    def test_homepage_observation_includes_older_ave_listing_without_buy_claim(self):
+        from meme_researcher.telegram import send_cross_source_candidate_alerts
+        row = {
+            "chain": "solana", "token_address": "MintMooncat",
+            "token_symbol": "MOONCAT", "token_name": "Mooncat",
+            "ave_source_topics": ["gainer"], "ave_listing_age_hours": 17,
+            "liquidity_usd": 0, "buys_24h": 1,
+            "security_complete": False, "risk_flags": ["creator=unknown"],
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            with patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "token", "TELEGRAM_CHAT_ID": "chat"}):
+                with patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as sender:
+                    result = send_cross_source_candidate_alerts([row], Path(folder) / "home.json")
+        self.assertEqual(result["sent"], 1)
+        message = sender.call_args.args[2]
+        self.assertIn("已超过12小时", message)
+        self.assertIn("不是买入信号", message)
+        self.assertIn("MOONCAT", message)
+
+    def test_homepage_observation_sends_unknown_security_as_observation(self):
+        from meme_researcher.telegram import send_cross_source_candidate_alerts
+        row = {
+            "chain": "solana", "token_address": "MintUnknown",
+            "token_symbol": "UNKNOWN", "ave_source_topics": ["new"],
+            "creator_address": None, "security_complete": False,
+            "risk_flags": ["creator=unknown", "sniper=unknown"],
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            with patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "token", "TELEGRAM_CHAT_ID": "chat"}):
+                with patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as sender:
+                    result = send_cross_source_candidate_alerts([row], Path(folder) / "home.json")
+        self.assertEqual(result["sent"], 1)
+        self.assertIn("首页哨兵观察", sender.call_args.args[2])
+        self.assertIn("creator=unknown", sender.call_args.args[2])
+
+    def test_homepage_observation_send_failure_is_retried_next_scan(self):
+        from meme_researcher.telegram import send_cross_source_candidate_alerts
+        row = {"chain": "solana", "token_address": "MintRetry", "ave_source_topics": ["hot"]}
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder) / "home.json"
+            with patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "token", "TELEGRAM_CHAT_ID": "chat"}):
+                with patch("meme_researcher.telegram._send_text", return_value={"status": "send_failed", "sent": 0, "message": "429"}):
+                    first = send_cross_source_candidate_alerts([row], state)
+                with patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}):
+                    second = send_cross_source_candidate_alerts([row], state)
+        self.assertEqual(first["sent"], 0)
+        self.assertEqual(second["sent"], 1)
+
+    def test_homepage_observation_allows_one_upgrade_when_market_data_arrives(self):
+        from meme_researcher.telegram import send_cross_source_candidate_alerts
+        row = {"chain": "solana", "token_address": "MintUpgrade", "ave_source_topics": ["new"]}
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder) / "home.json"
+            with patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "token", "TELEGRAM_CHAT_ID": "chat"}):
+                with patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as sender:
+                    first = send_cross_source_candidate_alerts([row], state)
+                    enriched = dict(row, price_usd=0.00001, liquidity_usd=2500)
+                    second = send_cross_source_candidate_alerts([enriched], state)
+                    third = send_cross_source_candidate_alerts([enriched], state)
+        self.assertEqual(first["sent"], 1)
+        self.assertEqual(second["sent"], 1)
+        self.assertEqual(third["sent"], 0)
+        self.assertIn("数据补全中", sender.call_args.args[2])
+
     def test_missing_secrets_does_not_send(self):
         report = {"decision_summary": {"top_candidates": [{"chain": "solana", "token_address": "abc"}]}}
         with tempfile.TemporaryDirectory() as folder:
