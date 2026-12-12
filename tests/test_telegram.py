@@ -863,7 +863,7 @@ class NoRecommendationDigestTests(unittest.TestCase):
         self.assertEqual(result["eligible"], 1)
         self.assertEqual(second["status"], "no_new_candidates")
         self.assertEqual(len(calls), 1)
-        self.assertIn("早期候选推荐", calls[0])
+        self.assertIn("观察线索", calls[0])
         self.assertIn("AVE 已匹配到同一代币的真实交易池", calls[0])
         self.assertIn("不是买入指令", calls[0])
         self.assertIn("LP 锁仓信息未知", calls[0])
