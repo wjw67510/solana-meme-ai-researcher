@@ -1785,7 +1785,7 @@ def _homepage_dead_pool_reason(row: dict[str, Any]) -> str | None:
                 return number
         return None
 
-    holders = metric("holders", "holder_count", "holders_count", "holderCount", "holdersCount")
+    holders = metric("holders", "holder_count", "holders_count", "holderCount", "holdersCount", "gmgn_holder_count")
     buys = metric("buys_24h", "tx_buys_24h", "buy_count_24h", "buys24h")
     sells = metric("sells_24h", "tx_sells_24h", "sell_count_24h", "sells24h")
     tx = metric("tx_count_24h", "transactions_24h", "txns_24h", "tx_count", "transactions", "txns", "trade_count")
@@ -1797,8 +1797,8 @@ def _homepage_dead_pool_reason(row: dict[str, Any]) -> str | None:
     binance_sells = metric("binance_web3_sells")
     if tx is None and binance_buys is not None and binance_sells is not None:
         tx = binance_buys + binance_sells
-    volume = metric("volume_24h_usd", "vol_24h_usd", "volume_24h", "volume24h", "volume_usd_24h")
-    liquidity = metric("liquidity_usd", "liquidity", "liquidityUsd")
+    volume = metric("volume_24h_usd", "vol_24h_usd", "volume_24h", "volume24h", "volume_usd_24h", "gmgn_volume_24h")
+    liquidity = metric("liquidity_usd", "liquidity", "liquidityUsd", "gmgn_liquidity")
     net_buy = metric("binance_web3_net_buy_usd", "net_buy_usd", "netBuy")
     # Hard dead-pool vetoes apply regardless of discovery source. A known zero
     # counter is evidence; a missing counter remains unknown and is handled by
@@ -1831,16 +1831,30 @@ def _homepage_activity_gate(row: dict[str, Any], age_hours: float | None, old_pu
                 return value
         return None
 
-    liquidity = number("liquidity_usd", "liquidity", "liquidityUsd")
+    liquidity = number("liquidity_usd", "liquidity", "liquidityUsd", "gmgn_liquidity")
     volume_24h = number("volume_24h_usd", "vol_24h_usd", "volume_24h", "volume24h")
-    volume_5m = number("volume_5m_usd", "vol_5m_usd", "volume5m", "volume_5m")
+    # Verified provider mappings: Binance Web3 normalizes to volume_5m_usd;
+    # GMGN trending's 5m interval exposes gmgn_volume_5m.
+    volume_5m = number("volume_5m_usd", "vol_5m_usd", "volume5m", "volume_5m", "gmgn_volume_5m")
     buyers_5m = number("buyers_5m", "unique_buyers_5m", "independent_buyers_5m", "buy_wallets_5m")
+    if buyers_5m is None:
+        flow = row.get("wallet_flow") if isinstance(row.get("wallet_flow"), dict) else {}
+        windows = flow.get("windows") if isinstance(flow.get("windows"), dict) else {}
+        five_minute = windows.get("5m") if isinstance(windows.get("5m"), dict) else {}
+        buyers_5m = number_from_flow = None
+        raw_buyers = five_minute.get("independent_buyers")
+        try:
+            parsed_buyers = float(raw_buyers) if raw_buyers is not None and not isinstance(raw_buyers, bool) else None
+            if parsed_buyers is not None and math.isfinite(parsed_buyers) and parsed_buyers >= 0:
+                buyers_5m = parsed_buyers
+        except (TypeError, ValueError, OverflowError):
+            pass
     tx_24h = number("tx_count_24h", "transactions_24h", "txns_24h", "tx_count")
     buys_24h = number("buys_24h", "tx_buys_24h", "buy_count_24h")
     sells_24h = number("sells_24h", "tx_sells_24h", "sell_count_24h")
     if tx_24h is None and buys_24h is not None and sells_24h is not None:
         tx_24h = buys_24h + sells_24h
-    holders = number("holders", "holder_count", "holders_count", "holderCount")
+    holders = number("holders", "holder_count", "holders_count", "holderCount", "gmgn_holder_count")
     if tx_24h is None:
         return "24小时交易笔数未知，等待真实交易数据"
     if tx_24h == 0:
@@ -1944,6 +1958,9 @@ def send_cross_source_candidate_alerts(
 
     eligible: dict[str, dict[str, Any]] = {}
     blocked_dead_pool = 0
+    pending_changed = False
+    pending_count = 0
+    stale_unknown_count = 0
     for row in results:
         if not isinstance(row, dict):
             continue
@@ -2003,9 +2020,37 @@ def send_cross_source_candidate_alerts(
             blocked_dead_pool += 1
             continue
         activity_block = _homepage_activity_gate(row, age, old_pump=bool(old_pump.get("eligible")))
+        pending_key = f"pending:{chain}:{normalize_chain_address(chain, address)}"
         if activity_block:
             blocked_dead_pool += 1
+            is_unknown = any(word in activity_block for word in ("未知", "缺失", "等待", "暂缓"))
+            if is_unknown:
+                prior_pending = state.get(pending_key) if isinstance(state.get(pending_key), dict) else {}
+                first_seen = prior_pending.get("first_seen_at")
+                try:
+                    first_seen_dt = datetime.fromisoformat(str(first_seen).replace("Z", "+00:00"))
+                    if first_seen_dt.tzinfo is None:
+                        first_seen_dt = first_seen_dt.replace(tzinfo=timezone.utc)
+                except (TypeError, ValueError, OverflowError):
+                    first_seen_dt = now
+                attempts = int(prior_pending.get("attempts", 0) or 0) + 1
+                timed_out = attempts >= 3 or (now - first_seen_dt.astimezone(timezone.utc)).total_seconds() >= 900
+                state[pending_key] = {
+                    "status": "stale_unknown" if timed_out else "pending",
+                    "attempts": attempts,
+                    "first_seen_at": first_seen_dt.astimezone(timezone.utc).isoformat(),
+                    "last_seen_at": now.isoformat(),
+                    "reason": activity_block[:160],
+                }
+                pending_changed = True
+                if timed_out:
+                    stale_unknown_count += 1
+                else:
+                    pending_count += 1
             continue
+        if pending_key in state:
+            state.pop(pending_key, None)
+            pending_changed = True
         # Shared launch-safety gates apply before any candidate is queued or categorized.
         if launch_safety_hard_blockers(row):
             continue
@@ -2057,8 +2102,14 @@ def send_cross_source_candidate_alerts(
         reverse=True,
     )
     batch = ranked[:max(1, min(int(limit), 3))]
+    if pending_changed:
+        _atomic_write_json(state_path, state)
     if not batch:
-        return {"status": "no_new_candidates", "sent": 0, "eligible": 0, "blocked_dead_pool": blocked_dead_pool}
+        return {
+            "status": "no_new_candidates", "sent": 0, "eligible": 0,
+            "blocked_dead_pool": blocked_dead_pool, "pending": pending_count,
+            "stale_unknown": stale_unknown_count,
+        }
 
     sent = 0
     failures = 0
@@ -2236,4 +2287,5 @@ def send_cross_source_candidate_alerts(
         "status": "partial_or_failed" if failures else ("sent" if sent else "send_failed"),
         "sent": sent, "eligible": len(eligible),
         "deferred": max(0, len(ranked) - len(batch)), "failed": failures,
+        "pending": pending_count, "stale_unknown": stale_unknown_count,
     }
