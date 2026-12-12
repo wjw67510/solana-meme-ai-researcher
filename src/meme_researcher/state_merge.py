@@ -167,6 +167,16 @@ def _merge_dict(left: dict[str, Any], right: dict[str, Any], parent_key: str = "
                 merged[key] = _merge_record_list(current, value)
             else:
                 merged[key] = _union_lists(current, value)
+        elif key == "program_cursors" and isinstance(current, dict) and isinstance(value, dict):
+            # Solana signatures are opaque strings, not sortable cursors. Choose
+            # conflicting per-program cursors from the newer whole-scan snapshot,
+            # while retaining programs absent from that snapshot.
+            incoming_is_newer = _time_value(right.get("updated_at")) > _time_value(left.get("updated_at"))
+            cursors = deepcopy(current)
+            for program, signature in value.items():
+                if program not in cursors or incoming_is_newer:
+                    cursors[program] = deepcopy(signature)
+            merged[key] = cursors
         elif key in {"next_block", "last_scan_at", "observations"}:
             try:
                 merged[key] = max(current, value)
