@@ -1863,15 +1863,25 @@ def _homepage_activity_gate(row: dict[str, Any], age_hours: float | None, old_pu
             return "未达到早期异动门槛（5分钟成交额≥10000美元且独立买家>15）"
         return None
 
-    # Older second-wave alerts are a separate lane; homepage appearance alone
-    # is never enough. A verified top-10 board rank can substitute for turnover.
+    rank = number(
+        "ave_rank", "ave_trending_rank", "gmgn_rank", "gmgn_trending_rank",
+        "trending_rank", "binance_web3_rank", "coinwings_rank",
+    )
+    top10 = rank is not None and 1 <= rank <= 10
+
+    # 30m–12h is a distinct observation lane. It still needs a live signal:
+    # modest 5m turnover (> $5k) OR a verifiable professional-board top-10 rank.
+    if age_hours is not None and 0.5 <= age_hours <= 12:
+        if (volume_5m is not None and volume_5m > 5000) or top10:
+            return None
+        return "30分钟至12小时观察期缺少活跃证据（5分钟成交额需>5000美元或榜单前十）"
+
+    # Older second-wave alerts are separate from new-token discovery.
     if age_hours is not None and age_hours > 12:
-        rank = number("ave_rank", "ave_trending_rank", "gmgn_rank", "gmgn_trending_rank", "trending_rank")
-        top10 = rank is not None and 1 <= rank <= 10
         if (volume_5m is not None and volume_5m >= 20000) or top10 or old_pump:
             return None
         return "老币二波未达到5分钟成交额20000美元或专业榜单前十"
-    return "不在早期30分钟或老币二波推送窗口"
+    return "池龄未知，等待年龄与行情数据补全"
 
 
 def _homepage_security_fresh(row: dict[str, Any], now: datetime) -> bool:
@@ -2001,7 +2011,13 @@ def send_cross_source_candidate_alerts(
             continue
         if row.get("gem_grade") == "STRONG_WATCH" and row.get("trade_action") == "可考虑买入":
             continue
-        key = f"{chain}:{normalize_chain_address(chain, address)}"
+        base_key = f"{chain}:{normalize_chain_address(chain, address)}"
+        if age is None:
+            # Discovery is retained by upstream scans, but unknown age cannot
+            # be classified into a Telegram launch/observation/second-wave lane.
+            continue
+        lane = "second_wave" if age > 12 else ("early_burst" if age < 0.5 else "early_observation")
+        key = f"{base_key}:{lane}"
         stage = "security_verified" if _homepage_security_fresh(row, now) else ("market_enriched" if rank_number(row.get("price_usd")) > 0 and rank_number(row.get("liquidity_usd")) > 0 else "observed")
         stage_rank = {"observed": 1, "market_enriched": 2, "security_verified": 3}
         previous = state.get(key)
@@ -2021,6 +2037,7 @@ def send_cross_source_candidate_alerts(
         item["_ave_exact_match"] = ave_matched
         item["_source_count_normalized"] = source_count
         item["_old_coin_pump_watch"] = bool(old_pump.get("eligible"))
+        item["_alert_lane"] = lane
         eligible[key] = item
 
     ranked = sorted(
@@ -2157,9 +2174,9 @@ def send_cross_source_candidate_alerts(
             short_risks.append("安全数据未完整核验")
         holders = row.get("holders", row.get("holder_count", "未知"))
         tx_count = row.get("tx_count_24h")
-        if tx_count is None and (
-            row.get("buys_24h") is not None or row.get("sells_24h") is not None
-        ):
+        # Never synthesize a total from only one side: missing sells is unknown,
+        # not zero. The gate above follows the same rule.
+        if tx_count is None and row.get("buys_24h") is not None and row.get("sells_24h") is not None:
             tx_count = rank_number(row.get("buys_24h")) + rank_number(row.get("sells_24h"))
         boards = "、".join(dict.fromkeys([*(f"AVE {x}" for x in ave_boards if str(x).strip()), *(f"GMGN {x}" for x in gmgn_boards if str(x).strip()), *(f"Binance Web3 {x}" for x in binance_boards if str(x).strip()), *(f"CoinWings {x}" for x in coinwings_boards if str(x).strip())])) or "多源发现"
         age_text = age_label(discovery_age_value)
@@ -2200,7 +2217,11 @@ def send_cross_source_candidate_alerts(
         if result.get("status") != "sent":
             failures += 1
             continue
-        state[key] = {"sent_at": now.isoformat(), "alert_type": "homepage_observation", "alert_stage": row.get("_alert_stage", "observed")}
+        state[key] = {
+            "sent_at": datetime.now(timezone.utc).isoformat(),
+            "alert_type": str(row.get("_alert_lane") or "homepage_observation"),
+            "alert_stage": row.get("_alert_stage", "observed"),
+        }
         sent += 1
         try:
             _atomic_write_json(state_path, state)
