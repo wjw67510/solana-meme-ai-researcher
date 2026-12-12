@@ -1,6 +1,7 @@
 from typing import Any
 from datetime import datetime, timezone
 import math
+import re
 
 
 def _num(value: Any) -> float:
@@ -435,6 +436,54 @@ def _early_wallet_entry_signal(wallet_flow: Any, use_rolling: bool = False) -> d
     }
 
 
+def launch_safety_hard_blockers(x: dict[str, Any]) -> list[str]:
+    """Hard reject low-liquidity, bundled/sniper-heavy, or ungraduated launchpad tokens."""
+    blockers: list[str] = []
+    def number(*keys: str) -> float | None:
+        for key in keys:
+            raw = x.get(key)
+            if raw is None or raw == "" or isinstance(raw, bool): continue
+            try: value = float(raw)
+            except (TypeError, ValueError, OverflowError): continue
+            if math.isfinite(value) and value >= 0: return value
+        return None
+    liquidity = number("liquidity_usd", "ave_liquidity_usd", "gmgn_liquidity")
+    if liquidity is not None and liquidity < 10000: blockers.append(f"内盘硬拦截：流动性仅${liquidity:,.0f}，低于$10,000")
+    sniper_count = number("sniper_count", "sniper_wallet_count", "sniper_wallets_count", "sniper_num")
+    bundler_count = number("bundler_count", "bundler_wallet_count", "bundled_wallet_count", "bundle_count")
+    evidence_parts: list[str] = []
+    for key in ("risk_flags", "ave_risk_flags", "gmgn_risk_flags", "ave_risk_info", "gmgn_risk_info"):
+        value = x.get(key)
+        if isinstance(value, (dict, list, tuple, set)): evidence_parts.extend(str(item) for item in value)
+        elif value is not None: evidence_parts.append(str(value))
+    evidence = " ".join(evidence_parts)
+    if sniper_count is None:
+        match = re.search(r"(?:狙击(?:钱包|地址)?|snipers?)[^0-9]{0,12}(\d+)", evidence, re.IGNORECASE)
+        if match: sniper_count = float(match.group(1))
+    if bundler_count is None:
+        match = re.search(r"(?:捆绑(?:钱包|地址)?|bundlers?)[^0-9]{0,12}(\d+)", evidence, re.IGNORECASE)
+        if match: bundler_count = float(match.group(1))
+    if sniper_count is not None and sniper_count > 2: blockers.append(f"内盘硬拦截：检测到{int(sniper_count)}个狙击钱包（上限2个）")
+    if bundler_count is not None and bundler_count > 5: blockers.append(f"内盘硬拦截：检测到{int(bundler_count)}个捆绑地址（上限5个）")
+    bundler_rate = number("gmgn_bundler_rate")
+    if bundler_rate is not None and bundler_rate > 0.30: blockers.append(f"内盘硬拦截：GMGN Bundler占比{bundler_rate:.1%}，超过30%")
+    launchpad_values = [x.get("launchpad"), x.get("launchpad_platform"), x.get("gmgn_launchpad_platform")]
+    launchpad_values.extend(x.get("launchpads") if isinstance(x.get("launchpads"), list) else [])
+    launchpad = " ".join(str(value).strip().lower() for value in launchpad_values if value)
+    source_text = " ".join(str(value).strip().lower() for value in (x.get("sources") or []))
+    known_launchpad_source = any(name in source_text for name in ("pump.fun", "pumpfun", "bags", "letsbonk", "moonshot", "launchlab", "heaven", "meteora dbc"))
+    bonding_progress = number("bonding_curve_progress", "bonding_progress_pct", "bonding_curve_progress_pct")
+    if bonding_progress is not None and bonding_progress <= 1:
+        bonding_progress *= 100
+    migrated_raw = x.get("is_migrated", x.get("migrated"))
+    is_launchpad = bool(launchpad) or known_launchpad_source or x.get("launchpad_discovered") is True or bonding_progress is not None or migrated_raw is not None
+    if is_launchpad:
+        if migrated_raw is not True and str(migrated_raw).strip().lower() not in {"true", "1", "yes", "migrated"}:
+            blockers.append("内盘硬拦截：尚未确认毕业/迁移到外部交易池")
+        if bonding_progress is not None and bonding_progress < 60:
+            blockers.append(f"内盘硬拦截：Bonding Curve进度仅{bonding_progress:.1f}%，低于60%")
+    return blockers
+
 def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     """Prioritize early 0–2h pools using first verified wallet flow, while retaining strict safety gates."""
     # Pool age controls newborn/precheck and wallet-window routing. The older
@@ -448,7 +497,8 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     flags = list(x.get("risk_flags") or [])
     reasons: list[str] = []
     objections: list[str] = (
-        _invalid_numeric_observations(x)
+        launch_safety_hard_blockers(x)
+        + _invalid_numeric_observations(x)
         + _critical_security_blockers(x)
         + _liquidity_exit_control_blockers(x)
         + _creator_funding_blockers(x)

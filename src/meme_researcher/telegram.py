@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from meme_researcher.identity import normalize_chain_address, token_identity
-from meme_researcher.decision import classify_old_coin_pump_watch
+from meme_researcher.decision import classify_old_coin_pump_watch, launch_safety_hard_blockers
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -1553,6 +1553,8 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
             liquidity = float(row.get("liquidity_usd"))
         except (TypeError, ValueError, OverflowError):
             continue
+        if launch_safety_hard_blockers(row):
+            continue
         if (
             not math.isfinite(token_age) or not 0 <= token_age <= 2
             or not math.isfinite(age) or not 0 <= age <= 2
@@ -1929,6 +1931,9 @@ def send_cross_source_candidate_alerts(
             continue
         if _homepage_dead_pool_reason(row):
             blocked_dead_pool += 1
+            continue
+        # Shared launch-safety gates apply before any candidate is queued or categorized.
+        if launch_safety_hard_blockers(row):
             continue
         if row.get("gem_grade") == "STRONG_WATCH" and row.get("trade_action") == "可考虑买入":
             continue

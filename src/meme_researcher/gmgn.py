@@ -154,6 +154,11 @@ def fetch_token_diligence(*, chain: str, address: str,
         "gmgn_holder_count": ("holder_count",),
         "gmgn_liquidity": ("liquidity",),
         "gmgn_launchpad_platform": ("launchpad_platform",),
+        "is_migrated": ("is_migrated", "migrated", "is_graduated", "graduated"),
+        "bonding_curve_progress": ("bonding_curve_progress", "bonding_progress", "bonding_curve_progress_pct"),
+        "sniper_count": ("sniper_count", "sniper_wallet_count", "snipers_count"),
+        "bundler_count": ("bundler_count", "bundler_wallet_count", "bundled_wallet_count", "bundle_count"),
+        "gmgn_risk_info": ("risk_info", "risk_tags", "risk_flags"),
     }
     result = {key: _find(combined, names) for key, names in fields.items()}
     common_required = ("gmgn_rug_ratio", "gmgn_top10_holder_rate")
