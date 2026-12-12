@@ -6,6 +6,35 @@ from meme_researcher.telegram import send_candidate_alerts
 
 from meme_researcher.pipeline import analyze_pair, render_markdown, build_launchpad_scanner_status, merge_launch_metadata, _pool_candidate_identity
 
+class LaunchSafetyHardGateTests(unittest.TestCase):
+    def test_low_liquidity_snipers_and_bundlers_are_hard_blocked(self):
+        from meme_researcher.decision import launch_safety_hard_blockers
+        self.assertTrue(any("低于$10,000" in x for x in launch_safety_hard_blockers({"liquidity_usd": 3400})))
+        self.assertTrue(any("狙击钱包" in x for x in launch_safety_hard_blockers({"liquidity_usd": 15000, "sniper_count": 3})))
+        self.assertTrue(any("捆绑地址" in x for x in launch_safety_hard_blockers({"liquidity_usd": 15000, "bundler_count": 6})))
+
+    def test_risk_tags_are_parsed_and_launchpad_must_be_migrated(self):
+        from meme_researcher.decision import launch_safety_hard_blockers
+        tags = {"liquidity_usd": 20000, "ave_risk_flags": ["狙击(6)", "捆绑地址(18)"]}
+        blockers = launch_safety_hard_blockers(tags)
+        self.assertTrue(any("6个狙击钱包" in x for x in blockers))
+        self.assertTrue(any("18个捆绑地址" in x for x in blockers))
+        self.assertTrue(any("尚未确认毕业" in x for x in launch_safety_hard_blockers({
+            "liquidity_usd": 20000, "launchpad": "Pump.fun", "is_migrated": False
+        })))
+        self.assertTrue(any("低于60%" in x for x in launch_safety_hard_blockers({
+            "liquidity_usd": 20000, "launchpad": "Bags", "is_migrated": True,
+            "bonding_curve_progress": 42
+        })))
+
+    def test_migrated_external_pool_with_good_liquidity_passes_launch_gate(self):
+        from meme_researcher.decision import launch_safety_hard_blockers
+        self.assertEqual(launch_safety_hard_blockers({
+            "liquidity_usd": 50000, "dex": "raydium", "is_migrated": True,
+            "sniper_count": 0, "bundler_count": 0
+        }), [])
+
+
 class PipelineTests(unittest.TestCase):
     def test_trending_evidence_merge_repairs_null_fields_without_duplicates(self):
         from meme_researcher.pipeline import _append_unique_candidate_values
