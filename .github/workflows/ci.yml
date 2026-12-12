@@ -81,6 +81,15 @@ jobs:
           python-version: "3.12"
       - name: Install project
         run: python -m pip install -e .
+      - name: Bootstrap Solana listener after main code push
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --method POST "repos/${GITHUB_REPOSITORY}/dispatches" \
+            -f event_type=solana_launch_continue \
+            -f client_payload[source]=main_push_bootstrap \
+            -f client_payload[reason]="Start the durable Solana launch listener after a main-branch deployment"
       - name: Restore latest recommendation state checkpoint
         id: restore_recommendation_state
         if: github.ref == 'refs/heads/main'
