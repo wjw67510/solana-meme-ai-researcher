@@ -1991,6 +1991,14 @@ def send_cross_source_candidate_alerts(
         tx_count = row.get("tx_count_24h")
         if tx_count is None and (row.get("buys_24h") is not None or row.get("sells_24h") is not None):
             tx_count = rank_number(row.get("buys_24h")) + rank_number(row.get("sells_24h"))
+        audit_line = None
+        if row.get("binance_web3_audit_status") is not None:
+            audit_risk_label = escape(str(row.get("binance_web3_audit_risk") or "未知"))
+            audit_risk_value = escape(str(row.get("binance_web3_audit_risk_num") if row.get("binance_web3_audit_risk_num") is not None else "无数据"))
+            buy_tax = escape(str(row.get("binance_web3_audit_buy_tax_pct") if row.get("binance_web3_audit_buy_tax_pct") is not None else "未知"))
+            sell_tax = escape(str(row.get("binance_web3_audit_sell_tax_pct") if row.get("binance_web3_audit_sell_tax_pct") is not None else "未知"))
+            verified_label = "已验证" if row.get("binance_web3_contract_verified") is True else "未验证" if row.get("binance_web3_contract_verified") is False else "未知"
+            audit_line = f"🛡️ Binance 审计：{audit_risk_label}（{audit_risk_value}/5）｜买税 {buy_tax}%｜卖税 {sell_tax}%｜源码 {verified_label}"
         message = "\n".join([
             f"<b>{escape(headline)}</b>",
             f"<b>{chain.upper()}｜{escape(str(row.get('token_symbol') or '未知'))}｜{escape(str(row.get('token_name') or '未命名'))}</b>",
@@ -2009,11 +2017,7 @@ def send_cross_source_candidate_alerts(
                 if any(row.get(k) is not None for k in ("binance_web3_lifecycle", "binance_web3_net_buy_usd", "binance_web3_smart_money_inflow_usd"))
                 else []
             ),
-            *(
-                [f"🛡️ Binance 审计：{escape(str(row.get('binance_web3_audit_risk') or '未知'))}（{escape(str(row.get('binance_web3_audit_risk_num') if row.get('binance_web3_audit_risk_num') is not None else '无数据'))}/5）｜买税 {escape(str(row.get('binance_web3_audit_buy_tax_pct') if row.get('binance_web3_audit_buy_tax_pct') is not None else '未知')}%｜卖税 {escape(str(row.get('binance_web3_audit_sell_tax_pct') if row.get('binance_web3_audit_sell_tax_pct') is not None else '未知')}%｜源码 {'已验证' if row.get('binance_web3_contract_verified') is True else '未验证' if row.get('binance_web3_contract_verified') is False else '未知'}"]
-                if row.get("binance_web3_audit_status") is not None
-                else []
-            ),
+            *([audit_line] if audit_line else []),
             "",
             f"🔎 来源：{escape('、'.join(dict.fromkeys(source_names)) or '未知')}｜榜单：{escape('；'.join(homepage_boards) or '未知')}",
             f"证据：{escape('；'.join(str(x) for x in (row.get('reasons') or [])[:3]) or '平台发现，等待真实成交验证')}",
