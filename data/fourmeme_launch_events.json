@@ -1,5 +1,215 @@
 {
   "events": {
+    "0x928c6e7ffb78a824e4fc8c2ffd0a0e936485ffff:0xfff38ff281fa83c3dd264247f47484560d5d4976c71212d0ccab835c5487139d:238": {
+      "chain": "bsc",
+      "launchpad": "four.meme",
+      "token_address": "0x928c6e7ffb78a824e4fc8c2ffd0a0e936485ffff",
+      "token_name": "Bloxroll",
+      "token_symbol": "BLOXROLL",
+      "creator_address": "0xa6a1f95d4ee394a67fd568ffb0cde32ef1db5486",
+      "request_id": "103452077",
+      "total_supply_raw": "1000000000000000000000000000",
+      "launch_time": 1797117295,
+      "launch_fee_raw": "0",
+      "block_number": 139000282,
+      "transaction_hash": "0xfff38ff281fa83c3dd264247f47484560d5d4976c71212d0ccab835c5487139d",
+      "log_index": 238,
+      "discovered_at": 1797117566,
+      "verification_status": "awaiting_market_and_security_checks",
+      "sources": [
+        "four.meme TokenCreate event"
+      ],
+      "launch_time_source": "bsc_block_timestamp"
+    },
+    "0x95ce7f6e7815ba6b7b25223e7d1be677ba9affff:0x8c58675e0138be1faf672c78c1d239eb140af20a06cd4a6fc518747c6bf049dd:1250": {
+      "chain": "bsc",
+      "launchpad": "four.meme",
+      "token_address": "0x95ce7f6e7815ba6b7b25223e7d1be677ba9affff",
+      "token_name": "BNB Treasury Stonk",
+      "token_symbol": "BNCT",
+      "creator_address": "0xa9efe86ca68217bf407181ad6d8e6e6e32b4e1bf",
+      "request_id": "103452078",
+      "total_supply_raw": "1000000000000000000000000000",
+      "launch_time": 1797117332,
+      "launch_fee_raw": "0",
+      "block_number": 139000363,
+      "transaction_hash": "0x8c58675e0138be1faf672c78c1d239eb140af20a06cd4a6fc518747c6bf049dd",
+      "log_index": 1250,
+      "discovered_at": 1797117566,
+      "verification_status": "awaiting_market_and_security_checks",
+      "sources": [
+        "four.meme TokenCreate event"
+      ],
+      "launch_time_source": "bsc_block_timestamp"
+    },
+    "0x26d4738cc2a7f9740dcdd75a5dbcea8477dfffff:0x67e2705649dbc39a9303b56a6990652acc5fc352a6deea0b45cedd628e7447b3:294": {
+      "chain": "bsc",
+      "launchpad": "four.meme",
+      "token_address": "0x26d4738cc2a7f9740dcdd75a5dbcea8477dfffff",
+      "token_name": "BNB Treasury Stonk",
+      "token_symbol": "BNCT",
+      "creator_address": "0x05efb5a91685b8720b3b723c3e5a158ef3149676",
+      "request_id": "103452079",
+      "total_supply_raw": "1000000000000000000000000000",
+      "launch_time": 1797117333,
+      "launch_fee_raw": "0",
+      "block_number": 139000367,
+      "transaction_hash": "0x67e2705649dbc39a9303b56a6990652acc5fc352a6deea0b45cedd628e7447b3",
+      "log_index": 294,
+      "discovered_at": 1797117566,
+      "verification_status": "awaiting_market_and_security_checks",
+      "sources": [
+        "four.meme TokenCreate event"
+      ],
+      "launch_time_source": "bsc_block_timestamp"
+    },
+    "0x0cad228f80a585e05a9a7a90d3a3495bc26fffff:0x0ee7e6ad404d4f101af77fb5400556ea608e679a223ebdf61dc76bec8dc2065b:202": {
+      "chain": "bsc",
+      "launchpad": "four.meme",
+      "token_address": "0x0cad228f80a585e05a9a7a90d3a3495bc26fffff",
+      "token_name": "Halbrick",
+      "token_symbol": "HALBRICK",
+      "creator_address": "0x47d1149fd25febfc3ff3d400bd6dc939488d9110",
+      "request_id": "103452080",
+      "total_supply_raw": "1000000000000000000000000000",
+      "launch_time": 1797117412,
+      "launch_fee_raw": "0",
+      "block_number": 139000541,
+      "transaction_hash": "0x0ee7e6ad404d4f101af77fb5400556ea608e679a223ebdf61dc76bec8dc2065b",
+      "log_index": 202,
+      "discovered_at": 1797117566,
+      "verification_status": "awaiting_market_and_security_checks",
+      "sources": [
+        "four.meme TokenCreate event"
+      ],
+      "launch_time_source": "bsc_block_timestamp"
+    },
+    "0xb1419ef9f80aa88003c757109c5d3dde9bbfffff:0x06da7affe9c1c6da278c46f29243337c4657114ff076ad3ca8503f4f8f234613:193": {
+      "chain": "bsc",
+      "launchpad": "four.meme",
+      "token_address": "0xb1419ef9f80aa88003c757109c5d3dde9bbfffff",
+      "token_name": "buddy",
+      "token_symbol": "buddy",
+      "creator_address": "0x05c946b3d2548873afe405de34b66dd229efb330",
+      "request_id": "103452082",
+      "total_supply_raw": "1000000000000000000000000000",
+      "launch_time": 1797117487,
+      "launch_fee_raw": "0",
+      "block_number": 139000708,
+      "transaction_hash": "0x06da7affe9c1c6da278c46f29243337c4657114ff076ad3ca8503f4f8f234613",
+      "log_index": 193,
+      "discovered_at": 1797117566,
+      "verification_status": "awaiting_market_and_security_checks",
+      "sources": [
+        "four.meme TokenCreate event"
+      ],
+      "launch_time_source": "bsc_block_timestamp"
+    },
+    "0x891b6a111b34e665899136ccbf1cbdca0d8affff:0xf7b5250bbac6974be2a14e09fdd90eda2124704294a83588e6db21c6077c477a:169": {
+      "chain": "bsc",
+      "launchpad": "four.meme",
+      "token_address": "0x891b6a111b34e665899136ccbf1cbdca0d8affff",
+      "token_name": "buddy",
+      "token_symbol": "buddy",
+      "creator_address": "0xbbd7f9ef7b4e4a998ed99381da360beff2a5f7e3",
+      "request_id": "103452083",
+      "total_supply_raw": "1000000000000000000000000000",
+      "launch_time": 1797117490,
+      "launch_fee_raw": "0",
+      "block_number": 139000715,
+      "transaction_hash": "0xf7b5250bbac6974be2a14e09fdd90eda2124704294a83588e6db21c6077c477a",
+      "log_index": 169,
+      "discovered_at": 1797117566,
+      "verification_status": "awaiting_market_and_security_checks",
+      "sources": [
+        "four.meme TokenCreate event"
+      ],
+      "launch_time_source": "bsc_block_timestamp"
+    },
+    "0x6baa16f42fca166710626255a09e0c3b171affff:0x836b5990a7ef070e8ab0929d1406aac8b1977b306f569fe622765d8be4043026:253": {
+      "chain": "bsc",
+      "launchpad": "four.meme",
+      "token_address": "0x6baa16f42fca166710626255a09e0c3b171affff",
+      "token_name": "buddy",
+      "token_symbol": "buddy",
+      "creator_address": "0x96ec5eba920e9b38860d5977f082822c84f32728",
+      "request_id": "103452081",
+      "total_supply_raw": "1000000000000000000000000000",
+      "launch_time": 1797117492,
+      "launch_fee_raw": "0",
+      "block_number": 139000719,
+      "transaction_hash": "0x836b5990a7ef070e8ab0929d1406aac8b1977b306f569fe622765d8be4043026",
+      "log_index": 253,
+      "discovered_at": 1797117566,
+      "verification_status": "awaiting_market_and_security_checks",
+      "sources": [
+        "four.meme TokenCreate event"
+      ],
+      "launch_time_source": "bsc_block_timestamp"
+    },
+    "0xc93b14dbb51413177d9011f1d7298eaedafaffff:0x90288fe1c667d1f6846eb1885ce2ee0af9e5c5ac98fc4cd58895c6e8bc64b06d:392": {
+      "chain": "bsc",
+      "launchpad": "four.meme",
+      "token_address": "0xc93b14dbb51413177d9011f1d7298eaedafaffff",
+      "token_name": "buddy",
+      "token_symbol": "buddy",
+      "creator_address": "0x8953330ba285822d56df624385e0d6ff5155d7cc",
+      "request_id": "103452084",
+      "total_supply_raw": "1000000000000000000000000000",
+      "launch_time": 1797117492,
+      "launch_fee_raw": "0",
+      "block_number": 139000720,
+      "transaction_hash": "0x90288fe1c667d1f6846eb1885ce2ee0af9e5c5ac98fc4cd58895c6e8bc64b06d",
+      "log_index": 392,
+      "discovered_at": 1797117566,
+      "verification_status": "awaiting_market_and_security_checks",
+      "sources": [
+        "four.meme TokenCreate event"
+      ],
+      "launch_time_source": "bsc_block_timestamp"
+    },
+    "0xf7663243f4b88cae6355a9588242044bca45ffff:0xb5b9781b88c2b41ef1e7c07515a686ce2759d64224f087170fddd7f595db89d2:248": {
+      "chain": "bsc",
+      "launchpad": "four.meme",
+      "token_address": "0xf7663243f4b88cae6355a9588242044bca45ffff",
+      "token_name": "/buddy",
+      "token_symbol": "buddy",
+      "creator_address": "0xdbe3a3e2522dafe4c7a27b6d00cc5fb81171a682",
+      "request_id": "103452086",
+      "total_supply_raw": "1000000000000000000000000000",
+      "launch_time": 1797117527,
+      "launch_fee_raw": "0",
+      "block_number": 139000797,
+      "transaction_hash": "0xb5b9781b88c2b41ef1e7c07515a686ce2759d64224f087170fddd7f595db89d2",
+      "log_index": 248,
+      "discovered_at": 1797117566,
+      "verification_status": "awaiting_market_and_security_checks",
+      "sources": [
+        "four.meme TokenCreate event"
+      ],
+      "launch_time_source": "bsc_block_timestamp"
+    },
+    "0x5086e1cc9f42da029eba596fe89cdaced2e8ffff:0x19328e94633fdd56684b1eca4d888476f8a9050ebe3b4c12578ab5e879a44537:249": {
+      "chain": "bsc",
+      "launchpad": "four.meme",
+      "token_address": "0x5086e1cc9f42da029eba596fe89cdaced2e8ffff",
+      "token_name": "Cashpig",
+      "token_symbol": "CASHPIG",
+      "creator_address": "0xa6a1f95d4ee394a67fd568ffb0cde32ef1db5486",
+      "request_id": "103452085",
+      "total_supply_raw": "1000000000000000000000000000",
+      "launch_time": 1797117528,
+      "launch_fee_raw": "0",
+      "block_number": 139000799,
+      "transaction_hash": "0x19328e94633fdd56684b1eca4d888476f8a9050ebe3b4c12578ab5e879a44537",
+      "log_index": 249,
+      "discovered_at": 1797117566,
+      "verification_status": "awaiting_market_and_security_checks",
+      "sources": [
+        "four.meme TokenCreate event"
+      ],
+      "launch_time_source": "bsc_block_timestamp"
+    },
     "0xe3fbbdbdb988b8b1f2093dda03151adbecd4ffff:0x99a659c54f2aa2afe9decc3eb045eb89de6a82b2317acb0571dd7396b43efe46:225": {
       "chain": "bsc",
       "launchpad": "four.meme",
@@ -38622,7 +38832,7 @@
       "creator_address": "0x14d0ba95c705f55c2f71cacdc30095706a267f1d",
       "request_id": "103449610",
       "total_supply_raw": "1000000000000000000000000000",
-      "launch_time": 0,
+      "launch_time": 1797044529,
       "launch_fee_raw": "0",
       "block_number": 138838770,
       "transaction_hash": "0x42171833cbbaf81759b1f57bc728b81c156d9006c898c06d8b95b36bffd09da5",
@@ -38631,7 +38841,8 @@
       "verification_status": "awaiting_market_and_security_checks",
       "sources": [
         "four.meme TokenCreate event"
-      ]
+      ],
+      "launch_time_source": "bsc_block_timestamp"
     },
     "0x851d6d69f7d66721747b5c3c65ff327fd79affff:0xe93b49d40d71fd5fd9e2c46c4c21eaa09e82f7f2bfd9574ca191fb9e6f5dec8f:166": {
       "chain": "bsc",
@@ -38642,7 +38853,7 @@
       "creator_address": "0xfdc6c5a37a4dff5be22605121c0c78ac0e7e0fc7",
       "request_id": "103449609",
       "total_supply_raw": "1000000000000000000000000000",
-      "launch_time": 0,
+      "launch_time": 1797044531,
       "launch_fee_raw": "0",
       "block_number": 138838774,
       "transaction_hash": "0xe93b49d40d71fd5fd9e2c46c4c21eaa09e82f7f2bfd9574ca191fb9e6f5dec8f",
@@ -38651,7 +38862,8 @@
       "verification_status": "awaiting_market_and_security_checks",
       "sources": [
         "four.meme TokenCreate event"
-      ]
+      ],
+      "launch_time_source": "bsc_block_timestamp"
     },
     "0x524dfea59c96d7182a2de4288b883f5878b2ffff:0x893afd68b1f07c007fc58933f0109663ab29bf7c5d2c01fd5cf8b6edec7fefa7:862": {
       "chain": "bsc",
@@ -38662,7 +38874,7 @@
       "creator_address": "0xa0f1ce74cb54cadf6eccb844052ef811e9ac008a",
       "request_id": "103449612",
       "total_supply_raw": "1000000000000000000000000000",
-      "launch_time": 0,
+      "launch_time": 1797044541,
       "launch_fee_raw": "0",
       "block_number": 138838797,
       "transaction_hash": "0x893afd68b1f07c007fc58933f0109663ab29bf7c5d2c01fd5cf8b6edec7fefa7",
@@ -38671,7 +38883,8 @@
       "verification_status": "awaiting_market_and_security_checks",
       "sources": [
         "four.meme TokenCreate event"
-      ]
+      ],
+      "launch_time_source": "bsc_block_timestamp"
     },
     "0xd47b1e38076f6c3797f93ac8650ac1672477ffff:0x74af3a8abff636522da485ab2def531ae06a85bdbbba28343d595f303a1b9700:312": {
       "chain": "bsc",
@@ -38682,7 +38895,7 @@
       "creator_address": "0xc1b54edeaa368539dcd5debde11408b6ec2f583c",
       "request_id": "103449613",
       "total_supply_raw": "1000000000000000000000000000",
-      "launch_time": 0,
+      "launch_time": 1797044542,
       "launch_fee_raw": "0",
       "block_number": 138838798,
       "transaction_hash": "0x74af3a8abff636522da485ab2def531ae06a85bdbbba28343d595f303a1b9700",
@@ -38691,7 +38904,8 @@
       "verification_status": "awaiting_market_and_security_checks",
       "sources": [
         "four.meme TokenCreate event"
-      ]
+      ],
+      "launch_time_source": "bsc_block_timestamp"
     },
     "0x4213fd7fd5e256fb6b021077cacbfc4c31d8ffff:0xa07accd9f2d72b8195cc63330047d357fa274f14bd2b4e170d0731e894f827f4:582": {
       "chain": "bsc",
@@ -38702,7 +38916,7 @@
       "creator_address": "0x899086eead7860db392e93473d917d695fc3f3c0",
       "request_id": "103449614",
       "total_supply_raw": "1000000000000000000000000000",
-      "launch_time": 0,
+      "launch_time": 1797044552,
       "launch_fee_raw": "0",
       "block_number": 138838821,
       "transaction_hash": "0xa07accd9f2d72b8195cc63330047d357fa274f14bd2b4e170d0731e894f827f4",
@@ -38711,7 +38925,8 @@
       "verification_status": "awaiting_market_and_security_checks",
       "sources": [
         "four.meme TokenCreate event"
-      ]
+      ],
+      "launch_time_source": "bsc_block_timestamp"
     },
     "0x63e3ae2318704692bcb95f089d37223ac770ffff:0x34f74fc505a049baead263190717fa8d2f18f93e408c82c1bb23f2cd34c7f57b:388": {
       "chain": "bsc",
@@ -38722,7 +38937,7 @@
       "creator_address": "0x0e9058d6382f5793813df4e2dbb79e857fe91259",
       "request_id": "103449615",
       "total_supply_raw": "1000000000000000000000000000",
-      "launch_time": 0,
+      "launch_time": 1797044673,
       "launch_fee_raw": "0",
       "block_number": 138839090,
       "transaction_hash": "0x34f74fc505a049baead263190717fa8d2f18f93e408c82c1bb23f2cd34c7f57b",
@@ -38731,7 +38946,8 @@
       "verification_status": "awaiting_market_and_security_checks",
       "sources": [
         "four.meme TokenCreate event"
-      ]
+      ],
+      "launch_time_source": "bsc_block_timestamp"
     },
     "0xe507d2db24f7391efbd46ef04a8d5b8a1399ffff:0x6adb4e01a63c9c84908289c3f5727a3eb6d1eac8c4ef98075125bce692713d17:467": {
       "chain": "bsc",
@@ -38742,7 +38958,7 @@
       "creator_address": "0x7b1171c928315cb632bf6b08adbc54e260d19a64",
       "request_id": "103449618",
       "total_supply_raw": "1000000000000000000000000000",
-      "launch_time": 0,
+      "launch_time": 1797044746,
       "launch_fee_raw": "0",
       "block_number": 138839253,
       "transaction_hash": "0x6adb4e01a63c9c84908289c3f5727a3eb6d1eac8c4ef98075125bce692713d17",
@@ -38751,7 +38967,8 @@
       "verification_status": "awaiting_market_and_security_checks",
       "sources": [
         "four.meme TokenCreate event"
-      ]
+      ],
+      "launch_time_source": "bsc_block_timestamp"
     },
     "0xfb270962ea955b52bd617d395c5008153346ffff:0xda7f87ff2f7e38c7c497fe1ee978663a21eb0e13de0028140021fbe9d7b4acce:140": {
       "chain": "bsc",
@@ -38762,7 +38979,7 @@
       "creator_address": "0xc6a3e6d9e6a5d8fc96371a45a6e2889ef4a26583",
       "request_id": "103449619",
       "total_supply_raw": "1000000000000000000000000000",
-      "launch_time": 0,
+      "launch_time": 1797044747,
       "launch_fee_raw": "0",
       "block_number": 138839255,
       "transaction_hash": "0xda7f87ff2f7e38c7c497fe1ee978663a21eb0e13de0028140021fbe9d7b4acce",
@@ -38771,7 +38988,8 @@
       "verification_status": "awaiting_market_and_security_checks",
       "sources": [
         "four.meme TokenCreate event"
-      ]
+      ],
+      "launch_time_source": "bsc_block_timestamp"
     },
     "0x6cb232281788542d2dce54bd31ee93414db5ffff:0xe53b15ae2f2bb3196ba5c348774ff5ddbdd5d2d36919ac075ec04dbed07fc26d:740": {
       "chain": "bsc",
@@ -38782,7 +39000,7 @@
       "creator_address": "0xbca37f12ec3567af18a3a0260e86a03b461dde34",
       "request_id": "103449620",
       "total_supply_raw": "1000000000000000000000000000",
-      "launch_time": 0,
+      "launch_time": 1797044819,
       "launch_fee_raw": "0",
       "block_number": 138839415,
       "transaction_hash": "0xe53b15ae2f2bb3196ba5c348774ff5ddbdd5d2d36919ac075ec04dbed07fc26d",
@@ -38791,7 +39009,8 @@
       "verification_status": "awaiting_market_and_security_checks",
       "sources": [
         "four.meme TokenCreate event"
-      ]
+      ],
+      "launch_time_source": "bsc_block_timestamp"
     },
     "0x5da59aece1d5b5fff4c43df0d8164486727fffff:0xe8452e9ec2a887ebe9c60f2aaf712afaf4aacb8b171b428e6dc78b31b47913b9:282": {
       "chain": "bsc",
@@ -38802,7 +39021,7 @@
       "creator_address": "0xba89cec7ccfb021a053fea07028b44a8dc7f0dc5",
       "request_id": "103449621",
       "total_supply_raw": "1000000000000000000000000000",
-      "launch_time": 0,
+      "launch_time": 1797044821,
       "launch_fee_raw": "0",
       "block_number": 138839419,
       "transaction_hash": "0xe8452e9ec2a887ebe9c60f2aaf712afaf4aacb8b171b428e6dc78b31b47913b9",
@@ -38811,7 +39030,8 @@
       "verification_status": "awaiting_market_and_security_checks",
       "sources": [
         "four.meme TokenCreate event"
-      ]
+      ],
+      "launch_time_source": "bsc_block_timestamp"
     },
     "0x247b7e4648bd84a8a0feee8e91286937b967ffff:0x4bd65633652b35e199c35b7e594869e184566aea7857d2387206772338cbd320:337": {
       "chain": "bsc",
@@ -38822,7 +39042,7 @@
       "creator_address": "0x3e4c9577acb6fb3c280d11ec2e01b664535a9e74",
       "request_id": "103449623",
       "total_supply_raw": "1000000000000000000000000000",
-      "launch_time": 0,
+      "launch_time": 1797044829,
       "launch_fee_raw": "0",
       "block_number": 138839437,
       "transaction_hash": "0x4bd65633652b35e199c35b7e594869e184566aea7857d2387206772338cbd320",
@@ -38831,7 +39051,8 @@
       "verification_status": "awaiting_market_and_security_checks",
       "sources": [
         "four.meme TokenCreate event"
-      ]
+      ],
+      "launch_time_source": "bsc_block_timestamp"
     },
     "0x7b82bcfac37cde0dc738f2e3e75f000d7e4affff:0x40e9fddcc8aa47600d3e48b0b66c36384fbe18205a401d1c9d645b28959c9e21:207": {
       "chain": "bsc",
@@ -38842,7 +39063,7 @@
       "creator_address": "0xbcdf8dca897603d6111fcd610657171df21af828",
       "request_id": "103449622",
       "total_supply_raw": "1000000000000000000000000000",
-      "launch_time": 0,
+      "launch_time": 1797044832,
       "launch_fee_raw": "0",
       "block_number": 138839443,
       "transaction_hash": "0x40e9fddcc8aa47600d3e48b0b66c36384fbe18205a401d1c9d645b28959c9e21",
@@ -38851,7 +39072,8 @@
       "verification_status": "awaiting_market_and_security_checks",
       "sources": [
         "four.meme TokenCreate event"
-      ]
+      ],
+      "launch_time_source": "bsc_block_timestamp"
     },
     "0x9da3d6249a07d35aa4a1d0d01bee3222fad3ffff:0x8de1d2c8ea387a9f810eba3499c0d14546703d8eb4742c0d62a2038bbfae77d8:917": {
       "chain": "bsc",
@@ -38862,7 +39084,7 @@
       "creator_address": "0xe4d53541631b10f6197d7dec1d3755e531c3e790",
       "request_id": "103449624",
       "total_supply_raw": "1000000000000000000000000000",
-      "launch_time": 0,
+      "launch_time": 1797044909,
       "launch_fee_raw": "0",
       "block_number": 138839615,
       "transaction_hash": "0x8de1d2c8ea387a9f810eba3499c0d14546703d8eb4742c0d62a2038bbfae77d8",
@@ -38871,7 +39093,8 @@
       "verification_status": "awaiting_market_and_security_checks",
       "sources": [
         "four.meme TokenCreate event"
-      ]
+      ],
+      "launch_time_source": "bsc_block_timestamp"
     },
     "0x16c6da736fcd55779248562f57d17e2dab85ffff:0xf208ee445dcb86a6e86a9a38380b33028b12f96771fcfc9ac801100b98ba159f:560": {
       "chain": "bsc",
@@ -38882,7 +39105,7 @@
       "creator_address": "0xdb1fde006c539dbb783381573bc33f202b0955f9",
       "request_id": "103449625",
       "total_supply_raw": "1000000000000000000000000000",
-      "launch_time": 0,
+      "launch_time": 1797044910,
       "launch_fee_raw": "0",
       "block_number": 138839616,
       "transaction_hash": "0xf208ee445dcb86a6e86a9a38380b33028b12f96771fcfc9ac801100b98ba159f",
@@ -38891,7 +39114,8 @@
       "verification_status": "awaiting_market_and_security_checks",
       "sources": [
         "four.meme TokenCreate event"
-      ]
+      ],
+      "launch_time_source": "bsc_block_timestamp"
     },
     "0x61b91e20d65cd5d0734bb0845fc722a728a2ffff:0xdd6a9837d64b9a7ec480647b164e9a460b8085f4616391ac08fa1db0b937ecdc:435": {
       "chain": "bsc",
@@ -38902,7 +39126,7 @@
       "creator_address": "0x96604b34a88b737f2be7e1e49a0e127ac0857f86",
       "request_id": "103449626",
       "total_supply_raw": "1000000000000000000000000000",
-      "launch_time": 0,
+      "launch_time": 1797044917,
       "launch_fee_raw": "0",
       "block_number": 138839632,
       "transaction_hash": "0xdd6a9837d64b9a7ec480647b164e9a460b8085f4616391ac08fa1db0b937ecdc",
@@ -38911,7 +39135,8 @@
       "verification_status": "awaiting_market_and_security_checks",
       "sources": [
         "four.meme TokenCreate event"
-      ]
+      ],
+      "launch_time_source": "bsc_block_timestamp"
     },
     "0x8785c40a62dc06816c5ccc589cc3953adf01ffff:0x00ed78f3b7853b05a89fbe7dc1744e8fa410cd3e5ad35ea26a75618672fde1c2:559": {
       "chain": "bsc",
@@ -102458,208 +102683,8 @@
       "sources": [
         "four.meme TokenCreate event"
       ]
-    },
-    "0x93a8c786ecba876e67a167e4878563a802c5ffff:0xc842cf80259554a55f6b1f5e41fabc4362b3a36587704fbdd02009486a609fb6:238": {
-      "chain": "bsc",
-      "launchpad": "four.meme",
-      "token_address": "0x93a8c786ecba876e67a167e4878563a802c5ffff",
-      "token_name": "Animal Rights Matter",
-      "token_symbol": "ARM",
-      "creator_address": "0x72c13452dbb3a1d41be4d73c31d4e30e7ba828cd",
-      "request_id": "103444575",
-      "total_supply_raw": "1000000000000000000000000000",
-      "launch_time": 0,
-      "launch_fee_raw": "0",
-      "block_number": 138503658,
-      "transaction_hash": "0xc842cf80259554a55f6b1f5e41fabc4362b3a36587704fbdd02009486a609fb6",
-      "log_index": 238,
-      "discovered_at": 1796949643,
-      "verification_status": "awaiting_market_and_security_checks",
-      "sources": [
-        "four.meme TokenCreate event"
-      ]
-    },
-    "0x0d8da0ece64560952895b577636b4e07413bffff:0x3da8a6eb520fa19160741b2d355e95d7e70ad027942c66e3d44042e1b87724ff:351": {
-      "chain": "bsc",
-      "launchpad": "four.meme",
-      "token_address": "0x0d8da0ece64560952895b577636b4e07413bffff",
-      "token_name": "Quantum Goat",
-      "token_symbol": "QG",
-      "creator_address": "0x85ca8e939a38bd48571bff2a3e157d757c55eef0",
-      "request_id": "103444577",
-      "total_supply_raw": "1000000000000000000000000000",
-      "launch_time": 0,
-      "launch_fee_raw": "0",
-      "block_number": 138503722,
-      "transaction_hash": "0x3da8a6eb520fa19160741b2d355e95d7e70ad027942c66e3d44042e1b87724ff",
-      "log_index": 351,
-      "discovered_at": 1796949643,
-      "verification_status": "awaiting_market_and_security_checks",
-      "sources": [
-        "four.meme TokenCreate event"
-      ]
-    },
-    "0x9b1e6d6f3ca581cdaadf4b3efcf5b72380b0ffff:0x7e05a55746aec194f2c0fe932fb9d8f229afa972a031a641c5f662f383614143:364": {
-      "chain": "bsc",
-      "launchpad": "four.meme",
-      "token_address": "0x9b1e6d6f3ca581cdaadf4b3efcf5b72380b0ffff",
-      "token_name": "Quantum Goat",
-      "token_symbol": "QG",
-      "creator_address": "0x7d2802777d76a986461fcdd574283f41761f19cc",
-      "request_id": "103444576",
-      "total_supply_raw": "1000000000000000000000000000",
-      "launch_time": 0,
-      "launch_fee_raw": "0",
-      "block_number": 138503722,
-      "transaction_hash": "0x7e05a55746aec194f2c0fe932fb9d8f229afa972a031a641c5f662f383614143",
-      "log_index": 364,
-      "discovered_at": 1796949643,
-      "verification_status": "awaiting_market_and_security_checks",
-      "sources": [
-        "four.meme TokenCreate event"
-      ]
-    },
-    "0x334ee1b9a3a95917acf450ae60f6b3f05e13ffff:0x991e084b3d85120a0a718ab4ca83bb15966865eb5375edb95971ca71248fdb29:252": {
-      "chain": "bsc",
-      "launchpad": "four.meme",
-      "token_address": "0x334ee1b9a3a95917acf450ae60f6b3f05e13ffff",
-      "token_name": "羊眉吐气",
-      "token_symbol": "羊眉吐气",
-      "creator_address": "0x3b7fffdc5907f05e4e6e680a04bfb8f5e3d44676",
-      "request_id": "103444580",
-      "total_supply_raw": "1000000000000000000000000000",
-      "launch_time": 0,
-      "launch_fee_raw": "0",
-      "block_number": 138503724,
-      "transaction_hash": "0x991e084b3d85120a0a718ab4ca83bb15966865eb5375edb95971ca71248fdb29",
-      "log_index": 252,
-      "discovered_at": 1796949643,
-      "verification_status": "awaiting_market_and_security_checks",
-      "sources": [
-        "four.meme TokenCreate event"
-      ]
-    },
-    "0xa94a0302519947626bdf6fc193dc43469ddeffff:0xa2738aea2ea68ec0847a81e4bfbb60e8e2d41d7dec74c1973540a2cbaa155008:225": {
-      "chain": "bsc",
-      "launchpad": "four.meme",
-      "token_address": "0xa94a0302519947626bdf6fc193dc43469ddeffff",
-      "token_name": "Quantum Goat",
-      "token_symbol": "QG",
-      "creator_address": "0x6a315b1bb3e0c777b134cb73b99364f82fc70a2a",
-      "request_id": "103444578",
-      "total_supply_raw": "1000000000000000000000000000",
-      "launch_time": 0,
-      "launch_fee_raw": "0",
-      "block_number": 138503728,
-      "transaction_hash": "0xa2738aea2ea68ec0847a81e4bfbb60e8e2d41d7dec74c1973540a2cbaa155008",
-      "log_index": 225,
-      "discovered_at": 1796949643,
-      "verification_status": "awaiting_market_and_security_checks",
-      "sources": [
-        "four.meme TokenCreate event"
-      ]
-    },
-    "0x56e553c0880e314821b6dd9a554ac751d03dffff:0xa2c47ff8b417cc65a97097b6ca0a3db0176d7d6f93bdfe164a113c7b7dd03153:314": {
-      "chain": "bsc",
-      "launchpad": "four.meme",
-      "token_address": "0x56e553c0880e314821b6dd9a554ac751d03dffff",
-      "token_name": "Quantum Goat",
-      "token_symbol": "QG",
-      "creator_address": "0xa652d6722a5ba09a1366ebbec6a441c2fc8b9b7a",
-      "request_id": "103444581",
-      "total_supply_raw": "1000000000000000000000000000",
-      "launch_time": 0,
-      "launch_fee_raw": "0",
-      "block_number": 138503728,
-      "transaction_hash": "0xa2c47ff8b417cc65a97097b6ca0a3db0176d7d6f93bdfe164a113c7b7dd03153",
-      "log_index": 314,
-      "discovered_at": 1796949643,
-      "verification_status": "awaiting_market_and_security_checks",
-      "sources": [
-        "four.meme TokenCreate event"
-      ]
-    },
-    "0xa608dde46df10cfc7b8aeed2e97e4d46630bffff:0xd8f0aea3e27bee39a6f078adcf70bcc44cf498acf681ddb1d28784603ad942d0:179": {
-      "chain": "bsc",
-      "launchpad": "four.meme",
-      "token_address": "0xa608dde46df10cfc7b8aeed2e97e4d46630bffff",
-      "token_name": "羊眉吐气",
-      "token_symbol": "羊眉吐气",
-      "creator_address": "0x14d0ba95c705f55c2f71cacdc30095706a267f1d",
-      "request_id": "103444579",
-      "total_supply_raw": "1000000000000000000000000000",
-      "launch_time": 0,
-      "launch_fee_raw": "0",
-      "block_number": 138503731,
-      "transaction_hash": "0xd8f0aea3e27bee39a6f078adcf70bcc44cf498acf681ddb1d28784603ad942d0",
-      "log_index": 179,
-      "discovered_at": 1796949643,
-      "verification_status": "awaiting_market_and_security_checks",
-      "sources": [
-        "four.meme TokenCreate event"
-      ]
-    },
-    "0xe87fb7a60f9957b48b7cc56c3a326eecb992ffff:0xb10d0ba906a5e3ab41024f529616499ea9b307319a953ac6099c4538d420160c:317": {
-      "chain": "bsc",
-      "launchpad": "four.meme",
-      "token_address": "0xe87fb7a60f9957b48b7cc56c3a326eecb992ffff",
-      "token_name": "首个拥有身份证的AI",
-      "token_symbol": "小智",
-      "creator_address": "0x85ca8e939a38bd48571bff2a3e157d757c55eef0",
-      "request_id": "103444583",
-      "total_supply_raw": "1000000000000000000000000000",
-      "launch_time": 0,
-      "launch_fee_raw": "0",
-      "block_number": 138503873,
-      "transaction_hash": "0xb10d0ba906a5e3ab41024f529616499ea9b307319a953ac6099c4538d420160c",
-      "log_index": 317,
-      "discovered_at": 1796949643,
-      "verification_status": "awaiting_market_and_security_checks",
-      "sources": [
-        "four.meme TokenCreate event"
-      ]
-    },
-    "0xf5362c44c130125b1d2e08499086ca584982ffff:0x274d4dc4fadbf436c126c5d5fa32c7c4546109bbe0c6c09b8df3ff8b2c0c27eb:212": {
-      "chain": "bsc",
-      "launchpad": "four.meme",
-      "token_address": "0xf5362c44c130125b1d2e08499086ca584982ffff",
-      "token_name": "首个拥有身份证的AI",
-      "token_symbol": "小智",
-      "creator_address": "0x944ee5afb7122cdbc8f56e033831fabaa2310d94",
-      "request_id": "103444582",
-      "total_supply_raw": "1000000000000000000000000000",
-      "launch_time": 0,
-      "launch_fee_raw": "0",
-      "block_number": 138503879,
-      "transaction_hash": "0x274d4dc4fadbf436c126c5d5fa32c7c4546109bbe0c6c09b8df3ff8b2c0c27eb",
-      "log_index": 212,
-      "discovered_at": 1796949643,
-      "verification_status": "awaiting_market_and_security_checks",
-      "sources": [
-        "four.meme TokenCreate event"
-      ]
-    },
-    "0xa4bf6eaf4361a96a21efef282d81ada66bbdffff:0xed5b4e403b2a9fc5fca392f75373a7e907cde453bef1632dfcc09bcef9b404f5:257": {
-      "chain": "bsc",
-      "launchpad": "four.meme",
-      "token_address": "0xa4bf6eaf4361a96a21efef282d81ada66bbdffff",
-      "token_name": "多力多滋猫",
-      "token_symbol": "Doritos",
-      "creator_address": "0x3e128cfb4f5a8fcd29ed3427e58e5a9215fad1f1",
-      "request_id": "103444584",
-      "total_supply_raw": "1000000000000000000000000000",
-      "launch_time": 0,
-      "launch_fee_raw": "0",
-      "block_number": 138503888,
-      "transaction_hash": "0xed5b4e403b2a9fc5fca392f75373a7e907cde453bef1632dfcc09bcef9b404f5",
-      "log_index": 257,
-      "discovered_at": 1796949643,
-      "verification_status": "awaiting_market_and_security_checks",
-      "sources": [
-        "four.meme TokenCreate event"
-      ]
     }
   },
-  "next_block": 139000228,
-  "last_scan_at": 1797117275
+  "next_block": 139000885,
+  "last_scan_at": 1797117568
 }
