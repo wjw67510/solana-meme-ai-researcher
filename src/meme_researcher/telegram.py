@@ -1999,7 +1999,7 @@ def send_cross_source_candidate_alerts(
             f"合约：<code>{escape(address)}</code>",
             f"行情：{escape(chart)}",
             f"浏览器：{escape(explorer)}",
-            "<i>平台上榜只代表被发现；多源匹配不代表真实买盘、合约安全或金狗。本提醒不是买入指令。</i>",
+            "<i>平台上榜只代表被发现；多源匹配不代表真实买盘、合约安全或金狗。Binance LOW 风险也不等于安全。本提醒不是买入指令。</i>",
         ])
         result = _send_text(token, chat_id, message[:3900], parse_mode="HTML")
         if result.get("status") != "sent":
