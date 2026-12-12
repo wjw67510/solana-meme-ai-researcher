@@ -2021,6 +2021,10 @@ def send_cross_source_candidate_alerts(
         stage = "security_verified" if _homepage_security_fresh(row, now) else ("market_enriched" if rank_number(row.get("price_usd")) > 0 and rank_number(row.get("liquidity_usd")) > 0 else "observed")
         stage_rank = {"observed": 1, "market_enriched": 2, "security_verified": 3}
         previous = state.get(key)
+        # Honor pre-lane 48h checkpoints during migration so deployment does
+        # not resend every token once merely because keys gained a lane suffix.
+        if previous is None:
+            previous = state.get(base_key)
         if isinstance(previous, dict):
             previous_stage = str(previous.get("alert_stage") or "observed")
             if stage_rank.get(stage, 0) <= stage_rank.get(previous_stage, 0):
