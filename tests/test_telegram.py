@@ -1756,3 +1756,93 @@ class EarlyAnomalyObservationTests(unittest.TestCase):
         self.assertIn("$2.18M", message)
         self.assertIn("LP Locked 未知", message)
         self.assertIn("9h3RGJuV4reMdpWmohhR3A2voNhCJjcQc6Qi9sTUpump", message)
+
+
+class CrossSourceActivityLaneRegressionTests(unittest.TestCase):
+    def test_observation_lane_accepts_five_minute_volume_above_five_thousand(self):
+        from meme_researcher.telegram import _homepage_activity_gate
+        row = {
+            "tx_count_24h": 80, "holders": 25, "liquidity_usd": 12000,
+            "volume_24h_usd": 30000, "volume_5m_usd": 8000,
+        }
+        self.assertIsNone(_homepage_activity_gate(row, 2.0))
+
+    def test_observation_lane_rejects_no_activity_signal(self):
+        from meme_researcher.telegram import _homepage_activity_gate
+        row = {
+            "tx_count_24h": 80, "holders": 25, "liquidity_usd": 12000,
+            "volume_24h_usd": 30000, "volume_5m_usd": 0,
+        }
+        self.assertIn("缺少活跃证据", _homepage_activity_gate(row, 2.0))
+
+    def test_early_lane_defers_when_five_minute_volume_is_unknown(self):
+        from meme_researcher.telegram import _homepage_activity_gate
+        row = {
+            "tx_count_24h": 80, "holders": 25, "liquidity_usd": 12000,
+            "volume_24h_usd": 30000, "volume_5m_usd": None, "buyers_5m": 25,
+        }
+        self.assertIn("缺失", _homepage_activity_gate(row, 0.2))
+
+    def test_gmgn_real_field_names_are_normalized_for_observation_gate(self):
+        from meme_researcher.telegram import _homepage_activity_gate
+        row = {
+            "tx_count_24h": 80, "gmgn_holder_count": 25, "gmgn_liquidity": 12000,
+            "volume_24h_usd": 30000, "gmgn_volume_5m": 8000,
+        }
+        self.assertIsNone(_homepage_activity_gate(row, 2.0))
+
+    def test_wallet_flow_five_minute_buyers_are_used_for_early_gate(self):
+        from meme_researcher.telegram import _homepage_activity_gate
+        row = {
+            "tx_count_24h": 80, "holders": 25, "liquidity_usd": 12000,
+            "volume_24h_usd": 30000, "volume_5m_usd": 12000,
+            "wallet_flow": {"windows": {"5m": {"independent_buyers": 18}}},
+        }
+        self.assertIsNone(_homepage_activity_gate(row, 0.2))
+
+    def test_unknown_age_waits_three_scans_then_becomes_stale_unknown(self):
+        import json
+        from meme_researcher.telegram import send_cross_source_candidate_alerts
+        row = {
+            "chain": "solana", "token_address": "MintAgeUnknown",
+            "ave_market_crosscheck_status": "matched_exact_token_pool",
+            "sources": ["AVE"], "tx_count_24h": 80, "holders": 25,
+            "liquidity_usd": 12000, "volume_24h_usd": 30000,
+            "volume_5m_usd": 8000,
+        }
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "token", "TELEGRAM_CHAT_ID": "chat"
+        }), patch("meme_researcher.telegram._send_text") as sender:
+            state_path = Path(folder) / "state.json"
+            first = send_cross_source_candidate_alerts([row], state_path)
+            second = send_cross_source_candidate_alerts([row], state_path)
+            third = send_cross_source_candidate_alerts([row], state_path)
+            fourth = send_cross_source_candidate_alerts([row], state_path)
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+        self.assertEqual(first["pending"], 1)
+        self.assertEqual(second["pending"], 1)
+        self.assertEqual(third["stale_unknown"], 1)
+        self.assertEqual(fourth["stale_unknown"], 1)
+        self.assertEqual(state["pending:solana:MintAgeUnknown"]["status"], "stale_unknown")
+        self.assertEqual(state["pending:solana:MintAgeUnknown"]["attempts"], 3)
+        sender.assert_not_called()
+
+    def test_same_token_can_move_from_early_burst_to_observation_lane(self):
+        from meme_researcher.telegram import send_cross_source_candidate_alerts
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "token", "TELEGRAM_CHAT_ID": "chat"
+        }), patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as sender:
+            state_path = Path(folder) / "state.json"
+            early = {
+                "chain": "solana", "token_address": "MintStageChange",
+                "ave_source_topics": ["new"], "token_age_hours": 0.2,
+                "pool_age_hours": 0.2, "tx_count_24h": 80, "holders": 25,
+                "liquidity_usd": 12000, "volume_24h_usd": 30000,
+                "volume_5m_usd": 12000, "buyers_5m": 20,
+            }
+            observation = dict(early, token_age_hours=1.0, pool_age_hours=1.0, volume_5m_usd=8000)
+            first = send_cross_source_candidate_alerts([early], state_path)
+            second = send_cross_source_candidate_alerts([observation], state_path)
+        self.assertEqual(first["sent"], 1)
+        self.assertEqual(second["sent"], 1)
+        self.assertEqual(sender.call_count, 2)
