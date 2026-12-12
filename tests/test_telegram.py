@@ -86,24 +86,25 @@ class TelegramTests(unittest.TestCase):
         self.assertNotIn("TSLAc", sender.call_args.args[2])
 
 
-    def test_homepage_observation_includes_older_ave_listing_without_buy_claim(self):
+    def test_homepage_relisting_older_than_12_hours_is_not_sent_to_telegram(self):
         from meme_researcher.telegram import send_cross_source_candidate_alerts
         row = {
             "chain": "solana", "token_address": "MintMooncat",
             "token_symbol": "MOONCAT", "token_name": "Mooncat",
             "ave_source_topics": ["gainer"], "ave_listing_age_hours": 17,
-            "liquidity_usd": 0, "buys_24h": 1,
-            "security_complete": False, "risk_flags": ["creator=unknown"],
+            "liquidity_usd": 164800, "volume_24h_usd": 1092346,
+            "buys_5m": 15, "sells_5m": 17,
+            "research_score": 0, "trade_action": "不买",
+            "security_complete": False, "risk_flags": ["LP 锁仓未知"],
         }
         with tempfile.TemporaryDirectory() as folder:
             with patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "token", "TELEGRAM_CHAT_ID": "chat"}):
-                with patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as sender:
+                with patch("meme_researcher.telegram._send_text") as sender:
                     result = send_cross_source_candidate_alerts([row], Path(folder) / "home.json")
-        self.assertEqual(result["sent"], 1)
-        message = sender.call_args.args[2]
-        self.assertIn("已超过12小时", message)
-        self.assertIn("不是买入指令", message)
-        self.assertIn("MOONCAT", message)
+        self.assertEqual(result["sent"], 0)
+        self.assertEqual(result["eligible"], 0)
+        self.assertEqual(result["status"], "no_new_candidates")
+        sender.assert_not_called()
 
     def test_homepage_observation_sends_unknown_security_as_observation(self):
         from meme_researcher.telegram import send_cross_source_candidate_alerts
