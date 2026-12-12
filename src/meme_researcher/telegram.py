@@ -1855,7 +1855,9 @@ def send_cross_source_candidate_alerts(
         homepage_listed = bool(ave_board_match or binance_board_match or gmgn_trending or coinwings_board_match)
         if age is None and not (ave_matched or homepage_listed or multi_source):
             continue
-        if age is not None and age > 12 and not homepage_listed:
+        # A homepage re-listing does not make an old token an early discovery.
+        # The user's 12-hour window applies to every Telegram early-candidate alert.
+        if age is not None and age > 12:
             continue
         if not (homepage_listed or multi_source or watch_grade):
             continue
