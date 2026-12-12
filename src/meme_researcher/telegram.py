@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from meme_researcher.identity import normalize_chain_address, token_identity
+from meme_researcher.decision import classify_old_coin_pump_watch
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -1855,7 +1856,18 @@ def send_cross_source_candidate_alerts(
         homepage_listed = bool(ave_board_match or binance_board_match or gmgn_trending or coinwings_board_match)
         if age is None and not (ave_matched or homepage_listed or multi_source):
             continue
-        if age is not None and age > 12 and not homepage_listed:
+        # Critical audit findings suppress every alert category, including old-coin
+        # second-wave and early-anomaly observations.
+        audit_risk = rank_number(row.get("binance_web3_audit_risk_num"))
+        audit_critical = audit_risk >= 4 or any(
+            "审计RISK" in str(flag) for flag in (row.get("binance_web3_audit_risk_items") or [])
+        )
+        if audit_critical:
+            continue
+        # A homepage re-listing does not make an old token an early discovery.
+        # The user's 12-hour window applies to every Telegram early-candidate alert.
+        old_pump = classify_old_coin_pump_watch(row)
+        if age is not None and age > 12 and not old_pump.get("eligible"):
             continue
         if not (homepage_listed or multi_source or watch_grade):
             continue
@@ -1883,6 +1895,7 @@ def send_cross_source_candidate_alerts(
         item["_multi_source_candidate"] = multi_source
         item["_ave_exact_match"] = ave_matched
         item["_source_count_normalized"] = source_count
+        item["_old_coin_pump_watch"] = bool(old_pump.get("eligible"))
         eligible[key] = item
 
     ranked = sorted(
@@ -1973,78 +1986,92 @@ def send_cross_source_candidate_alerts(
             discovery_age_value = None
         # High-activity early anomalies bypass missing/unknown security and LP
         # lock blockers for an observation alert only. They never become BUY.
-        early_anomaly = (
-            chain == "solana"
-            and discovery_age_value is not None and 0 <= discovery_age_value <= 12
-            and holders_value >= 100
-            and (volume_5m_value >= 10_000 or volume_24h_value >= 100_000)
-        )
-        if early_anomaly and not dead_reason and not audit_critical:
-            headline = "🟠 早期异动·数据待核｜高风险观察"
-        elif dead_reason or audit_critical:
-            headline = "🚨 高风险/极低活跃｜不推荐"
-        elif score_value is not None and score_value <= 0 or row.get("trade_action") in {"不买", "NO_RECOMMENDATION"}:
-            headline = "🚨 研究结论不推荐｜仅保留来源记录"
-        elif row.get("_discovery_age_hours") is not None and row.get("_discovery_age_hours") > 12:
-            headline = "🟡 首页上榜观察｜已超过12小时，不属于早期新发现"
-        elif score_value is None:
-            headline = "🟡 首页观察线索｜研究分未计算"
-        elif score_value > 40 and not risks and _homepage_security_fresh(row, now):
-            headline = "🟢 早期观察候选｜非买入信号"
+        early_anomaly = chain == "solana" and discovery_age_value is not None and 0 <= discovery_age_value <= 12 and holders_value >= 100 and (volume_5m_value >= 10_000 or volume_24h_value >= 100_000)
+        old_coin_pump = row.get("_old_coin_pump_watch") is True
+        if old_coin_pump:
+            headline = "🔥 老币二波异动｜热点追踪"
+        elif early_anomaly:
+            headline = "🟠 早期异动·数据待核观察"
+        elif dead_reason:
+            headline = "🚨 高危标的｜明确拒绝"
+        elif row.get("_homepage_listed"):
+            headline = "🔥 榜单热点观察"
         else:
-            headline = f"🟡 观察线索｜研究分 {score_value:g}，尚未达到推荐条件" if score_value is not None else "🟡 首页观察线索｜非买入信号"
+            headline = "🟡 多源异动观察"
+
+        def age_label(hours):
+            if hours is None:
+                return "待核实"
+            if hours >= 24:
+                days = hours / 24
+                if abs(days - round(days)) < 0.05:
+                    return f"{days:.0f}天"
+                return f"{days:.1f}天"
+            if hours >= 1:
+                return f"{hours:.1f}小时"
+            return f"{hours * 60:.0f}分钟"
+        short_risks = []
+        if row.get("rugcheck_lp_locked_pct") is None:
+            short_risks.append("LP锁仓未知")
+        try:
+            if (
+                row.get("buys_5m") is not None
+                and row.get("sells_5m") is not None
+                and float(row["sells_5m"]) > float(row["buys_5m"])
+            ):
+                short_risks.append("5分钟卖盘笔数高于买盘")
+        except (TypeError, ValueError, OverflowError):
+            pass
+        for risk in risks:
+            if len(short_risks) >= 2:
+                break
+            clean = " ".join(str(risk).split())
+            if clean and clean not in short_risks:
+                short_risks.append(clean[:72])
+        if not short_risks:
+            short_risks.append("安全数据未完整核验")
         holders = row.get("holders", row.get("holder_count", "未知"))
         tx_count = row.get("tx_count_24h")
-        if tx_count is None and (row.get("buys_24h") is not None or row.get("sells_24h") is not None):
+        if tx_count is None and (
+            row.get("buys_24h") is not None or row.get("sells_24h") is not None
+        ):
             tx_count = rank_number(row.get("buys_24h")) + rank_number(row.get("sells_24h"))
-        audit_line = None
-        if row.get("binance_web3_audit_status") is not None:
-            audit_risk_label = escape(str(row.get("binance_web3_audit_risk") or "未知"))
-            audit_risk_value = escape(str(row.get("binance_web3_audit_risk_num") if row.get("binance_web3_audit_risk_num") is not None else "无数据"))
-            buy_tax = escape(str(row.get("binance_web3_audit_buy_tax_pct") if row.get("binance_web3_audit_buy_tax_pct") is not None else "未知"))
-            sell_tax = escape(str(row.get("binance_web3_audit_sell_tax_pct") if row.get("binance_web3_audit_sell_tax_pct") is not None else "未知"))
-            verified_label = "已验证" if row.get("binance_web3_contract_verified") is True else "未验证" if row.get("binance_web3_contract_verified") is False else "未知"
-            audit_line = f"🛡️ Binance 审计：{audit_risk_label}（{audit_risk_value}/5）｜买税 {buy_tax}%｜卖税 {sell_tax}%｜源码 {verified_label}"
+        boards = "、".join(dict.fromkeys([*(f"AVE {x}" for x in ave_boards if str(x).strip()), *(f"GMGN {x}" for x in gmgn_boards if str(x).strip()), *(f"Binance Web3 {x}" for x in binance_boards if str(x).strip()), *(f"CoinWings {x}" for x in coinwings_boards if str(x).strip())])) or "多源发现"
+        age_text = age_label(discovery_age_value)
+        if discovery_age_value is not None and discovery_age_value > 12:
+            age_text += "（老盘异动，不属于新币）"
+        stage_label = str(row.get("_alert_stage_label") or "观察（数据待补全）")
+        earliest_age = age_text if discovery_age_value is not None else "未知"
+        disclaimer = (
+            "⚠️ 数据待核，禁止视为买入。"
+            if early_anomaly
+            else "⚠️ 本提醒不代表买入；仅供观察，不是买入指令。"
+        )
         message = "\n".join([
-            f"<b>{escape(headline)}</b>",
-            f"<b>{chain.upper()}｜{escape(display_symbol)}｜{escape(display_name)}</b>",
-            f"结论：<b>{'数据待核，禁止视为买入' if early_anomaly else escape(str(row.get('trade_action') or '不买/待确认'))}</b>（本提醒不代表买入）",
-            f"阶段：{escape(str(row.get('_alert_stage_label') or '首页观察'))}",
-            f"最早可确认年龄：{escape(str(row.get('_discovery_age_label') or '未知'))}",
-            f"发现类型：{escape(cross_status)}",
-            "",
+            f"<b>{escape(headline)}｜${escape(display_symbol)} ({escape(display_name)})</b>",
+            "━━━━━━━━━━━━━━",
+            f"📌 状态：{escape(stage_label)}",
+            f"🔎 观察线索：{escape(cross_status)}｜最早可确认年龄：{escape(earliest_age)}",
+            f"💰 价格：{_money(row.get('price_usd'))}｜市值：{_money(row.get('market_cap_usd'))}",
             f"💧 流动性：{_money(row.get('liquidity_usd'))}",
-            f"📊 成交额：24h {_money(row.get('volume_24h_usd'))}｜5m {_money(row.get('volume_5m_usd'))}",
-            f"🛒 交易笔数：24h {escape(str(tx_count if tx_count is not None else '未知'))}｜5m 买/卖 {escape(str(row.get('buys_5m', '未知')))}/{escape(str(row.get('sells_5m', '未知')))}",
-            f"👥 持币人数：{escape(str(holders))}｜5m独立买家：{escape(str(row.get('buyers_5m', '未知')))}",
-            f"📈 研究分：{escape(str(score if score is not None else '未知'))}｜信号分：{escape(str(row.get('gem_score', '未知')))}",
-            *(
-                [f"🟠 Binance Web3：{escape(str(row.get('binance_web3_lifecycle') or '榜单发现'))}｜净买入：{_money(row.get('binance_web3_net_buy_usd'))}｜聪明钱流入：{_money(row.get('binance_web3_smart_money_inflow_usd'))}"]
-                if any(row.get(k) is not None for k in ("binance_web3_lifecycle", "binance_web3_net_buy_usd", "binance_web3_smart_money_inflow_usd"))
-                else []
-            ),
-            *([audit_line] if audit_line else []),
-            "",
-            f"🔎 来源：{escape('、'.join(dict.fromkeys(source_names)) or '未知')}｜榜单：{escape('；'.join(homepage_boards) or '未知')}",
-            f"证据：{escape('；'.join(str(x) for x in (row.get('reasons') or [])[:3]) or '平台发现，等待真实成交验证')}",
-            f"⚠️ 风险：{escape('；'.join(risks[:4]) or '风险数据不完整，不能视为安全')}",
-            "",
-            f"合约：<code>{escape(address)}</code>",
-            f"行情：{escape(chart)}",
-            f"浏览器：{escape(explorer)}",
-            "<i>平台上榜只代表被发现；多源匹配不代表真实买盘、合约安全或金狗。Binance LOW 风险也不等于安全。本提醒不是买入指令。</i>",
+            f"📊 成交：24h {_money(row.get('volume_24h_usd'))}｜5m {_money(row.get('volume_5m_usd'))}｜24h {escape(str(tx_count if tx_count is not None else '笔数未知'))}笔",
+            f"⏳ 池龄：{escape(age_text)}",
+            f"👥 持币：{escape(str(holders))}人",
+            f"🏷️ 上榜：{escape(boards)}",
+            f"🛡️ 风险：{escape('；'.join(short_risks[:2]))}",
+            f"🔗 合约：<code>{escape(address)}</code>",
+            f'📈 <a href="{escape(chart, quote=True)}">查看K线</a>｜<a href="{escape(explorer, quote=True)}">链上浏览器</a>',
+            disclaimer,
         ])
-        if len(message) > 3900:
-            # Rebuild a compact, balanced message instead of slicing HTML entities
-            # or cutting off the copyable contract address.
-            message = "\n".join([
-                f"<b>{escape(headline[:100])}</b>",
-                f"<b>{chain.upper()}｜名称待核验</b>",
-                "结论：观察，不是买入指令",
-                f"池龄：{escape(str(row.get('_discovery_age_label') or '未知'))}",
-                f"合约：<code>{escape(address)}</code>",
-            ])
         result = _send_text(token, chat_id, message, parse_mode="HTML")
+        if result.get("status") != "sent" and len(message) > 3900:
+            # Bounded fallback retains the contract address and non-buy disclaimer.
+            fallback = "\n".join([
+                f"{escape(headline)}｜{escape(display_symbol)}",
+                f"合约：<code>{escape(address)}</code>",
+                "⚠️ 本提醒仅供观察，不是买入指令。",
+            ])
+            result = _send_text(token, chat_id, fallback, parse_mode="HTML")
         if result.get("status") != "sent":
             failures += 1
             continue
