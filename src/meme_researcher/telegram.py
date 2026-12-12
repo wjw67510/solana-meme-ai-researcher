@@ -1785,7 +1785,7 @@ def _homepage_dead_pool_reason(row: dict[str, Any]) -> str | None:
                 return number
         return None
 
-    holders = metric("holders", "holder_count", "holders_count", "holderCount", "holdersCount")
+    holders = metric("holders", "holder_count", "holders_count", "holderCount", "holdersCount", "gmgn_holder_count")
     buys = metric("buys_24h", "tx_buys_24h", "buy_count_24h", "buys24h")
     sells = metric("sells_24h", "tx_sells_24h", "sell_count_24h", "sells24h")
     tx = metric("tx_count_24h", "transactions_24h", "txns_24h", "tx_count", "transactions", "txns", "trade_count")
@@ -1797,21 +1797,105 @@ def _homepage_dead_pool_reason(row: dict[str, Any]) -> str | None:
     binance_sells = metric("binance_web3_sells")
     if tx is None and binance_buys is not None and binance_sells is not None:
         tx = binance_buys + binance_sells
-    volume = metric("volume_24h_usd", "vol_24h_usd", "volume_24h", "volume24h", "volume_usd_24h")
-    liquidity = metric("liquidity_usd", "liquidity", "liquidityUsd")
+    volume = metric("volume_24h_usd", "vol_24h_usd", "volume_24h", "volume24h", "volume_usd_24h", "gmgn_volume_24h")
+    liquidity = metric("liquidity_usd", "liquidity", "liquidityUsd", "gmgn_liquidity")
     net_buy = metric("binance_web3_net_buy_usd", "net_buy_usd", "netBuy")
-    # Tiny holders + tiny turnover is a dead-pool signature even if it appears
-    # on several launch/index boards. Two corroborating low-activity signals
-    # are required; a missing field alone never triggers this rule.
-    if holders is not None and holders < 5 and tx is not None and tx < 5 and volume is not None and volume < 5:
-        return "持币人数不足5、交易不足5笔且成交额不足5美元"
-    if tx is not None and tx <= 1 and volume is not None and volume < 5:
-        return "交易不超过1笔且成交额不足5美元，缺乏真实市场活动"
-    if liquidity is not None and liquidity < 1000 and holders is not None and holders < 5 and tx is not None and tx < 5:
-        return "流动性不足1000美元、持币人数不足5且交易不足5笔"
-    if net_buy is not None and net_buy <= 1 and holders is not None and holders < 5 and tx is not None and tx < 5:
-        return "Binance Web3净买入不超过1美元，且持币和交易活跃度极低"
+    # Hard dead-pool vetoes apply regardless of discovery source. A known zero
+    # counter is evidence; a missing counter remains unknown and is handled by
+    # the activity gate below rather than silently converted to zero.
+    if tx is not None and tx == 0:
+        return "24小时交易笔数为0，绝对死盘"
+    if holders is not None and holders < 5:
+        return "持币人数少于5，真实参与者不足"
+    if liquidity is not None and liquidity < 2000:
+        return "流动性低于2000美元，退出深度不足"
+    if tx is not None and tx <= 1 and volume is not None and volume < 10:
+        return "交易不超过1笔且成交额不足10美元，缺乏真实市场活动"
+    if net_buy is not None and net_buy <= 1 and holders is not None and holders < 5:
+        return "Binance Web3净买入不超过1美元且持币人数不足5"
     return None
+
+
+def _homepage_activity_gate(row: dict[str, Any], age_hours: float | None, old_pump: bool = False) -> str | None:
+    """Require real market participation before any homepage/cross-source Telegram push."""
+    def number(*keys: str) -> float | None:
+        for key in keys:
+            raw = row.get(key)
+            if raw is None or isinstance(raw, bool):
+                continue
+            try:
+                value = float(raw)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if math.isfinite(value) and value >= 0:
+                return value
+        return None
+
+    liquidity = number("liquidity_usd", "liquidity", "liquidityUsd", "gmgn_liquidity")
+    volume_24h = number("volume_24h_usd", "vol_24h_usd", "volume_24h", "volume24h")
+    # Verified provider mappings: Binance Web3 normalizes to volume_5m_usd;
+    # GMGN trending's 5m interval exposes gmgn_volume_5m.
+    volume_5m = number("volume_5m_usd", "vol_5m_usd", "volume5m", "volume_5m", "gmgn_volume_5m")
+    buyers_5m = number("buyers_5m", "unique_buyers_5m", "independent_buyers_5m", "buy_wallets_5m")
+    if buyers_5m is None:
+        flow = row.get("wallet_flow") if isinstance(row.get("wallet_flow"), dict) else {}
+        windows = flow.get("windows") if isinstance(flow.get("windows"), dict) else {}
+        five_minute = windows.get("5m") if isinstance(windows.get("5m"), dict) else {}
+        buyers_5m = None
+        raw_buyers = five_minute.get("independent_buyers")
+        try:
+            parsed_buyers = float(raw_buyers) if raw_buyers is not None and not isinstance(raw_buyers, bool) else None
+            if parsed_buyers is not None and math.isfinite(parsed_buyers) and parsed_buyers >= 0:
+                buyers_5m = parsed_buyers
+        except (TypeError, ValueError, OverflowError):
+            pass
+    tx_24h = number("tx_count_24h", "transactions_24h", "txns_24h", "tx_count")
+    buys_24h = number("buys_24h", "tx_buys_24h", "buy_count_24h")
+    sells_24h = number("sells_24h", "tx_sells_24h", "sell_count_24h")
+    if tx_24h is None and buys_24h is not None and sells_24h is not None:
+        tx_24h = buys_24h + sells_24h
+    holders = number("holders", "holder_count", "holders_count", "holderCount", "gmgn_holder_count")
+    if tx_24h is None:
+        return "24小时交易笔数未知，等待真实交易数据"
+    if tx_24h == 0:
+        return "24小时交易笔数为0，绝对死盘"
+    if holders is None:
+        return "持币人数未知，等待真实持币数据"
+    if holders < 5:
+        return "持币人数少于5，绝对死盘"
+    if liquidity is None or volume_24h is None:
+        return "流动性或24小时成交量缺失，等待行情补全"
+    if liquidity < 2000:
+        return "流动性低于2000美元，绝对死盘"
+
+    # New-launch push: pool younger than 30 minutes AND strong current
+    # 5-minute turnover AND more than 15 independent buyers.
+    if age_hours is not None and 0 <= age_hours < 0.5:
+        if volume_5m is None or buyers_5m is None:
+            return "5分钟成交额或独立买家数据缺失，暂缓推送"
+        if volume_5m < 10000 or buyers_5m <= 15:
+            return "未达到早期异动门槛（5分钟成交额≥10000美元且独立买家>15）"
+        return None
+
+    rank = number(
+        "ave_rank", "ave_trending_rank", "gmgn_rank", "gmgn_trending_rank",
+        "trending_rank", "binance_web3_rank", "coinwings_rank",
+    )
+    top10 = rank is not None and 1 <= rank <= 10
+
+    # 30m–12h is a distinct observation lane. It still needs a live signal:
+    # modest 5m turnover (> $5k) OR a verifiable professional-board top-10 rank.
+    if age_hours is not None and 0.5 <= age_hours <= 12:
+        if (volume_5m is not None and volume_5m > 5000) or top10:
+            return None
+        return "30分钟至12小时观察期缺少活跃证据（5分钟成交额需>5000美元或榜单前十）"
+
+    # Older second-wave alerts are separate from new-token discovery.
+    if age_hours is not None and age_hours > 12:
+        if (volume_5m is not None and volume_5m >= 20000) or top10 or old_pump:
+            return None
+        return "老币二波未达到5分钟成交额20000美元或专业榜单前十"
+    return "池龄未知，等待年龄与行情数据补全"
 
 
 def _homepage_security_fresh(row: dict[str, Any], now: datetime) -> bool:
@@ -1874,6 +1958,9 @@ def send_cross_source_candidate_alerts(
 
     eligible: dict[str, dict[str, Any]] = {}
     blocked_dead_pool = 0
+    pending_changed = False
+    pending_count = 0
+    stale_unknown_count = 0
     for row in results:
         if not isinstance(row, dict):
             continue
@@ -1932,15 +2019,60 @@ def send_cross_source_candidate_alerts(
         if _homepage_dead_pool_reason(row):
             blocked_dead_pool += 1
             continue
+        activity_block = _homepage_activity_gate(row, age, old_pump=bool(old_pump.get("eligible")))
+        pending_key = f"pending:{chain}:{normalize_chain_address(chain, address)}"
+        if activity_block:
+            blocked_dead_pool += 1
+            is_unknown = any(word in activity_block for word in ("未知", "缺失", "等待", "暂缓"))
+            if is_unknown:
+                prior_pending = state.get(pending_key) if isinstance(state.get(pending_key), dict) else {}
+                if prior_pending.get("status") == "stale_unknown":
+                    stale_unknown_count += 1
+                    continue
+                first_seen = prior_pending.get("first_seen_at")
+                try:
+                    first_seen_dt = datetime.fromisoformat(str(first_seen).replace("Z", "+00:00"))
+                    if first_seen_dt.tzinfo is None:
+                        first_seen_dt = first_seen_dt.replace(tzinfo=timezone.utc)
+                except (TypeError, ValueError, OverflowError):
+                    first_seen_dt = now
+                attempts = int(prior_pending.get("attempts", 0) or 0) + 1
+                timed_out = attempts >= 3 or (now - first_seen_dt.astimezone(timezone.utc)).total_seconds() >= 900
+                state[pending_key] = {
+                    "status": "stale_unknown" if timed_out else "pending",
+                    "attempts": attempts,
+                    "first_seen_at": first_seen_dt.astimezone(timezone.utc).isoformat(),
+                    "last_seen_at": now.isoformat(),
+                    "reason": activity_block[:160],
+                }
+                pending_changed = True
+                if timed_out:
+                    stale_unknown_count += 1
+                else:
+                    pending_count += 1
+            continue
+        if pending_key in state:
+            state.pop(pending_key, None)
+            pending_changed = True
         # Shared launch-safety gates apply before any candidate is queued or categorized.
         if launch_safety_hard_blockers(row):
             continue
         if row.get("gem_grade") == "STRONG_WATCH" and row.get("trade_action") == "可考虑买入":
             continue
-        key = f"{chain}:{normalize_chain_address(chain, address)}"
+        base_key = f"{chain}:{normalize_chain_address(chain, address)}"
+        if age is None:
+            # Discovery is retained by upstream scans, but unknown age cannot
+            # be classified into a Telegram launch/observation/second-wave lane.
+            continue
+        lane = "second_wave" if age > 12 else ("early_burst" if age < 0.5 else "early_observation")
+        key = f"{base_key}:{lane}"
         stage = "security_verified" if _homepage_security_fresh(row, now) else ("market_enriched" if rank_number(row.get("price_usd")) > 0 and rank_number(row.get("liquidity_usd")) > 0 else "observed")
         stage_rank = {"observed": 1, "market_enriched": 2, "security_verified": 3}
         previous = state.get(key)
+        # Honor pre-lane 48h checkpoints during migration so deployment does
+        # not resend every token once merely because keys gained a lane suffix.
+        if previous is None:
+            previous = state.get(base_key)
         if isinstance(previous, dict):
             previous_stage = str(previous.get("alert_stage") or "observed")
             if stage_rank.get(stage, 0) <= stage_rank.get(previous_stage, 0):
@@ -1957,7 +2089,11 @@ def send_cross_source_candidate_alerts(
         item["_ave_exact_match"] = ave_matched
         item["_source_count_normalized"] = source_count
         item["_old_coin_pump_watch"] = bool(old_pump.get("eligible"))
+        item["_alert_lane"] = lane
         eligible[key] = item
+
+    if pending_changed:
+        _atomic_write_json(state_path, state)
 
     ranked = sorted(
         eligible.items(),
@@ -1971,9 +2107,15 @@ def send_cross_source_candidate_alerts(
         ),
         reverse=True,
     )
-    batch = ranked[:max(1, min(int(limit), 20))]
+    batch = ranked[:max(1, min(int(limit), 3))]
+    if pending_changed:
+        _atomic_write_json(state_path, state)
     if not batch:
-        return {"status": "no_new_candidates", "sent": 0, "eligible": 0, "blocked_dead_pool": blocked_dead_pool}
+        return {
+            "status": "no_new_candidates", "sent": 0, "eligible": 0,
+            "blocked_dead_pool": blocked_dead_pool, "pending": pending_count,
+            "stale_unknown": stale_unknown_count,
+        }
 
     sent = 0
     failures = 0
@@ -2093,9 +2235,9 @@ def send_cross_source_candidate_alerts(
             short_risks.append("安全数据未完整核验")
         holders = row.get("holders", row.get("holder_count", "未知"))
         tx_count = row.get("tx_count_24h")
-        if tx_count is None and (
-            row.get("buys_24h") is not None or row.get("sells_24h") is not None
-        ):
+        # Never synthesize a total from only one side: missing sells is unknown,
+        # not zero. The gate above follows the same rule.
+        if tx_count is None and row.get("buys_24h") is not None and row.get("sells_24h") is not None:
             tx_count = rank_number(row.get("buys_24h")) + rank_number(row.get("sells_24h"))
         boards = "、".join(dict.fromkeys([*(f"AVE {x}" for x in ave_boards if str(x).strip()), *(f"GMGN {x}" for x in gmgn_boards if str(x).strip()), *(f"Binance Web3 {x}" for x in binance_boards if str(x).strip()), *(f"CoinWings {x}" for x in coinwings_boards if str(x).strip())])) or "多源发现"
         age_text = age_label(discovery_age_value)
@@ -2104,7 +2246,7 @@ def send_cross_source_candidate_alerts(
         stage_label = str(row.get("_alert_stage_label") or "观察（数据待补全）")
         earliest_age = age_text if discovery_age_value is not None else "未知"
         disclaimer = (
-            "⚠️ 数据待核，禁止视为买入。"
+            "⚠️ 数据待核，禁止视为买入；仅供观察，不是买入指令。"
             if early_anomaly
             else "⚠️ 本提醒不代表买入；仅供观察，不是买入指令。"
         )
@@ -2136,7 +2278,11 @@ def send_cross_source_candidate_alerts(
         if result.get("status") != "sent":
             failures += 1
             continue
-        state[key] = {"sent_at": now.isoformat(), "alert_type": "homepage_observation", "alert_stage": row.get("_alert_stage", "observed")}
+        state[key] = {
+            "sent_at": datetime.now(timezone.utc).isoformat(),
+            "alert_type": str(row.get("_alert_lane") or "homepage_observation"),
+            "alert_stage": row.get("_alert_stage", "observed"),
+        }
         sent += 1
         try:
             _atomic_write_json(state_path, state)
@@ -2147,4 +2293,5 @@ def send_cross_source_candidate_alerts(
         "status": "partial_or_failed" if failures else ("sent" if sent else "send_failed"),
         "sent": sent, "eligible": len(eligible),
         "deferred": max(0, len(ranked) - len(batch)), "failed": failures,
+        "pending": pending_count, "stale_unknown": stale_unknown_count,
     }
