@@ -176,6 +176,8 @@ class TelegramTests(unittest.TestCase):
         ) as sender:
             state = Path(folder) / "home.json"
             first = send_cross_source_candidate_alerts([row], state)
+            self.assertEqual(first["sent"], 1, first)
+            self.assertTrue(state.exists(), first)
             saved = json.loads(state.read_text(encoding="utf-8"))
             self.assertEqual(first["sent"], 1)
             self.assertEqual(saved["solana:MintStageExpiry"]["alert_stage"], "market_enriched")
@@ -1619,6 +1621,6 @@ class EarlyAnomalyObservationTests(unittest.TestCase):
         self.assertIn("早期异动·数据待核", message)
         self.assertIn("数据待核，禁止视为买入", message)
         self.assertIn("2547", message)
-        self.assertIn("2,177,200", message)
+        self.assertIn("$2.18M", message)
         self.assertIn("LP Locked 未知", message)
         self.assertIn("9h3RGJuV4reMdpWmohhR3A2voNhCJjcQc6Qi9sTUpump", message)
