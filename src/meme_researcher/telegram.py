@@ -1726,14 +1726,20 @@ def send_cross_source_candidate_alerts(
     except (OSError, ValueError):
         state = {}
     now = datetime.now(timezone.utc)
-    cutoff = now - timedelta(days=30)
+    # A homepage candidate is muted for 48 hours, not for 30 days. This
+    # prevents repeat spam while allowing a genuinely re-listed token to be
+    # reconsidered after the user's requested two-day cooldown.
+    cutoff = now - timedelta(hours=48)
     for old_key, raw_value in list(state.items()):
         raw_time = raw_value.get("sent_at") if isinstance(raw_value, dict) else raw_value
         try:
             recorded = datetime.fromisoformat(str(raw_time).replace("Z", "+00:00"))
-            if recorded.tzinfo is not None and recorded.astimezone(timezone.utc) < cutoff:
+            if recorded.tzinfo is None:
+                recorded = recorded.replace(tzinfo=timezone.utc)
+            if recorded.astimezone(timezone.utc) < cutoff:
                 state.pop(old_key, None)
         except (TypeError, ValueError, OverflowError):
+            # Preserve unreadable legacy state rather than risk duplicate spam.
             continue
 
     eligible: dict[str, dict[str, Any]] = {}
@@ -1816,8 +1822,19 @@ def send_cross_source_candidate_alerts(
         source_names = [str(x) for x in (row.get("sources") or []) if x]
         if row.get("gecko_trending_pool") and "GeckoTerminal Trending" not in source_names:
             source_names.append("GeckoTerminal Trending")
+        homepage_boards = [
+            str(x) for x in (
+                row.get("ave_source_topics") or row.get("ave_discovery_boards")
+                or row.get("gmgn_boards") or row.get("coinwings_homepage_boards") or []
+            ) if str(x).strip()
+        ]
+        if row.get("gmgn_trending") is True and "GMGN 5分钟热榜" not in source_names:
+            source_names.append("GMGN 5分钟热榜")
+        if homepage_boards:
+            source_names.extend(f"AVE首页:{board}" for board in homepage_boards if f"AVE首页:{board}" not in source_names)
         cross_status = "AVE 已匹配到同一代币的真实交易池" if row.get("_ave_exact_match") else (
-            "多个数据来源交叉发现" if row.get("_multi_source_candidate") else "单一来源观察候选"
+            "专业平台首页/榜单发现" if homepage_boards or row.get("gmgn_trending") is True
+            else "多个数据来源交叉发现" if row.get("_multi_source_candidate") else "单一来源观察候选"
         )
         risks = list(dict.fromkeys(
             [str(x) for x in (row.get("risk_flags") or []) if x]
@@ -1828,7 +1845,8 @@ def send_cross_source_candidate_alerts(
             "🟡 早期候选推荐｜多源交叉发现优先",
             f"【{chain.upper()}】" + "$" + f"{escape(str(row.get('token_symbol') or '未知'))}｜{escape(str(row.get('token_name') or '未命名'))}",
             f"发现依据：{cross_status}",
-            f"发现来源：{'、'.join(source_names) or '来源未注明'}｜来源数：{row.get('_source_count_normalized', 0)}",
+            f"首页榜单：{'、'.join(homepage_boards) if homepage_boards else ('GMGN 5分钟热榜' if row.get('gmgn_trending') is True else '未返回具体榜单名称')}",
+            f"发现来源：{'、'.join(dict.fromkeys(source_names)) or '来源未注明'}｜来源数：{row.get('_source_count_normalized', 0)}",
             f"代币/交易池最早可确认年龄：{row.get('_discovery_age_label', '未知')}",
             f"研究等级：{row.get('gem_grade') or '待评估'}｜研究分：{row.get('research_score', '未知')}｜信号分：{row.get('gem_score', '未知')}",
             f"流动性：{_money(row.get('liquidity_usd'))}｜成交量：{_money(row.get('volume_24h_usd'))}｜价格变化24h：{row.get('price_change_24h_pct', '未知')}%",
