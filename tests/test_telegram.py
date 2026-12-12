@@ -207,9 +207,9 @@ class TelegramTests(unittest.TestCase):
         from meme_researcher.telegram import send_cross_source_candidate_alerts
         rows = [
             {"chain": "solana", "token_address": "MintA", "token_symbol": "A",
-             "binance_web3_boards": ["meme_rush_new"], "token_age_hours": 17},
+             "binance_web3_boards": ["meme_rush_new"], "token_age_hours": 17, "volume_24h_usd": 120000, "holders": 800},
             {"chain": "solana", "token_address": "MintB", "token_symbol": "B",
-             "binance_web3_boards": ["volume_5m"], "token_age_hours": 17},
+             "binance_web3_boards": ["volume_5m"], "token_age_hours": 17, "volume_24h_usd": 120000, "holders": 800},
         ]
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
             "TELEGRAM_BOT_TOKEN": "token", "TELEGRAM_CHAT_ID": "chat"
@@ -245,7 +245,7 @@ class TelegramTests(unittest.TestCase):
         row = {
             "chain": "solana", "token_address": "MintBinanceOnly",
             "token_symbol": "BNBTEST", "binance_web3_boards": ["meme_rush_new"],
-            "token_age_hours": 17,
+            "token_age_hours": 17, "volume_24h_usd": 120000, "holders": 800,
         }
         with tempfile.TemporaryDirectory() as folder:
             with patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "token", "TELEGRAM_CHAT_ID": "chat"}):
@@ -254,7 +254,7 @@ class TelegramTests(unittest.TestCase):
         self.assertEqual(result["sent"], 1)
         self.assertIn("Binance Web3:meme_rush_new", sender.call_args.args[2])
         self.assertNotIn("AVE:Binance", sender.call_args.args[2])
-        self.assertIn("已超过12小时", sender.call_args.args[2])
+        self.assertIn("老盘异动，不属于新币", sender.call_args.args[2])
 
     def test_security_stage_requires_fresh_timestamp(self):
         from datetime import datetime, timezone, timedelta
