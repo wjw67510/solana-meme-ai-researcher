@@ -154,6 +154,61 @@ class TelegramTests(unittest.TestCase):
         self.assertEqual(result["blocked_dead_pool"], 1)
         sender.assert_not_called()
 
+    def test_security_evidence_expiring_while_queued_does_not_consume_verified_stage(self):
+        import json
+        from datetime import datetime, timezone
+        from meme_researcher.telegram import send_cross_source_candidate_alerts
+        row = {
+            "chain": "solana", "token_address": "MintStageExpiry", "token_symbol": "EXP",
+            "ave_source_topics": ["new"], "price_usd": 0.01, "liquidity_usd": 5000,
+            "security_checked": True, "security_complete": True,
+            "security_checked_at": datetime.now(timezone.utc).isoformat(),
+            "research_score": 10,
+        }
+        calls = {"n": 0}
+        def expires_after_selection(candidate, now):
+            calls["n"] += 1
+            return calls["n"] == 1
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "token", "TELEGRAM_CHAT_ID": "chat"
+        }), patch("meme_researcher.telegram._homepage_security_fresh", side_effect=expires_after_selection), patch(
+            "meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}
+        ) as sender:
+            state = Path(folder) / "home.json"
+            first = send_cross_source_candidate_alerts([row], state)
+            saved = json.loads(state.read_text(encoding="utf-8"))
+            self.assertEqual(first["sent"], 1)
+            self.assertEqual(saved["solana:MintStageExpiry"]["alert_stage"], "market_enriched")
+            self.assertIn("数据补全中", sender.call_args.args[2])
+            with patch("meme_researcher.telegram._homepage_security_fresh", return_value=True):
+                second = send_cross_source_candidate_alerts([row], state)
+        self.assertEqual(second["sent"], 1)
+        saved = json.loads(state.read_text(encoding="utf-8"))
+        self.assertEqual(saved["solana:MintStageExpiry"]["alert_stage"], "security_verified")
+
+    def test_binance_board_labels_stay_attached_to_each_token_in_both_orders(self):
+        from meme_researcher.telegram import send_cross_source_candidate_alerts
+        rows = [
+            {"chain": "solana", "token_address": "MintA", "token_symbol": "A",
+             "binance_web3_boards": ["meme_rush_new"], "token_age_hours": 17},
+            {"chain": "solana", "token_address": "MintB", "token_symbol": "B",
+             "binance_web3_boards": ["volume_5m"], "token_age_hours": 17},
+        ]
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "token", "TELEGRAM_CHAT_ID": "chat"
+        }), patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as sender:
+            for index, ordered in enumerate((rows, list(reversed(rows)))):
+                sender.reset_mock()
+                result = send_cross_source_candidate_alerts(ordered, Path(folder) / f"state-{index}.json")
+                self.assertEqual(result["sent"], 2)
+                messages = [call.args[2] for call in sender.call_args_list]
+                by_address = {address: next(msg for msg in messages if f"<code>{address}</code>" in msg)
+                              for address in ("MintA", "MintB")}
+                self.assertIn("Binance Web3:meme_rush_new", by_address["MintA"])
+                self.assertNotIn("Binance Web3:volume_5m", by_address["MintA"])
+                self.assertIn("Binance Web3:volume_5m", by_address["MintB"])
+                self.assertNotIn("Binance Web3:meme_rush_new", by_address["MintB"])
+
     def test_binance_board_is_not_mislabelled_as_ave_homepage(self):
         from meme_researcher.telegram import send_cross_source_candidate_alerts
         row = {
