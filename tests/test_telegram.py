@@ -86,6 +86,40 @@ class TelegramTests(unittest.TestCase):
         self.assertNotIn("TSLAc", sender.call_args.args[2])
 
 
+    def test_cross_source_alert_hard_blocks_low_liquidity_snipers_bundlers_and_unmigrated_launchpads(self):
+        from meme_researcher.telegram import send_cross_source_candidate_alerts
+        base = {
+            "chain": "solana", "token_symbol": "TEST", "ave_source_topics": ["new"],
+            "pool_age_hours": 0.5, "token_age_hours": 0.5,
+        }
+        cases = [
+            {**base, "token_address": "LowLiq", "liquidity_usd": 3400},
+            {**base, "token_address": "Snipers", "liquidity_usd": 20000, "sniper_count": 3},
+            {**base, "token_address": "Bundlers", "liquidity_usd": 20000, "bundler_count": 6},
+            {**base, "token_address": "Unmigrated", "liquidity_usd": 20000, "launchpad": "Pump.fun", "is_migrated": False},
+        ]
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "token", "TELEGRAM_CHAT_ID": "chat"
+        }), patch("meme_researcher.telegram._send_text") as sender:
+            for index, row in enumerate(cases):
+                result = send_cross_source_candidate_alerts([row], Path(folder) / f"blocked-{index}.json")
+                self.assertEqual(result["sent"], 0)
+        sender.assert_not_called()
+
+    def test_cross_source_alert_parses_sniper_and_bundler_risk_tags_before_sending(self):
+        from meme_researcher.telegram import send_cross_source_candidate_alerts
+        row = {
+            "chain": "solana", "token_address": "RiskTagged", "token_symbol": "TAG",
+            "ave_source_topics": ["new"], "pool_age_hours": 0.5,
+            "liquidity_usd": 25000, "ave_risk_flags": ["狙击(6)", "捆绑地址(18)"],
+        }
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "token", "TELEGRAM_CHAT_ID": "chat"
+        }), patch("meme_researcher.telegram._send_text") as sender:
+            result = send_cross_source_candidate_alerts([row], Path(folder) / "risk-tags.json")
+        self.assertEqual(result["sent"], 0)
+        sender.assert_not_called()
+
     def test_homepage_relisting_older_than_12_hours_is_not_sent_to_telegram(self):
         from meme_researcher.telegram import send_cross_source_candidate_alerts
         row = {
