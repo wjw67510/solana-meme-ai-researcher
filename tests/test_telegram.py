@@ -209,6 +209,20 @@ class TelegramTests(unittest.TestCase):
                 self.assertIn("Binance Web3:volume_5m", by_address["MintB"])
                 self.assertNotIn("Binance Web3:meme_rush_new", by_address["MintB"])
 
+    def test_coinwings_homepage_candidate_with_unknown_age_is_not_silently_dropped(self):
+        from meme_researcher.telegram import send_cross_source_candidate_alerts
+        row = {
+            "chain": "solana", "token_address": "MintCoinWings",
+            "token_symbol": "WINGS", "coinwings_homepage_listed": True,
+            "coinwings_homepage_boards": ["trending"],
+        }
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "token", "TELEGRAM_CHAT_ID": "chat"
+        }), patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as sender:
+            result = send_cross_source_candidate_alerts([row], Path(folder) / "state.json")
+        self.assertEqual(result["sent"], 1)
+        self.assertIn("CoinWings:trending", sender.call_args.args[2])
+
     def test_binance_board_is_not_mislabelled_as_ave_homepage(self):
         from meme_researcher.telegram import send_cross_source_candidate_alerts
         row = {
