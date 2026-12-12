@@ -766,7 +766,7 @@ class NoRecommendationDigestTests(unittest.TestCase):
                 result = send_cross_source_candidate_alerts(rows, Path(folder) / "cross.json")
         self.assertEqual(result["eligible"], 2)
         self.assertEqual(result["sent"], 2)
-        self.assertTrue(all("年龄未知" in message for message in calls))
+        self.assertTrue(all("最早可确认年龄：未知" in message for message in calls))
         self.assertFalse(any("UNKNOWNSOLO" in message for message in calls))
 
 if __name__ == "__main__":
