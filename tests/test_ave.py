@@ -465,5 +465,24 @@ class AveTests(unittest.TestCase):
         self.assertFalse(oversized_result["ave_security_complete"])
 
 
+    def test_ave_homepage_hot_meme_and_trending_boards_are_swept(self):
+        payload = [{"chain": "solana", "token": "MintHot", "name": "Hot", "symbol": "HOT"}]
+        def fake_request(path, params=None):
+            if path == "/ranks" and params and params.get("topic") in {"hot", "meme", "new", "gainer"}:
+                return payload if params["topic"] == "hot" else []
+            if path == "/tokens/trending" and params and params.get("chain") == "solana":
+                return [{"token_address": "MintTrend", "token_symbol": "TREND"}]
+            return []
+        with patch.dict(os.environ, {"AVE_API_KEY": "test-key"}):
+            with patch("meme_researcher.ave._request", side_effect=fake_request) as request:
+                rows, errors = discover_market_tokens(limit_per_chain=20)
+        self.assertEqual({row["token_address"] for row in rows}, {"MintHot", "MintTrend"})
+        hot = next(row for row in rows if row["token_address"] == "MintHot")
+        trend = next(row for row in rows if row["token_address"] == "MintTrend")
+        self.assertIn("hot", hot["ave_source_topics"])
+        self.assertIn("trending:solana", trend["ave_source_topics"])
+        self.assertTrue(any(call.args[0] == "/tokens/trending" for call in request.call_args_list))
+        self.assertEqual(errors, [])
+
 if __name__ == "__main__":
     unittest.main()
