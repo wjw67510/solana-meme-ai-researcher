@@ -52,9 +52,18 @@ for attempt in 1 2 3; do
     exit 1
   fi
   if ! git rebase "$tracking_ref"; then
-    echo "Rebase failed on persistence attempt $attempt" >&2
-    git rebase --abort || true
-    continue
+    echo "Rebase conflict on persistence attempt $attempt; merging keyed research state" >&2
+    if python .github/scripts/merge_research_state_conflicts.py; then
+      if ! GIT_EDITOR=true git rebase --continue; then
+        echo "Research-state conflict could not be safely completed; aborting this attempt" >&2
+        git rebase --abort || true
+        continue
+      fi
+    else
+      echo "Research-state conflict contains unsupported or invalid files; aborting this attempt" >&2
+      git rebase --abort || true
+      continue
+    fi
   fi
 
   # The lease prevents overwriting a branch that moved or was deleted
