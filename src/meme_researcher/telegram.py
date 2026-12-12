@@ -1845,11 +1845,16 @@ def send_cross_source_candidate_alerts(
         gmgn_trending = row.get("gmgn_trending") is True
         binance_boards = row.get("binance_web3_boards") if isinstance(row.get("binance_web3_boards"), list) else []
         binance_board_match = bool(binance_boards) or row.get("binance_web3_trending") is True
+        coinwings_board_match = bool(
+            row.get("coinwings_homepage_listed") is True
+            or row.get("coinwings_homepage") is True
+            or row.get("coinwings_homepage_boards")
+        )
         watch_grade = str(row.get("gem_grade") or "").upper() == "WATCH"
         multi_source = source_count >= 2 or ave_matched or gecko_trending or gmgn_trending
-        if age is None and not (ave_matched or ave_board_match or binance_board_match or multi_source):
+        homepage_listed = bool(ave_board_match or binance_board_match or gmgn_trending or coinwings_board_match)
+        if age is None and not (ave_matched or homepage_listed or multi_source):
             continue
-        homepage_listed = bool(ave_board_match or binance_board_match or row.get("gmgn_trending") is True or row.get("coinwings_homepage_listed") is True or row.get("coinwings_homepage") is True or row.get("coinwings_homepage_boards"))
         if age is not None and age > 12 and not homepage_listed:
             continue
         if not (homepage_listed or multi_source or watch_grade):
