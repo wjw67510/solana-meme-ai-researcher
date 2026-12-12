@@ -21,7 +21,7 @@ Launchpad coverage is broader but not uniformly live-verified: Pump.fun, Raydium
 - 拉取交易池公开指标：流动性、24 小时成交量、买卖笔数、价格波动、FDV、交易池年龄。
 - 透明规则评分与风险提示；多角色报告说明数据、研究、风险、回测和工程检查职责。
 - 输出 JSON 与 Markdown 报告。
-- GitHub Actions：推送/PR 自动单元测试；每 5 分钟定时采集（GitHub 调度可能延迟）；配置 AVE_API_KEY 后增加 AVE 新币榜与合约风险报告交叉检查；也支持手动运行。
+- GitHub Actions：推送/PR 自动单元测试；Solana 专用监听每轮运行约 270 秒，状态成功保存后通过 repository_dispatch 自动接续下一轮，整点小时定时任务作为恢复后备；主研究快照由发行事件保存后的 dispatch 触发，并保留小时级定时后备。GitHub 调度、排队和公共 RPC 仍可能延迟；也支持手动运行。
 - 每次成功采集后，将代币价格与当时评分追加保存到仓库历史记录，供后续连续时点复核。\n- 自动比较相邻快照中相同代币的价格变化，显示样本数、平均变化和正向样本比例；样本不足时明确显示不足，不伪造回测成绩。\n- Actions 自动保存历史记录，避免每次运行后历史数据丢失；数据文件变更不会触发重复采集。\n- 研究报告以 GitHub Actions Artifact 保存 14 天。
 
 ## 官方生态 / 公众人物动态雷达
@@ -127,7 +127,7 @@ python -m meme_researcher.pipeline
 
 - Solana Pump.fun / Raydium LaunchLab / Meteora DBC、BNB Four.Meme / Genius.fun、Base Zora 的发行事件扫描器在记录到新发行后，会通过 GitHub repository dispatch 请求主研究工作流立即复核。
 - 即时复核仍执行同一套严格安全、流动性、交易流和独立买家门槛；“发现新币”只触发复核，不等于买入推荐。
-- 定时扫描保留为漏报恢复机制。GitHub Actions 的启动排队、公共 RPC/WebSocket 覆盖和限流仍可能造成延迟；这不是全天候常驻监听服务，也不能保证每个新币都即时捕获。
+- Solana 专用监听每轮最多运行 270 秒，只有事件账本成功提交后才会自 dispatch 接续下一轮；小时级 schedule 用于链条中断后的恢复。主研究工作流在账本提交后立即复核，小时级 schedule 作为后备。
 - 如果需要真正不间断的事件监听，仍需部署常驻服务并配置可靠 RPC/WebSocket 与告警出口；不能把 GitHub 的定时任务描述成 24/7 实时监控。
 
 ## 独立新池雷达（免费公开数据）\n\n- 新增 GeckoTerminal 公共 API 的 Solana、BNB Chain、Base、Ethereum 最新新池入口，与 DexScreener token profile 并行发现。\n- 记录 5 分钟、15 分钟、30 分钟、1 小时价格变化，以及买卖笔数和独立买家/卖家字段（上游提供时）。\n- 新池即使没有 DexScreener profile，也会先进入观察数据集；缺少流动性或交易数据时标为待验证，不会伪装成已完成安全审查。\n- 这不是 Flap.sh 接口集成；Flap 的私有/未公开信号仍不在监控范围内。\n
