@@ -1767,16 +1767,25 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "queried_by_chain": {}, "matched_existing": 0, "new_market_confirmed": 0,
         "no_exact_market_pair": 0, "lookup_errors": [],
     }
+    gmgn_rate_limited = False
     if os.getenv("GMGN_API_KEY", "").strip():
         for chain in ("solana", "bsc", "base", "ethereum"):
             rows, gmgn_error = fetch_trending(chain=chain, limit=30, interval="5m")
             gmgn_trending_cache[chain] = rows
             if gmgn_error:
                 errors.append(f"{chain} GMGN homepage trending: {gmgn_error}")
+                lowered_error = gmgn_error.lower()
+                if "429" in lowered_error or "too many requests" in lowered_error or "rate limit" in lowered_error:
+                    gmgn_rate_limited = True
+                    break
         gmgn_discovery_summary = add_gmgn_discovery_candidates(
             results, gmgn_trending_cache
         )
         errors.extend(gmgn_discovery_summary.get("lookup_errors") or [])
+        gmgn_discovery_summary["rate_limited"] = gmgn_rate_limited
+        gmgn_discovery_summary["queried_by_chain"] = {
+            chain: len(rows) for chain, rows in gmgn_trending_cache.items()
+        }
     # Binance Web3 public read-only homepage boards: 5m trending, newest launches,
     # 5m volume and 5m smart-money inflow. This feed is not a buy signal by itself.
     binance_web3_observations, binance_web3_errors = discover_homepage_tokens(limit=50)
