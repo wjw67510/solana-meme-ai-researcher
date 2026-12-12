@@ -157,6 +157,10 @@ def _normalize_meme_rush(row: dict[str, Any], board: str, chain: str, rank_type:
         "price_usd": _number(row.get("price")),
         "market_cap_usd": _number(row.get("marketCap")),
         "liquidity_usd": _number(row.get("liquidity")),
+        # Keep the normalized schema stable when a Meme Rush row is the
+        # first source for a token; its reported volume window is unspecified.
+        "volume_5m_usd": None,
+        "volume_24h_usd": None,
         # Meme Rush lifecycle payloads do not consistently document the
         # volume window. Preserve the raw metric separately; do not call it 24h.
         "binance_web3_reported_volume_usd": _number(row.get("volume")),
