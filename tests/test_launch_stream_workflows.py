@@ -54,12 +54,16 @@ class LaunchStreamWorkflowQueueTests(unittest.TestCase):
         self.assertIn('SOLANA_LAUNCH_STREAM_SECONDS: "270"', workflow)
         self.assertIn('cron: "17 * * * *"', workflow)
 
-    def test_main_push_bootstraps_the_solana_listener(self):
-        workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-        self.assertIn("Bootstrap Solana listener after main code push", workflow)
-        self.assertIn("github.event_name == 'push'", workflow)
+    def test_main_push_bootstraps_the_solana_listener_independently_of_research(self):
+        workflow = (ROOT / ".github/workflows/solana-listener-bootstrap.yml").read_text(encoding="utf-8")
+        self.assertIn("branches: [\"main\"]", workflow)
+        self.assertIn("paths-ignore:", workflow)
+        self.assertIn("data/**", workflow)
+        self.assertIn("reports/**", workflow)
         self.assertIn("event_type=solana_launch_continue", workflow)
-        self.assertIn("main_push_bootstrap", workflow)
+        self.assertIn("main_branch_bootstrap", workflow)
+        ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        self.assertNotIn("Bootstrap Solana listener after main code push", ci)
 
     def test_event_dispatch_waits_until_launch_ledger_is_persisted(self):
         script = (ROOT / ".github/scripts/persist-launchpad-state.sh").read_text(encoding="utf-8")

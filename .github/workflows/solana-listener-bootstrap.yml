@@ -1,0 +1,32 @@
+name: Bootstrap Solana launch listener
+
+on:
+  push:
+    branches: ["main"]
+    paths-ignore:
+      - "data/**"
+      - "reports/**"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: solana-listener-bootstrap
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  bootstrap:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Dispatch the dedicated Solana launch listener
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --method POST "repos/${GITHUB_REPOSITORY}/dispatches" \
+            -f event_type=solana_launch_continue \
+            -f client_payload[source]=main_branch_bootstrap \
+            -f client_payload[reason]="Start Solana launch monitoring after a main-branch update"
