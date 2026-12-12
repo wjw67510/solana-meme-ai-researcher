@@ -6,6 +6,7 @@ import os
 import tempfile
 import unicodedata
 from datetime import datetime, timezone, timedelta
+from decimal import Decimal, InvalidOperation
 from html import escape
 from pathlib import Path
 from typing import Any, Callable
@@ -1048,17 +1049,54 @@ def send_no_recommendation_digest(report: dict[str, Any], state_path: Path, cool
 
 
 def _money(value: Any) -> str:
+    """Format USD values without rounding small token prices down to $0."""
     try:
-        number = float(value)
-        if number >= 1_000_000_000:
-            return f"${number / 1_000_000_000:.2f}B"
-        if number >= 1_000_000:
-            return f"${number / 1_000_000:.2f}M"
-        if number >= 1_000:
-            return f"${number / 1_000:.1f}K"
-        return f"${number:,.0f}"
-    except (TypeError, ValueError):
+        number = Decimal(str(value).strip())
+        if not number.is_finite():
+            return "暂无数据"
+        if number == 0:
+            return "$0"
+        if number >= Decimal("1000000000"):
+            return f"${number / Decimal('1000000000'):.2f}B"
+        if number >= Decimal("1000000"):
+            return f"${number / Decimal('1000000'):.2f}M"
+        if number >= Decimal("1000"):
+            return f"${number / Decimal('1000'):.1f}K"
+        if number >= 1:
+            return f"${number:,.2f}".rstrip("0").rstrip(".")
+        # Keep eight significant digits and render fixed-point notation, even
+        # when the provider sends scientific notation such as 1.23e-8.
+        quantum = Decimal(1).scaleb(number.adjusted() - 7)
+        rendered = format(number.quantize(quantum), "f").rstrip("0").rstrip(".")
+        return f"${rendered}"
+    except (InvalidOperation, TypeError, ValueError, OverflowError):
         return "暂无数据"
+
+
+def _display_count(value: Any, unknown: str = "获取中") -> str:
+    """Render provider counts as integers where possible; never show None/NaN."""
+    if value is None or value == "":
+        return unknown
+    try:
+        number = Decimal(str(value).strip())
+        if not number.is_finite() or number < 0:
+            return unknown
+        if number == number.to_integral_value():
+            return f"{int(number):,}"
+        return f"{number:,.2f}".rstrip("0").rstrip(".")
+    except (InvalidOperation, TypeError, ValueError, OverflowError):
+        return unknown
+
+
+def _price(value: Any) -> str:
+    """A zero/missing token price is unknown, not a valid $0 quote."""
+    try:
+        number = Decimal(str(value).strip())
+        if not number.is_finite() or number <= 0:
+            return "待核实"
+    except (InvalidOperation, TypeError, ValueError, OverflowError):
+        return "待核实"
+    return _money(number)
 
 
 def _token_links(chain: str, address: str) -> tuple[str, str]:
@@ -1567,7 +1605,7 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
         def candidate_window(
             label: str, source: dict[str, Any], buyer_key: str = "independent_buyers",
             buy_key: str = "buy_transactions", sell_key: str = "sell_transactions",
-            minimum_buyers: int = 2, minimum_trades: int = 3, minimum_buy_share: float = 0.60,
+            minimum_buyers: int = 11, minimum_trades: int = 3, minimum_buy_share: float = 0.60,
         ) -> dict[str, Any] | None:
             buyers = metric(source.get(buyer_key))
             buys = metric(source.get(buy_key))
@@ -1576,7 +1614,25 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
                 return None
             trades = buys + sells
             buy_share = buys / trades if trades else 0.0
-            if buyers < minimum_buyers or buys < 2 or trades < minimum_trades or buy_share < minimum_buy_share:
+            # For Solana, either >10 independent buyers or >=5 SOL of observed
+            # buy volume is enough to pass the first-wave size gate. On other
+            # chains, require >10 independent buyers; do not guess native units.
+            buy_amount_sol = None
+            if chain == "solana":
+                for amount_key in ("buy_amount_sol", "buy_volume_sol", "buy_value_sol", "buy_amount_native_sol", "buy_volume_native_sol"):
+                    raw_amount = source.get(amount_key)
+                    if raw_amount is None:
+                        continue
+                    try:
+                        parsed_amount = float(raw_amount)
+                    except (TypeError, ValueError, OverflowError):
+                        continue
+                    if math.isfinite(parsed_amount) and parsed_amount >= 0:
+                        buy_amount_sol = parsed_amount
+                        break
+            strong_buyer_count = buyers >= minimum_buyers
+            strong_buy_amount = buy_amount_sol is not None and buy_amount_sol >= 5.0
+            if (not strong_buyer_count and not strong_buy_amount) or buys < 2 or trades < minimum_trades or buy_share < minimum_buy_share:
                 return None
             concentration = source.get("token_amount_concentration")
             concentration = concentration if isinstance(concentration, dict) else {}
@@ -1650,7 +1706,7 @@ def send_radar_activity_alerts(results: list[dict[str, Any]], state_path: Path) 
                     }
                     selected = candidate_window(
                         "当前近15分钟", current_15m,
-                        minimum_buyers=4, minimum_trades=8, minimum_buy_share=0.55,
+                        minimum_buyers=11, minimum_trades=8, minimum_buy_share=0.55,
                     )
         if selected is None:
             continue
@@ -2052,11 +2108,11 @@ def send_cross_source_candidate_alerts(
             "━━━━━━━━━━━━━━",
             f"📌 状态：{escape(stage_label)}",
             f"🔎 观察线索：{escape(cross_status)}｜最早可确认年龄：{escape(earliest_age)}",
-            f"💰 价格：{_money(row.get('price_usd'))}｜市值：{_money(row.get('market_cap_usd'))}",
+            f"💰 价格：{_price(row.get('price_usd'))}｜市值：{_money(row.get('market_cap_usd'))}",
             f"💧 流动性：{_money(row.get('liquidity_usd'))}",
-            f"📊 成交：24h {_money(row.get('volume_24h_usd'))}｜5m {_money(row.get('volume_5m_usd'))}｜24h {escape(str(tx_count if tx_count is not None else '笔数未知'))}笔",
+            f"📊 成交：24h {_money(row.get('volume_24h_usd'))}｜5m {_money(row.get('volume_5m_usd'))}｜24h {_display_count(tx_count, '笔数未知')}笔",
             f"⏳ 池龄：{escape(age_text)}",
-            f"👥 持币：{escape(str(holders))}人",
+            f"👥 持币人数：{escape(_display_count(holders))}",
             f"🏷️ 上榜：{escape(boards)}",
             f"🛡️ 风险：{escape('；'.join(short_risks[:2]))}",
             f"🔗 合约：<code>{escape(address)}</code>",
