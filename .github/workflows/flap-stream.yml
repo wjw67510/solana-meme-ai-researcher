@@ -38,12 +38,7 @@ jobs:
         run: python -m meme_researcher.flap_stream
       - name: Persist deduplication and rolling buy-flow state
         if: always()
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if [ -f data/flap_launch_seen.json ]; then
-            git add data/flap_launch_seen.json
-          fi
+        run: bash .github/scripts/persist-launchpad-state.sh "data/flap_launch_seen.json" "data: persist Flap stream activity state" "${GITHUB_REF_NAME}"
           # Commit the runner's state changes before rebasing. Rebasing a dirty
           # checkout fails with "You have unstaged changes" and loses persistence.
           if ! git diff --cached --quiet; then
