@@ -63,6 +63,15 @@ class BinanceWeb3DiscoveryTests(unittest.TestCase):
         self.assertTrue(all(body["tokenAgeMax"] == 720 for _, body in launch_calls))
         self.assertTrue(all("liquidityMin" not in body for _, body in launch_calls))
 
+    def test_token_age_minutes_are_not_misread_as_epoch_timestamp(self):
+        from meme_researcher.binance_web3 import _normalize
+        row = _normalize({
+            "contractAddress": "So11111111111111111111111111111111111111112",
+            "tokenAge": 30,
+        }, "trending_5m", "solana")
+        self.assertEqual(row["token_age_hours"], 0.5)
+        self.assertIsNone(row["binance_launch_time_ms"])
+
     def test_provider_failure_is_isolated_and_reported(self):
         def fake_request(url, body):
             raise BinanceWeb3Error("temporary outage")
