@@ -2246,7 +2246,7 @@ def send_cross_source_candidate_alerts(
         stage_label = str(row.get("_alert_stage_label") or "观察（数据待补全）")
         earliest_age = age_text if discovery_age_value is not None else "未知"
         disclaimer = (
-            "⚠️ 数据待核，禁止视为买入。"
+            "⚠️ 数据待核，禁止视为买入；仅供观察，不是买入指令。"
             if early_anomaly
             else "⚠️ 本提醒不代表买入；仅供观察，不是买入指令。"
         )
