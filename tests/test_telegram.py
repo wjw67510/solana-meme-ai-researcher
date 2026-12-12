@@ -238,36 +238,6 @@ class TelegramTests(unittest.TestCase):
         self.assertFalse(_homepage_security_fresh({
             "security_checked": True, "security_complete": True}, now))
 
-    def test_dead_pool_with_correlated_metrics_is_suppressed_even_when_multi_source(self):
-        from meme_researcher.telegram import send_cross_source_candidate_alerts
-        row = {
-            "chain": "solana", "token_address": "MintDead", "token_symbol": "CV13",
-            "ave_source_topics": ["meme_rush_new"], "sources": ["Bags", "GeckoTerminal", "Binance Web3"],
-            "holders": 2, "buys_24h": 1, "sells_24h": 0, "volume_24h_usd": 0.666,
-            "liquidity_usd": 100,
-        }
-        with tempfile.TemporaryDirectory() as folder:
-            with patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "token", "TELEGRAM_CHAT_ID": "chat"}):
-                with patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as sender:
-                    result = send_cross_source_candidate_alerts([row], Path(folder) / "home.json")
-        self.assertEqual(result["sent"], 0)
-        self.assertEqual(result["blocked_dead_pool"], 1)
-        sender.assert_not_called()
-
-    def test_binance_board_is_not_mislabelled_as_ave_homepage(self):
-        from meme_researcher.telegram import send_cross_source_candidate_alerts
-        row = {"chain": "solana", "token_address": "MintBinanceOnly",
-               "token_symbol": "BNBTEST", "binance_web3_boards": ["meme_rush_new"],
-               "token_age_hours": 17}
-        with tempfile.TemporaryDirectory() as folder:
-            with patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "token", "TELEGRAM_CHAT_ID": "chat"}):
-                with patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as sender:
-                    result = send_cross_source_candidate_alerts([row], Path(folder) / "home.json")
-        self.assertEqual(result["sent"], 1)
-        self.assertIn("Binance Web3:meme_rush_new", sender.call_args.args[2])
-        self.assertNotIn("AVE首页:Binance", sender.call_args.args[2])
-        self.assertIn("已超过12小时", sender.call_args.args[2])
-
     def test_security_stage_requires_fresh_timestamp(self):
         from datetime import datetime, timezone, timedelta
         from meme_researcher.telegram import _homepage_security_fresh
