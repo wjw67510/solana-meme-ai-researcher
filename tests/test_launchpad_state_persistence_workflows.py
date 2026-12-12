@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import shutil
 import unittest
 
 import yaml
@@ -53,6 +54,10 @@ elif command == "fetch":
     if state.get("fetch_failures", 0) > 0:
         state["fetch_failures"] -= 1
         code = 1
+elif command == "show":
+    ref = args[1] if len(args) > 1 else ""
+    payload = state.get("base_json", {}) if ref.startswith("base123:") else state.get("remote_json", {})
+    print(json.dumps(payload))
 elif command == "rebase" and len(args) > 1 and args[1].startswith("refs/remotes/origin/"):
     if state.get("rebase_failures", 0) > 0:
         state["rebase_failures"] -= 1
@@ -89,6 +94,9 @@ class LaunchpadStatePersistenceWorkflowTests(unittest.TestCase):
             root = Path(folder)
             fake_bin = root / "bin"
             fake_bin.mkdir()
+            (root / ".github" / "scripts").mkdir(parents=True)
+            shutil.copy2(HELPER, root / ".github/scripts/persist-launchpad-state.sh")
+            shutil.copy2(ROOT / ".github/scripts/merge-json-state.py", root / ".github/scripts/merge-json-state.py")
             fake_git = fake_bin / "git"
             fake_git.write_text(FAKE_GIT, encoding="utf-8")
             fake_git.chmod(0o755)
@@ -213,9 +221,11 @@ class LaunchpadStatePersistenceWorkflowTests(unittest.TestCase):
         result, calls = self._run_helper({"rebase_failures": 1})
         self.assertEqual(result.returncode, 0, result.stderr)
         abort_index = calls.index(["rebase", "--abort"])
-        next_fetch = next(i for i, call in enumerate(calls) if i > abort_index and call[:3] == ["fetch", "origin", "refs/heads/feature/dispatch-check:refs/remotes/origin/feature/dispatch-check"])
-        self.assertGreater(next_fetch, abort_index)
-        self.assertEqual([call[0] for call in calls if call[0] in {"add", "diff", "commit", "ls-remote", "fetch", "rev-parse", "rebase", "push"}], ["add", "diff", "commit", "rev-parse", "ls-remote", "fetch", "rev-parse", "rebase", "rebase", "ls-remote", "fetch", "rev-parse", "rebase", "push"])
+        after_abort = [call[0] for call in calls[abort_index + 1:]]
+        self.assertIn("show", after_abort)
+        self.assertIn("reset", after_abort)
+        self.assertIn("push", after_abort)
+        self.assertEqual([call[0] for call in calls if call[0] in {"add", "diff", "commit", "ls-remote", "fetch", "rev-parse", "rebase", "push"}], ["add", "diff", "commit", "rev-parse", "ls-remote", "fetch", "rev-parse", "rebase", "rebase", "add", "diff", "commit", "push"])
         self.assertEqual(sum(call[0] == "push" for call in calls), 1)
         self.assertIn(["push", "--force-with-lease=refs/heads/feature/dispatch-check:abc123", "origin", "HEAD:refs/heads/feature/dispatch-check"], calls)
 
