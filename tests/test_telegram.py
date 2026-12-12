@@ -184,9 +184,9 @@ class TelegramTests(unittest.TestCase):
             self.assertIn("数据补全中", sender.call_args.args[2])
             with patch("meme_researcher.telegram._homepage_security_fresh", return_value=True):
                 second = send_cross_source_candidate_alerts([row], state)
+            second_saved = json.loads(state.read_text(encoding="utf-8"))
         self.assertEqual(second["sent"], 1)
-        saved = json.loads(state.read_text(encoding="utf-8"))
-        self.assertEqual(saved["solana:MintStageExpiry"]["alert_stage"], "security_verified")
+        self.assertEqual(second_saved["solana:MintStageExpiry"]["alert_stage"], "security_verified")
 
     def test_binance_board_labels_stay_attached_to_each_token_in_both_orders(self):
         from meme_researcher.telegram import send_cross_source_candidate_alerts
