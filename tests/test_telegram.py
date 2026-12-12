@@ -698,6 +698,47 @@ class NoRecommendationDigestTests(unittest.TestCase):
         self.assertIn("不是买入指令", calls[0])
         self.assertIn("LP 锁仓信息未知", calls[0])
 
+    def test_cross_source_candidate_cooldown_expires_after_48_hours(self):
+        import json
+        from datetime import datetime, timezone, timedelta
+        from meme_researcher.telegram import send_cross_source_candidate_alerts
+        row = {
+            "chain": "solana", "token_address": "RELISTED48H",
+            "ave_source_topics": ["new"], "sources": ["AVE"],
+        }
+        calls = []
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "test", "TELEGRAM_CHAT_ID": "chat"
+        }), patch("meme_researcher.telegram._send_text",
+                  side_effect=lambda token, chat, message, parse_mode=None: calls.append(message) or {"status": "sent"}):
+            state_path = Path(folder) / "cross.json"
+            old = (datetime.now(timezone.utc) - timedelta(hours=49)).isoformat()
+            state_path.write_text(json.dumps({"solana:RELISTED48H": {"sent_at": old}}), encoding="utf-8")
+            result = send_cross_source_candidate_alerts([row], state_path)
+        self.assertEqual(result["sent"], 1)
+        self.assertEqual(len(calls), 1)
+        self.assertIn("专业平台首页/榜单发现", calls[0])
+        self.assertIn("new", calls[0])
+
+    def test_cross_source_candidate_does_not_repeat_within_48_hours(self):
+        import json
+        from datetime import datetime, timezone, timedelta
+        from meme_researcher.telegram import send_cross_source_candidate_alerts
+        row = {
+            "chain": "solana", "token_address": "COOLDOWN24H",
+            "ave_source_topics": ["gainer"], "sources": ["AVE"],
+        }
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "test", "TELEGRAM_CHAT_ID": "chat"
+        }), patch("meme_researcher.telegram._send_text") as sender:
+            state_path = Path(folder) / "cross.json"
+            recent = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
+            state_path.write_text(json.dumps({"solana:COOLDOWN24H": {"sent_at": recent}}), encoding="utf-8")
+            result = send_cross_source_candidate_alerts([row], state_path)
+        self.assertEqual(result["status"], "no_new_candidates")
+        self.assertEqual(result["sent"], 0)
+        sender.assert_not_called()
+
     def test_cross_source_candidate_rejects_old_or_unmatched_single_source(self):
         from meme_researcher.telegram import send_cross_source_candidate_alerts
         rows = [
