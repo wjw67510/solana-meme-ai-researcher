@@ -1800,18 +1800,78 @@ def _homepage_dead_pool_reason(row: dict[str, Any]) -> str | None:
     volume = metric("volume_24h_usd", "vol_24h_usd", "volume_24h", "volume24h", "volume_usd_24h")
     liquidity = metric("liquidity_usd", "liquidity", "liquidityUsd")
     net_buy = metric("binance_web3_net_buy_usd", "net_buy_usd", "netBuy")
-    # Tiny holders + tiny turnover is a dead-pool signature even if it appears
-    # on several launch/index boards. Two corroborating low-activity signals
-    # are required; a missing field alone never triggers this rule.
-    if holders is not None and holders < 5 and tx is not None and tx < 5 and volume is not None and volume < 5:
-        return "持币人数不足5、交易不足5笔且成交额不足5美元"
-    if tx is not None and tx <= 1 and volume is not None and volume < 5:
-        return "交易不超过1笔且成交额不足5美元，缺乏真实市场活动"
-    if liquidity is not None and liquidity < 1000 and holders is not None and holders < 5 and tx is not None and tx < 5:
-        return "流动性不足1000美元、持币人数不足5且交易不足5笔"
-    if net_buy is not None and net_buy <= 1 and holders is not None and holders < 5 and tx is not None and tx < 5:
-        return "Binance Web3净买入不超过1美元，且持币和交易活跃度极低"
+    # Hard dead-pool vetoes apply regardless of discovery source. A known zero
+    # counter is evidence; a missing counter remains unknown and is handled by
+    # the activity gate below rather than silently converted to zero.
+    if tx is not None and tx == 0:
+        return "24小时交易笔数为0，绝对死盘"
+    if holders is not None and holders < 5:
+        return "持币人数少于5，真实参与者不足"
+    if liquidity is not None and liquidity < 2000:
+        return "流动性低于2000美元，退出深度不足"
+    if tx is not None and tx <= 1 and volume is not None and volume < 10:
+        return "交易不超过1笔且成交额不足10美元，缺乏真实市场活动"
+    if net_buy is not None and net_buy <= 1 and holders is not None and holders < 5:
+        return "Binance Web3净买入不超过1美元且持币人数不足5"
     return None
+
+
+def _homepage_activity_gate(row: dict[str, Any], age_hours: float | None, old_pump: bool = False) -> str | None:
+    """Require real market participation before any homepage/cross-source Telegram push."""
+    def number(*keys: str) -> float | None:
+        for key in keys:
+            raw = row.get(key)
+            if raw is None or isinstance(raw, bool):
+                continue
+            try:
+                value = float(raw)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if math.isfinite(value) and value >= 0:
+                return value
+        return None
+
+    liquidity = number("liquidity_usd", "liquidity", "liquidityUsd")
+    volume_24h = number("volume_24h_usd", "vol_24h_usd", "volume_24h", "volume24h")
+    volume_5m = number("volume_5m_usd", "vol_5m_usd", "volume5m", "volume_5m")
+    buyers_5m = number("buyers_5m", "unique_buyers_5m", "independent_buyers_5m", "buy_wallets_5m")
+    tx_24h = number("tx_count_24h", "transactions_24h", "txns_24h", "tx_count")
+    buys_24h = number("buys_24h", "tx_buys_24h", "buy_count_24h")
+    sells_24h = number("sells_24h", "tx_sells_24h", "sell_count_24h")
+    if tx_24h is None and buys_24h is not None and sells_24h is not None:
+        tx_24h = buys_24h + sells_24h
+    holders = number("holders", "holder_count", "holders_count", "holderCount")
+    if tx_24h is None:
+        return "24小时交易笔数未知，等待真实交易数据"
+    if tx_24h == 0:
+        return "24小时交易笔数为0，绝对死盘"
+    if holders is None:
+        return "持币人数未知，等待真实持币数据"
+    if holders < 5:
+        return "持币人数少于5，绝对死盘"
+    if liquidity is None or volume_24h is None:
+        return "流动性或24小时成交量缺失，等待行情补全"
+    if liquidity < 2000:
+        return "流动性低于2000美元，绝对死盘"
+
+    # New-launch push: pool younger than 30 minutes AND strong current
+    # 5-minute turnover AND more than 15 independent buyers.
+    if age_hours is not None and 0 <= age_hours < 0.5:
+        if volume_5m is None or buyers_5m is None:
+            return "5分钟成交额或独立买家数据缺失，暂缓推送"
+        if volume_5m < 10000 or buyers_5m <= 15:
+            return "未达到早期异动门槛（5分钟成交额≥10000美元且独立买家>15）"
+        return None
+
+    # Older second-wave alerts are a separate lane; homepage appearance alone
+    # is never enough. A verified top-10 board rank can substitute for turnover.
+    if age_hours is not None and age_hours > 12:
+        rank = number("ave_rank", "ave_trending_rank", "gmgn_rank", "gmgn_trending_rank", "trending_rank")
+        top10 = rank is not None and 1 <= rank <= 10
+        if (volume_5m is not None and volume_5m >= 20000) or top10 or old_pump:
+            return None
+        return "老币二波未达到5分钟成交额20000美元或专业榜单前十"
+    return "不在早期30分钟或老币二波推送窗口"
 
 
 def _homepage_security_fresh(row: dict[str, Any], now: datetime) -> bool:
@@ -1932,6 +1992,10 @@ def send_cross_source_candidate_alerts(
         if _homepage_dead_pool_reason(row):
             blocked_dead_pool += 1
             continue
+        activity_block = _homepage_activity_gate(row, age, old_pump=bool(old_pump.get("eligible")))
+        if activity_block:
+            blocked_dead_pool += 1
+            continue
         # Shared launch-safety gates apply before any candidate is queued or categorized.
         if launch_safety_hard_blockers(row):
             continue
@@ -1971,7 +2035,7 @@ def send_cross_source_candidate_alerts(
         ),
         reverse=True,
     )
-    batch = ranked[:max(1, min(int(limit), 20))]
+    batch = ranked[:max(1, min(int(limit), 3))]
     if not batch:
         return {"status": "no_new_candidates", "sent": 0, "eligible": 0, "blocked_dead_pool": blocked_dead_pool}
 
