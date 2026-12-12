@@ -2413,7 +2413,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "gecko_new_pools_by_chain": gecko_discovered_by_chain,
         "gecko_trending_pools_by_chain": gecko_trending_by_chain,
         "gecko_trending_scan_chains": list(gecko_trending_scan_chains),
-        "discovery_sources": ["Bags public launch feed", "Raydium LaunchLab newest mints + dedicated LetsBonk public index", "Solana on-chain listener: Pump.fun, Raydium LaunchLab, Meteora DBC (brand unconfirmed), Heaven", "Moonshot new-token view", "Pump.fun + Raydium LaunchLab + Meteora DBC (brand unconfirmed) + Heaven on-chain creation events", "Clanker deployed-token ledger (Base/Ethereum)", "Flap live launch stream", "Four.Meme TokenCreate on-chain events", "DexScreener latest token profiles", "GeckoTerminal new pools", "GeckoTerminal trending pools (public no-key ranking substitute)", "AVE (when configured)", "GMGN trending (requires optional key; skipped by default)"],
+        "discovery_sources": ["Bags public launch feed", "Raydium LaunchLab newest mints + dedicated LetsBonk public index", "Solana on-chain listener: Pump.fun, Raydium LaunchLab, Meteora DBC (brand unconfirmed), Heaven", "Moonshot new-token view", "Pump.fun + Raydium LaunchLab + Meteora DBC (brand unconfirmed) + Heaven on-chain creation events", "Clanker deployed-token ledger (Base/Ethereum)", "Flap live launch stream", "Four.Meme TokenCreate on-chain events", "DexScreener latest token profiles", "GeckoTerminal new pools", "GeckoTerminal trending pools (public no-key ranking substitute)", "AVE (when configured)", "GMGN trending (requires optional key; skipped by default)", "Binance Web3 Meme Rush (public new/finalizing/migrated launch boards)", "Binance Web3 5m Trending/Newest/Volume boards", "Binance Web3 5m Smart Money Inflow"],
         "launchpad_scanner_status": launchpad_scanner_status,
         "launchpad_discovered_by_source": launchpad_discovered_by_source,
         "launchpad_market_enrichment": launchpad_market_enrichment,
@@ -2820,7 +2820,7 @@ def main() -> int:
     report["homepage_gate"] = {
         "eligible_count": len(homepage_results),
         "blocked_non_homepage_count": len(report.get("results", [])) - len(homepage_results),
-        "allowed_sources": ["AVE homepage", "GMGN homepage", "CoinWings homepage (only when explicit provenance exists)"],
+        "allowed_sources": ["AVE homepage", "GMGN homepage", "Binance Web3 homepage", "CoinWings homepage (only when explicit provenance exists)"],
         "coinwings_integration_available": any(
             item.get("coinwings_homepage_listed") is True
             or item.get("coinwings_homepage") is True
