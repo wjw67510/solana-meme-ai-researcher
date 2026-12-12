@@ -18,6 +18,18 @@ WORKFLOWS = {
     ".github/workflows/genius-launch-stream.yml": ("data/genius_launch_events.json", "data: persist Genius.fun launch events"),
 }
 
+FAKE_GH = r"""#!/usr/bin/env python3
+import json
+import os
+import sys
+path = os.environ["FAKE_GIT_STATE"]
+with open(path, encoding="utf-8") as stream:
+    state = json.load(stream)
+state.setdefault("gh_calls", []).append(sys.argv[1:])
+with open(path, "w", encoding="utf-8") as stream:
+    json.dump(state, stream)
+"""
+
 FAKE_GIT = r"""#!/usr/bin/env python3
 import json
 import os
@@ -93,7 +105,7 @@ class UniqueKeyLoader(yaml.BaseLoader):
 
 
 class LaunchpadStatePersistenceWorkflowTests(unittest.TestCase):
-    def _run_helper(self, config):
+    def _run_helper(self, config, target_branch="feature/dispatch-check", state_path="data/events.json"):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             fake_bin = root / "bin"
@@ -104,20 +116,25 @@ class LaunchpadStatePersistenceWorkflowTests(unittest.TestCase):
             fake_git = fake_bin / "git"
             fake_git.write_text(FAKE_GIT, encoding="utf-8")
             fake_git.chmod(0o755)
+            fake_gh = fake_bin / "gh"
+            fake_gh.write_text(FAKE_GH, encoding="utf-8")
+            fake_gh.chmod(0o755)
             state_file = root / "fake-git-state.json"
             state_file.write_text(json.dumps(config), encoding="utf-8")
-            data_file = root / "data" / "events.json"
-            data_file.parent.mkdir()
+            data_file = root / state_path
+            data_file.parent.mkdir(parents=True, exist_ok=True)
             data_file.write_text("{}", encoding="utf-8")
             env = os.environ.copy()
             env["PATH"] = str(fake_bin) + os.pathsep + env.get("PATH", "")
             env["FAKE_GIT_STATE"] = str(state_file)
+            env["GITHUB_TOKEN"] = "test-token"
+            env["GITHUB_REPOSITORY"] = "owner/repo"
             result = subprocess.run(
-                ["bash", str(HELPER), "data/events.json", "test persist", "feature/dispatch-check"],
+                ["bash", str(HELPER), state_path, "test persist", target_branch],
                 cwd=root, env=env, capture_output=True, text=True, check=False,
             )
             final_state = json.loads(state_file.read_text(encoding="utf-8"))
-            return result, final_state["calls"]
+            return result, final_state["calls"], final_state.get("gh_calls", [])
 
     def test_all_four_scheduled_workflows_use_shared_helper(self):
         for relative_path, (state_file, message) in WORKFLOWS.items():
@@ -200,7 +217,7 @@ class LaunchpadStatePersistenceWorkflowTests(unittest.TestCase):
         self.assertIn("echo first", parsed["jobs"]["scan"]["steps"][0]["run"])
 
     def test_merge_base_checks_workflow_base_as_ancestor_of_remote_branch(self):
-        result, calls = self._run_helper({"run_base_sha": "base123", "remote_sha": "advanced456"})
+        result, calls, _ = self._run_helper({"run_base_sha": "base123", "remote_sha": "advanced456"})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(
             ["merge-base", "--is-ancestor", "base123", "refs/remotes/origin/feature/dispatch-check"],
@@ -208,13 +225,25 @@ class LaunchpadStatePersistenceWorkflowTests(unittest.TestCase):
         )
 
     def test_no_changes_exits_success_without_fetch_or_push(self):
-        result, calls = self._run_helper({"no_changes": True})
+        result, calls, gh_calls = self._run_helper({"no_changes": True})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(["diff", "--cached", "--quiet"], calls)
         self.assertFalse(any(call[0] in {"fetch", "rebase", "push"} for call in calls))
+        self.assertEqual(gh_calls, [])
+
+    def test_idle_solana_listener_dispatches_next_run_without_state_changes(self):
+        result, calls, gh_calls = self._run_helper(
+            {"no_changes": True},
+            target_branch="main",
+            state_path="data/solana_launch_events.json",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(any(call[0] in {"fetch", "rebase", "push"} for call in calls))
+        self.assertEqual(len(gh_calls), 1)
+        self.assertIn("event_type=solana_launch_continue", gh_calls[0])
 
     def test_transient_push_failure_retries_and_then_succeeds(self):
-        result, calls = self._run_helper({"push_failures": 1})
+        result, calls, _ = self._run_helper({"push_failures": 1})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(sum(call[0] == "push" for call in calls), 2)
         self.assertEqual([call[0] for call in calls if call[0] in {"add", "diff", "commit", "ls-remote", "fetch", "rev-parse", "rebase", "push"}], ["add", "diff", "commit", "rev-parse", "ls-remote", "fetch", "rev-parse", "rebase", "push", "ls-remote", "fetch", "rev-parse", "rebase", "push"])
@@ -223,7 +252,7 @@ class LaunchpadStatePersistenceWorkflowTests(unittest.TestCase):
         self.assertEqual(sum(call[:2] == ["rebase", "refs/remotes/origin/feature/dispatch-check"] for call in calls), 2)
 
     def test_rebase_failure_is_aborted_before_next_attempt(self):
-        result, calls = self._run_helper({"rebase_failures": 1})
+        result, calls, _ = self._run_helper({"rebase_failures": 1})
         self.assertEqual(result.returncode, 0, result.stderr)
         abort_index = calls.index(["rebase", "--abort"])
         after_abort = [call[0] for call in calls[abort_index + 1:]]
@@ -235,32 +264,32 @@ class LaunchpadStatePersistenceWorkflowTests(unittest.TestCase):
         self.assertIn(["push", "--force-with-lease=refs/heads/feature/dispatch-check:abc123", "origin", "HEAD:refs/heads/feature/dispatch-check"], calls)
 
     def test_missing_remote_branch_fails_without_recreating_it(self):
-        result, calls = self._run_helper({"branch_missing": True})
+        result, calls, _ = self._run_helper({"branch_missing": True})
         self.assertEqual(result.returncode, 1)
         self.assertFalse(any(call[0] in {"fetch", "push"} for call in calls))
 
     def test_transient_remote_branch_lookup_failure_retries(self):
-        result, calls = self._run_helper({"ls_remote_failures": 1})
+        result, calls, _ = self._run_helper({"ls_remote_failures": 1})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(sum(call[0] == "ls-remote" for call in calls), 2)
         self.assertEqual(sum(call[0] == "fetch" for call in calls), 1)
 
     def test_rewound_or_recreated_branch_refuses_stale_state_write(self):
-        result, calls = self._run_helper({"remote_not_descendant": True})
+        result, calls, _ = self._run_helper({"remote_not_descendant": True})
         self.assertEqual(result.returncode, 1)
         self.assertIn("no longer descends", result.stderr)
         self.assertTrue(any(call[0] == "merge-base" for call in calls))
         self.assertFalse(any(call[0] in {"rebase", "push"} for call in calls))
 
     def test_exact_branch_refs_and_lease_are_used(self):
-        result, calls = self._run_helper({})
+        result, calls, _ = self._run_helper({})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(["ls-remote", "--exit-code", "--heads", "origin", "refs/heads/feature/dispatch-check"], calls)
         self.assertIn(["fetch", "origin", "refs/heads/feature/dispatch-check:refs/remotes/origin/feature/dispatch-check"], calls)
         self.assertIn(["push", "--force-with-lease=refs/heads/feature/dispatch-check:abc123", "origin", "HEAD:refs/heads/feature/dispatch-check"], calls)
 
     def test_three_push_failures_return_nonzero(self):
-        result, calls = self._run_helper({"push_failures": 3})
+        result, calls, _ = self._run_helper({"push_failures": 3})
         self.assertEqual(result.returncode, 1)
         self.assertEqual(sum(call[0] == "push" for call in calls), 3)
         self.assertIn(["push", "--force-with-lease=refs/heads/feature/dispatch-check:abc123", "origin", "HEAD:refs/heads/feature/dispatch-check"], calls)
