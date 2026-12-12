@@ -183,7 +183,7 @@ class TelegramTests(unittest.TestCase):
         message = sender.call_args.args[2]
         self.assertIn("Binance Web3", message)
         self.assertIn("5m聪明钱净流入", message)
-        self.assertIn("$4,200", message)
+        self.assertIn("$4.2K", message)
         self.assertIn("参与钱包数：7", message)
         self.assertIn("本提醒不代表买入", message)
 
