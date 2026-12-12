@@ -23,13 +23,18 @@ fi
 
 git commit -m "$commit_message"
 run_base_sha="$(git rev-parse HEAD^)"
+local_state="$(mktemp)"
+base_state="$(mktemp)"
+remote_state="$(mktemp)"
+merged_state="$(mktemp)"
+cleanup() { rm -f "$local_state" "$base_state" "$remote_state" "$merged_state"; }
+trap cleanup EXIT
+cp -- "$state_file" "$local_state"
 
 for attempt in 1 2 3; do
   remote_ref="refs/heads/$target_branch"
   tracking_ref="refs/remotes/origin/$target_branch"
 
-  # Refuse to create a branch that no longer exists; use fully qualified
-  # branch refs so a same-named tag cannot redirect persistence.
   if git ls-remote --exit-code --heads origin "$remote_ref" >/dev/null; then
     :
   else
@@ -51,14 +56,37 @@ for attempt in 1 2 3; do
     echo "Remote branch no longer descends from the workflow checkout; refusing stale state write" >&2
     exit 1
   fi
-  if ! git rebase "$tracking_ref"; then
-    echo "Rebase failed on persistence attempt $attempt" >&2
+  if git rebase "$tracking_ref"; then
+    :
+  else
+    echo "State-file rebase conflict on persistence attempt $attempt; merging JSON state safely" >&2
     git rebase --abort || true
-    continue
+    if ! git show "$run_base_sha:$state_file" > "$base_state" 2>/dev/null; then
+      printf '{}\n' > "$base_state"
+    fi
+    if ! git show "$tracking_ref:$state_file" > "$remote_state" 2>/dev/null; then
+      printf '{}\n' > "$remote_state"
+    fi
+    if ! python .github/scripts/merge-json-state.py "$base_state" "$remote_state" "$local_state" "$merged_state"; then
+      echo "Unable to merge concurrent JSON workflow state" >&2
+      exit 1
+    fi
+    # Rebuild directly on the fetched remote head. The merge helper unions event
+    # and retry records and rolls conflicting cursors back to the common ancestor,
+    # so the next bounded replay is safe rather than silently skipping events.
+    git reset --hard "$tracking_ref"
+    mkdir -p "$(dirname "$state_file")"
+    cp -- "$merged_state" "$state_file"
+    git add -- "$state_file"
+    if git diff --cached --quiet; then
+      echo "Remote already contains all merged workflow state"
+      exit 0
+    fi
+    git commit -m "$commit_message (merge concurrent state)"
+    run_base_sha="$expected_remote_sha"
+    cp -- "$state_file" "$local_state"
   fi
 
-  # The lease prevents overwriting a branch that moved or was deleted
-  # after fetch, rather than silently recreating or clobbering it.
   if git push "--force-with-lease=$remote_ref:$expected_remote_sha" origin "HEAD:$remote_ref"; then
     echo "Workflow state persisted to $target_branch"
     if [[ "$target_branch" == "main" && -n "${GITHUB_TOKEN:-}" && -n "${GITHUB_REPOSITORY:-}" ]]; then
