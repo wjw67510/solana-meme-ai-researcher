@@ -9,6 +9,7 @@ on:
       - "data/snapshots.jsonl"
       - "data/golden_tracker.json"
       - "data/telegram_sent.json"
+      - "data/telegram_cross_source_candidates.json"
       - "data/growth_alert_state.json"
       - "data/golden_telegram_state.json"
       - "data/radar_activity_alert_state.json"
@@ -95,7 +96,7 @@ jobs:
               mkdir -p /tmp/recommendation-state
               gh run download "$previous_run" --name recommendation-state --dir /tmp/recommendation-state
               if git merge-base --is-ancestor "$previous_sha" "$GITHUB_SHA"; then
-                for name in recommendation_tracker.json recommendation_followup_alerts.json telegram_sent.json x_public_signal_alert_state.json x_public_launch_leads.json supply_scarcity_alert_state.json; do
+                for name in recommendation_tracker.json recommendation_followup_alerts.json telegram_sent.json telegram_cross_source_candidates.json x_public_signal_alert_state.json x_public_launch_leads.json supply_scarcity_alert_state.json; do
                   checkpoint_file="/tmp/recommendation-state/$name"
                   if [ -f "$checkpoint_file" ]; then
                     if git diff --quiet "$previous_sha" "$GITHUB_SHA" -- "data/$name"; then
@@ -190,6 +191,7 @@ jobs:
             data/recommendation_tracker.json
             data/recommendation_followup_alerts.json
             data/telegram_sent.json
+            data/telegram_cross_source_candidates.json
             data/x_public_signal_alert_state.json
             data/x_public_launch_leads.json
             data/supply_scarcity_alert_state.json
