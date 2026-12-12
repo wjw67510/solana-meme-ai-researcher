@@ -31,7 +31,8 @@ def _request(url: str, body: dict[str, Any], timeout: int = 12) -> Any:
             "Accept": "application/json",
             "Accept-Encoding": "identity",
             "Content-Type": "application/json",
-            "User-Agent": "solana-meme-ai-researcher/1.0",
+            "User-Agent": "binance-web3/1.4 (Skill)",
+            "source": "agent",
         },
         method="POST",
     )
