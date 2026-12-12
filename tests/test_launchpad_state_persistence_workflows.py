@@ -50,6 +50,10 @@ elif command == "merge-base":
         code = 1
 elif command == "diff":
     code = 0 if state.get("no_changes") else 1
+elif command == "show":
+    ref = args[1] if len(args) > 1 else ""
+    payload = state.get("base_json", {}) if ref.startswith("base123:") else state.get("remote_json", {})
+    print(json.dumps(payload))
 elif command == "fetch":
     if state.get("fetch_failures", 0) > 0:
         state["fetch_failures"] -= 1
