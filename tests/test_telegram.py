@@ -158,7 +158,7 @@ class TelegramTests(unittest.TestCase):
         self.assertIn("GM5", sender.call_args.args[2])
         self.assertIn("5m", sender.call_args.args[2])
         self.assertIn("18", sender.call_args.args[2])
-        self.assertIn("$12,000", sender.call_args.args[2])
+        self.assertIn("$12.0K", sender.call_args.args[2])
         self.assertIn("本提醒不代表买入", sender.call_args.args[2])
 
     def test_homepage_observation_sends_unknown_security_as_observation(self):
