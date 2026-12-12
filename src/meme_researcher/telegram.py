@@ -1785,6 +1785,8 @@ def send_cross_source_candidate_alerts(
         if age is None and not (ave_matched or ave_board_match or binance_board_match or multi_source):
             continue
         homepage_listed = bool(ave_board_match or binance_board_match or row.get("gmgn_trending") is True or row.get("coinwings_homepage_listed") is True or row.get("coinwings_homepage") is True or row.get("coinwings_homepage_boards"))
+        if age is not None and age > 12 and not homepage_listed:
+            continue
         if not (homepage_listed or multi_source or watch_grade):
             continue
         if row.get("gem_grade") == "STRONG_WATCH" and row.get("trade_action") == "可考虑买入":
@@ -1857,7 +1859,7 @@ def send_cross_source_candidate_alerts(
             + [str(x) for x in ((row.get("wallet_quality_gate") or {}).get("blockers") or []) if x]
         ))
         message = "\n".join([
-            ("🟡 首页上榜观察｜已超过12小时，不属于早期新发现" if row.get("_discovery_age_hours") is not None and row.get("_discovery_age_hours") > 12 else "🟡 首页哨兵观察｜发现即登记，非买入信号"),
+            ("🟡 首页上榜观察｜已超过12小时，不属于早期新发现" if row.get("_discovery_age_hours") is not None and row.get("_discovery_age_hours") > 12 else "🟡 早期候选推荐｜首页观察（非买入信号）"),
             f"提醒阶段：{row.get('_alert_stage_label', '首页观察')}",
             f"【{chain.upper()}】" + "$" + f"{escape(str(row.get('token_symbol') or '未知'))}｜{escape(str(row.get('token_name') or '未命名'))}",
             f"发现依据：{cross_status}",
