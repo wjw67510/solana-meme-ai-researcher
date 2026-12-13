@@ -2081,6 +2081,22 @@ def send_cross_source_candidate_alerts(
             blocker for blocker in launch_blockers
             if any(term in str(blocker) for term in ("狙击钱包", "捆绑地址", "GMGN Bundler占比", "Binance Web3 Bundler占比"))
         ]
+        # Preserve provider-specific count fields in the observation lane even
+        # when an upstream normalized object omitted the canonical alias.
+        for count_keys, label, threshold in (
+            (("sniper_count", "sniper_wallet_count", "sniper_wallets_count", "sniper_num", "ave_sniper_count", "gmgn_sniper_count", "binance_web3_sniper_count"), "狙击钱包", 2),
+            (("bundler_count", "bundler_wallet_count", "bundled_wallet_count", "bundle_count", "ave_bundler_count", "gmgn_bundler_count", "binance_web3_bundler_count"), "捆绑地址", 5),
+        ):
+            for count_key in count_keys:
+                try:
+                    count_value = float(row.get(count_key))
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                if math.isfinite(count_value) and count_value > threshold:
+                    detail = f"内盘硬拦截：检测到{int(count_value)}个{label}（上限{threshold}个）"
+                    if not any(label in str(blocker) for blocker in observation_risk_blockers):
+                        observation_risk_blockers.append(detail)
+                    break
         non_observation_blockers = [
             blocker for blocker in launch_blockers if blocker not in observation_risk_blockers
         ]
