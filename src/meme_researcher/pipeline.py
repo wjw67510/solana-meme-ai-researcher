@@ -1042,18 +1042,46 @@ def select_security_targets(
     for chain in ("solana", "bsc", "base", "ethereum"):
         newborn = []
         early = []
+        unknown_pool_age = []
         for item in results:
             if str(item.get("chain") or "").lower() != chain or not item.get("token_address"):
                 continue
             age = _optional_number(item.get("pool_age_hours"))
             if age is None:
                 token_age = _optional_number(item.get("token_age_hours"))
+                listing_age = _optional_number(item.get("ave_listing_age_hours"))
+                known_discovery_ages = [
+                    value for value in (token_age, listing_age)
+                    if value is not None and 0 <= value <= 12
+                ]
                 if (
                     item.get("launchpad_discovered") is True
                     and token_age is not None
                     and 0 <= token_age < (1 / 60)
                 ):
                     newborn.append(item)
+                    continue
+
+                # Professionally cross-surfaced tokens with a known <=12h
+                # token/listing age enter a separate security-only rotation.
+                # This does not infer pool age, establish a new pool, or unlock BUY.
+                sources = item.get("sources") if isinstance(item.get("sources"), list) else []
+                try:
+                    source_count = int(item.get("source_count")) if item.get("source_count") is not None else len(set(str(x) for x in sources if x))
+                except (TypeError, ValueError, OverflowError):
+                    source_count = len(set(str(x) for x in sources if x))
+                professionally_surfaced = (
+                    source_count >= 2
+                    or item.get("ave_market_crosscheck_status") == "matched_exact_token_pool"
+                    or bool(item.get("ave_source_topics") or item.get("ave_discovery_boards"))
+                    or bool(item.get("binance_web3_boards"))
+                    or item.get("binance_web3_trending") is True
+                    or item.get("gmgn_trending") is True
+                    or item.get("gecko_trending_pool") is True
+                    or item.get("coinwings_homepage_listed") is True
+                )
+                if known_discovery_ages and professionally_surfaced:
+                    unknown_pool_age.append(item)
                 continue
             if age < 0 or age > max_age:
                 continue
@@ -1081,13 +1109,33 @@ def select_security_targets(
             -_number(item.get("buyers_5m")),
             -_number(item.get("volume_24h_usd")),
         ))
+        unknown_pool_age.sort(key=lambda item: (
+            max(
+                value for value in (
+                    _optional_number(item.get("token_age_hours")),
+                    _optional_number(item.get("ave_listing_age_hours")),
+                ) if value is not None and 0 <= value <= 12
+            ),
+            -(
+                int(item.get("source_count") or 0)
+                if str(item.get("source_count") or "").strip().isdigit()
+                else len(set(str(x) for x in (item.get("sources") or []) if x))
+            ),
+            -_number(item.get("liquidity_usd")),
+            -_number(item.get("volume_5m_usd")),
+        ))
 
-        # One highest-priority newborn remains in the immediate lane; the rest
-        # rotate so a constant stream of new launches cannot starve other tokens.
+        # Keep newborns in the immediate lane, reserve up to two rotating
+        # checks for professionally surfaced tokens whose pool age is unknown,
+        # then use the remaining budget for verified young pools.
         picked_newborn = _rotate_security_tier(newborn, scan_slot)[:newborn_budget]
-        remaining = max(0, budget - len(picked_newborn))
+        unknown_budget = min(2, max(0, budget - newborn_budget))
+        picked_unknown = _rotate_security_tier(unknown_pool_age, scan_slot)[:unknown_budget]
+        remaining = max(0, budget - len(picked_newborn) - len(picked_unknown))
+        picked_early = _rotate_security_tier(early, scan_slot)[:remaining]
         selected.extend(picked_newborn)
-        selected.extend(_rotate_security_tier(early, scan_slot)[:remaining])
+        selected.extend(picked_early)
+        selected.extend(picked_unknown)
     return selected
 
 
