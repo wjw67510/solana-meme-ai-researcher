@@ -1148,7 +1148,8 @@ def select_security_targets(
         # checks for professionally surfaced tokens whose pool age is unknown,
         # then use the remaining budget for verified young pools.
         picked_newborn = _rotate_security_tier(newborn, scan_slot)[:newborn_budget]
-        unknown_budget = min(4, max(0, budget - newborn_budget))
+        early_reserve = 1 if early and budget > len(picked_newborn) else 0
+        unknown_budget = min(4, max(0, budget - len(picked_newborn) - early_reserve))
         picked_unknown = _rotate_security_tier(unknown_pool_age, scan_slot)[:unknown_budget]
         remaining = max(0, budget - len(picked_newborn) - len(picked_unknown))
         picked_early = _rotate_security_tier(early, scan_slot)[:remaining]
