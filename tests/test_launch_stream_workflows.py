@@ -29,7 +29,7 @@ class LaunchStreamWorkflowQueueTests(unittest.TestCase):
         for workflow, state_file in WORKFLOWS.items():
             with self.subTest(workflow=workflow):
                 content = (ROOT / workflow).read_text(encoding="utf-8")
-                self.assertRegex(content, r"(?m)^      - name: Persist .+\\n        if: always\\(\\)")
+                self.assertRegex(content, r"(?m)^      - name: Persist .+\n        if: always\(\)")
                 self.assertIn(".github/scripts/persist-launchpad-state.sh", content)
                 self.assertIn(state_file, content)
 
@@ -58,7 +58,7 @@ class LaunchStreamWorkflowQueueTests(unittest.TestCase):
         self.assertNotIn("paths-ignore:", workflow)
         self.assertIn('gh workflow run solana-launch-stream.yml --repo "$GITHUB_REPOSITORY" --ref main', workflow)
         self.assertNotIn("repository_dispatch", workflow)
-        self.assertIn("permissions:\\n  contents: read", workflow)
+        self.assertIn("permissions:\n  contents: read", workflow)
         self.assertIn("actions: write", workflow)
         ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
         self.assertNotIn("Bootstrap Solana listener after main code push", ci)
