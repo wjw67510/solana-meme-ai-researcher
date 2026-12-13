@@ -2152,54 +2152,39 @@ def send_cross_source_candidate_alerts(
             continue
         activity_block = _homepage_activity_gate(row, age, old_pump=bool(old_pump.get("eligible")))
         pending_key = f"pending:{chain}:{normalize_chain_address(chain, address)}"
-        activity_pending_reason = None
         if activity_block:
+            # Unknown activity/security inputs are deferred for enrichment, never
+            # promoted to Telegram merely because a token appeared on a homepage.
+            # Cross-source provenance improves discovery priority, not evidence quality.
             is_unknown = any(word in activity_block for word in ("未知", "缺失", "等待", "暂缓"))
-            # Do not silently lose a fresh, professionally surfaced candidate just
-            # because early-launch holder/volume fields have not populated yet.
-            # Unknown evidence is an OBSERVATION-only lane; known dead pools,
-            # low liquidity, critical audit flags and launch safety blockers still
-            # remain hard stops. Unknown age is deliberately not covered here.
-            surface_unknown_early = (
-                is_unknown
-                and age is not None
-                and 0 <= age <= 12
-                and (homepage_listed or ave_matched or multi_source)
-            )
-            if surface_unknown_early:
-                activity_pending_reason = activity_block
-                if pending_key in state:
-                    state.pop(pending_key, None)
-                    pending_changed = True
-            else:
-                blocked_dead_pool += 1
-                if is_unknown:
-                    prior_pending = state.get(pending_key) if isinstance(state.get(pending_key), dict) else {}
-                    if prior_pending.get("status") == "stale_unknown":
-                        stale_unknown_count += 1
-                        continue
-                    first_seen = prior_pending.get("first_seen_at")
-                    try:
-                        first_seen_dt = datetime.fromisoformat(str(first_seen).replace("Z", "+00:00"))
-                        if first_seen_dt.tzinfo is None:
-                            first_seen_dt = first_seen_dt.replace(tzinfo=timezone.utc)
-                    except (TypeError, ValueError, OverflowError):
-                        first_seen_dt = now
-                    attempts = int(prior_pending.get("attempts", 0) or 0) + 1
-                    timed_out = attempts >= 3 or (now - first_seen_dt.astimezone(timezone.utc)).total_seconds() >= 900
-                    state[pending_key] = {
-                        "status": "stale_unknown" if timed_out else "pending",
-                        "attempts": attempts,
-                        "first_seen_at": first_seen_dt.astimezone(timezone.utc).isoformat(),
-                        "last_seen_at": now.isoformat(),
-                        "reason": activity_block[:160],
-                    }
-                    pending_changed = True
-                    if timed_out:
-                        stale_unknown_count += 1
-                    else:
-                        pending_count += 1
-                continue
+            blocked_dead_pool += 1
+            if is_unknown:
+                prior_pending = state.get(pending_key) if isinstance(state.get(pending_key), dict) else {}
+                if prior_pending.get("status") == "stale_unknown":
+                    stale_unknown_count += 1
+                    continue
+                first_seen = prior_pending.get("first_seen_at")
+                try:
+                    first_seen_dt = datetime.fromisoformat(str(first_seen).replace("Z", "+00:00"))
+                    if first_seen_dt.tzinfo is None:
+                        first_seen_dt = first_seen_dt.replace(tzinfo=timezone.utc)
+                except (TypeError, ValueError, OverflowError):
+                    first_seen_dt = now
+                attempts = int(prior_pending.get("attempts", 0) or 0) + 1
+                timed_out = attempts >= 3 or (now - first_seen_dt.astimezone(timezone.utc)).total_seconds() >= 900
+                state[pending_key] = {
+                    "status": "stale_unknown" if timed_out else "pending",
+                    "attempts": attempts,
+                    "first_seen_at": first_seen_dt.astimezone(timezone.utc).isoformat(),
+                    "last_seen_at": now.isoformat(),
+                    "reason": activity_block[:160],
+                }
+                pending_changed = True
+                if timed_out:
+                    stale_unknown_count += 1
+                else:
+                    pending_count += 1
+            continue
         elif pending_key in state:
             state.pop(pending_key, None)
             pending_changed = True
@@ -2255,7 +2240,6 @@ def send_cross_source_candidate_alerts(
         if not pending_chat_ids:
             continue
         item = dict(row)
-        item["_activity_pending_reason"] = activity_pending_reason
         item["_alert_stage"] = stage
         item["_alert_stage_label"] = {"observed": "首页观察（数据未补全）", "market_enriched": "数据补全中（已有行情/流动性）", "security_verified": "安全数据完整（仍非自动买入）"}[stage]
         item["_homepage_listed"] = homepage_listed
