@@ -595,9 +595,9 @@ def summarize_contract_risk(data: dict[str, Any]) -> dict[str, Any]:
     except (TypeError, ValueError, OverflowError):
         pass
     try:
-        score_block_threshold = float(os.getenv("AVE_RISK_SCORE_BLOCK_THRESHOLD", "50"))
+        score_block_threshold = float(os.getenv("AVE_RISK_SCORE_BLOCK_THRESHOLD", "65"))
     except (TypeError, ValueError, OverflowError):
-        score_block_threshold = 70.0
+        score_block_threshold = 65.0
     if not 1 <= score_block_threshold <= 100:
         score_block_threshold = 70.0
     if risk_score_pct is not None and risk_score_pct >= score_block_threshold:
