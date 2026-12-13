@@ -357,9 +357,9 @@ class TelegramTests(unittest.TestCase):
         from meme_researcher.telegram import send_cross_source_candidate_alerts
         rows = [
             {"chain": "solana", "token_address": "MintA", "token_symbol": "A",
-             "binance_web3_boards": ["meme_rush_new"], "token_age_hours": 2, "volume_24h_usd": 120000, "holders": 800, "tx_count_24h": 100, "liquidity_usd": 12000, "volume_5m_usd": 6000},
+             "binance_web3_boards": ["meme_rush_new"], "token_age_hours": 2, "pool_age_hours": 2, "volume_24h_usd": 120000, "holders": 800, "tx_count_24h": 100, "liquidity_usd": 12000, "volume_5m_usd": 6000},
             {"chain": "solana", "token_address": "MintB", "token_symbol": "B",
-             "binance_web3_boards": ["volume_5m"], "token_age_hours": 2, "volume_24h_usd": 120000, "holders": 800, "tx_count_24h": 100, "liquidity_usd": 12000, "volume_5m_usd": 6000},
+             "binance_web3_boards": ["volume_5m"], "token_age_hours": 2, "pool_age_hours": 2, "volume_24h_usd": 120000, "holders": 800, "tx_count_24h": 100, "liquidity_usd": 12000, "volume_5m_usd": 6000},
         ]
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
             "TELEGRAM_BOT_TOKEN": "token", "TELEGRAM_CHAT_ID": "chat"
@@ -395,7 +395,7 @@ class TelegramTests(unittest.TestCase):
         row = {
             "chain": "solana", "token_address": "MintBinanceOnly",
             "token_symbol": "BNBTEST", "binance_web3_boards": ["meme_rush_new"],
-            "token_age_hours": 2, "volume_24h_usd": 120000, "holders": 800,
+            "token_age_hours": 2, "pool_age_hours": 2, "volume_24h_usd": 120000, "holders": 800,
             "tx_count_24h": 100, "liquidity_usd": 12000, "volume_5m_usd": 6000,
         }
         with tempfile.TemporaryDirectory() as folder:
@@ -2034,6 +2034,5 @@ class VerifiedPoolAgeAlertRegressionTests(unittest.TestCase):
             state = json.loads(state_path.read_text(encoding="utf-8"))
 
         self.assertEqual(result["sent"], 0)
-        self.assertEqual(result["pending"], 1)
-        self.assertTrue(any(key.startswith("pending:") for key in state))
+        self.assertEqual(result["eligible"], 0)
         sender.assert_not_called()
