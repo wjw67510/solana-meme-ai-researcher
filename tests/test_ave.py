@@ -252,13 +252,30 @@ class AveTests(unittest.TestCase):
         with patch.dict(os.environ, {"AVE_API_KEY":"test-key"}):
             with patch("meme_researcher.ave._request", side_effect=fake_request):
                 rows, errors = discover_market_tokens()
-        self.assertEqual(set(calls), {"hot", "meme", "new", "gainer"})
+        self.assertEqual(set(calls), {"hot", "meme", "new", "gainer", "solana", "bsc", "base", "eth"})
         self.assertEqual(len(rows), 2)
         self.assertEqual(rows[0]["ave_source_topics"], ["new", "gainer"])
         self.assertIsNone(rows[0]["pool_age_hours"])
         self.assertIsNotNone(rows[0]["ave_listing_age_hours"])
         self.assertEqual(errors, [])
 
+
+
+    def test_chain_specific_rank_board_uses_documented_chain_when_row_omits_it(self):
+        def fake_request(path, params=None):
+            if path == "/tokens/trending":
+                return []
+            if params and params.get("topic") == "solana":
+                return [{"token": "SolOnlyMint", "name": "Solana row", "symbol": "SOLR"}]
+            return []
+        with patch.dict(os.environ, {"AVE_API_KEY": "test-key"}):
+            with patch("meme_researcher.ave._request", side_effect=fake_request):
+                rows, errors = discover_market_tokens()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["chain"], "solana")
+        self.assertEqual(rows[0]["token_address"], "SolOnlyMint")
+        self.assertIn("solana", rows[0]["ave_source_topics"])
+        self.assertEqual(errors, [])
 
     def test_holder_concentration_skips_pool_and_burn_rows_before_selecting_top_ten(self):
         rows = [
