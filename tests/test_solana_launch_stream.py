@@ -570,3 +570,26 @@ class PumpFunGapTradeReplayTests(unittest.TestCase):
         self.assertEqual(result["programs"][PUMP_PROGRAM]["retry_errors"], 1)
         self.assertEqual(state["program_cursors"][PUMP_PROGRAM], "saved-cursor")
         self.assertEqual(state["gap_backfill"][PUMP_PROGRAM]["signatures"][0]["signature"], "newest")
+
+
+class SubscriptionCoverageTests(unittest.TestCase):
+    def test_missing_subscription_ack_is_reported_as_partial_or_unavailable(self):
+        from meme_researcher.solana_launch_stream import subscription_coverage
+        programs = (PUMP_PROGRAM, RAYDIUM_LAUNCHLAB_PROGRAM, METEORA_DBC_PROGRAM, HEAVEN_PROGRAM)
+
+        partial = subscription_coverage(programs, {PUMP_PROGRAM: 123})
+        self.assertEqual(partial["status"], "partial")
+        self.assertEqual(partial["confirmed"], 1)
+        self.assertEqual(partial["missing_programs"], list(programs[1:]))
+
+        unavailable = subscription_coverage(programs, {})
+        self.assertEqual(unavailable["status"], "unavailable")
+        self.assertEqual(unavailable["confirmed"], 0)
+
+    def test_all_program_subscription_acks_are_reported_complete(self):
+        from meme_researcher.solana_launch_stream import subscription_coverage
+        programs = (PUMP_PROGRAM, RAYDIUM_LAUNCHLAB_PROGRAM)
+        result = subscription_coverage(programs, {PUMP_PROGRAM: 1, RAYDIUM_LAUNCHLAB_PROGRAM: 2})
+        self.assertEqual(result, {
+            "expected": 2, "confirmed": 2, "missing_programs": [], "status": "complete"
+        })
