@@ -2135,10 +2135,10 @@ def send_cross_source_candidate_alerts(
         if _homepage_dead_pool_reason(row):
             blocked_dead_pool += 1
             continue
+        pending_key = f"pending:{chain}:{normalize_chain_address(chain, address)}"
         market_block = _homepage_verified_market_reason(row)
         if market_block:
             blocked_dead_pool += 1
-            pending_key = f"pending:{chain}:{normalize_chain_address(chain, address)}"
             prior_pending = state.get(pending_key) if isinstance(state.get(pending_key), dict) else {}
             state[pending_key] = {
                 "status": "pending_market_data",
