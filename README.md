@@ -249,3 +249,11 @@ Attribution must include a source URL and confidence level where possible. Never
 - Exact chain + token + pool identity is used when merging results. Trending-rank presence adds discovery context only; it never bypasses contract/security, liquidity, sellability or wallet-flow checks and never independently triggers a Telegram recommendation.
 - GMGN's official agent API currently requires its own account/API credential, so the scanner skips it when no key is configured. CoinWings' public site describes in-app AI signals and discovery but does not publish a verifiable anonymous data API; the project does not scrape private app endpoints or claim to mirror CoinWings. Public trending pools and on-chain wallet/trade evidence provide a transparent substitute.
 - No user action, API-key entry, paid proxy, paid actor or account login is required for the GeckoTerminal trending feed. Provider rate limits and availability still apply.
+
+
+## REA 逆向分析协作（可选研究工具）
+
+- REA 不是行情源，也不作为生产扫描运行时依赖；它用于对公开网页、已保存 HAR、浏览器观察证据和 JavaScript 资源做离线/被动分析，帮助验证 AVE、GMGN、Binance Web3 等公开榜单的数据入口与字段。
+- 研究流程、证据要求、免费接口准入条件和生产适配器验收标准见 [docs/REA_REVERSE_ENGINEERING_WORKFLOW.md](docs/REA_REVERSE_ENGINEERING_WORKFLOW.md)。
+- 只有经过可重复验证、允许公开访问且不要求绕过登录/付费/访问控制的接口，才可转成生产数据适配器。REA 的静态发现结果不能证明接口实际执行、持续可用或字段语义正确。
+- 不将 REA 整个仓库复制进本项目，不在 GitHub Actions 中启动用户浏览器，也不把 HAR、Cookie、Authorization、API Key 或钱包私密信息提交到仓库。
