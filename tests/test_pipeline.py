@@ -389,7 +389,7 @@ class PipelineTests(unittest.TestCase):
             {"chain": "solana", "token_address": "STALE", "pool_age_hours": None,
              "token_age_hours": 13.0, "sources": ["AVE", "Binance Web3"]},
         ]
-        selected = select_security_targets(rows, per_chain_limit=3, newborn_limit=1, scan_slot=0)
+        selected = select_security_targets(rows, per_chain_limit=4, newborn_limit=1, scan_slot=0)
         audit = build_security_rotation_audit(rows, selected)
         solana = audit["by_chain"]["solana"]
         self.assertEqual(solana["unknown_pool_age_eligible_count"], 2)
