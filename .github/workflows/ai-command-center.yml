@@ -7,6 +7,13 @@ on:
         description: "Describe the outcome you want"
         required: true
         type: string
+      mode:
+        description: "Choose tests or the free local AI coding agent"
+        required: true
+        type: choice
+        options:
+          - tests
+          - ai-agent
 
 permissions:
   contents: read
@@ -15,5 +22,5 @@ jobs:
   execute:
     uses: wjw67510/ai-command-center/.github/workflows/project-executor.yml@main
     with:
-      mode: tests
+      mode: ${{ inputs.mode }}
       task_goal: ${{ inputs.task_goal }}
