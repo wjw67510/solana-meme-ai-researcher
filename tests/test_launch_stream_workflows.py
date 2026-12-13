@@ -64,8 +64,9 @@ class LaunchStreamWorkflowQueueTests(unittest.TestCase):
         script = (ROOT / ".github/scripts/persist-launchpad-state.sh").read_text(encoding="utf-8")
         self.assertIn('if [[ "$target_branch" == "main"', script)
         push_index = script.index('if git push "--force-with-lease=')
-        dispatch_index = script.index("dispatch_solana_continuation", script.index("Workflow state persisted"))
+        dispatch_index = script.index("event_type=meme_research_signal", script.index("Workflow state persisted"))
         self.assertGreater(dispatch_index, push_index)
+        self.assertNotIn("dispatch_solana_continuation", script)
         for module in (
             "flap_stream.py", "solana_launch_stream.py", "fourmeme_launch_stream.py",
             "genius_launch_stream.py", "zora_launch_stream.py",
