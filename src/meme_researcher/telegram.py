@@ -2343,7 +2343,7 @@ def send_cross_source_candidate_alerts(
             *([escape(binance_smart_money_line)] if binance_smart_money_line else []),
             *([binance_wallet_line] if binance_wallet_line else []),
             f"🏷️ 上榜：{escape(boards)}",
-            f"🛡️ 风险：{escape('；'.join(short_risks[:2]))}",
+            f"🛡️ 风险：{escape('；'.join(short_risks[:2] + [str(x) for x in (row.get('_observation_risk_blockers') or []) if str(x) not in short_risks]))}",
             f"🔗 合约：<code>{escape(address)}</code>",
             f'📈 <a href="{escape(chart, quote=True)}">查看K线</a>｜<a href="{escape(explorer, quote=True)}">链上浏览器</a>',
             disclaimer,
