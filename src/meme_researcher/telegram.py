@@ -2042,11 +2042,10 @@ def send_cross_source_candidate_alerts(
         # Old token/listing evidence remains a conservative veto. For a token
         # not known to be old, missing pool age stays UNKNOWN and is never
         # promoted to an early_burst lane using token_age_hours alone.
-        age = (
-            oldest_known_age
-            if oldest_known_age is not None and oldest_known_age > 12
-            else verified_pool_age
-        )
+        # Use token/listing age only for the 12-hour freshness window.
+        # Keep verified pool age separate: missing pool age may be surfaced as
+        # an observation, but must never be labelled as a newly-created pool.
+        age = oldest_known_age if oldest_known_age is not None else verified_pool_age
         # Homepage observation is not a new-token recommendation: retain older
         # listings as clearly labelled context instead of silently dropping them.
         sources = row.get("sources") if isinstance(row.get("sources"), list) else []
@@ -2165,7 +2164,10 @@ def send_cross_source_candidate_alerts(
             # Discovery is retained by upstream scans, but unknown age cannot
             # be classified into a Telegram launch/observation/second-wave lane.
             continue
-        lane = "second_wave" if age > 12 else ("early_burst" if age < 0.5 else "early_observation")
+        lane = "second_wave" if age > 12 else (
+            "early_burst" if verified_pool_age is not None and verified_pool_age < 0.5
+            else "early_observation"
+        )
         key = f"{base_key}:{lane}"
         stage = "security_verified" if _homepage_security_fresh(row, now) else ("market_enriched" if rank_number(row.get("price_usd")) > 0 and rank_number(row.get("liquidity_usd")) > 0 else "observed")
         stage_rank = {"observed": 1, "market_enriched": 2, "security_verified": 3}
@@ -2186,6 +2188,7 @@ def send_cross_source_candidate_alerts(
         item["_alert_stage_label"] = {"observed": "首页观察（数据未补全）", "market_enriched": "数据补全中（已有行情/流动性）", "security_verified": "安全数据完整（仍非自动买入）"}[stage]
         item["_homepage_listed"] = homepage_listed
         item["_discovery_age_hours"] = age
+        item["_verified_pool_age_hours"] = verified_pool_age
         item["_discovery_age_label"] = f"{age * 60:.1f} 分钟" if age is not None else "未知（平台/交叉候选，不能当作新池）"
         item["_multi_source_candidate"] = multi_source
         item["_ave_exact_match"] = ave_matched
@@ -2415,6 +2418,12 @@ def send_cross_source_candidate_alerts(
         age_text = age_label(discovery_age_value)
         if discovery_age_value is not None and discovery_age_value > 12:
             age_text += "（老盘异动，不属于新币）"
+        verified_pool_age = row.get("_verified_pool_age_hours")
+        try:
+            verified_pool_age_value = float(verified_pool_age) if verified_pool_age is not None else None
+        except (TypeError, ValueError, OverflowError):
+            verified_pool_age_value = None
+        pool_age_text = age_label(verified_pool_age_value) if verified_pool_age_value is not None else "未知（尚未核实）"
         stage_label = str(row.get("_alert_stage_label") or "观察（数据待补全）")
         earliest_age = age_text if discovery_age_value is not None else "未知"
         disclaimer = (
@@ -2428,11 +2437,12 @@ def send_cross_source_candidate_alerts(
             f"<b>{escape(headline)}｜${escape(display_symbol)} ({escape(display_name)})</b>",
             "━━━━━━━━━━━━━━",
             f"📌 状态：{escape(stage_label)}",
-            f"🔎 观察线索：{escape(cross_status)}｜最早可确认年龄：{escape(earliest_age)}",
+            f"🔎 观察线索：{escape(cross_status)}｜代币/上架年龄：{escape(earliest_age)}",
             f"💰 价格：{_price(row.get('price_usd'))}｜市值：{_money(row.get('market_cap_usd'))}",
             f"💧 流动性：{_money(row.get('liquidity_usd'))}",
             f"📊 成交：24h {_money(row.get('volume_24h_usd'))}｜5m {_money(row.get('volume_5m_usd') if row.get('volume_5m_usd') is not None else row.get('gmgn_volume_5m'))}｜24h {_display_count(tx_count, '笔数未知')}笔",
-            f"⏳ 池龄：{escape(age_text)}",
+            f"⏳ 真实池龄：{escape(pool_age_text)}",
+            f"⏳ 代币/上架时间：{escape(age_text)}",
             f"👥 持币人数：{escape(_display_count(holders))}｜GMGN 5m独立买家：{escape(_display_count(row.get('buyers_5m') if row.get('buyers_5m') is not None else row.get('gmgn_buyers_5m')))}",
             *([escape(binance_smart_money_line)] if binance_smart_money_line else []),
             *([binance_wallet_line] if binance_wallet_line else []),
