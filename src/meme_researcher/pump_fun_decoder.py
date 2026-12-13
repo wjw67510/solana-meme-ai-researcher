@@ -12,10 +12,6 @@ import hashlib
 import struct
 from typing import Any
 
-try:
-    import base58
-except ImportError:  # pragma: no cover - dependency is declared by project runtime
-    base58 = None
 
 PUMP_FUN_PROGRAM_ID = "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P"
 TRADE_EVENT_DISCRIMINATOR = bytes((0xBD, 0xDB, 0x7F, 0xD3, 0x4E, 0xE6, 0x61, 0xEE))
@@ -25,9 +21,15 @@ MAX_EVENT_BYTES = 64 * 1024
 
 
 def _b58(data: bytes) -> str:
-    if base58 is None:
-        raise RuntimeError("base58 package is required to decode Pump.fun events")
-    return base58.b58encode(data).decode("ascii")
+    """Encode a Solana public key using the Bitcoin/Solana base58 alphabet."""
+    alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+    zeroes = len(data) - len(data.lstrip(b"\\x00"))
+    number = int.from_bytes(data, "big")
+    encoded = ""
+    while number:
+        number, remainder = divmod(number, 58)
+        encoded = alphabet[remainder] + encoded
+    return "1" * zeroes + (encoded or ("" if zeroes else "1"))
 
 
 def _decode_payload(value: str) -> bytes | None:
