@@ -1017,6 +1017,90 @@ def _rotate_security_tier(rows: list[dict[str, Any]], scan_slot: int) -> list[di
     return anchor + tail[offset:] + tail[:offset]
 
 
+def _dedupe_security_candidates(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Collapse sibling pools to one contract-level security check per chain/token.
+
+    Keep the best time-qualified market row, while retaining independent source
+    provenance from sibling rows. Pool-specific market metrics are never mixed.
+    """
+    chosen: dict[tuple[str, str], dict[str, Any]] = {}
+
+    def rank(row: dict[str, Any]) -> tuple[float, ...]:
+        pool_age = _optional_number(row.get("pool_age_hours"))
+        if pool_age is not None and 0 <= pool_age <= 12:
+            age_tier, age_value = 0.0, pool_age
+        elif pool_age is None:
+            ages = [
+                value for value in (
+                    _optional_number(row.get("token_age_hours")),
+                    _optional_number(row.get("ave_listing_age_hours")),
+                )
+                if value is not None and 0 <= value <= 12
+            ]
+            age_tier, age_value = 1.0, min(ages) if ages else float("inf")
+        else:
+            age_tier, age_value = 2.0, pool_age
+        sources = row.get("sources") if isinstance(row.get("sources"), list) else []
+        source_count = len({str(value).strip().lower() for value in sources if str(value).strip()})
+        return (
+            age_tier, age_value, -float(source_count),
+            -_number(row.get("liquidity_usd")),
+            -_number(row.get("volume_5m_usd")),
+        )
+
+    list_fields = (
+        "sources", "ave_source_topics", "ave_discovery_boards",
+        "binance_web3_boards", "coinwings_homepage_boards",
+    )
+    bool_fields = (
+        "gmgn_trending", "binance_web3_trending", "coinwings_homepage_listed",
+        "coinwings_homepage", "gecko_trending_pool", "launchpad_discovered",
+    )
+    for raw in results:
+        if not isinstance(raw, dict):
+            continue
+        chain, address = token_identity(raw.get("chain"), raw.get("token_address"))
+        if not chain or not address:
+            continue
+        key = (chain, address)
+        candidate = dict(raw)
+        current = chosen.get(key)
+        if current is None:
+            chosen[key] = candidate
+            continue
+
+        preferred, secondary = (
+            (candidate, current) if rank(candidate) < rank(current)
+            else (current, candidate)
+        )
+        merged = dict(preferred)
+        for field in list_fields:
+            values: list[Any] = []
+            for source_row in (current, candidate):
+                raw_values = source_row.get(field)
+                if isinstance(raw_values, (list, tuple, set)):
+                    for value in raw_values:
+                        if value not in values:
+                            values.append(value)
+                elif isinstance(raw_values, str) and raw_values and raw_values not in values:
+                    values.append(raw_values)
+            if values:
+                merged[field] = values
+        for field in bool_fields:
+            merged[field] = bool(current.get(field) is True or candidate.get(field) is True)
+        try:
+            old_count = int(current.get("source_count") or 0)
+        except (TypeError, ValueError, OverflowError):
+            old_count = 0
+        try:
+            new_count = int(candidate.get("source_count") or 0)
+        except (TypeError, ValueError, OverflowError):
+            new_count = 0
+        merged["source_count"] = max(old_count, new_count, len(merged.get("sources") or []))
+        chosen[key] = merged
+    return list(chosen.values())
+
+
 def select_security_targets(
     results: list[dict[str, Any]],
     per_chain_limit: int = 5,
@@ -1039,11 +1123,12 @@ def select_security_targets(
     if max_age is None or max_age < 0:
         raise ValueError("max_pool_age_hours must be a finite non-negative number")
     newborn_budget = min(budget, max(0, int(newborn_limit)))
+    security_candidates = _dedupe_security_candidates(results)
     for chain in ("solana", "bsc", "base", "ethereum"):
         newborn = []
         early = []
         unknown_pool_age = []
-        for item in results:
+        for item in security_candidates:
             if str(item.get("chain") or "").lower() != chain or not item.get("token_address"):
                 continue
             age = _optional_number(item.get("pool_age_hours"))
@@ -1144,12 +1229,12 @@ def select_security_targets(
             -_number(item.get("volume_5m_usd")),
         ))
 
-        # Keep newborns in the immediate lane, reserve up to four rotating
-        # checks for professionally surfaced tokens whose pool age is unknown,
-        # then use the remaining budget for verified young pools.
+        # Keep newborns in the immediate lane, reserve one verified-young-pool
+        # slot when available, and devote up to six rotating checks to professional
+        # candidates with unknown pool age. Unknown age remains unknown and never BUY-eligible.
         picked_newborn = _rotate_security_tier(newborn, scan_slot)[:newborn_budget]
         early_reserve = 1 if early and budget > newborn_budget else 0
-        unknown_budget = min(4, max(0, budget - newborn_budget - early_reserve))
+        unknown_budget = min(6, max(0, budget - newborn_budget - early_reserve))
         picked_unknown = _rotate_security_tier(unknown_pool_age, scan_slot)[:unknown_budget]
         remaining = max(0, budget - len(picked_newborn) - len(picked_unknown))
         picked_early = _rotate_security_tier(early, scan_slot)[:remaining]
@@ -1203,7 +1288,7 @@ def build_security_rotation_audit(
     by_chain: dict[str, Any] = {}
     for chain in ("solana", "bsc", "base", "ethereum"):
         eligible = [
-            row for row in results
+            row for row in _dedupe_security_candidates(results)
             if str(row.get("chain") or "").lower() == chain
             and _unknown_pool_age_security_eligible(row)
         ]
