@@ -1840,7 +1840,7 @@ class XPublicSignalAlertTests(unittest.TestCase):
 
 
 class EarlyAnomalyObservationTests(unittest.TestCase):
-    def test_briefed_like_early_burst_with_unknown_lp_is_alerted_as_data_pending_not_rejected(self):
+    def test_briefed_like_early_burst_with_unknown_liquidity_is_deferred_not_pushed(self):
         from meme_researcher.telegram import send_cross_source_candidate_alerts
         row = {
             "chain": "solana",
@@ -1866,13 +1866,9 @@ class EarlyAnomalyObservationTests(unittest.TestCase):
             "TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"
         }), patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as sender:
             result = send_cross_source_candidate_alerts([row], Path(folder) / "state.json")
-        self.assertEqual(result["status"], "sent")
-        self.assertEqual(result["sent"], 1)
-        message = sender.call_args.args[2]
-        self.assertIn("BRIEFED", message)
-        self.assertIn("LP锁仓未知", message)
-        self.assertIn("禁止视为买入", message)
-        sender.assert_called_once()
+        self.assertEqual(result["sent"], 0)
+        self.assertEqual(result["eligible"], 0)
+        sender.assert_not_called()
 
 
 class CrossSourceActivityLaneRegressionTests(unittest.TestCase):
@@ -2033,13 +2029,9 @@ class VerifiedPoolAgeAlertRegressionTests(unittest.TestCase):
             result = send_cross_source_candidate_alerts([row], state_path)
             state = json.loads(state_path.read_text(encoding="utf-8"))
 
-        self.assertEqual(result["sent"], 1)
-        self.assertEqual(result["eligible"], 1)
-        self.assertEqual(sender.call_count, 1)
-        message = sender.call_args.args[2]
-        self.assertIn("真实池龄：未知（尚未核实）", message)
-        self.assertIn("代币/上架时间：", message)
-        self.assertNotIn("池龄：0.6分钟", message)
+        self.assertEqual(result["sent"], 0)
+        self.assertEqual(result["eligible"], 0)
+        sender.assert_not_called()
 
 class TelegramMultiDestinationDeliveryTests(unittest.TestCase):
     def test_each_channel_has_independent_delivery_and_retry_state(self):
