@@ -208,7 +208,7 @@ def _critical_security_blockers(x: dict[str, Any]) -> list[str]:
     if _truthy(x.get("rugcheck_metadata_mutable")):
         blockers.append("安全硬拦截：Solana Metadata 仍可修改")
 
-    # AVE's normalized score is a hard stop at 50/100. Accept either the
+    # AVE's normalized score is a hard stop at 70/100. Accept either the
     # normalized percent field or a raw 0..1 / 0..100 score, without defaulting
     # missing data to zero.
     score = _finite_number(x.get("ave_risk_score_pct"))
@@ -216,8 +216,8 @@ def _critical_security_blockers(x: dict[str, Any]) -> list[str]:
         raw_score = _finite_number(x.get("ave_risk_score"))
         if raw_score is not None:
             score = raw_score * 100 if 0 <= raw_score <= 1 else raw_score
-    if score is not None and score >= 50:
-        blockers.append(f"安全硬拦截：AVE风险评分达到{score:.1f}/100（硬阈值50）")
+    if score is not None and score >= 70:
+        blockers.append(f"安全硬拦截：AVE风险评分达到{score:.1f}/100（硬阈值70）")
     # Provider summaries are human-readable; match only explicit danger labels,
     # not generic warnings such as low liquidity or incomplete LP-lock coverage.
     danger_terms = (
