@@ -374,6 +374,36 @@ class PipelineTests(unittest.TestCase):
             if row["token_address"].startswith("UNKNOWN_POOL_")
         ))
 
+    def test_security_rotation_prioritizes_professional_cross_source_candidates_over_single_board(self):
+        from meme_researcher.pipeline import select_security_targets
+        rows = [
+            {"chain": "solana", "token_address": "FRESH_BINANCE_ONLY",
+             "pool_age_hours": None, "token_age_hours": 0.01,
+             "sources": ["Binance Web3"], "source_count": 1,
+             "binance_web3_boards": ["meme_rush_new"]},
+            {"chain": "solana", "token_address": "AVE_BINANCE_CROSSMATCH",
+             "pool_age_hours": None, "ave_listing_age_hours": 1.69,
+             "sources": ["AVE", "Binance Web3"], "source_count": 2,
+             "ave_source_topics": ["trending:solana"],
+             "binance_web3_boards": ["meme_rush_new"]},
+            {"chain": "solana", "token_address": "SECOND_CROSSMATCH",
+             "pool_age_hours": None, "ave_listing_age_hours": 2.04,
+             "sources": ["AVE", "Binance Web3"], "source_count": 2,
+             "ave_source_topics": ["trending:solana"],
+             "binance_web3_boards": ["meme_rush_new"]},
+        ]
+        selected = select_security_targets(
+            rows, per_chain_limit=3, newborn_limit=1, scan_slot=0,
+        )
+        selected_ids = {row["token_address"] for row in selected}
+        self.assertIn("AVE_BINANCE_CROSSMATCH", selected_ids)
+        self.assertIn("SECOND_CROSSMATCH", selected_ids)
+        self.assertNotIn("FRESH_BINANCE_ONLY", selected_ids)
+        self.assertIsNone(next(
+            row["pool_age_hours"] for row in selected
+            if row["token_address"] == "AVE_BINANCE_CROSSMATCH"
+        ))
+
     def test_verified_launch_event_is_security_checked_before_pool_is_indexed(self):
         from meme_researcher.pipeline import select_security_targets
         rows = [
