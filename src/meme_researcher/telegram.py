@@ -37,6 +37,38 @@ def _atomic_write_json(path: Path, value: dict[str, Any]) -> None:
             pass
         raise
 
+def _grice_evidence_lines(item: dict[str, Any] | None = None) -> list[str]:
+    """Render concise evidence discipline and optional decoded Pump.fun observations."""
+    lines = [
+        "证据纪律：事实只依据已取得的数据；缺失标未知；推断须标明；观察不等于买入信号。",
+    ]
+    activity = item.get("pump_fun_activity") if isinstance(item, dict) else None
+    if not isinstance(activity, dict):
+        return lines
+    status = str(activity.get("status") or "unknown")
+    status_label = {"alert": "观察到大额买入行为", "observed": "已观察到交易", "unknown": "数据未知", "not_observed": "当前未观察到匹配交易"}.get(status, "状态未知")
+    def metric(key: str, suffix: str = "") -> str:
+        value = activity.get(key)
+        if isinstance(value, bool) or value is None:
+            return "未知"
+        try:
+            number = float(value)
+            if not math.isfinite(number):
+                return "未知"
+            return f"{number:,.6g}{suffix}"
+        except (TypeError, ValueError, OverflowError):
+            return "未知"
+    lines.append(
+        "Pump.fun资金观察（非买入信号）："
+        f"{status_label}；窗口={metric('rolling_window_seconds', '秒')}；"
+        f"买入={metric('rolling_buy_sol', ' SOL')}；卖出={metric('rolling_sell_sol', ' SOL')}；"
+        f"净流入CVD={metric('rolling_cvd_sol', ' SOL')}；"
+        f"独立买家={metric('rolling_independent_buyers')}；事件数={metric('event_count')}。"
+    )
+    lines.append("Pump.fun覆盖范围：" + str(activity.get("coverage") or "未知；未证明完整覆盖"))
+    return lines
+
+
 def _message(report: dict[str, Any], candidates: list[dict[str, Any]]) -> str:
     lines = [
         "🔎 Solana + BNB 新币观察提醒",
@@ -61,6 +93,7 @@ def _message(report: dict[str, Any], candidates: list[dict[str, Any]]) -> str:
             f"推广标记：Boost={item.get('dexscreener_boosted', False)}；社区接管={item.get('community_takeover', False)}",
             f"周榜观察钱包重合：{item.get('smart_wallet_overlap_count', 0)} 个；钱包：{', '.join(item.get('smart_wallets') or []) or '暂无匹配'}",
             f"风险：{'；'.join(item.get('objections') or item.get('risk_flags') or []) or '仍需独立核查'}",
+            *_grice_evidence_lines(item),
             "",
         ])
     lines.append("说明：只有全部严格门槛通过才显示“可考虑买入”；其余一律“不买”。这不是收益保证；社区链接不等于真实活跃。")
@@ -429,6 +462,7 @@ def send_candidate_alerts(
             f"真实池龄：{item.get('pool_age_hours', '未知')} 小时",
             f"流动性：{_money(item.get('liquidity_usd'))}｜24h成交量：{_money(item.get('volume_24h_usd'))}",
             f"短线买盘：{signal.get('window', '暂无')}｜买入/卖出：{signal.get('buys', '未知')}/{signal.get('sells', '未知')}",
+            *_grice_evidence_lines(item),
             f"独立买家/卖家：{signal.get('buyers', '未知')}/{signal.get('sellers', '未知')}｜买入占比：{signal.get('buy_pressure_pct', '未知')}%",
             f"5分钟/15分钟成交额：{_money(item.get('volume_5m_usd'))}/{_money(item.get('volume_15m_usd'))}｜5m占15m：{item.get('volume_acceleration_ratio', '未知')}",
             f"发行量：总量={item.get('ave_total_supply', '未知')}｜流通量={item.get('ave_circulating_supply', '未知')}｜流通比例={item.get('ave_circulating_supply_pct', '未知')}%｜小数位={item.get('ave_supply_decimals', '未知')}",
@@ -659,6 +693,7 @@ def send_recommendation_followup_alerts(
                 f"本轮安全数据：{row.get('security_review_status') or ('已更新' if row.get('security_review_checked_this_run') else '未取得新复核')}",
                 f"安全变化：{'；'.join(reasons) or '无新增安全变化'}",
                 "说明：安全变化提醒表示数据/风险信号发生变化；历史资料缺失时列出的风险仅代表本轮观察，不等于确认本轮新出现。数据缺失不会视为安全。",
+                "证据纪律：只陈述已观察事实；缺失信息标未知；不把相关性说成因果；不把风险观察说成已确认跑路。",
             ]
         chunks = _chunk_risks(risks)
         if not chunks:
@@ -719,6 +754,7 @@ def send_recommendation_followup_alerts(
             f"合约：{row.get('token_address')}",
             f"交易池：{row.get('pool_address') or row.get('pair_address') or '历史记录未保存'}",
             "说明：流动性快速下降可能导致无法退出；这不是买入建议。",
+            "证据纪律：仅报告观测到的区间变化；未取得储备/交易证据时不推断具体撤池原因。",
         ]
         return _split_telegram_message("\n".join(lines))
 

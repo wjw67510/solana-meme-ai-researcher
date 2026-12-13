@@ -3,6 +3,14 @@ from __future__ import annotations
 from typing import Any
 
 
+GRICE_COMMUNICATION_POLICY = {
+    "quality": "只陈述可追溯到输入字段的事实；未知不补全，不把缺失当作安全。",
+    "quantity": "给出足以判断的关键数据与风险，不堆砌重复信息，也不隐去重要限制。",
+    "relevance": "只保留与候选早期交易、流动性、合约安全、钱包行为和数据覆盖有关的信息。",
+    "manner": "结论简洁明确，区分已核实、观察、推断、未知和未覆盖。",
+}
+
+
 ROLE_NAMES = (
     "总指挥与证据协调员",
     "链上与市场数据研究员",
@@ -143,6 +151,8 @@ def run_team_review(
         "wallet_monitor_status": wallet_watch.get("status", "unknown"),
         "historical_sample_count": int(historical_review.get("sample_count") or 0),
         "candidate_reviews": reviews,
+        "communication_policy": dict(GRICE_COMMUNICATION_POLICY),
+        "communication_policy_name": "Grice cooperative principle",
         "team_conclusion": (
             "九个本地研究岗位均已执行；只有通过真实池龄、流动性、成交活跃、短线独立买家、"
             "多源交叉及成功合约风险检查的候选才进入严格重点观察。缺失数据不补零、不推断为安全。"

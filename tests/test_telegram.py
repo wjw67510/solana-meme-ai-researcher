@@ -52,6 +52,30 @@ class TelegramTests(unittest.TestCase):
         self.assertIn("社区活跃度尚未核验", message)
         self.assertIn("https://github.com/example/project", message)
 
+    def test_grice_evidence_lines_distinguish_unknown_from_observed_pump_activity(self):
+        from meme_researcher.telegram import _grice_evidence_lines
+        unknown = "\\n".join(_grice_evidence_lines({"pump_fun_activity": {
+            "status": "unknown", "event_count": 0,
+            "coverage": "partial_decoded_events_only",
+        }}))
+        self.assertIn("缺失标未知", unknown)
+        self.assertIn("数据未知", unknown)
+        self.assertIn("非买入信号", unknown)
+        self.assertIn("partial_decoded_events_only", unknown)
+
+    def test_grice_evidence_lines_show_observed_pump_metrics_without_promoting_buy(self):
+        from meme_researcher.telegram import _grice_evidence_lines
+        message = "\\n".join(_grice_evidence_lines({"pump_fun_activity": {
+            "status": "alert", "event_count": 12, "rolling_window_seconds": 60,
+            "rolling_buy_sol": 18.5, "rolling_sell_sol": 4.0,
+            "rolling_cvd_sol": 14.5, "rolling_independent_buyers": 7,
+            "coverage": "partial decoded events only",
+        }}))
+        self.assertIn("观察到大额买入行为", message)
+        self.assertIn("18.5 SOL", message)
+        self.assertIn("14.5 SOL", message)
+        self.assertIn("非买入信号", message)
+
     def test_low_supply_alert_sends_once_per_exact_contract(self):
         from datetime import datetime, timezone
         report = {

@@ -30,6 +30,15 @@ class TeamReviewTests(unittest.TestCase):
         self.assertEqual(report["historical_sample_count"], 0)
         self.assertTrue(any("未知" in x["evidence"] for x in report["candidate_reviews"][0]["role_reviews"]))
 
+    def test_grice_policy_is_exposed_in_team_report(self):
+        report = run_team_review([], {"shortlist_count": 0})
+        policy = report["communication_policy"]
+        self.assertEqual(report["communication_policy_name"], "Grice cooperative principle")
+        self.assertIn("可追溯", policy["quality"])
+        self.assertIn("关键数据", policy["quantity"])
+        self.assertIn("早期交易", policy["relevance"])
+        self.assertIn("已核实", policy["manner"])
+
     def test_empty_scan_still_reports_team_execution(self):
         report = run_team_review([], {"shortlist_count": 0})
         self.assertEqual(report["roles_run"], list(ROLE_NAMES))
