@@ -231,7 +231,7 @@ class LaunchpadStatePersistenceWorkflowTests(unittest.TestCase):
         self.assertFalse(any(call[0] in {"fetch", "rebase", "push"} for call in calls))
         self.assertEqual(gh_calls, [])
 
-    def test_idle_solana_listener_dispatches_next_run_without_state_changes(self):
+    def test_idle_solana_listener_does_not_dispatch_another_run(self):
         result, calls, gh_calls = self._run_helper(
             {"no_changes": True},
             target_branch="main",
@@ -239,8 +239,7 @@ class LaunchpadStatePersistenceWorkflowTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(any(call[0] in {"fetch", "rebase", "push"} for call in calls))
-        self.assertEqual(len(gh_calls), 1)
-        self.assertIn("event_type=solana_launch_continue", gh_calls[0])
+        self.assertEqual(gh_calls, [])
 
     def test_transient_push_failure_retries_and_then_succeeds(self):
         result, calls, _ = self._run_helper({"push_failures": 1})
