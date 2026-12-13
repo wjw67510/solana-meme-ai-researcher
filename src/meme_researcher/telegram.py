@@ -1871,6 +1871,42 @@ def _homepage_dead_pool_reason(row: dict[str, Any]) -> str | None:
     return None
 
 
+def _homepage_verified_market_reason(row: dict[str, Any]) -> str | None:
+    """Require a verifiable live pool and usable liquidity before cross-source Telegram delivery."""
+    pool_age = row.get("pool_age_hours")
+    try:
+        pool_age_value = float(pool_age) if pool_age is not None and not isinstance(pool_age, bool) else None
+    except (TypeError, ValueError, OverflowError):
+        pool_age_value = None
+    if pool_age_value is not None and (not math.isfinite(pool_age_value) or pool_age_value < 0):
+        pool_age_value = None
+    pool_ref = str(
+        row.get("pool_address") or row.get("pair_address") or row.get("dex_pair_address")
+        or row.get("market_pool_address") or row.get("pair_id") or ""
+    ).strip()
+    exact_ave_pool = row.get("ave_market_crosscheck_status") == "matched_exact_token_pool"
+    if pool_age_value is None and not pool_ref and not exact_ave_pool:
+        return "未确认真实DEX交易池（平台首页上榜不等于已开池）"
+
+    liquidity = None
+    for key in ("liquidity_usd", "liquidity", "liquidityUsd", "gmgn_liquidity"):
+        raw = row.get(key)
+        if raw is None or isinstance(raw, bool):
+            continue
+        try:
+            parsed = float(raw)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if math.isfinite(parsed) and parsed >= 0:
+            liquidity = parsed
+            break
+    if liquidity is None:
+        return "真实池流动性未知，暂不推送（保留雷达等待补数）"
+    if liquidity < 2000:
+        return "真实池流动性低于2000美元，暂不推送"
+    return None
+
+
 def _homepage_activity_gate(row: dict[str, Any], age_hours: float | None, old_pump: bool = False) -> str | None:
     """Require real market participation before any homepage/cross-source Telegram push."""
     def number(*keys: str) -> float | None:
@@ -2098,6 +2134,21 @@ def send_cross_source_candidate_alerts(
             continue
         if _homepage_dead_pool_reason(row):
             blocked_dead_pool += 1
+            continue
+        pending_key = f"pending:{chain}:{normalize_chain_address(chain, address)}"
+        market_block = _homepage_verified_market_reason(row)
+        if market_block:
+            blocked_dead_pool += 1
+            prior_pending = state.get(pending_key) if isinstance(state.get(pending_key), dict) else {}
+            state[pending_key] = {
+                "status": "pending_market_data",
+                "attempts": int(prior_pending.get("attempts", 0) or 0) + 1,
+                "first_seen_at": prior_pending.get("first_seen_at") or now.isoformat(),
+                "last_seen_at": now.isoformat(),
+                "reason": market_block[:160],
+            }
+            pending_changed = True
+            pending_count += 1
             continue
         activity_block = _homepage_activity_gate(row, age, old_pump=bool(old_pump.get("eligible")))
         pending_key = f"pending:{chain}:{normalize_chain_address(chain, address)}"

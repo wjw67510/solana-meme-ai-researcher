@@ -1840,7 +1840,7 @@ class XPublicSignalAlertTests(unittest.TestCase):
 
 
 class EarlyAnomalyObservationTests(unittest.TestCase):
-    def test_briefed_like_early_burst_with_unknown_lp_is_alerted_as_data_pending_not_rejected(self):
+    def test_briefed_like_early_burst_with_unknown_liquidity_is_deferred_not_pushed(self):
         from meme_researcher.telegram import send_cross_source_candidate_alerts
         row = {
             "chain": "solana",
@@ -1866,13 +1866,9 @@ class EarlyAnomalyObservationTests(unittest.TestCase):
             "TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"
         }), patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as sender:
             result = send_cross_source_candidate_alerts([row], Path(folder) / "state.json")
-        self.assertEqual(result["status"], "sent")
-        self.assertEqual(result["sent"], 1)
-        message = sender.call_args.args[2]
-        self.assertIn("BRIEFED", message)
-        self.assertIn("LP锁仓未知", message)
-        self.assertIn("禁止视为买入", message)
-        sender.assert_called_once()
+        self.assertEqual(result["sent"], 0)
+        self.assertEqual(result["eligible"], 0)
+        sender.assert_not_called()
 
 
 class CrossSourceActivityLaneRegressionTests(unittest.TestCase):
@@ -2033,13 +2029,9 @@ class VerifiedPoolAgeAlertRegressionTests(unittest.TestCase):
             result = send_cross_source_candidate_alerts([row], state_path)
             state = json.loads(state_path.read_text(encoding="utf-8"))
 
-        self.assertEqual(result["sent"], 1)
-        self.assertEqual(result["eligible"], 1)
-        self.assertEqual(sender.call_count, 1)
-        message = sender.call_args.args[2]
-        self.assertIn("真实池龄：未知（尚未核实）", message)
-        self.assertIn("代币/上架时间：", message)
-        self.assertNotIn("池龄：0.6分钟", message)
+        self.assertEqual(result["sent"], 0)
+        self.assertEqual(result["eligible"], 0)
+        sender.assert_not_called()
 
 class TelegramMultiDestinationDeliveryTests(unittest.TestCase):
     def test_each_channel_has_independent_delivery_and_retry_state(self):
@@ -2080,3 +2072,48 @@ class TelegramMultiDestinationDeliveryTests(unittest.TestCase):
             ["main-chat", "observation-chat", "observation-chat"],
         )
 
+
+
+class CrossSourceVerifiedMarketGateTests(unittest.TestCase):
+    def test_homepage_listing_without_real_pool_is_not_delivery_eligible(self):
+        from meme_researcher.telegram import _homepage_verified_market_reason
+        row = {
+            "token_age_hours": 0.01,
+            "binance_web3_trending": True,
+            "liquidity_usd": 12000,
+            "price_usd": 0.000001,
+        }
+        self.assertIn("未确认真实DEX交易池", _homepage_verified_market_reason(row))
+
+    def test_real_pool_with_unknown_liquidity_is_deferred(self):
+        from meme_researcher.telegram import _homepage_verified_market_reason
+        row = {"pool_age_hours": 0.02, "liquidity_usd": None}
+        self.assertIn("流动性未知", _homepage_verified_market_reason(row))
+
+    def test_real_pool_with_verified_liquidity_passes_market_gate(self):
+        from meme_researcher.telegram import _homepage_verified_market_reason
+        row = {"pool_age_hours": 0.02, "liquidity_usd": 2500}
+        self.assertIsNone(_homepage_verified_market_reason(row))
+
+    def test_homepage_only_candidate_is_not_sent_to_telegram(self):
+        from meme_researcher.telegram import send_cross_source_candidate_alerts
+        row = {
+            "chain": "bsc",
+            "token_address": "0xhomepage-only-no-pair",
+            "token_age_hours": 0.01,
+            "binance_web3_trending": True,
+            "binance_web3_boards": ["Meme Rush"],
+            "source_count": 1,
+            "sources": ["Binance Web3"],
+            "holders": 50,
+            "tx_count_24h": 30,
+            "volume_5m_usd": 12000,
+            "liquidity_usd": None,
+        }
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"
+        }), patch("meme_researcher.telegram._send_text") as sender:
+            result = send_cross_source_candidate_alerts([row], Path(folder) / "cross.json")
+        self.assertEqual(result["sent"], 0)
+        self.assertEqual(result["eligible"], 0)
+        sender.assert_not_called()
