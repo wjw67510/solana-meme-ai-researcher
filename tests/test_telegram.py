@@ -2080,3 +2080,48 @@ class TelegramMultiDestinationDeliveryTests(unittest.TestCase):
             ["main-chat", "observation-chat", "observation-chat"],
         )
 
+
+
+class CrossSourceVerifiedMarketGateTests(unittest.TestCase):
+    def test_homepage_listing_without_real_pool_is_not_delivery_eligible(self):
+        from meme_researcher.telegram import _homepage_verified_market_reason
+        row = {
+            "token_age_hours": 0.01,
+            "binance_web3_trending": True,
+            "liquidity_usd": 12000,
+            "price_usd": 0.000001,
+        }
+        self.assertIn("未确认真实DEX交易池", _homepage_verified_market_reason(row))
+
+    def test_real_pool_with_unknown_liquidity_is_deferred(self):
+        from meme_researcher.telegram import _homepage_verified_market_reason
+        row = {"pool_age_hours": 0.02, "liquidity_usd": None}
+        self.assertIn("流动性未知", _homepage_verified_market_reason(row))
+
+    def test_real_pool_with_verified_liquidity_passes_market_gate(self):
+        from meme_researcher.telegram import _homepage_verified_market_reason
+        row = {"pool_age_hours": 0.02, "liquidity_usd": 2500}
+        self.assertIsNone(_homepage_verified_market_reason(row))
+
+    def test_homepage_only_candidate_is_not_sent_to_telegram(self):
+        from meme_researcher.telegram import send_cross_source_candidate_alerts
+        row = {
+            "chain": "bsc",
+            "token_address": "0xhomepage-only-no-pair",
+            "token_age_hours": 0.01,
+            "binance_web3_trending": True,
+            "binance_web3_boards": ["Meme Rush"],
+            "source_count": 1,
+            "sources": ["Binance Web3"],
+            "holders": 50,
+            "tx_count_24h": 30,
+            "volume_5m_usd": 12000,
+            "liquidity_usd": None,
+        }
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"
+        }), patch("meme_researcher.telegram._send_text") as sender:
+            result = send_cross_source_candidate_alerts([row], Path(folder) / "cross.json")
+        self.assertEqual(result["sent"], 0)
+        self.assertEqual(result["eligible"], 0)
+        sender.assert_not_called()
