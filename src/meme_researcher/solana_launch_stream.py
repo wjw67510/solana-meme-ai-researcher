@@ -313,6 +313,19 @@ def subscription_coverage(programs: tuple[str, ...], subscriptions: dict[str, An
     }
 
 
+def subscription_receive_timeout(
+    deadline: float,
+    ack_deadline: float,
+    confirmed: int,
+    expected: int,
+    now: float | None = None,
+) -> float:
+    """Bound the initial subscription wait, then use the remaining listener window."""
+    current = time.monotonic() if now is None else float(now)
+    receive_deadline = min(deadline, ack_deadline) if confirmed < expected else deadline
+    return max(0.1, receive_deadline - current)
+
+
 def _record_subscription_ack(
     message: dict[str, Any],
     programs: tuple[str, ...],
@@ -727,13 +740,12 @@ async def run_listener(state_path: Path, seconds: int = 210) -> dict[str, Any]:
                 subscription_ack_deadline = min(deadline, time.monotonic() + 15)
                 while time.monotonic() < deadline:
                     try:
-                        receive_deadline = (
-                            min(deadline, subscription_ack_deadline)
-                            if len(subscriptions) < len(programs) else deadline
-                        )
                         raw = await asyncio.wait_for(
                             socket.recv(),
-                            timeout=max(0.1, receive_deadline - time.monotonic()),
+                            timeout=subscription_receive_timeout(
+                                deadline, subscription_ack_deadline,
+                                len(subscriptions), len(programs),
+                            ),
                         )
                     except asyncio.TimeoutError:
                         if len(subscriptions) < len(programs):
