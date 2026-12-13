@@ -1109,8 +1109,27 @@ def select_security_targets(
             -_number(item.get("buyers_5m")),
             -_number(item.get("volume_24h_usd")),
         ))
+        def professional_source_count(item: dict[str, Any]) -> int:
+            sources = {
+                str(source).strip().lower()
+                for source in (item.get("sources") or [])
+                if source
+            }
+            count = len(sources.intersection({"ave", "gmgn", "binance web3", "coinwings"}))
+            if item.get("ave_source_topics") or item.get("ave_discovery_boards"):
+                count = max(count, 1 + int("binance web3" in sources or bool(item.get("binance_web3_boards"))))
+            if item.get("binance_web3_boards") and "binance web3" not in sources:
+                count += 1
+            if item.get("gmgn_trending") is True and "gmgn" not in sources:
+                count += 1
+            if item.get("coinwings_homepage_listed") is True and "coinwings" not in sources:
+                count += 1
+            return count
+
         unknown_pool_age.sort(key=lambda item: (
-            max(
+            -professional_source_count(item),
+            0 if item.get("ave_market_crosscheck_status") == "matched_exact_token_pool" else 1,
+            min(
                 value for value in (
                     _optional_number(item.get("token_age_hours")),
                     _optional_number(item.get("ave_listing_age_hours")),
