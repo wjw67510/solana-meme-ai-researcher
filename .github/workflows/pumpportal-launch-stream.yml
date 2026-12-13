@@ -1,0 +1,38 @@
+name: PumpPortal free Solana launch radar
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pumpportal-free-launch-stream
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  listen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install project
+        run: python -m pip install -e .
+      - name: Listen to PumpPortal free launch streams
+        timeout-minutes: 4
+        env:
+          PUMPPORTAL_LISTENER_SECONDS: "210"
+          PUMPPORTAL_LAUNCH_STATE: data/pumpportal_launch_events.json
+        run: python -m meme_researcher.pumpportal_launch_stream
+      - name: Persist launch event ledger
+        if: always()
+        run: |
+          bash .github/scripts/persist-launchpad-state.sh "data/pumpportal_launch_events.json" "data: persist PumpPortal free launch events" "main"
