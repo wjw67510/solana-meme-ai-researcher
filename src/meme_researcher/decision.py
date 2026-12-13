@@ -57,6 +57,12 @@ def _invalid_numeric_observations(x: dict[str, Any]) -> list[str]:
     blockers: list[str] = []
     if x.get("ave_price_change_24h_invalid") is True:
         blockers.append("数据质量硬拦截：AVE 曾返回格式无效的24小时价格变化，不能用其他来源的数值掩盖该异常")
+    change_24h = _finite_number(x.get("price_change_24h_pct"))
+    if change_24h is None:
+        change_24h = _finite_number(x.get("ave_price_change_24h_pct"))
+    liquidity = _finite_number(x.get("liquidity_usd"))
+    if change_24h is not None and abs(change_24h) > 100_000 and liquidity is not None and liquidity < 10_000:
+        blockers.append("数据质量硬拦截：24小时涨幅超过100,000%且流动性低于$10,000，疑似异常报价/刷量数据")
     nonnegative_fields = {
         "pool_age_hours": "交易池年龄",
         "ave_listing_age_hours": "AVE代币上架年龄",
@@ -202,6 +208,16 @@ def _critical_security_blockers(x: dict[str, Any]) -> list[str]:
     if _truthy(x.get("rugcheck_metadata_mutable")):
         blockers.append("安全硬拦截：Solana Metadata 仍可修改")
 
+    # AVE's normalized score is a hard stop at 50/100. Accept either the
+    # normalized percent field or a raw 0..1 / 0..100 score, without defaulting
+    # missing data to zero.
+    score = _finite_number(x.get("ave_risk_score_pct"))
+    if score is None:
+        raw_score = _finite_number(x.get("ave_risk_score"))
+        if raw_score is not None:
+            score = raw_score * 100 if 0 <= raw_score <= 1 else raw_score
+    if score is not None and score >= 50:
+        blockers.append(f"安全硬拦截：AVE风险评分达到{score:.1f}/100（硬阈值50）")
     # Provider summaries are human-readable; match only explicit danger labels,
     # not generic warnings such as low liquidity or incomplete LP-lock coverage.
     danger_terms = (
@@ -230,6 +246,16 @@ def _liquidity_exit_control_blockers(x: dict[str, Any]) -> list[str]:
     """Require explicit evidence that the pool's LP position is not freely withdrawable."""
     blockers: list[str] = []
     chain = str(x.get("chain") or "").lower()
+    ave_raw = x.get("ave_lp_locked_pct")
+    try:
+        ave_locked_pct = float(ave_raw) if ave_raw not in (None, "") else None
+    except (TypeError, ValueError, OverflowError):
+        ave_locked_pct = None
+    if ave_locked_pct is not None and (not math.isfinite(ave_locked_pct) or not 0 <= ave_locked_pct <= 100):
+        blockers.append("流动性硬拦截：AVE LP锁仓比例格式无效")
+        ave_locked_pct = None
+    if ave_locked_pct is not None and ave_locked_pct < 90:
+        blockers.append(f"流动性硬拦截：AVE LP锁仓比例仅 {ave_locked_pct:.1f}%，低于90%严格门槛")
     if chain == "solana":
         raw = x.get("rugcheck_lp_locked_pct")
         try:
@@ -237,9 +263,9 @@ def _liquidity_exit_control_blockers(x: dict[str, Any]) -> list[str]:
         except (TypeError, ValueError, OverflowError):
             locked_pct = None
         if locked_pct is None or not math.isfinite(locked_pct) or not 0 <= locked_pct <= 100:
-            blockers.append("流动性硬拦截：Solana LP 锁仓比例未知/无效，无法排除创建者撤池风险")
+            blockers.append("流动性硬拦截：Solana RugCheck LP 锁仓比例未知/无效，无法排除创建者撤池风险")
         elif locked_pct < 90:
-            blockers.append(f"流动性硬拦截：Solana LP 锁仓比例仅 {locked_pct:.1f}%，低于90%严格门槛")
+            blockers.append(f"流动性硬拦截：Solana RugCheck LP 锁仓比例仅 {locked_pct:.1f}%，低于90%严格门槛")
     elif chain in {"bsc", "base", "ethereum"}:
         analysis = x.get("goplus_lp_holder_analysis")
         analysis = analysis if isinstance(analysis, dict) else {}
@@ -512,6 +538,10 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     elif x.get("creator_history_status") == "history_conflicted":
         objections.append("创建者历史存在同快照价格冲突，证据不可靠，不能进入严格推荐")
     points = 0
+    if x.get("is_dex_listed") is False or x.get("dexscreener_listed") is False:
+        objections.append("数据来源硬拦截：DexScreener明确未收录该交易池，不能作为可交易推荐")
+    if x.get("chain_identity_verified") is False:
+        objections.append("链身份硬拦截：合约地址与声明链不匹配，拒绝跨链误配")
 
     # EVM source verification is a mandatory gate, not a soft score.
     # Unknown provider coverage is not treated as open-source or safe.
