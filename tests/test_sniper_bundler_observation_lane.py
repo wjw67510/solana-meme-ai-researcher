@@ -121,5 +121,60 @@ class SniperBundlerObservationLaneTests(unittest.TestCase):
         self.assertTrue(any("Honeypot" in item for item in result["objections"]))
 
 
+    def test_telegram_buy_lane_does_not_send_clustered_wallet_candidate_as_buy(self):
+        import os
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from meme_researcher.telegram import send_candidate_alerts
+
+        candidate = strong_candidate()
+        candidate["risk_observations"] = ["资金行为观察：检测到8个狙击钱包"]
+        report = {
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "decision_summary": {"top_candidates": [candidate]},
+        }
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "test", "TELEGRAM_CHAT_ID": "chat"
+        }), patch("meme_researcher.telegram._send_text") as mocked:
+            result = send_candidate_alerts(report, Path(folder) / "buy-state.json")
+        self.assertEqual(result["sent"], 0)
+        mocked.assert_not_called()
+
+    def test_telegram_routes_clustered_wallet_candidate_to_high_risk_observation(self):
+        import os
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from meme_researcher.telegram import send_cross_source_candidate_alerts
+
+        row = {
+            "chain": "solana",
+            "token_address": "WalletClusterMint111",
+            "token_name": "Wallet Cluster Example",
+            "token_symbol": "WCE",
+            "pool_age_hours": 0.2,
+            "liquidity_usd": 50000,
+            "volume_5m_usd": 15000,
+            "buyers_5m": 18,
+            "holders": 80,
+            "sources": ["AVE", "GMGN"],
+            "source_count": 2,
+            "gem_grade": "STRONG_WATCH",
+            "trade_action": "可考虑买入",
+            "risk_observations": ["资金行为观察：检测到8个狙击钱包；单独不否决候选"],
+            "sniper_count": 8,
+        }
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "test", "TELEGRAM_CHAT_ID": "chat"
+        }), patch("meme_researcher.telegram._send_text", return_value={"status": "sent"}) as mocked:
+            result = send_cross_source_candidate_alerts([row], Path(folder) / "observe-state.json")
+        self.assertEqual(result["sent"], 1)
+        message = mocked.call_args.args[2]
+        self.assertIn("高风险观察", message)
+        self.assertIn("禁止买入", message)
+        self.assertIn("8个狙击钱包", message)
+
+
 if __name__ == "__main__":
     unittest.main()
