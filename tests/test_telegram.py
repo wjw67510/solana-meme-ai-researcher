@@ -1839,9 +1839,13 @@ class EarlyAnomalyObservationTests(unittest.TestCase):
             "TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"
         }), patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as sender:
             result = send_cross_source_candidate_alerts([row], Path(folder) / "state.json")
-        self.assertEqual(result["status"], "no_new_candidates")
-        self.assertEqual(result["sent"], 0)
-        sender.assert_not_called()
+        self.assertEqual(result["status"], "sent")
+        self.assertEqual(result["sent"], 1)
+        message = sender.call_args.args[2]
+        self.assertIn("BRIEFED", message)
+        self.assertIn("LP锁仓未知", message)
+        self.assertIn("禁止视为买入", message)
+        sender.assert_called_once()
 
 
 class CrossSourceActivityLaneRegressionTests(unittest.TestCase):
@@ -1901,6 +1905,29 @@ class CrossSourceActivityLaneRegressionTests(unittest.TestCase):
             "wallet_flow": {"windows": {"5m": {"independent_buyers": 18}}},
         }
         self.assertIsNone(_homepage_activity_gate(row, 0.2))
+
+    def test_fresh_cross_source_candidate_with_unknown_activity_is_sent_as_observation(self):
+        from meme_researcher.telegram import send_cross_source_candidate_alerts
+        row = {
+            "chain": "solana", "token_address": "MintFreshUnknownActivity",
+            "token_symbol": "EARLY", "token_name": "Early Candidate",
+            "ave_source_topics": ["new"], "sources": ["AVE", "DexScreener"],
+            "source_count": 2, "token_age_hours": 0.1, "pool_age_hours": 0.1,
+            "price_usd": 0.000001, "liquidity_usd": 12000,
+            # Holder count and verified 5m flow are intentionally unknown.
+            "security_complete": False, "security_checked": False,
+        }
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "token", "TELEGRAM_CHAT_ID": "chat"
+        }), patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as sender:
+            state_path = Path(folder) / "state.json"
+            result = send_cross_source_candidate_alerts([row], state_path)
+        self.assertEqual(result["sent"], 1)
+        message = sender.call_args.args[2]
+        self.assertIn("EARLY", message)
+        self.assertIn("持币人数未知", message)
+        self.assertIn("本提醒不代表买入", message)
+        self.assertNotIn("可考虑买入", message)
 
     def test_unknown_age_waits_three_scans_then_becomes_stale_unknown(self):
         import json
