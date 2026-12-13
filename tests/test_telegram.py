@@ -357,9 +357,9 @@ class TelegramTests(unittest.TestCase):
         from meme_researcher.telegram import send_cross_source_candidate_alerts
         rows = [
             {"chain": "solana", "token_address": "MintA", "token_symbol": "A",
-             "binance_web3_boards": ["meme_rush_new"], "token_age_hours": 2, "volume_24h_usd": 120000, "holders": 800, "tx_count_24h": 100, "liquidity_usd": 12000, "volume_5m_usd": 6000},
+             "binance_web3_boards": ["meme_rush_new"], "token_age_hours": 2, "pool_age_hours": 2, "volume_24h_usd": 120000, "holders": 800, "tx_count_24h": 100, "liquidity_usd": 12000, "volume_5m_usd": 6000},
             {"chain": "solana", "token_address": "MintB", "token_symbol": "B",
-             "binance_web3_boards": ["volume_5m"], "token_age_hours": 2, "volume_24h_usd": 120000, "holders": 800, "tx_count_24h": 100, "liquidity_usd": 12000, "volume_5m_usd": 6000},
+             "binance_web3_boards": ["volume_5m"], "token_age_hours": 2, "pool_age_hours": 2, "volume_24h_usd": 120000, "holders": 800, "tx_count_24h": 100, "liquidity_usd": 12000, "volume_5m_usd": 6000},
         ]
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
             "TELEGRAM_BOT_TOKEN": "token", "TELEGRAM_CHAT_ID": "chat"
@@ -395,7 +395,7 @@ class TelegramTests(unittest.TestCase):
         row = {
             "chain": "solana", "token_address": "MintBinanceOnly",
             "token_symbol": "BNBTEST", "binance_web3_boards": ["meme_rush_new"],
-            "token_age_hours": 2, "volume_24h_usd": 120000, "holders": 800,
+            "token_age_hours": 2, "pool_age_hours": 2, "volume_24h_usd": 120000, "holders": 800,
             "tx_count_24h": 100, "liquidity_usd": 12000, "volume_5m_usd": 6000,
         }
         with tempfile.TemporaryDirectory() as folder:
@@ -1196,12 +1196,12 @@ class NoRecommendationDigestTests(unittest.TestCase):
             state_path = Path(folder) / "cross.json"
             result = send_cross_source_candidate_alerts(rows, state_path, limit=10)
             second = send_cross_source_candidate_alerts(rows, state_path, limit=10)
-        self.assertEqual(result["sent"], 3)
+        self.assertEqual(result["sent"], 10)
         self.assertEqual(result["eligible"], 12)
-        self.assertEqual(result["deferred"], 9)
+        self.assertEqual(result["deferred"], 2)
         self.assertIn("MINT11", calls[0])
-        self.assertEqual(second["sent"], 3)
-        self.assertEqual(second["deferred"], 6)
+        self.assertEqual(second["sent"], 2)
+        self.assertEqual(second["deferred"], 0)
 
 
     def test_cross_source_candidate_allows_three_and_eleven_hours_but_rejects_over_twelve(self):
@@ -2002,3 +2002,81 @@ class CrossSourceActivityLaneRegressionTests(unittest.TestCase):
         self.assertEqual(first["sent"], 1)
         self.assertEqual(second["sent"], 1)
         self.assertEqual(sender.call_count, 2)
+
+
+class VerifiedPoolAgeAlertRegressionTests(unittest.TestCase):
+    def test_token_age_alone_can_surface_as_observation_but_not_verified_pool_age(self):
+        import json
+        from meme_researcher.telegram import send_cross_source_candidate_alerts
+
+        row = {
+            "chain": "solana",
+            "token_address": "MintTokenAgeOnly",
+            "token_symbol": "AGEONLY",
+            "token_name": "Token Age Only",
+            "sources": ["Binance Web3", "DexScreener"],
+            "source_count": 2,
+            "binance_web3_boards": ["meme_rush_new"],
+            "token_age_hours": 0.01,
+            # Deliberately no pool_age_hours: token creation/listing time
+            # must not be presented as verified liquidity-pool age.
+            "holders": 25,
+            "liquidity_usd": 30000,
+            "volume_5m_usd": 15000,
+            "buyers_5m": 20,
+            "tx_count_24h": 80,
+        }
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "token", "TELEGRAM_CHAT_ID": "chat"
+        }), patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as sender:
+            state_path = Path(folder) / "state.json"
+            result = send_cross_source_candidate_alerts([row], state_path)
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+
+        self.assertEqual(result["sent"], 1)
+        self.assertEqual(result["eligible"], 1)
+        self.assertEqual(sender.call_count, 1)
+        message = sender.call_args.args[2]
+        self.assertIn("真实池龄：未知（尚未核实）", message)
+        self.assertIn("代币/上架时间：", message)
+        self.assertNotIn("池龄：0.6分钟", message)
+
+class TelegramMultiDestinationDeliveryTests(unittest.TestCase):
+    def test_each_channel_has_independent_delivery_and_retry_state(self):
+        from meme_researcher.telegram import send_cross_source_candidate_alerts
+
+        row = {
+            "chain": "solana",
+            "token_address": "MintMultiChannelRetry",
+            "token_symbol": "MULTI",
+            "sources": ["Binance Web3", "DexScreener"],
+            "source_count": 2,
+            "binance_web3_boards": ["meme_rush_new"],
+            "token_age_hours": 0.1,
+            "pool_age_hours": 0.1,
+            "holders": 25,
+            "liquidity_usd": 30000,
+            "volume_5m_usd": 15000,
+            "buyers_5m": 20,
+            "tx_count_24h": 80,
+        }
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "token",
+            "TELEGRAM_CHAT_ID": "main-chat",
+            "TELEGRAM_CHAT_IDS": "main-chat,observation-chat",
+        }), patch("meme_researcher.telegram._send_text", side_effect=[
+            {"status": "sent", "sent": 1},
+            {"status": "error"},
+            {"status": "sent", "sent": 1},
+        ]) as sender:
+            state_path = Path(folder) / "multi-chat-state.json"
+            first = send_cross_source_candidate_alerts([row], state_path)
+            second = send_cross_source_candidate_alerts([row], state_path)
+
+        self.assertEqual(first["sent"], 1)
+        self.assertEqual(second["sent"], 1)
+        self.assertEqual(
+            [call.args[1] for call in sender.call_args_list],
+            ["main-chat", "observation-chat", "observation-chat"],
+        )
+

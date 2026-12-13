@@ -1980,7 +1980,13 @@ def send_cross_source_candidate_alerts(
     """Notify fresh multi-source and promising watch candidates without calling them golden or buy-ready."""
     token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
-    if not token or not chat_id:
+    extra_chat_ids = [
+        value.strip()
+        for value in os.getenv("TELEGRAM_CHAT_IDS", "").split(",")
+        if value.strip()
+    ]
+    destinations = list(dict.fromkeys(([chat_id] if chat_id else []) + extra_chat_ids))
+    if not token or not destinations:
         return {"status": "not_configured", "sent": 0, "eligible": 0}
     try:
         state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
@@ -2024,8 +2030,10 @@ def send_cross_source_candidate_alerts(
         address = str(row.get("token_address") or "").strip()
         if not chain or not address:
             continue
-        # Use the oldest known age so a relisted old token is not disguised as new.
+        # Token/listing age may veto an old token, but it is not proof of pool age.
+        # Only a real pool_age_hours value may classify a candidate as an early pool.
         known_ages = []
+        pool_ages = []
         for field in ("token_age_hours", "pool_age_hours", "ave_listing_age_hours"):
             try:
                 value = float(row.get(field))
@@ -2033,7 +2041,17 @@ def send_cross_source_candidate_alerts(
                 continue
             if math.isfinite(value) and value >= 0:
                 known_ages.append(value)
-        age = max(known_ages) if known_ages else None
+                if field == "pool_age_hours":
+                    pool_ages.append(value)
+        oldest_known_age = max(known_ages) if known_ages else None
+        verified_pool_age = max(pool_ages) if pool_ages else None
+        # Old token/listing evidence remains a conservative veto. For a token
+        # not known to be old, missing pool age stays UNKNOWN and is never
+        # promoted to an early_burst lane using token_age_hours alone.
+        # Use token/listing age only for the 12-hour freshness window.
+        # Keep verified pool age separate: missing pool age may be surfaced as
+        # an observation, but must never be labelled as a newly-created pool.
+        age = oldest_known_age if oldest_known_age is not None else verified_pool_age
         # Homepage observation is not a new-token recommendation: retain older
         # listings as clearly labelled context instead of silently dropping them.
         sources = row.get("sources") if isinstance(row.get("sources"), list) else []
@@ -2152,20 +2170,32 @@ def send_cross_source_candidate_alerts(
             # Discovery is retained by upstream scans, but unknown age cannot
             # be classified into a Telegram launch/observation/second-wave lane.
             continue
-        lane = "second_wave" if age > 12 else ("early_burst" if age < 0.5 else "early_observation")
+        lane = "second_wave" if age > 12 else (
+            "early_burst" if verified_pool_age is not None and verified_pool_age < 0.5
+            else "early_observation"
+        )
         key = f"{base_key}:{lane}"
         stage = "security_verified" if _homepage_security_fresh(row, now) else ("market_enriched" if rank_number(row.get("price_usd")) > 0 and rank_number(row.get("liquidity_usd")) > 0 else "observed")
         stage_rank = {"observed": 1, "market_enriched": 2, "security_verified": 3}
         previous = state.get(key)
-        # Honor pre-lane 48h checkpoints during migration so deployment does
-        # not resend every token once merely because keys gained a lane suffix.
+        # Honor pre-lane 48h checkpoints during migration for the primary chat.
         if previous is None:
             previous = state.get(base_key)
-        if isinstance(previous, dict):
-            previous_stage = str(previous.get("alert_stage") or "observed")
-            if stage_rank.get(stage, 0) <= stage_rank.get(previous_stage, 0):
-                continue
-        elif key in state:
+        previous_record = previous if isinstance(previous, dict) else {}
+        deliveries = previous_record.get("deliveries") if isinstance(previous_record.get("deliveries"), dict) else {}
+        pending_chat_ids = []
+        for destination in destinations:
+            delivery = deliveries.get(destination) if isinstance(deliveries.get(destination), dict) else None
+            if delivery is not None:
+                previous_stage = str(delivery.get("alert_stage") or "observed")
+            elif destination == chat_id and previous_record:
+                # Legacy state recorded a single successful send to TELEGRAM_CHAT_ID.
+                previous_stage = str(previous_record.get("alert_stage") or "observed")
+            else:
+                previous_stage = ""
+            if not previous_stage or stage_rank.get(stage, 0) > stage_rank.get(previous_stage, 0):
+                pending_chat_ids.append(destination)
+        if not pending_chat_ids:
             continue
         item = dict(row)
         item["_activity_pending_reason"] = activity_pending_reason
@@ -2173,6 +2203,7 @@ def send_cross_source_candidate_alerts(
         item["_alert_stage_label"] = {"observed": "首页观察（数据未补全）", "market_enriched": "数据补全中（已有行情/流动性）", "security_verified": "安全数据完整（仍非自动买入）"}[stage]
         item["_homepage_listed"] = homepage_listed
         item["_discovery_age_hours"] = age
+        item["_verified_pool_age_hours"] = verified_pool_age
         item["_discovery_age_label"] = f"{age * 60:.1f} 分钟" if age is not None else "未知（平台/交叉候选，不能当作新池）"
         item["_multi_source_candidate"] = multi_source
         item["_ave_exact_match"] = ave_matched
@@ -2180,6 +2211,7 @@ def send_cross_source_candidate_alerts(
         item["_old_coin_pump_watch"] = bool(old_pump.get("eligible"))
         item["_alert_lane"] = lane
         item["_observation_risk_blockers"] = observation_risk_blockers
+        item["_pending_chat_ids"] = pending_chat_ids
         eligible[key] = item
 
     if pending_changed:
@@ -2198,7 +2230,7 @@ def send_cross_source_candidate_alerts(
         ),
         reverse=True,
     )
-    batch = ranked[:max(1, min(int(limit), 3))]
+    batch = ranked[:max(1, min(int(limit), 10))]
     if pending_changed:
         _atomic_write_json(state_path, state)
     if not batch:
@@ -2402,6 +2434,12 @@ def send_cross_source_candidate_alerts(
         age_text = age_label(discovery_age_value)
         if discovery_age_value is not None and discovery_age_value > 12:
             age_text += "（老盘异动，不属于新币）"
+        verified_pool_age = row.get("_verified_pool_age_hours")
+        try:
+            verified_pool_age_value = float(verified_pool_age) if verified_pool_age is not None else None
+        except (TypeError, ValueError, OverflowError):
+            verified_pool_age_value = None
+        pool_age_text = age_label(verified_pool_age_value) if verified_pool_age_value is not None else "未知（尚未核实）"
         stage_label = str(row.get("_alert_stage_label") or "观察（数据待补全）")
         earliest_age = age_text if discovery_age_value is not None else "未知"
         disclaimer = (
@@ -2415,11 +2453,12 @@ def send_cross_source_candidate_alerts(
             f"<b>{escape(headline)}｜${escape(display_symbol)} ({escape(display_name)})</b>",
             "━━━━━━━━━━━━━━",
             f"📌 状态：{escape(stage_label)}",
-            f"🔎 观察线索：{escape(cross_status)}｜最早可确认年龄：{escape(earliest_age)}",
+            f"🔎 观察线索：{escape(cross_status)}｜代币/上架年龄：{escape(earliest_age)}",
             f"💰 价格：{_price(row.get('price_usd'))}｜市值：{_money(row.get('market_cap_usd'))}",
             f"💧 流动性：{_money(row.get('liquidity_usd'))}",
             f"📊 成交：24h {_money(row.get('volume_24h_usd'))}｜5m {_money(row.get('volume_5m_usd') if row.get('volume_5m_usd') is not None else row.get('gmgn_volume_5m'))}｜24h {_display_count(tx_count, '笔数未知')}笔",
-            f"⏳ 池龄：{escape(age_text)}",
+            f"⏳ 真实池龄：{escape(pool_age_text)}",
+            f"⏳ 代币/上架时间：{escape(age_text)}",
             f"👥 持币人数：{escape(_display_count(holders))}｜GMGN 5m独立买家：{escape(_display_count(row.get('buyers_5m') if row.get('buyers_5m') is not None else row.get('gmgn_buyers_5m')))}",
             *([escape(binance_smart_money_line)] if binance_smart_money_line else []),
             *([binance_wallet_line] if binance_wallet_line else []),
@@ -2429,22 +2468,36 @@ def send_cross_source_candidate_alerts(
             f'📈 <a href="{escape(chart, quote=True)}">查看K线</a>｜<a href="{escape(explorer, quote=True)}">链上浏览器</a>',
             disclaimer,
         ])
-        result = _send_text(token, chat_id, message, parse_mode="HTML")
-        if result.get("status") != "sent" and len(message) > 3900:
-            # Bounded fallback retains the contract address and non-buy disclaimer.
-            fallback = "\n".join([
-                f"{escape(headline)}｜{escape(display_symbol)}",
-                f"合约：<code>{escape(address)}</code>",
-                "⚠️ 本提醒仅供观察，不是买入指令。",
-            ])
-            result = _send_text(token, chat_id, fallback, parse_mode="HTML")
-        if result.get("status") != "sent":
+        successful_destinations = []
+        for destination in row.get("_pending_chat_ids", [chat_id]):
+            result = _send_text(token, destination, message, parse_mode="HTML")
+            if result.get("status") != "sent" and len(message) > 3900:
+                # Bounded fallback retains the contract address and non-buy disclaimer.
+                fallback = "\n".join([
+                    f"{escape(headline)}｜{escape(display_symbol)}",
+                    f"合约：<code>{escape(address)}</code>",
+                    "⚠️ 本提醒仅供观察，不是买入指令。",
+                ])
+                result = _send_text(token, destination, fallback, parse_mode="HTML")
+            if result.get("status") == "sent":
+                successful_destinations.append(destination)
+        if not successful_destinations:
             failures += 1
             continue
+        previous_record = state.get(key) if isinstance(state.get(key), dict) else {}
+        deliveries = dict(previous_record.get("deliveries") or {})
+        sent_at = datetime.now(timezone.utc).isoformat()
+        for destination in successful_destinations:
+            deliveries[destination] = {
+                "sent_at": sent_at,
+                "alert_stage": row.get("_alert_stage", "observed"),
+            }
         state[key] = {
-            "sent_at": datetime.now(timezone.utc).isoformat(),
+            **previous_record,
+            "sent_at": sent_at,
             "alert_type": str(row.get("_alert_lane") or "homepage_observation"),
             "alert_stage": row.get("_alert_stage", "observed"),
+            "deliveries": deliveries,
         }
         sent += 1
         try:
