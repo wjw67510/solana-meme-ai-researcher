@@ -159,8 +159,11 @@ async def run_pump_fun_stream(
             })
             if stop_event is not None and stop_event.is_set():
                 break
-            try:
-                await asyncio.wait_for(stop_event.wait(), timeout=delay) if stop_event else asyncio.sleep(delay)
-            except asyncio.TimeoutError:
-                pass
+            if stop_event is not None:
+                try:
+                    await asyncio.wait_for(stop_event.wait(), timeout=delay)
+                except asyncio.TimeoutError:
+                    pass
+            else:
+                await asyncio.sleep(delay)
             delay = min(reconnect_max_seconds, delay * 2)
