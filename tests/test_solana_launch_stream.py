@@ -593,3 +593,17 @@ class SubscriptionCoverageTests(unittest.TestCase):
         self.assertEqual(result, {
             "expected": 2, "confirmed": 2, "missing_programs": [], "status": "complete"
         })
+
+
+class SubscriptionAckTimeoutTests(unittest.TestCase):
+    def test_unconfirmed_subscriptions_use_short_ack_deadline(self):
+        from meme_researcher.solana_launch_stream import subscription_receive_timeout
+        self.assertEqual(subscription_receive_timeout(300.0, 15.0, 1, 4, now=0.0), 15.0)
+
+    def test_fully_confirmed_subscriptions_use_remaining_listener_window(self):
+        from meme_researcher.solana_launch_stream import subscription_receive_timeout
+        self.assertEqual(subscription_receive_timeout(300.0, 15.0, 4, 4, now=10.0), 290.0)
+
+    def test_expired_ack_deadline_uses_small_positive_timeout_for_prompt_failure(self):
+        from meme_researcher.solana_launch_stream import subscription_receive_timeout
+        self.assertEqual(subscription_receive_timeout(300.0, 15.0, 0, 4, now=20.0), 0.1)

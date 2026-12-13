@@ -313,6 +313,19 @@ def subscription_coverage(programs: tuple[str, ...], subscriptions: dict[str, An
     }
 
 
+def subscription_receive_timeout(
+    deadline: float,
+    ack_deadline: float,
+    confirmed: int,
+    expected: int,
+    now: float | None = None,
+) -> float:
+    """Bound the initial subscription wait, then use the remaining listener window."""
+    current = time.monotonic() if now is None else float(now)
+    receive_deadline = min(deadline, ack_deadline) if confirmed < expected else deadline
+    return max(0.1, receive_deadline - current)
+
+
 def _record_subscription_ack(
     message: dict[str, Any],
     programs: tuple[str, ...],
@@ -722,10 +735,27 @@ async def run_listener(state_path: Path, seconds: int = 210) -> dict[str, Any]:
                         "params": [{"mentions": [program_id]}, {"commitment": "confirmed"}],
                     }))
                 subscriptions.clear()
+                # A dead or incompatible public WS endpoint must not consume the
+                # entire listening window before fallback endpoints are attempted.
+                subscription_ack_deadline = min(deadline, time.monotonic() + 15)
                 while time.monotonic() < deadline:
                     try:
-                        raw = await asyncio.wait_for(socket.recv(), timeout=max(1, deadline - time.monotonic()))
+                        raw = await asyncio.wait_for(
+                            socket.recv(),
+                            timeout=subscription_receive_timeout(
+                                deadline, subscription_ack_deadline,
+                                len(subscriptions), len(programs),
+                            ),
+                        )
                     except asyncio.TimeoutError:
+                        if len(subscriptions) < len(programs):
+                            coverage = subscription_coverage(programs, subscriptions)
+                            raise RuntimeError(
+                                "logsSubscribe acknowledgement timeout; coverage="
+                                + coverage["status"]
+                                + "; missing="
+                                + ",".join(coverage["missing_programs"])
+                            )
                         break
                     try:
                         message = json.loads(raw)
