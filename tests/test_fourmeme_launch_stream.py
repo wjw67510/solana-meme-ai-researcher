@@ -132,6 +132,69 @@ class FourMemeLaunchStreamTests(unittest.TestCase):
         self.assertTrue(all(end - start + 1 <= 10000 for start, end in accepted if end >= start))
         self.assertTrue(any(start <= target <= end for start, end in accepted))
 
+    def test_scanner_retries_when_rpc_head_moves_back_one_block(self):
+        calls = []
+        block_number_calls = 0
+
+        def fake_rpc(method, params):
+            nonlocal block_number_calls
+            if method == "eth_blockNumber":
+                block_number_calls += 1
+                return hex(100 if block_number_calls == 1 else 99)
+            if method == "eth_getLogs":
+                query = params[0]
+                start = int(query["fromBlock"], 16)
+                end = int(query["toBlock"], 16)
+                calls.append((start, end))
+                if end > 99:
+                    raise RuntimeError("{'code': -32602, 'message': 'block range extends beyond current head block: requested 100, head 99'}")
+                return []
+            raise AssertionError(method)
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "fourmeme.json"
+            result = scan_recent_events(
+                path, rpc_call=fake_rpc, max_block_span=100, recent_window_blocks=100
+            )
+            state = _load(path)
+
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(result["to_block"], 99)
+        self.assertEqual(result["next_block"], 100)
+        self.assertEqual(state["next_block"], 100)
+        self.assertEqual(calls, [(1, 100), (1, 99)])
+
+    def test_recent_head_race_does_not_skip_backfill_cursor(self):
+        block_number_calls = 0
+        log_calls = []
+
+        def fake_rpc(method, params):
+            nonlocal block_number_calls
+            if method == "eth_blockNumber":
+                block_number_calls += 1
+                return hex(100 if block_number_calls == 1 else 99)
+            if method == "eth_getLogs":
+                query = params[0]
+                start = int(query["fromBlock"], 16)
+                end = int(query["toBlock"], 16)
+                log_calls.append((start, end))
+                if start == 91 and end == 100:
+                    raise RuntimeError("{'code': -32602, 'message': 'block range extends beyond current head block'}")
+                return []
+            raise AssertionError(method)
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "fourmeme.json"
+            _save(path, {"next_block": 1, "events": {}})
+            result = scan_recent_events(
+                path, rpc_call=fake_rpc, max_block_span=90, recent_window_blocks=10
+            )
+            state = _load(path)
+
+        self.assertEqual(log_calls, [(1, 90), (91, 100), (91, 99)])
+        self.assertEqual(result["next_block"], 91)
+        self.assertEqual(state["next_block"], 91)
+
     def test_scanner_persists_cursor_and_deduplicates(self):
         calls = []
         def fake_rpc(method, params):

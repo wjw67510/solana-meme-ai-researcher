@@ -140,6 +140,24 @@ def _get_logs_adaptive(rpc_call, start: int, end: int) -> list[dict[str, Any]]:
         return _get_logs_adaptive(rpc_call, start, middle) + _get_logs_adaptive(rpc_call, middle + 1, end)
 
 
+def _get_logs_with_head_guard(rpc_call, start: int, end: int) -> tuple[list[dict[str, Any]], int, int | None]:
+    """Retry a tip query when a public RPC node lags the previously reported head."""
+    try:
+        return _get_logs_adaptive(rpc_call, start, end), end, None
+    except RuntimeError as exc:
+        message = str(exc).lower()
+        head_race = "block range" in message and ("current head block" in message or "head block" in message)
+        if not head_race:
+            raise
+        refreshed_hex = rpc_call("eth_blockNumber", [])
+        refreshed_head = int(refreshed_hex, 16)
+        clipped_end = min(end, refreshed_head)
+        if clipped_end < start:
+            return [], clipped_end, refreshed_head
+        rows = _get_logs_adaptive(rpc_call, start, clipped_end)
+        return rows, clipped_end, refreshed_head
+
+
 def scan_recent_events(
     state_path: Path,
     rpc_call=_rpc,
@@ -162,6 +180,7 @@ def scan_recent_events(
     recent_start = max(0, latest - recent_window + 1)
     ranges: list[tuple[str, int, int]] = []
     next_cursor = cursor
+    backfill_mode = cursor is not None and cursor < recent_start
 
     if cursor is None:
         # Fresh state: start close to the chain tip, not at the factory deployment block.
@@ -182,13 +201,21 @@ def scan_recent_events(
     logs: list[dict[str, Any]] = []
     range_summaries: list[dict[str, Any]] = []
     for kind, start, end in ranges:
-        range_logs = _get_logs_adaptive(rpc_call, start, end)
+        range_logs, effective_end, refreshed_head = _get_logs_with_head_guard(rpc_call, start, end)
+        if refreshed_head is not None:
+            # The RPC's blockNumber response raced ahead of its eth_getLogs backend.
+            # Keep the cursor at the actually scanned head so no launch block is skipped.
+            latest = min(latest, refreshed_head)
+            recent_start = max(0, latest - recent_window + 1)
+            # A recent-tip pass must not advance a still-pending historical backfill cursor.
+            if kind == "backfill" or not backfill_mode:
+                next_cursor = effective_end + 1
         range_logs = [row for row in range_logs if isinstance(row, dict)]
         logs.extend(range_logs)
         range_summaries.append({
             "kind": kind,
             "from_block": start,
-            "to_block": end,
+            "to_block": effective_end,
             "logs_seen": len(range_logs),
         })
 

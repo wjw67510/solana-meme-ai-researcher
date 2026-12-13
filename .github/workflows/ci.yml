@@ -131,6 +131,9 @@ jobs:
         run: python -m meme_researcher.zora_launch_stream
       - name: Live smoke-test Four.Meme BNB event scanner
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        # Public BSC RPC backends can briefly disagree on the chain head.
+        # Keep this diagnostic from preventing the independent market snapshot.
+        continue-on-error: true
         env:
           FOUR_MEME_STATE_PATH: data/fourmeme_launch_events.json
           BSC_RPC_HTTP: https://bsc-rpc.publicnode.com
@@ -272,5 +275,5 @@ jobs:
         with:
           name: solana-research-${{ github.run_number }}
           path: reports/
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 14
