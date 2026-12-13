@@ -1144,18 +1144,112 @@ def select_security_targets(
             -_number(item.get("volume_5m_usd")),
         ))
 
-        # Keep newborns in the immediate lane, reserve up to two rotating
+        # Keep newborns in the immediate lane, reserve up to four rotating
         # checks for professionally surfaced tokens whose pool age is unknown,
         # then use the remaining budget for verified young pools.
         picked_newborn = _rotate_security_tier(newborn, scan_slot)[:newborn_budget]
-        unknown_budget = min(2, max(0, budget - newborn_budget))
+        unknown_budget = min(4, max(0, budget - newborn_budget))
         picked_unknown = _rotate_security_tier(unknown_pool_age, scan_slot)[:unknown_budget]
         remaining = max(0, budget - len(picked_newborn) - len(picked_unknown))
         picked_early = _rotate_security_tier(early, scan_slot)[:remaining]
+        for candidate in picked_newborn:
+            candidate["security_precheck_lane"] = "newborn_launch"
+        for candidate in picked_early:
+            candidate["security_precheck_lane"] = "verified_young_pool"
+        for candidate in picked_unknown:
+            candidate["security_precheck_lane"] = "unknown_pool_age_professional_source"
         selected.extend(picked_newborn)
         selected.extend(picked_early)
         selected.extend(picked_unknown)
     return selected
+
+
+def _unknown_pool_age_security_eligible(item: dict[str, Any]) -> bool:
+    """True only for unknown-pool-age rows with a known <=12h age and cross-source evidence."""
+    if not isinstance(item, dict) or _optional_number(item.get("pool_age_hours")) is not None:
+        return False
+    known_ages = [
+        value for value in (
+            _optional_number(item.get("token_age_hours")),
+            _optional_number(item.get("ave_listing_age_hours")),
+        )
+        if value is not None and 0 <= value <= 12
+    ]
+    if not known_ages:
+        return False
+    sources = item.get("sources") if isinstance(item.get("sources"), list) else []
+    try:
+        source_count = int(item.get("source_count")) if item.get("source_count") is not None else len(set(str(value) for value in sources if value))
+    except (TypeError, ValueError, OverflowError):
+        source_count = len(set(str(value) for value in sources if value))
+    return bool(
+        source_count >= 2
+        or item.get("ave_market_crosscheck_status") == "matched_exact_token_pool"
+        or item.get("ave_source_topics")
+        or item.get("ave_discovery_boards")
+        or item.get("binance_web3_boards")
+        or item.get("binance_web3_trending") is True
+        or item.get("gmgn_trending") is True
+        or item.get("gecko_trending_pool") is True
+        or item.get("coinwings_homepage_listed") is True
+    )
+
+
+def build_security_rotation_audit(
+    results: list[dict[str, Any]], selected: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """Expose eligible, selected and deferred security-rotation candidates in each live report."""
+    by_chain: dict[str, Any] = {}
+    for chain in ("solana", "bsc", "base", "ethereum"):
+        eligible = [
+            row for row in results
+            if str(row.get("chain") or "").lower() == chain
+            and _unknown_pool_age_security_eligible(row)
+        ]
+        selected_rows = [
+            row for row in selected
+            if str(row.get("chain") or "").lower() == chain
+        ]
+        unknown_selected = [
+            row for row in selected_rows
+            if row.get("security_precheck_lane") == "unknown_pool_age_professional_source"
+        ]
+        by_chain[chain] = {
+            "unknown_pool_age_eligible_count": len(eligible),
+            "unknown_pool_age_selected_count": len(unknown_selected),
+            "unknown_pool_age_deferred_count": max(0, len(eligible) - len(unknown_selected)),
+            "selected_count": len(selected_rows),
+            "selected": [
+                {
+                    "token_symbol": row.get("token_symbol"),
+                    "token_name": row.get("token_name"),
+                    "token_address": row.get("token_address"),
+                    "lane": row.get("security_precheck_lane"),
+                    "token_age_hours": row.get("token_age_hours"),
+                    "ave_listing_age_hours": row.get("ave_listing_age_hours"),
+                    "pool_age_hours": row.get("pool_age_hours"),
+                    "sources": row.get("sources") or [],
+                    "security_provider": row.get("security_provider"),
+                    "provider_results": {
+                        name: {
+                            "status": value.get("status") or value.get("ave_security_status") or "unknown",
+                            "complete": _provider_bool(value.get("complete")) or _provider_bool(value.get("ave_security_complete")),
+                        }
+                        for name, value in (row.get("security_provider_results") or {}).items()
+                        if isinstance(value, dict)
+                    },
+                }
+                for row in selected_rows
+            ],
+        }
+    return {
+        "selected_total": len(selected),
+        "unknown_pool_age_eligible_total": sum(value["unknown_pool_age_eligible_count"] for value in by_chain.values()),
+        "unknown_pool_age_selected_total": sum(value["unknown_pool_age_selected_count"] for value in by_chain.values()),
+        "unknown_pool_age_deferred_total": sum(value["unknown_pool_age_deferred_count"] for value in by_chain.values()),
+        "by_chain": by_chain,
+        "note": "池龄未知候选只进入安全预检，不推断池龄、不代表安全通过，也不会解锁买入资格。",
+    }
 
 
 def _provider_bool(value: Any) -> bool:
@@ -2552,6 +2646,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "ave_contract_risk_checks": security_checks_by_provider.get("AVE", 0),
         "security_checks_total": total_security_checks,
         "security_checks_by_provider": security_checks_by_provider,
+        "security_rotation_audit": build_security_rotation_audit(results, risk_targets),
         "ave_status": "已配置 API Key" if os.getenv("AVE_API_KEY", "").strip() else "未配置（已尝试 GoPlus、Honeypot.is、RugCheck 等免费只读安全源）",
         "security_provider_status": {"AVE": "optional_enrichment_when_configured", "GoPlus": "always_attempted_free_public_evm_security", "Honeypot.is": "always_attempted_free_public_evm_simulation", "RugCheck": "free_single_token_report_for_solana", "GoPlusSolanaBeta": "requires_optional_GOPLUS_API_KEY_bearer_token"},
         "chains": ["solana", "bsc", "base", "ethereum"],
@@ -2695,6 +2790,28 @@ def render_markdown(report: dict[str, Any]) -> str:
                   f"- 数据源错误数：{audit.get('provider_errors', 0)}",
                   f"- 独立安全检查次数：{audit.get('security_checks_total', 0)}；分来源：{audit.get('security_checks_by_provider', {})}",
                   "- 若候选为0，请查看每条链的拦截原因，不能把未知安全状态当作通过。", ""])
+    rotation = report.get("security_rotation_audit") or {}
+    lines.extend([
+        "## 安全轮转覆盖审计",
+        "",
+        f"- 本轮安全预检目标：{rotation.get('selected_total', 0)} 个",
+        f"- 池龄未知且符合近期/多源条件：{rotation.get('unknown_pool_age_eligible_total', 0)} 个；实际入选：{rotation.get('unknown_pool_age_selected_total', 0)} 个；本轮预算暂缓：{rotation.get('unknown_pool_age_deferred_total', 0)} 个",
+        f"- 说明：{rotation.get('note', '池龄未知不等于新池，也不等于安全通过。')}",
+        "",
+    ])
+    for chain, detail in (rotation.get("by_chain") or {}).items():
+        lines.append(
+            f"### {chain.upper()} 安全轮转：未知池龄符合条件 {detail.get('unknown_pool_age_eligible_count', 0)}；入选 {detail.get('unknown_pool_age_selected_count', 0)}；暂缓 {detail.get('unknown_pool_age_deferred_count', 0)}"
+        )
+        for candidate in (detail.get("selected") or []):
+            providers = ", ".join(
+                f"{name}:{value.get('status')}({'complete' if value.get('complete') else 'partial'})"
+                for name, value in (candidate.get("provider_results") or {}).items()
+            ) or "尚无提供方结果"
+            lines.append(
+                f"- [{candidate.get('lane')}] {candidate.get('token_symbol') or candidate.get('token_name')}: {candidate.get('token_address')}；token_age={candidate.get('token_age_hours', '未知')}h；AVE_listing_age={candidate.get('ave_listing_age_hours', '未知')}h；pool_age={candidate.get('pool_age_hours', '未知')}h；sources={','.join(candidate.get('sources') or [])}；安全结果={providers}"
+            )
+        lines.append("")
     for chain, summary in (report.get("decision_summary", {}).get("by_chain") or {}).items():
         diag = summary.get("diagnostics") or {}
         lines.extend([
