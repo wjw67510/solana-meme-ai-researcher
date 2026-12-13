@@ -39,6 +39,17 @@ class DurableCheckpointWorkflowTests(unittest.TestCase):
         self.assertIn("if: always()", upload)
         self.assertIn("if: always()", save)
 
+    def test_cross_token_wallet_history_is_restored_checkpointed_and_committed(self):
+        workflow = (Path(__file__).parents[1] / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        self.assertIn("cross_token_early_buyers.jsonl", workflow)
+        restore = workflow.split("- name: Restore latest recommendation state checkpoint", 1)[1]
+        restore = restore.split("- name: Live smoke-test Genius.fun", 1)[0]
+        self.assertIn("cross_token_early_buyers.jsonl", restore)
+        upload = workflow.split("- name: Upload durable recommendation state checkpoint", 1)[1].split("      - name:", 1)[0]
+        self.assertIn("data/cross_token_early_buyers.jsonl", upload)
+        save = workflow.split("- name: Save long-term history", 1)[1].split("\n      - name:", 1)[0]
+        self.assertIn("git add data/cross_token_early_buyers.jsonl", save)
+
     def test_artifact_upload_and_state_commit_require_successful_restore(self):
         workflow = (Path(__file__).parents[1] / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
         self.assertGreaterEqual(
