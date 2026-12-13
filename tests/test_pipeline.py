@@ -659,6 +659,31 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("成交覆盖证明：unattested_recent_trades_sample", text)
         self.assertIn("近期样本不等于完整窗口", text)
 
+    def test_markdown_handles_legacy_wallet_performance_string_summaries(self):
+        text = render_markdown({
+            "generated_at": "2026-01-01T00:00:00+00:00", "source": "test",
+            "discovered_profiles": 0, "analyzed_tokens": 0, "errors": [], "results": [],
+            "cross_token_wallet_performance": {
+                "status": "observed",
+                "wallet_samples": {
+                    "legacy-wallet": "历史摘要字符串",
+                    "mixed-wallet": {
+                        "1h": "旧格式1小时摘要",
+                        "6h": {
+                            "sample_count": 3,
+                            "average_token_return_pct": 12.5,
+                            "positive_rate_pct": 66.7,
+                            "evidence_grade": "limited",
+                        },
+                    },
+                },
+            },
+        })
+        self.assertIn("历史摘要：历史摘要字符串", text)
+        self.assertIn("旧格式1小时摘要", text)
+        self.assertIn("样本3", text)
+        self.assertIn("均值12.5%", text)
+
     def test_markdown_reports_early_buyer_sell_followup_statuses_by_horizon(self):
         text = render_markdown({
             "generated_at": "2026-01-01T00:00:00+00:00", "source": "test",
