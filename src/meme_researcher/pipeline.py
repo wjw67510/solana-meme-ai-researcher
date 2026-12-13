@@ -2706,8 +2706,24 @@ def render_markdown(report: dict[str, Any]) -> str:
                   f"- 说明：{performance.get('note', '尚无后续价格数据')}", ""])
     for wallet, horizons in list((performance.get("wallet_samples") or {}).items())[:20]:
         details = []
-        for label, stats in horizons.items():
-            details.append(f"{label}:样本{stats.get('sample_count')}、均值{stats.get('average_token_return_pct')}%、正收益占比{stats.get('positive_rate_pct')}%、{stats.get('evidence_grade')}")
+        if not isinstance(horizons, dict):
+            # Older checkpoints may contain a pre-rendered text summary instead
+            # of the current per-horizon mapping. Keep it visible, but never
+            # assume untrusted persisted state is a dictionary.
+            details.append(f"历史摘要：{str(horizons)[:240]}")
+        else:
+            # Current persisted rows wrap per-horizon metrics with wallet
+            # metadata; older rows may store the horizon map directly.
+            if isinstance(horizons.get("horizons"), dict):
+                horizons = horizons["horizons"]
+            for label, stats in horizons.items():
+                if not isinstance(stats, dict):
+                    details.append(f"{label}：历史摘要 {str(stats)[:160]}")
+                    continue
+                details.append(
+                    f"{label}:样本{stats.get('sample_count')}、均值{stats.get('average_token_return_pct')}%、"
+                    f"正收益占比{stats.get('positive_rate_pct')}%、{stats.get('evidence_grade')}"
+                )
         lines.append(f"- {wallet}：{'；'.join(details)}")
     lines.append("")
     gmgn = report.get("gmgn") or {}
