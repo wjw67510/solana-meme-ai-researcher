@@ -1839,9 +1839,13 @@ class EarlyAnomalyObservationTests(unittest.TestCase):
             "TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "123"
         }), patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as sender:
             result = send_cross_source_candidate_alerts([row], Path(folder) / "state.json")
-        self.assertEqual(result["status"], "no_new_candidates")
-        self.assertEqual(result["sent"], 0)
-        sender.assert_not_called()
+        self.assertEqual(result["status"], "sent")
+        self.assertEqual(result["sent"], 1)
+        message = sender.call_args.args[2]
+        self.assertIn("BRIEFED", message)
+        self.assertIn("LP锁仓未知", message)
+        self.assertIn("本提醒不代表买入", message)
+        sender.assert_called_once()
 
 
 class CrossSourceActivityLaneRegressionTests(unittest.TestCase):
