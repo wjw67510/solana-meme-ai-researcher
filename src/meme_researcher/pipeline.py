@@ -1349,6 +1349,39 @@ def _provider_bool(value: Any) -> bool:
     return False
 
 
+def _record_security_provider_result(
+    provider_results: list[tuple[str, dict[str, Any]]],
+    counters: dict[str, int],
+    provider_name: str,
+    value: dict[str, Any],
+) -> None:
+    """Record provider metadata, but count a check only when the provider actually ran."""
+    provider_results.append((provider_name, value))
+    if _provider_bool(value.get("checked")):
+        counters[provider_name] = counters.get(provider_name, 0) + 1
+
+
+def _solana_security_coverage_status(
+    provider_results: list[tuple[str, dict[str, Any]]],
+) -> str:
+    """Describe only providers that actually returned a report; configuration is not a check."""
+    checked = {
+        name for name, value in provider_results
+        if _provider_bool(value.get("checked"))
+    }
+    if {"RugCheck", "GoPlusSolanaBeta"}.issubset(checked):
+        return "RugCheck 与 GoPlus Solana Beta 均已返回检查数据；买卖模拟/蜜罐仍需独立核验"
+    if {"RugCheck", "SolanaRPC"}.issubset(checked):
+        return "RugCheck 与 Solana RPC 已返回检查数据；买卖模拟/蜜罐仍未知"
+    if "RugCheck" in checked:
+        return "仅取得 RugCheck 报告；GoPlus Solana Beta 未完成，买卖模拟/蜜罐仍未知"
+    if "GoPlusSolanaBeta" in checked:
+        return "仅取得 GoPlus Solana Beta 报告；RugCheck 未完成，买卖模拟/蜜罐仍未知"
+    if "SolanaRPC" in checked:
+        return "仅取得 Solana RPC 链上权限数据；合约风险/LP 锁仓/蜜罐仍未知"
+    return "所有 Solana 独立安全来源均未取得有效检查数据，安全状态未知"
+
+
 def _number(value: Any) -> float:
     if isinstance(value, bool):
         return 0.0
@@ -2604,8 +2637,10 @@ def run_research(limit: int = 30) -> dict[str, Any]:
                 ("SolanaRPC", lambda: fetch_solana_mint_authority_rpc(address, post_json)),
             ):
                 try:
-                    provider_results.append((provider_name, fetcher()))
-                    security_checks_by_provider[provider_name] += 1
+                    provider_value = fetcher()
+                    _record_security_provider_result(
+                        provider_results, security_checks_by_provider, provider_name, provider_value
+                    )
                 except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError, KeyError, TypeError) as exc:
                     provider_errors.append(f"{provider_name}: {type(exc).__name__}: {str(exc)[:140]}")
             rug = next((value for name, value in provider_results if name == "RugCheck"), {})
@@ -2622,10 +2657,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             candidate["ave_security_missing_fields"] = sorted(set(
                 list(rug.get("missing_fields") or []) + list(gp.get("missing_fields") or []) + list(rpc.get("missing_fields") or [])
             ))
-            candidate["ave_security_status"] = (
-                "RugCheck 与 GoPlus Solana Beta 已交叉检查；买卖模拟/蜜罐仍未知，不能判定安全"
-                if provider_results else "Solana 两个安全来源均未取得报告，安全状态未知"
-            )
+            candidate["ave_security_status"] = _solana_security_coverage_status(provider_results)
             candidate["ave_risk_flags"] = list(rug.get("risk_flags") or []) + list(gp.get("risk_flags") or []) + list(rpc.get("risk_flags") or [])
             candidate["rugcheck_risk_score_normalised"] = rug.get("risk_score_normalised")
             candidate["rugcheck_lp_locked_pct"] = rug.get("lp_locked_pct")
@@ -2650,7 +2682,9 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             candidate["ave_security_complete"] = False
             candidate["ave_security_status"] = "所有独立安全来源均不可用，安全状态未知"
         candidate["security_checked_at"] = (
-            datetime.now(timezone.utc).isoformat() if provider_results else None
+            datetime.now(timezone.utc).isoformat()
+            if any(_provider_bool(value.get("checked")) for _, value in provider_results)
+            else None
         )
     # Append provider failures once after all candidates have been processed.
     errors.extend(security_check_errors)
