@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 import unittest
@@ -1155,16 +1156,16 @@ class NoRecommendationDigestTests(unittest.TestCase):
         rows = [
             {"chain": "solana", "token_address": "OLDER", "token_age_hours": 0.4, "pool_age_hours": 0.4,
              "source_count": 2, "sources": ["AVE", "DexScreener"], "tx_count_24h": 100,
-             "holders": 20, "liquidity_usd": 12000, "volume_24h_usd": 20000, "volume_5m_usd": 6000,
-             "gem_score": 99},
+             "holders": 20, "liquidity_usd": 12000, "volume_24h_usd": 20000, "volume_5m_usd": 12000,
+             "buyers_5m": 20, "gem_score": 99},
             {"chain": "solana", "token_address": "YOUNGEST", "token_age_hours": 0.05, "pool_age_hours": 0.05,
              "source_count": 2, "sources": ["AVE", "DexScreener"], "tx_count_24h": 100,
-             "holders": 20, "liquidity_usd": 12000, "volume_24h_usd": 20000, "volume_5m_usd": 6000,
-             "gem_score": 1},
+             "holders": 20, "liquidity_usd": 12000, "volume_24h_usd": 20000, "volume_5m_usd": 12000,
+             "buyers_5m": 20, "gem_score": 1},
             {"chain": "solana", "token_address": "MIDDLE", "token_age_hours": 0.2, "pool_age_hours": 0.2,
              "source_count": 2, "sources": ["AVE", "DexScreener"], "tx_count_24h": 100,
-             "holders": 20, "liquidity_usd": 12000, "volume_24h_usd": 20000, "volume_5m_usd": 6000,
-             "gem_score": 50},
+             "holders": 20, "liquidity_usd": 12000, "volume_24h_usd": 20000, "volume_5m_usd": 12000,
+             "buyers_5m": 20, "gem_score": 50},
         ]
         sent = []
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
