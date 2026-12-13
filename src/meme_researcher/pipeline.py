@@ -1022,17 +1022,22 @@ def select_security_targets(
     per_chain_limit: int = 5,
     newborn_limit: int = 2,
     scan_slot: int = 0,
+    max_pool_age_hours: float = 2.0,
 ) -> list[dict[str, Any]]:
     """Precheck confirmed launch events before the trading pool is indexed.
 
     Pools under one minute and launchpad-confirmed tokens under one minute with
-    no indexed pool both enter the reserved security precheck. Missing pool age
-    is never inferred from token age and can never unlock a BUY-style action.
+    no indexed pool both enter the reserved security precheck. The caller may
+    extend the verified-pool-age window for rotating checks, but missing pool
+    age is never inferred from token age and can never unlock a BUY-style action.
     """
     if isinstance(scan_slot, bool) or not isinstance(scan_slot, int) or scan_slot < 0:
         raise ValueError("scan_slot must be a non-negative integer")
     selected: list[dict[str, Any]] = []
     budget = max(0, int(per_chain_limit))
+    max_age = _optional_number(max_pool_age_hours)
+    if max_age is None or max_age < 0:
+        raise ValueError("max_pool_age_hours must be a finite non-negative number")
     newborn_budget = min(budget, max(0, int(newborn_limit)))
     for chain in ("solana", "bsc", "base", "ethereum"):
         newborn = []
@@ -1050,7 +1055,7 @@ def select_security_targets(
                 ):
                     newborn.append(item)
                 continue
-            if age < 0 or age > 2.0:
+            if age < 0 or age > max_age:
                 continue
             if age < (1 / 60):
                 newborn.append(item)
@@ -2204,7 +2209,8 @@ def run_research(limit: int = 30) -> dict[str, Any]:
     # report can satisfy the current strict EVM hard gate.
     risk_targets = select_security_targets(
         results,
-        per_chain_limit=5,
+        per_chain_limit=8,
+        max_pool_age_hours=12.0,
         scan_slot=max(0, int(started.timestamp() // 300)),
     )
     security_checks_by_provider = {"AVE": 0, "GoPlus": 0, "Honeypot.is": 0, "GoPlusSolanaBeta": 0, "RugCheck": 0, "SolanaRPC": 0}
