@@ -9,6 +9,15 @@ from meme_researcher.ai_review import (
 
 
 class AIAdversarialReviewTests(unittest.TestCase):
+    def test_ai_review_prompt_enforces_grice_cooperative_principles(self):
+        from meme_researcher.ai_review import GRICE_PRINCIPLES, _prompt
+        prompt = _prompt([{"chain": "solana", "token_address": "Mint"}])
+        for phrase in ("质量准则", "数量准则", "关联准则", "方式准则"):
+            self.assertIn(phrase, GRICE_PRINCIPLES)
+            self.assertIn(phrase, prompt)
+        self.assertIn("concern 必须能追溯", prompt)
+        self.assertIn("缺失数据不能解释为零风险", prompt)
+
     def test_no_api_keys_is_explicitly_not_configured(self):
         with patch.dict(os.environ, {}, clear=True):
             report = {"decision_summary": {"by_chain": {"bsc": {
