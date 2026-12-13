@@ -2248,11 +2248,11 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             candidate["ave_risk_flags"] = sorted(set(risk_flags))
             # Preserve AVE's raw risk evidence even when GoPlus also returns
             # a normalized report; previously the AVE score/level could be lost.
-            candidate["ave_risk_score"] = ave.get("ave_risk_score")
-            candidate["ave_risk_score_pct"] = ave.get("ave_risk_score_pct")
-            candidate["ave_lp_locked_pct"] = ave.get("ave_lp_locked_pct")
-            candidate["ave_lp_lock_source"] = ave.get("ave_lp_lock_source")
-            candidate["ave_lp_not_locked"] = ave.get("ave_lp_not_locked")
+            candidate["ave_risk_score"] = ave.get("ave_risk_score") if ave.get("ave_risk_score") is not None else candidate.get("ave_risk_score")
+            candidate["ave_risk_score_pct"] = ave.get("ave_risk_score_pct") if ave.get("ave_risk_score_pct") is not None else candidate.get("ave_risk_score_pct")
+            candidate["ave_lp_locked_pct"] = ave.get("ave_lp_locked_pct") if ave.get("ave_lp_locked_pct") is not None else candidate.get("ave_lp_locked_pct")
+            candidate["ave_lp_lock_source"] = ave.get("ave_lp_lock_source") or candidate.get("ave_lp_lock_source")
+            candidate["ave_lp_not_locked"] = ave.get("ave_lp_not_locked") if ave.get("ave_lp_not_locked") is not None else candidate.get("ave_lp_not_locked")
             candidate["ave_risk_level"] = ave.get("ave_risk_level")
             candidate["ave_risk_info"] = ave.get("ave_risk_info")
             candidate["ave_security_status"] = (
