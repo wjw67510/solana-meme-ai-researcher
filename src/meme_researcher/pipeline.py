@@ -38,6 +38,7 @@ from meme_researcher.paper_trader import apply_paper_trades, attach_paper_trades
 from meme_researcher.pump_fun_activity import annotate_pump_fun_activity
 from meme_researcher.identity import normalize_chain_address, token_identity
 from meme_researcher.whale_monitor import evaluate_creator_sell, evaluate_whale_sell_pressure, holder_snapshot_is_fresh
+from http.client import HTTPException
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -656,10 +657,22 @@ def get_json(url: str, timeout: int = 20, headers: dict[str, str] | None = None)
     if headers:
         request_headers.update(headers)
     request = Request(url, headers=request_headers)
-    with urlopen(request, timeout=timeout) as response:
-        if response.status != 200:
-            raise RuntimeError(f"HTTP {response.status} from data provider")
-        return json.loads(response.read().decode("utf-8"))
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            if response.status != 200:
+                raise RuntimeError(f"HTTP {response.status} from data provider")
+            return json.loads(response.read().decode("utf-8"))
+    except HTTPError:
+        # Preserve HTTP status details: callers use 429 to open provider-specific
+        # rate-limit circuits and defer only that source's remaining lookups.
+        raise
+    except (HTTPException, OSError, UnicodeError) as exc:
+        # Normalize disconnects, truncated responses, DNS/TLS/socket failures and
+        # decode errors so the source-level isolation handlers can record the
+        # failure and continue with other providers/chains.
+        raise RuntimeError(
+            f"data provider request failed ({type(exc).__name__}): {str(exc)[:180]}"
+        ) from exc
 
 
 def post_json(url: str, payload: dict[str, Any], timeout: int = 20) -> Any:
