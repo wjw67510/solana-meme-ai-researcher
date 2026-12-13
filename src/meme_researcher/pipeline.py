@@ -35,6 +35,7 @@ from meme_researcher.public_wallets import monitor_public_wallets, append_public
 from meme_researcher.cross_token_wallets import record_cross_token_early_buyers, update_wallet_forward_performance, build_cross_token_association_graph, load_cross_token_wallet_history, attach_wallet_track_records
 from meme_researcher.recommendation_tracker import acknowledge_security_alerts, exclude_revoked_from_decision_summary, load_recommendation_targets, update_recommendation_tracker
 from meme_researcher.paper_trader import apply_paper_trades, attach_paper_trades_to_candidates
+from meme_researcher.pump_fun_activity import annotate_pump_fun_activity
 from meme_researcher.identity import normalize_chain_address, token_identity
 from meme_researcher.whale_monitor import evaluate_creator_sell, evaluate_whale_sell_pressure, holder_snapshot_is_fresh
 from urllib.error import HTTPError, URLError
@@ -2404,6 +2405,13 @@ def run_research(limit: int = 30) -> dict[str, Any]:
     )
     errors.extend([f"X RSS: {item}" for item in x_social_summary.get('errors', [])])
     errors.extend(x_followup_errors)
+    # Attach persisted Pump.fun decoded trade evidence before radar classification.
+    # This is observation-only and does not alter security/homepage BUY gates.
+    pump_fun_activity_summary = annotate_pump_fun_activity(
+        results,
+        Path(os.getenv("SOLANA_LAUNCH_STATE", "data/solana_launch_events.json")),
+        now=started.timestamp(),
+    )
     results.sort(key=lambda x: (_number(x.get('research_score')), _number(x.get('liquidity_usd')), _number(x.get('volume_24h_usd'))), reverse=True)
     for candidate in results:
         candidate.update(classify_radar(candidate))
@@ -2414,6 +2422,7 @@ def run_research(limit: int = 30) -> dict[str, Any]:
         "wallet_watch": wallet_report,
         "early_flow_tracking": early_flow_summary,
         "wallet_flow_tracking": wallet_flow_summary,
+        "pump_fun_activity": pump_fun_activity_summary,
         "schema_version": 2,
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "started_at": started.isoformat(),
