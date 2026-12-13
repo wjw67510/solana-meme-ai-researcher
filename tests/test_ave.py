@@ -145,7 +145,7 @@ class AveTests(unittest.TestCase):
 
     def test_numeric_ave_risk_score_below_threshold_is_not_hard_blocked_by_score_alone(self):
         result = summarize_contract_risk({"risk_score": 49, "err_code": "0"})
-        self.assertEqual(result["ave_risk_score_pct"], 69.0)
+        self.assertEqual(result["ave_risk_score_pct"], 49.0)
         self.assertFalse(any("高风险拦截线" in flag for flag in result["ave_risk_flags"]))
 
     def test_contract_audit_marks_missing_permissions_and_holder_data_incomplete(self):
