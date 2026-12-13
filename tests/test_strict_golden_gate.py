@@ -97,6 +97,23 @@ def strong_candidate(security_checked=True):
 
 class StrictGoldenGateTests(unittest.TestCase):
 
+    def test_strict_candidate_projection_preserves_pump_fun_observation_only_data(self):
+        candidate = strong_candidate(security_checked=True)
+        candidate["pump_fun_activity"] = {
+            "status": "alert", "event_count": 8, "rolling_buy_sol": 14.0,
+            "rolling_sell_sol": 3.0, "rolling_cvd_sol": 11.0,
+            "rolling_independent_buyers": 5, "rolling_window_seconds": 60,
+            "coverage": "partial_decoded_events_only", "buy_signal": False,
+            "decision_effect": "observation_only; does_not_override_security_or_homepage_gates",
+        }
+        candidate["pump_fun_activity_observed"] = True
+        summary = build_decisions([candidate])
+        self.assertEqual(summary["shortlist_count"], 1)
+        projected = summary["top_candidates"][0]
+        self.assertEqual(projected["pump_fun_activity"]["rolling_cvd_sol"], 11.0)
+        self.assertFalse(projected["pump_fun_activity"]["buy_signal"])
+        self.assertTrue(projected["pump_fun_activity_observed"])
+
     def test_strict_candidate_projection_preserves_ave_listing_age(self):
         candidate = strong_candidate(security_checked=True)
         candidate["ave_listing_age_hours"] = 11.5
