@@ -134,12 +134,11 @@ async def run_listener(state_path: Path, seconds: int = 210) -> dict[str, Any]:
                 backoff = 1
                 while time.monotonic() < deadline:
                     remaining = deadline - time.monotonic()
-                    try:
-                        raw = await asyncio.wait_for(socket.recv(), timeout=min(25, max(1, remaining)))
-                    except asyncio.TimeoutError:
-                        # A quiet feed is not proof of failure; reconnect so stale
-                        # connections cannot masquerade as healthy coverage.
-                        raise RuntimeError("no websocket message/heartbeat within 25 seconds")
+                    # websockets' ping_interval/ping_timeout checks connection health.
+                    # Do not treat a quiet launch feed as a disconnect: wait for an
+                    # event or the bounded listener deadline instead of reconnecting
+                    # every 25 seconds during low-activity periods.
+                    raw = await asyncio.wait_for(socket.recv(), timeout=max(1, remaining))
                     try:
                         payload = json.loads(raw)
                     except (TypeError, ValueError):
