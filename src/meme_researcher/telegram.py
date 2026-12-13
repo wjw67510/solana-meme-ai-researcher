@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from meme_researcher.identity import normalize_chain_address, token_identity
-from meme_researcher.decision import classify_old_coin_pump_watch, launch_safety_hard_blockers
+from meme_researcher.decision import classify_old_coin_pump_watch, launch_safety_hard_blockers, launch_wallet_risk_observations
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -357,6 +357,7 @@ def send_candidate_alerts(
         and item.get("security_complete") is True
         and item.get("security_fresh") is True
         and _candidate_has_complete_wallet_evidence(item)
+        and not item.get("risk_observations")
     ]
     if not candidates:
         return {
@@ -2077,32 +2078,20 @@ def send_cross_source_candidate_alerts(
         # concentration must still block a BUY, but a fresh active homepage
         # candidate should be surfaced as HIGH-RISK / DO NOT BUY, not silently lost.
         launch_blockers = launch_safety_hard_blockers(row)
-        observation_risk_blockers = [
-            blocker for blocker in launch_blockers
-            if any(term in str(blocker) for term in ("狙击钱包", "捆绑地址", "GMGN Bundler占比", "Binance Web3 Bundler占比"))
-        ]
-        # Preserve provider-specific count fields in the observation lane even
-        # when an upstream normalized object omitted the canonical alias.
-        for count_keys, label, threshold in (
-            (("sniper_count", "sniper_wallet_count", "sniper_wallets_count", "sniper_num", "ave_sniper_count", "gmgn_sniper_count", "binance_web3_sniper_count"), "狙击钱包", 2),
-            (("bundler_count", "bundler_wallet_count", "bundled_wallet_count", "bundle_count", "ave_bundler_count", "gmgn_bundler_count", "binance_web3_bundler_count"), "捆绑地址", 5),
-        ):
-            for count_key in count_keys:
-                try:
-                    count_value = float(row.get(count_key))
-                except (TypeError, ValueError, OverflowError):
-                    continue
-                if math.isfinite(count_value) and count_value > threshold:
-                    detail = f"内盘硬拦截：检测到{int(count_value)}个{label}（上限{threshold}个）"
-                    if not any(label in str(blocker) for blocker in observation_risk_blockers):
-                        observation_risk_blockers.append(detail)
-                    break
-        non_observation_blockers = [
-            blocker for blocker in launch_blockers if blocker not in observation_risk_blockers
-        ]
+        # Wallet clustering is a high-risk observation lane, not a silent
+        # discovery veto. It is kept separate from genuine launch safety stops.
+        observation_risk_blockers = list(dict.fromkeys(
+            [str(value) for value in (row.get("risk_observations") or []) if value]
+            + launch_wallet_risk_observations(row)
+        ))
+        non_observation_blockers = launch_blockers
         if non_observation_blockers:
             continue
-        if row.get("gem_grade") == "STRONG_WATCH" and row.get("trade_action") == "可考虑买入":
+        if (
+            row.get("gem_grade") == "STRONG_WATCH"
+            and row.get("trade_action") == "可考虑买入"
+            and not observation_risk_blockers
+        ):
             continue
         base_key = f"{chain}:{normalize_chain_address(chain, address)}"
         if age is None:
@@ -2359,7 +2348,7 @@ def send_cross_source_candidate_alerts(
         stage_label = str(row.get("_alert_stage_label") or "观察（数据待补全）")
         earliest_age = age_text if discovery_age_value is not None else "未知"
         disclaimer = (
-            "🚫 已触发狙击/捆绑风险硬门槛：只推送风险观察，禁止买入；不构成买入指令。"
+            "🚫 检测到狙击/捆绑集中风险证据：只作高风险观察，禁止买入；不构成买入指令。"
             if row.get("_observation_risk_blockers")
             else "⚠️ 数据待核，禁止视为买入；仅供观察，不是买入指令。"
             if early_anomaly

@@ -468,19 +468,21 @@ def _early_wallet_entry_signal(wallet_flow: Any, use_rolling: bool = False) -> d
     }
 
 
-def launch_safety_hard_blockers(x: dict[str, Any]) -> list[str]:
-    """Hard reject low-liquidity, bundled/sniper-heavy, or ungraduated launchpad tokens."""
-    blockers: list[str] = []
+def launch_wallet_risk_observations(x: dict[str, Any]) -> list[str]:
+    """Return sniper/bundler exposure as scored evidence, never a standalone hard stop."""
     def number(*keys: str) -> float | None:
         for key in keys:
             raw = x.get(key)
-            if raw is None or raw == "" or isinstance(raw, bool): continue
-            try: value = float(raw)
-            except (TypeError, ValueError, OverflowError): continue
-            if math.isfinite(value) and value >= 0: return value
+            if raw is None or raw == "" or isinstance(raw, bool):
+                continue
+            try:
+                value = float(raw)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if math.isfinite(value) and value >= 0:
+                return value
         return None
-    liquidity = number("liquidity_usd", "ave_liquidity_usd", "gmgn_liquidity")
-    if liquidity is not None and liquidity < 10000: blockers.append(f"内盘硬拦截：流动性仅${liquidity:,.0f}，低于$10,000")
+
     sniper_count = number(
         "sniper_count", "sniper_wallet_count", "sniper_wallets_count", "sniper_num",
         "ave_sniper_count", "gmgn_sniper_count", "binance_web3_sniper_count",
@@ -492,22 +494,48 @@ def launch_safety_hard_blockers(x: dict[str, Any]) -> list[str]:
     evidence_parts: list[str] = []
     for key in ("risk_flags", "ave_risk_flags", "gmgn_risk_flags", "ave_risk_info", "gmgn_risk_info"):
         value = x.get(key)
-        if isinstance(value, (dict, list, tuple, set)): evidence_parts.extend(str(item) for item in value)
-        elif value is not None: evidence_parts.append(str(value))
+        if isinstance(value, (dict, list, tuple, set)):
+            evidence_parts.extend(str(item) for item in value)
+        elif value is not None:
+            evidence_parts.append(str(value))
     evidence = " ".join(evidence_parts)
     if sniper_count is None:
         match = re.search(r"(?:狙击(?:钱包|地址)?|snipers?)[^0-9]{0,12}(\d+)", evidence, re.IGNORECASE)
-        if match: sniper_count = float(match.group(1))
+        if match:
+            sniper_count = float(match.group(1))
     if bundler_count is None:
         match = re.search(r"(?:捆绑(?:钱包|地址)?|bundlers?)[^0-9]{0,12}(\d+)", evidence, re.IGNORECASE)
-        if match: bundler_count = float(match.group(1))
-    if sniper_count is not None and sniper_count > 2: blockers.append(f"内盘硬拦截：检测到{int(sniper_count)}个狙击钱包（上限2个）")
-    if bundler_count is not None and bundler_count > 5: blockers.append(f"内盘硬拦截：检测到{int(bundler_count)}个捆绑地址（上限5个）")
-    bundler_rate = number("gmgn_bundler_rate")
-    if bundler_rate is not None and bundler_rate > 0.30: blockers.append(f"内盘硬拦截：GMGN Bundler占比{bundler_rate:.1%}，超过30%")
-    binance_bundler_pct = number("binance_web3_bundler_percent")
-    if binance_bundler_pct is not None and binance_bundler_pct > 30:
-        blockers.append(f"内盘硬拦截：Binance Web3 Bundler占比{binance_bundler_pct:.1f}%，超过30%")
+        if match:
+            bundler_count = float(match.group(1))
+
+    observations: list[str] = []
+    if sniper_count is not None and sniper_count > 2:
+        observations.append(f"资金行为观察：检测到{int(sniper_count)}个狙击钱包；单独不否决候选，需继续追踪其是否集中卖出")
+    if bundler_count is not None and bundler_count > 5:
+        observations.append(f"资金行为观察：检测到{int(bundler_count)}个捆绑地址；单独不否决候选，需结合共同控制与后续卖出判断")
+    gmgn_rate = number("gmgn_bundler_rate")
+    if gmgn_rate is not None and gmgn_rate > 0.30:
+        observations.append(f"资金行为观察：GMGN Bundler占比{gmgn_rate:.1%}；作为风险扣分项，不单独硬拦截")
+    binance_pct = number("binance_web3_bundler_percent")
+    if binance_pct is not None and binance_pct > 30:
+        observations.append(f"资金行为观察：Binance Web3 Bundler占比{binance_pct:.1f}%；作为风险扣分项，不单独硬拦截")
+    return observations
+
+
+def launch_safety_hard_blockers(x: dict[str, Any]) -> list[str]:
+    """Hard reject unsafe liquidity and ungraduated launchpad states; wallet clustering is scored separately."""
+    blockers: list[str] = []
+    def number(*keys: str) -> float | None:
+        for key in keys:
+            raw = x.get(key)
+            if raw is None or raw == "" or isinstance(raw, bool): continue
+            try: value = float(raw)
+            except (TypeError, ValueError, OverflowError): continue
+            if math.isfinite(value) and value >= 0: return value
+        return None
+    liquidity = number("liquidity_usd", "ave_liquidity_usd", "gmgn_liquidity")
+    if liquidity is not None and liquidity < 10000: blockers.append(f"内盘硬拦截：流动性仅${liquidity:,.0f}，低于$10,000")
+    # Sniper/bundler exposure is surfaced by launch_wallet_risk_observations();\n    # it is not a standalone reason to suppress a newly discovered candidate.
     launchpad_values = [x.get("launchpad"), x.get("launchpad_platform"), x.get("gmgn_launchpad_platform")]
     launchpad_values.extend(x.get("launchpads") if isinstance(x.get("launchpads"), list) else [])
     launchpad = " ".join(str(value).strip().lower() for value in launchpad_values if value)
@@ -537,6 +565,8 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     change_1h = abs(_num(x.get("price_change_1h_pct")))
     flags = list(x.get("risk_flags") or [])
     reasons: list[str] = []
+    wallet_cluster_observations = launch_wallet_risk_observations(x)
+    reasons.extend(wallet_cluster_observations)
     objections: list[str] = (
         launch_safety_hard_blockers(x)
         + _invalid_numeric_observations(x)
@@ -553,6 +583,7 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     elif x.get("creator_history_status") == "history_conflicted":
         objections.append("创建者历史存在同快照价格冲突，证据不可靠，不能进入严格推荐")
     points = 0
+    wallet_cluster_penalty = min(20, len(wallet_cluster_observations) * 4)
     if x.get("is_dex_listed") is False or x.get("dexscreener_listed") is False:
         objections.append("数据来源硬拦截：DexScreener明确未收录该交易池，不能作为可交易推荐")
     if x.get("chain_identity_verified") is False:
@@ -961,9 +992,6 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
     gmgn_insider = x.get("gmgn_insider_rate")
     if gmgn_insider is not None and _num(gmgn_insider) > 0.30:
         objections.append(f"GMGN 内幕/老鼠仓交易占比偏高（{_num(gmgn_insider):.1%}）")
-    gmgn_bundler = x.get("gmgn_bundler_rate")
-    if gmgn_bundler is not None and _num(gmgn_bundler) > 0.30:
-        objections.append(f"GMGN Bundler 打包交易占比偏高（{_num(gmgn_bundler):.1%}）")
     if _truthy(x.get("gmgn_wash_trading")):
         objections.append("GMGN 标记存在疑似刷量交易")
 
@@ -1003,6 +1031,7 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         "缺少5分钟/15分钟独立买家数据，短线买盘未确认",
     )
     passed = not [item for item in objections if item not in allowed_missing and not item.startswith("当前仅由")]
+    points -= wallet_cluster_penalty
     gem_score = max(0, min(100, points))
     # A high-confidence candidate must have independently observed pool swaps,
     # balanced buy/sell coverage, distributed buyers, and a known creator wallet.
@@ -1160,6 +1189,7 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         "ave_listing_age_hours": x.get("ave_listing_age_hours"),
         "short_window_signal": short,
         "wallet_risk": wallet_risk,
+        "risk_observations": wallet_cluster_observations,
         "wallet_quality_gate": {
             "passed": not wallet_quality_gate_blockers,
             "blockers": wallet_quality_gate_blockers,
@@ -1228,7 +1258,7 @@ def build_decisions(results: list[dict[str, Any]]) -> dict[str, Any]:
         "trade_action", "trade_action_reason", "buyer_decision", "buyer_action",
         "buyer_action_reason", "entry_momentum_confirmed", "entry_momentum_blockers", "early_entry_signal",
         "liquidity_usd", "volume_24h_usd", "decision", "gem_score", "gem_grade", "short_window_signal",
-        "source_count", "reasons", "objections", "wallet_risk", "wallet_quality_gate", "security_status", "security_checked", "security_complete",
+        "source_count", "reasons", "objections", "wallet_risk", "risk_observations", "sniper_count", "bundler_count", "binance_web3_bundler_percent", "wallet_quality_gate", "security_status", "security_checked", "security_complete",
         "contract_source_verified", "contract_source_status", "ave_risk_score", "ave_risk_score_pct",
         "ave_risk_score_block_threshold", "ave_risk_level", "ave_risk_flags", "security_provider_results",
         "security_checked_at", "security_fresh", "ave_security_missing_fields", "risk_flags",
@@ -1311,6 +1341,7 @@ def build_decisions(results: list[dict[str, Any]]) -> dict[str, Any]:
             "security_checked": item.get("security_checked"),
             "security_complete": item.get("security_complete"),
             "wallet_flow": item.get("wallet_flow"),
+            "risk_observations": item.get("risk_observations", []),
             "wallet_quality_gate": item.get("wallet_quality_gate"),
             "wallet_flow_source": item.get("wallet_flow_source"),
             "wallet_flow_trade_rows": item.get("wallet_flow_trade_rows"),
