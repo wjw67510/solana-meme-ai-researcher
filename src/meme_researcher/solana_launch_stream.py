@@ -11,6 +11,8 @@ from urllib.request import Request, urlopen
 
 import websockets
 
+from .pump_fun_decoder import decode_program_data_logs
+
 
 SOLANA_RPC_HTTP = os.getenv("SOLANA_RPC_HTTP", "https://solana-rpc.publicnode.com")
 SOLANA_RPC_WS = os.getenv("SOLANA_RPC_WS", "wss://solana-rpc.publicnode.com")
@@ -441,6 +443,46 @@ def record_launches(state: dict[str, Any], launches: list[dict[str, Any]], max_r
     return added
 
 
+def record_pump_fun_events(
+    state: dict[str, Any],
+    signature: str,
+    slot: int | None,
+    logs: list[str],
+    *,
+    max_rows: int = 20000,
+) -> int:
+    """Persist decoded Pump.fun core events in the existing launch-stream state."""
+    rows = state.setdefault("pump_fun_events", [])
+    if not isinstance(rows, list):
+        rows = []
+        state["pump_fun_events"] = rows
+    existing = {
+        f"{row.get('signature')}:{row.get('event_type')}:{row.get('mint')}"
+        for row in rows if isinstance(row, dict)
+    }
+    added = 0
+    received_at = int(time.time())
+    for event in decode_program_data_logs(logs):
+        row = {
+            **event,
+            "signature": signature,
+            "slot": slot,
+            "received_at": received_at,
+            "source": "solana_logsSubscribe",
+        }
+        key = f"{signature}:{event.get('event_type')}:{event.get('mint')}"
+        if key in existing:
+            continue
+        rows.append(row)
+        existing.add(key)
+        added += 1
+    if len(rows) > max_rows:
+        del rows[:-max_rows]
+    if added:
+        state["pump_fun_events_updated_at"] = received_at
+    return added
+
+
 def replay_program_gaps(state: dict[str, Any], programs: tuple[str, ...], rpc_call=_rpc, limit: int = 100) -> dict[str, Any]:
     """Page backward across runs; replay only after the saved cursor is reached."""
     cursors = state.setdefault("program_cursors", {})
@@ -617,6 +659,7 @@ async def run_listener(state_path: Path, seconds: int = 210) -> dict[str, Any]:
     subscriptions = {}
     received = 0
     added = 0
+    decoded_pump_events = 0
     errors: list[str] = []
     deadline = time.monotonic() + max(20, seconds)
     ws_endpoints = _rpc_ws_endpoints()
@@ -665,7 +708,12 @@ async def run_listener(state_path: Path, seconds: int = 210) -> dict[str, Any]:
                     if program_id is None:
                         continue
                     received += 1
-                    launchpad = _launch_kind(program_id, value.get("logs") or [])
+                    logs = value.get("logs") or []
+                    if program_id == PUMP_PROGRAM:
+                        decoded_pump_events += record_pump_fun_events(
+                            state, signature, (result.get("context") or {}).get("slot"), logs
+                        )
+                    launchpad = _launch_kind(program_id, logs)
                     if not launchpad:
                         state.setdefault("program_cursors", {})[program_id] = signature
                         _save(state_path, state)
@@ -701,6 +749,8 @@ async def run_listener(state_path: Path, seconds: int = 210) -> dict[str, Any]:
         "log_notifications": received,
         "new_launch_tokens": added,
         "stored_launch_tokens": len(state.get("events") or {}),
+        "decoded_pump_fun_events": decoded_pump_events,
+        "stored_pump_fun_events": len(state.get("pump_fun_events") or []),
         "gap_replay": gap_replay.get("programs", {}),
         "gap_replay_new_launch_tokens": gap_replay.get("new_launch_tokens", 0),
         "pending_launch_retry": pending_retry,
