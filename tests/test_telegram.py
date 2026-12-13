@@ -2117,3 +2117,39 @@ class CrossSourceVerifiedMarketGateTests(unittest.TestCase):
         self.assertEqual(result["sent"], 0)
         self.assertEqual(result["eligible"], 0)
         sender.assert_not_called()
+
+
+class CrossSourceTelegramAuditRegressionTests(unittest.TestCase):
+    def test_sent_event_returns_message_id_and_token_identity(self):
+        from meme_researcher.telegram import send_cross_source_candidate_alerts
+
+        row = {
+            "chain": "solana",
+            "token_address": "MintAuditEvent",
+            "token_symbol": "AUDIT",
+            "token_name": "Audit Token",
+            "sources": ["Binance Web3", "DexScreener"],
+            "source_count": 2,
+            "binance_web3_boards": ["meme_rush_new"],
+            "token_age_hours": 0.1,
+            "pool_age_hours": 0.1,
+            "holders": 25,
+            "liquidity_usd": 30000,
+            "volume_5m_usd": 15000,
+            "buyers_5m": 20,
+            "tx_count_24h": 80,
+        }
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "token", "TELEGRAM_CHAT_ID": "chat"
+        }), patch("meme_researcher.telegram._send_text", return_value={
+            "status": "sent", "sent": 1, "message_id": 12345
+        }):
+            result = send_cross_source_candidate_alerts(
+                [row], Path(folder) / "cross-source.json"
+            )
+
+        self.assertEqual(result["sent"], 1)
+        self.assertEqual(len(result["sent_events"]), 1)
+        self.assertEqual(result["sent_events"][0]["message_id"], 12345)
+        self.assertEqual(result["sent_events"][0]["token_address"], "MintAuditEvent")
+        self.assertEqual(result["sent_events"][0]["delivery_status"], "sent")
