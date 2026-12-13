@@ -19,7 +19,6 @@ if [[ -f "$state_file" ]]; then
 fi
 if git diff --cached --quiet; then
   echo "No workflow state changes to persist"
-  dispatch_solana_continuation
   exit 0
 fi
 
