@@ -535,26 +535,6 @@ def launch_safety_hard_blockers(x: dict[str, Any]) -> list[str]:
         return None
     liquidity = number("liquidity_usd", "ave_liquidity_usd", "gmgn_liquidity")
     if liquidity is not None and liquidity < 10000: blockers.append(f"内盘硬拦截：流动性仅${liquidity:,.0f}，低于$10,000")
-    sniper_count = number(
-        "sniper_count", "sniper_wallet_count", "sniper_wallets_count", "sniper_num",
-        "ave_sniper_count", "gmgn_sniper_count", "binance_web3_sniper_count",
-    )
-    bundler_count = number(
-        "bundler_count", "bundler_wallet_count", "bundled_wallet_count", "bundle_count",
-        "ave_bundler_count", "gmgn_bundler_count", "binance_web3_bundler_count",
-    )
-    evidence_parts: list[str] = []
-    for key in ("risk_flags", "ave_risk_flags", "gmgn_risk_flags", "ave_risk_info", "gmgn_risk_info"):
-        value = x.get(key)
-        if isinstance(value, (dict, list, tuple, set)): evidence_parts.extend(str(item) for item in value)
-        elif value is not None: evidence_parts.append(str(value))
-    evidence = " ".join(evidence_parts)
-    if sniper_count is None:
-        match = re.search(r"(?:狙击(?:钱包|地址)?|snipers?)[^0-9]{0,12}(\d+)", evidence, re.IGNORECASE)
-        if match: sniper_count = float(match.group(1))
-    if bundler_count is None:
-        match = re.search(r"(?:捆绑(?:钱包|地址)?|bundlers?)[^0-9]{0,12}(\d+)", evidence, re.IGNORECASE)
-        if match: bundler_count = float(match.group(1))
     # Sniper/bundler exposure is surfaced by launch_wallet_risk_observations();\n    # it is not a standalone reason to suppress a newly discovered candidate.
     launchpad_values = [x.get("launchpad"), x.get("launchpad_platform"), x.get("gmgn_launchpad_platform")]
     launchpad_values.extend(x.get("launchpads") if isinstance(x.get("launchpads"), list) else [])
