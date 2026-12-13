@@ -1117,7 +1117,7 @@ def select_security_targets(
             }
             count = len(sources.intersection({"ave", "gmgn", "binance web3", "coinwings"}))
             if item.get("ave_source_topics") or item.get("ave_discovery_boards"):
-                count = max(count, 1 + int("binance web3" in sources or item.get("binance_web3_boards") is not None))
+                count = max(count, 1 + int("binance web3" in sources or bool(item.get("binance_web3_boards"))))
             if item.get("binance_web3_boards") and "binance web3" not in sources:
                 count += 1
             if item.get("gmgn_trending") is True and "gmgn" not in sources:
