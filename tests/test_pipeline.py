@@ -328,6 +328,52 @@ class PipelineTests(unittest.TestCase):
             ("bsc", "BSC_EARLY"),
         })
 
+    def test_security_rotation_includes_cross_source_candidates_with_unknown_pool_age(self):
+        from meme_researcher.pipeline import select_security_targets
+        rows = [
+            {"chain": "solana", "token_address": "NEWBORN",
+             "launchpad_discovered": True, "token_age_hours": 0.004,
+             "pool_age_hours": None},
+            {"chain": "solana", "token_address": "VERIFIED_POOL",
+             "pool_age_hours": 0.5, "liquidity_usd": 100_000},
+            {"chain": "solana", "token_address": "UNKNOWN_POOL_A",
+             "pool_age_hours": None, "token_age_hours": 1.0,
+             "source_count": 3, "sources": ["DexScreener", "GeckoTerminal", "Binance Web3"]},
+            {"chain": "solana", "token_address": "UNKNOWN_POOL_B",
+             "pool_age_hours": None, "ave_listing_age_hours": 3.0,
+             "ave_market_crosscheck_status": "matched_exact_token_pool"},
+            {"chain": "solana", "token_address": "UNKNOWN_POOL_C",
+             "pool_age_hours": None, "token_age_hours": 5.0,
+             "sources": ["DexScreener", "GeckoTerminal"]},
+            {"chain": "solana", "token_address": "STALE_UNKNOWN_POOL",
+             "pool_age_hours": None, "token_age_hours": 13.0,
+             "source_count": 4, "sources": ["DexScreener", "GeckoTerminal"]},
+            {"chain": "solana", "token_address": "SINGLE_SOURCE_UNKNOWN_POOL",
+             "pool_age_hours": None, "token_age_hours": 2.0,
+             "source_count": 1, "sources": ["DexScreener"]},
+        ]
+        first = select_security_targets(rows, per_chain_limit=4, newborn_limit=1, scan_slot=0)
+        second = select_security_targets(rows, per_chain_limit=4, newborn_limit=1, scan_slot=1)
+        first_ids = {row["token_address"] for row in first}
+        second_ids = {row["token_address"] for row in second}
+        self.assertIn("NEWBORN", first_ids)
+        self.assertIn("VERIFIED_POOL", first_ids)
+        self.assertTrue(first_ids.intersection({
+            "UNKNOWN_POOL_A", "UNKNOWN_POOL_B", "UNKNOWN_POOL_C"
+        }))
+        self.assertTrue(second_ids.intersection({
+            "UNKNOWN_POOL_A", "UNKNOWN_POOL_B", "UNKNOWN_POOL_C"
+        }))
+        self.assertNotIn("STALE_UNKNOWN_POOL", first_ids)
+        self.assertNotIn("SINGLE_SOURCE_UNKNOWN_POOL", first_ids)
+        self.assertLessEqual(len(first), 4)
+        self.assertLessEqual(len(second), 4)
+        # Unknown pool age is selected for security inspection only; it remains unknown.
+        self.assertIsNone(next(
+            row["pool_age_hours"] for row in first
+            if row["token_address"].startswith("UNKNOWN_POOL_")
+        ))
+
     def test_verified_launch_event_is_security_checked_before_pool_is_indexed(self):
         from meme_researcher.pipeline import select_security_targets
         rows = [
