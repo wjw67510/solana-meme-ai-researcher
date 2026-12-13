@@ -2712,6 +2712,10 @@ def render_markdown(report: dict[str, Any]) -> str:
             # assume untrusted persisted state is a dictionary.
             details.append(f"历史摘要：{str(horizons)[:240]}")
         else:
+            # Current persisted rows wrap per-horizon metrics with wallet
+            # metadata; older rows may store the horizon map directly.
+            if isinstance(horizons.get("horizons"), dict):
+                horizons = horizons["horizons"]
             for label, stats in horizons.items():
                 if not isinstance(stats, dict):
                     details.append(f"{label}：历史摘要 {str(stats)[:160]}")
