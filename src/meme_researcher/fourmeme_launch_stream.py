@@ -180,6 +180,7 @@ def scan_recent_events(
     recent_start = max(0, latest - recent_window + 1)
     ranges: list[tuple[str, int, int]] = []
     next_cursor = cursor
+    backfill_mode = cursor is not None and cursor < recent_start
 
     if cursor is None:
         # Fresh state: start close to the chain tip, not at the factory deployment block.
@@ -206,7 +207,9 @@ def scan_recent_events(
             # Keep the cursor at the actually scanned head so no launch block is skipped.
             latest = min(latest, refreshed_head)
             recent_start = max(0, latest - recent_window + 1)
-            next_cursor = effective_end + 1
+            # A recent-tip pass must not advance a still-pending historical backfill cursor.
+            if kind == "backfill" or not backfill_mode:
+                next_cursor = effective_end + 1
         range_logs = [row for row in range_logs if isinstance(row, dict)]
         logs.extend(range_logs)
         range_summaries.append({
