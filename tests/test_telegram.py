@@ -2005,7 +2005,7 @@ class CrossSourceActivityLaneRegressionTests(unittest.TestCase):
 
 
 class VerifiedPoolAgeAlertRegressionTests(unittest.TestCase):
-    def test_token_age_alone_never_qualifies_as_verified_early_pool_age(self):
+    def test_token_age_alone_can_surface_as_observation_but_not_verified_pool_age(self):
         import json
         from meme_researcher.telegram import send_cross_source_candidate_alerts
 
@@ -2028,11 +2028,15 @@ class VerifiedPoolAgeAlertRegressionTests(unittest.TestCase):
         }
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
             "TELEGRAM_BOT_TOKEN": "token", "TELEGRAM_CHAT_ID": "chat"
-        }), patch("meme_researcher.telegram._send_text") as sender:
+        }), patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as sender:
             state_path = Path(folder) / "state.json"
             result = send_cross_source_candidate_alerts([row], state_path)
             state = json.loads(state_path.read_text(encoding="utf-8"))
 
-        self.assertEqual(result["sent"], 0)
-        self.assertEqual(result["eligible"], 0)
-        sender.assert_not_called()
+        self.assertEqual(result["sent"], 1)
+        self.assertEqual(result["eligible"], 1)
+        self.assertEqual(sender.call_count, 1)
+        message = sender.call_args.args[2]
+        self.assertIn("真实池龄：未知（尚未核实）", message)
+        self.assertIn("代币/上架时间：", message)
+        self.assertNotIn("池龄：0.6分钟", message)
