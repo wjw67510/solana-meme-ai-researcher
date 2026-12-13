@@ -1535,3 +1535,31 @@ class AvePoolEvidenceIsolationTests(unittest.TestCase):
         self.assertEqual(select_gecko_trending_chains(1), ("solana", "base"))
         self.assertEqual(select_gecko_trending_chains(2), ("solana", "ethereum"))
         self.assertEqual(select_gecko_trending_chains(3), ("solana", "bsc"))
+
+
+class ExpandedSecurityWindowRegressionTests(unittest.TestCase):
+    def test_security_rotation_can_cover_fresh_pools_up_to_twelve_hours(self):
+        from meme_researcher.pipeline import select_security_targets
+
+        rows = [
+            {"chain": "solana", "token_address": "VERY_NEW", "pool_age_hours": 0.02},
+            {"chain": "solana", "token_address": "MID_WINDOW", "pool_age_hours": 8.0},
+            {"chain": "solana", "token_address": "STALE", "pool_age_hours": 12.01},
+        ]
+        selected = select_security_targets(
+            rows, per_chain_limit=5, newborn_limit=2, max_pool_age_hours=12.0
+        )
+        identities = {row["token_address"] for row in selected}
+        self.assertIn("VERY_NEW", identities)
+        self.assertIn("MID_WINDOW", identities)
+        self.assertNotIn("STALE", identities)
+
+    def test_security_window_default_remains_two_hours(self):
+        from meme_researcher.pipeline import select_security_targets
+
+        rows = [
+            {"chain": "solana", "token_address": "FRESH", "pool_age_hours": 0.5},
+            {"chain": "solana", "token_address": "OLDER", "pool_age_hours": 3.0},
+        ]
+        selected = select_security_targets(rows)
+        self.assertEqual([row["token_address"] for row in selected], ["FRESH"])
