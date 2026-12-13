@@ -71,10 +71,11 @@ Launchpad coverage is broader but not uniformly live-verified: Pump.fun, Raydium
 
 ## Telegram 新币提醒（可选）
 
-- 配置 GitHub Actions Secrets：`TELEGRAM_BOT_TOKEN` 与 `TELEGRAM_CHAT_ID`。也可直接打开 https://github.com/wjw67510/solana-meme-ai-researcher/settings/secrets/actions 。
-- 每次扫描只对新进入候选名单的代币发送提醒；已提醒过的链+合约地址会去重。观察榜通知按北京时间日期记录每个代币的详情与地址发送进度，失败后只补发未成功部分。
-- 没有候选时不发送新币推荐。推送失败不会把代币标记为已发送，后续扫描可重试。
-- 机器人只发送消息，不连接钱包、不签名、不交易。
+- 配置 GitHub Actions Secrets：`TELEGRAM_BOT_TOKEN` 与主频道 `TELEGRAM_CHAT_ID`。也可直接打开 https://github.com/wjw67510/solana-meme-ai-researcher/settings/secrets/actions 。
+- 可选增加 `TELEGRAM_CHAT_IDS`，填写额外频道/群组 ID，多个 ID 用英文逗号分隔；主频道仍由 `TELEGRAM_CHAT_ID` 指定，重复 ID 会自动去重。机器人必须已加入每个目标频道/群组，并具备发消息权限。
+- 多频道逐个独立记录发送状态：某个频道发送失败，只会在后续扫描补发给该频道，不会重复轰炸已成功的频道；旧版主频道发送记录继续兼容。
+- 每轮最多发送 10 个候选，先按早期发现与多源证据排序；这只是观察提醒，不会因增加频道而放松安全拦截或变成买入信号。
+- 没有候选时不发送新币提醒。机器人只发送消息，不连接钱包、不签名、不交易。
 
 ## 自动化多角色研究团队
 
