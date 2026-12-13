@@ -2002,3 +2002,38 @@ class CrossSourceActivityLaneRegressionTests(unittest.TestCase):
         self.assertEqual(first["sent"], 1)
         self.assertEqual(second["sent"], 1)
         self.assertEqual(sender.call_count, 2)
+
+
+class VerifiedPoolAgeAlertRegressionTests(unittest.TestCase):
+    def test_token_age_alone_never_qualifies_as_verified_early_pool_age(self):
+        import json
+        from meme_researcher.telegram import send_cross_source_candidate_alerts
+
+        row = {
+            "chain": "solana",
+            "token_address": "MintTokenAgeOnly",
+            "token_symbol": "AGEONLY",
+            "token_name": "Token Age Only",
+            "sources": ["Binance Web3", "DexScreener"],
+            "source_count": 2,
+            "binance_web3_boards": ["meme_rush_new"],
+            "token_age_hours": 0.01,
+            # Deliberately no pool_age_hours: token creation/listing time
+            # must not be presented as verified liquidity-pool age.
+            "holders": 25,
+            "liquidity_usd": 30000,
+            "volume_5m_usd": 15000,
+            "buyers_5m": 20,
+            "tx_count_24h": 80,
+        }
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "token", "TELEGRAM_CHAT_ID": "chat"
+        }), patch("meme_researcher.telegram._send_text") as sender:
+            state_path = Path(folder) / "state.json"
+            result = send_cross_source_candidate_alerts([row], state_path)
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+
+        self.assertEqual(result["sent"], 0)
+        self.assertEqual(result["pending"], 1)
+        self.assertTrue(any(key.startswith("pending:") for key in state))
+        sender.assert_not_called()
