@@ -516,6 +516,25 @@ def summarize_contract_risk(data: dict[str, Any]) -> dict[str, Any]:
         upper = 1.0 if fraction else 100.0
         return number if math.isfinite(number) and 0 <= number <= upper else None
 
+    # AVE documents locked_percent / pair_lock_percent as 0..1 fractions.
+    # Preserve explicit zero; never use truthiness (0 is a real unlocked value).
+    lp_raw = None
+    lp_source = None
+    for key in ("pair_lock_percent", "locked_percent", "lp_locked_percentage", "lp_locked_pct"):
+        if data.get(key) not in (None, ""):
+            lp_raw, lp_source = data.get(key), key
+            break
+    lp_locked_pct = None
+    parsed_lp = finite_percent(lp_raw, fraction=True)
+    if parsed_lp is not None:
+        lp_locked_pct = parsed_lp * 100 if parsed_lp <= 1 else parsed_lp
+    lp_not_locked = data.get("is_lp_not_locked")
+    if lp_locked_pct is None and (
+        lp_not_locked is True or lp_not_locked == 1
+        or (isinstance(lp_not_locked, str) and lp_not_locked.strip().lower() in {"1", "true", "yes"})
+    ):
+        lp_locked_pct, lp_source = 0.0, "is_lp_not_locked"
+
     creator_pct = finite_percent(data.get("creator_percent"))
     if creator_pct is not None and creator_pct > 5:
         flags.append(f"创建者持仓比例偏高：{creator_pct:g}%")
@@ -553,7 +572,7 @@ def summarize_contract_risk(data: dict[str, Any]) -> dict[str, Any]:
     except (TypeError, ValueError, OverflowError):
         pass
     try:
-        score_block_threshold = float(os.getenv("AVE_RISK_SCORE_BLOCK_THRESHOLD", "70"))
+        score_block_threshold = float(os.getenv("AVE_RISK_SCORE_BLOCK_THRESHOLD", "50"))
     except (TypeError, ValueError, OverflowError):
         score_block_threshold = 70.0
     if not 1 <= score_block_threshold <= 100:
@@ -602,6 +621,9 @@ def summarize_contract_risk(data: dict[str, Any]) -> dict[str, Any]:
         "ave_security_missing_fields": missing_fields,
         "ave_risk_score": data.get("risk_score"),
         "ave_risk_score_pct": round(risk_score_pct, 2) if risk_score_pct is not None else None,
+        "ave_lp_locked_pct": round(lp_locked_pct, 4) if lp_locked_pct is not None else None,
+        "ave_lp_lock_source": lp_source,
+        "ave_lp_not_locked": lp_not_locked if isinstance(lp_not_locked, bool) else None,
         "ave_risk_score_block_threshold": score_block_threshold,
         "ave_risk_level": data.get("risk_level", data.get("ave_risk_level")),
         "ave_risk_info": data.get("risk_info"),
