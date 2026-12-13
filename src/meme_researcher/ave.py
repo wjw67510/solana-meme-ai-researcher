@@ -190,7 +190,7 @@ def discover_market_tokens(limit_per_chain: int = 50) -> tuple[list[dict[str, An
                     **_token_supply_observations(row),
                     "pool_age_hours": None, "ave_listing_age_hours": _age_hours(created),
                     "holders": _strict_count(row.get("holders")), "ave_created_at": created,
-                    "ave_lp_locked_pct": _normalize_lock_percent(row.get("locked_percent")),
+                    "ave_lp_locked_pct": _normalize_lock_percent(row.get("locked_percent")) if row.get("locked_percent") not in (None, "") else (0.0 if row.get("is_lp_not_locked") is True or row.get("is_lp_not_locked") == 1 else None),
                     "ave_lp_lock_source": "locked_percent" if row.get("locked_percent") not in (None, "") else ("is_lp_not_locked" if row.get("is_lp_not_locked") is True else None),
                     "ave_lp_not_locked": row.get("is_lp_not_locked") if isinstance(row.get("is_lp_not_locked"), bool) else None,
                     "ave_risk_score": _strict_num(row.get("risk_score")),
@@ -214,6 +214,13 @@ def discover_market_tokens(limit_per_chain: int = 50) -> tuple[list[dict[str, An
                 ("volume_24h_usd", _strict_num(row.get("token_tx_volume_usd_24h") if row.get("token_tx_volume_usd_24h") is not None else row.get("tx_volume_u_24h", row.get("volume_24h_usd")))),
                 ("price_change_24h_pct", change_24h_value),
                 ("market_cap_usd", _strict_num(row.get("market_cap") if row.get("market_cap") is not None else row.get("market_cap_usd"))),
+                ("ave_lp_locked_pct", _normalize_lock_percent(row.get("locked_percent")) if row.get("locked_percent") not in (None, "") else (0.0 if row.get("is_lp_not_locked") is True or row.get("is_lp_not_locked") == 1 else None)),
+                ("ave_risk_score", _strict_num(row.get("risk_score"))),
+                ("ave_risk_score_pct", (
+                    round(_strict_num(row.get("risk_score")) * 100, 2)
+                    if _strict_num(row.get("risk_score")) is not None and 0 <= _strict_num(row.get("risk_score")) <= 1
+                    else _strict_num(row.get("risk_score"))
+                )),
             ):
                 if value is not None:
                     item[field] = value
