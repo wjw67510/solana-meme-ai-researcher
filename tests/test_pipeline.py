@@ -374,6 +374,36 @@ class PipelineTests(unittest.TestCase):
             if row["token_address"].startswith("UNKNOWN_POOL_")
         ))
 
+    def test_security_rotation_audit_reports_eligible_selected_and_deferred_candidates(self):
+        from meme_researcher.pipeline import select_security_targets, build_security_rotation_audit
+        rows = [
+            {"chain": "solana", "token_address": "NEWBORN", "launchpad_discovered": True,
+             "token_age_hours": 0.001, "pool_age_hours": None},
+            {"chain": "solana", "token_address": "VERIFIED_POOL", "pool_age_hours": 0.5},
+            {"chain": "solana", "token_address": "UNKNOWN_A", "pool_age_hours": None,
+             "token_age_hours": 1.0, "sources": ["AVE", "Binance Web3"],
+             "ave_source_topics": ["trending:solana"], "binance_web3_boards": ["volume_5m"]},
+            {"chain": "solana", "token_address": "UNKNOWN_B", "pool_age_hours": None,
+             "ave_listing_age_hours": 2.0, "sources": ["Binance Web3"],
+             "binance_web3_boards": ["meme_rush_new"]},
+            {"chain": "solana", "token_address": "STALE", "pool_age_hours": None,
+             "token_age_hours": 13.0, "sources": ["AVE", "Binance Web3"]},
+        ]
+        selected = select_security_targets(rows, per_chain_limit=3, newborn_limit=1, scan_slot=0)
+        audit = build_security_rotation_audit(rows, selected)
+        solana = audit["by_chain"]["solana"]
+        self.assertEqual(solana["unknown_pool_age_eligible_count"], 2)
+        self.assertEqual(solana["unknown_pool_age_selected_count"], 2)
+        self.assertEqual(solana["unknown_pool_age_deferred_count"], 0)
+        lanes = {row["token_address"]: row["security_precheck_lane"] for row in selected}
+        self.assertEqual(lanes["NEWBORN"], "newborn_launch")
+        self.assertEqual(lanes["VERIFIED_POOL"], "verified_young_pool")
+        self.assertEqual(lanes["UNKNOWN_A"], "unknown_pool_age_professional_source")
+        self.assertEqual(lanes["UNKNOWN_B"], "unknown_pool_age_professional_source")
+        self.assertNotIn("STALE", lanes)
+        self.assertIsNone(next(row["pool_age_hours"] for row in selected if row["token_address"] == "UNKNOWN_A"))
+
+
     def test_security_rotation_prioritizes_professional_cross_source_candidates_over_single_board(self):
         from meme_researcher.pipeline import select_security_targets
         rows = [
