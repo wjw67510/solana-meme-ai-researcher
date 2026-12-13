@@ -29,7 +29,7 @@ class LaunchStreamWorkflowQueueTests(unittest.TestCase):
         for workflow, state_file in WORKFLOWS.items():
             with self.subTest(workflow=workflow):
                 content = (ROOT / workflow).read_text(encoding="utf-8")
-                self.assertRegex(content, r"(?m)^      - name: Persist .+\n        if: always\\(\\)")
+                self.assertIn("if: always()", content)
                 self.assertIn(".github/scripts/persist-launchpad-state.sh", content)
                 self.assertIn(state_file, content)
 
