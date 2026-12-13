@@ -1553,6 +1553,47 @@ def run_research(limit: int = 30) -> dict[str, Any]:
             launchpad_counts["solana_onchain_recent"] = 0
     else:
         launchpad_counts["solana_onchain_recent"] = 0
+    # Merge PumpPortal's free Pump.fun create/migration feed. This source is
+    # discovery-only; timestamps are not fabricated and the early radar window
+    # is capped at 12 hours. The existing market/security gates remain unchanged.
+    pumpportal_state_path = Path("data/pumpportal_launch_events.json")
+    try:
+        pumpportal_state = json.loads(pumpportal_state_path.read_text(encoding="utf-8"))
+        pumpportal_events = (pumpportal_state.get("events") or {}).values() if isinstance(pumpportal_state, dict) else []
+        cutoff = datetime.now(timezone.utc).timestamp() - 12 * 3600
+        pumpportal_count = 0
+        for event in pumpportal_events:
+            if not isinstance(event, dict):
+                continue
+            discovered_at = _launch_timestamp_unix(event.get("discovered_at"))
+            created_at = _launch_timestamp_unix(event.get("timestamp"))
+            if discovered_at is None or discovered_at < cutoff:
+                continue
+            address = str(event.get("token_address") or "").strip()
+            if not address:
+                continue
+            launchpad_rows.append({
+                "chain": "solana",
+                "token_address": address,
+                "token_name": str(event.get("token_name") or "Unknown"),
+                "token_symbol": str(event.get("token_symbol") or "N/A"),
+                "launchpad": str(event.get("launchpad") or "Pump.fun (PumpPortal)"),
+                "launchpad_created_at": created_at,
+                "launchpad_discovered_at": discovered_at,
+                "launchpad_discovered": True,
+                "creator_address": event.get("creator_address"),
+                "sources": ["PumpPortal free launch feed"],
+                "pumpportal_signature": event.get("signature"),
+                "verification_status": "awaiting_market_and_security_checks",
+            })
+            pumpportal_count += 1
+        launchpad_counts["pumpportal_solana_recent"] = pumpportal_count
+    except FileNotFoundError:
+        launchpad_counts["pumpportal_solana_recent"] = 0
+    except (OSError, ValueError, TypeError, AttributeError) as exc:
+        errors.append(f"PumpPortal launch event ledger unavailable: {type(exc).__name__}: {str(exc)[:160]}")
+        launchpad_counts["pumpportal_solana_recent"] = 0
+
     launchpad_discovered_by_source = launchpad_counts
     # Merge the BNB Chain Four.Meme TokenCreate event ledger.
     fourmeme_state_path = Path("data/fourmeme_launch_events.json")
