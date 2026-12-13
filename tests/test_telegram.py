@@ -172,6 +172,13 @@ class TelegramTests(unittest.TestCase):
             "volume_5m_usd": 12500, "buyers_5m": 21,
             "binance_web3_smart_money_inflow_usd": 4200,
             "binance_web3_smart_money_traders": 7,
+            "binance_web3_smart_money_holders": 4,
+            "binance_web3_dev_position": 2,
+            "binance_web3_dev_sell_percent": 100,
+            "binance_web3_sniper_percent": 12.5,
+            "binance_web3_insider_percent": 3,
+            "binance_web3_bundler_percent": 7.25,
+            "binance_web3_dev_address": "DevWalletAddress123456789",
             "security_complete": False, "security_checked": False,
             "risk_flags": ["LP锁仓未知"],
         }
@@ -185,6 +192,13 @@ class TelegramTests(unittest.TestCase):
         self.assertIn("5m聪明钱净流入", message)
         self.assertIn("$4.2K", message)
         self.assertIn("参与钱包数：7", message)
+        self.assertIn("聪明钱持币数：4", message)
+        self.assertIn("开发者仓位：平台标记已清仓", message)
+        self.assertIn("开发者卖出：100.0%", message)
+        self.assertIn("狙击持仓：12.5%", message)
+        self.assertIn("内幕持仓：3.0%", message)
+        self.assertIn("捆绑持仓：7.2%", message)
+        self.assertIn("DevWalletAddress123456789", message)
         self.assertIn("本提醒不代表买入", message)
 
     def test_homepage_observation_sends_unknown_security_as_observation(self):
