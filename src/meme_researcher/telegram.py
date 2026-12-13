@@ -2188,6 +2188,7 @@ def send_cross_source_candidate_alerts(
     ranked = sorted(
         eligible.items(),
         key=lambda pair: (
+            -rank_number(pair[1].get("_discovery_age_hours")),
             bool(pair[1].get("_multi_source_candidate")),
             bool(pair[1].get("_ave_exact_match")),
             pair[1].get("_source_count_normalized", 0),
