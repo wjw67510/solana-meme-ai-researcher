@@ -111,7 +111,7 @@ class TelegramTests(unittest.TestCase):
             "ave_source_topics": ["new"], "pool_age_hours": 0.5, "token_age_hours": 0.5,
             "liquidity_usd": 25000, "tx_count_24h": 60, "holders": 120,
             "volume_5m_usd": 15000, "buyers_5m": 25,
-            "ave_sniper_count": 6, "ave_bundler_count": 18,
+            "sniper_count": 6, "bundler_count": 18,
         }
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
             "TELEGRAM_BOT_TOKEN": "token", "TELEGRAM_CHAT_ID": "chat"
