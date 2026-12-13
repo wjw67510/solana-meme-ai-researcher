@@ -2211,7 +2211,7 @@ def send_cross_source_candidate_alerts(
         ),
         reverse=True,
     )
-    batch = ranked[:max(1, min(int(limit), 3))]
+    batch = ranked[:max(1, min(int(limit), 10))]
     if pending_changed:
         _atomic_write_json(state_path, state)
     if not batch:
