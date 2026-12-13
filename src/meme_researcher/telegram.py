@@ -2024,8 +2024,10 @@ def send_cross_source_candidate_alerts(
         address = str(row.get("token_address") or "").strip()
         if not chain or not address:
             continue
-        # Use the oldest known age so a relisted old token is not disguised as new.
+        # Token/listing age may veto an old token, but it is not proof of pool age.
+        # Only a real pool_age_hours value may classify a candidate as an early pool.
         known_ages = []
+        pool_ages = []
         for field in ("token_age_hours", "pool_age_hours", "ave_listing_age_hours"):
             try:
                 value = float(row.get(field))
@@ -2033,7 +2035,18 @@ def send_cross_source_candidate_alerts(
                 continue
             if math.isfinite(value) and value >= 0:
                 known_ages.append(value)
-        age = max(known_ages) if known_ages else None
+                if field == "pool_age_hours":
+                    pool_ages.append(value)
+        oldest_known_age = max(known_ages) if known_ages else None
+        verified_pool_age = max(pool_ages) if pool_ages else None
+        # Old token/listing evidence remains a conservative veto. For a token
+        # not known to be old, missing pool age stays UNKNOWN and is never
+        # promoted to an early_burst lane using token_age_hours alone.
+        age = (
+            oldest_known_age
+            if oldest_known_age is not None and oldest_known_age > 12
+            else verified_pool_age
+        )
         # Homepage observation is not a new-token recommendation: retain older
         # listings as clearly labelled context instead of silently dropping them.
         sources = row.get("sources") if isinstance(row.get("sources"), list) else []
