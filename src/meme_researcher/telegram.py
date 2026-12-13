@@ -1980,7 +1980,13 @@ def send_cross_source_candidate_alerts(
     """Notify fresh multi-source and promising watch candidates without calling them golden or buy-ready."""
     token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
-    if not token or not chat_id:
+    extra_chat_ids = [
+        value.strip()
+        for value in os.getenv("TELEGRAM_CHAT_IDS", "").split(",")
+        if value.strip()
+    ]
+    destinations = list(dict.fromkeys(([chat_id] if chat_id else []) + extra_chat_ids))
+    if not token or not destinations:
         return {"status": "not_configured", "sent": 0, "eligible": 0}
     try:
         state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
@@ -2172,15 +2178,24 @@ def send_cross_source_candidate_alerts(
         stage = "security_verified" if _homepage_security_fresh(row, now) else ("market_enriched" if rank_number(row.get("price_usd")) > 0 and rank_number(row.get("liquidity_usd")) > 0 else "observed")
         stage_rank = {"observed": 1, "market_enriched": 2, "security_verified": 3}
         previous = state.get(key)
-        # Honor pre-lane 48h checkpoints during migration so deployment does
-        # not resend every token once merely because keys gained a lane suffix.
+        # Honor pre-lane 48h checkpoints during migration for the primary chat.
         if previous is None:
             previous = state.get(base_key)
-        if isinstance(previous, dict):
-            previous_stage = str(previous.get("alert_stage") or "observed")
-            if stage_rank.get(stage, 0) <= stage_rank.get(previous_stage, 0):
-                continue
-        elif key in state:
+        previous_record = previous if isinstance(previous, dict) else {}
+        deliveries = previous_record.get("deliveries") if isinstance(previous_record.get("deliveries"), dict) else {}
+        pending_chat_ids = []
+        for destination in destinations:
+            delivery = deliveries.get(destination) if isinstance(deliveries.get(destination), dict) else None
+            if delivery is not None:
+                previous_stage = str(delivery.get("alert_stage") or "observed")
+            elif destination == chat_id and previous_record:
+                # Legacy state recorded a single successful send to TELEGRAM_CHAT_ID.
+                previous_stage = str(previous_record.get("alert_stage") or "observed")
+            else:
+                previous_stage = ""
+            if not previous_stage or stage_rank.get(stage, 0) > stage_rank.get(previous_stage, 0):
+                pending_chat_ids.append(destination)
+        if not pending_chat_ids:
             continue
         item = dict(row)
         item["_activity_pending_reason"] = activity_pending_reason
@@ -2196,6 +2211,7 @@ def send_cross_source_candidate_alerts(
         item["_old_coin_pump_watch"] = bool(old_pump.get("eligible"))
         item["_alert_lane"] = lane
         item["_observation_risk_blockers"] = observation_risk_blockers
+        item["_pending_chat_ids"] = pending_chat_ids
         eligible[key] = item
 
     if pending_changed:
@@ -2452,22 +2468,36 @@ def send_cross_source_candidate_alerts(
             f'📈 <a href="{escape(chart, quote=True)}">查看K线</a>｜<a href="{escape(explorer, quote=True)}">链上浏览器</a>',
             disclaimer,
         ])
-        result = _send_text(token, chat_id, message, parse_mode="HTML")
-        if result.get("status") != "sent" and len(message) > 3900:
-            # Bounded fallback retains the contract address and non-buy disclaimer.
-            fallback = "\n".join([
-                f"{escape(headline)}｜{escape(display_symbol)}",
-                f"合约：<code>{escape(address)}</code>",
-                "⚠️ 本提醒仅供观察，不是买入指令。",
-            ])
-            result = _send_text(token, chat_id, fallback, parse_mode="HTML")
-        if result.get("status") != "sent":
+        successful_destinations = []
+        for destination in row.get("_pending_chat_ids", [chat_id]):
+            result = _send_text(token, destination, message, parse_mode="HTML")
+            if result.get("status") != "sent" and len(message) > 3900:
+                # Bounded fallback retains the contract address and non-buy disclaimer.
+                fallback = "\n".join([
+                    f"{escape(headline)}｜{escape(display_symbol)}",
+                    f"合约：<code>{escape(address)}</code>",
+                    "⚠️ 本提醒仅供观察，不是买入指令。",
+                ])
+                result = _send_text(token, destination, fallback, parse_mode="HTML")
+            if result.get("status") == "sent":
+                successful_destinations.append(destination)
+        if not successful_destinations:
             failures += 1
             continue
+        previous_record = state.get(key) if isinstance(state.get(key), dict) else {}
+        deliveries = dict(previous_record.get("deliveries") or {})
+        sent_at = datetime.now(timezone.utc).isoformat()
+        for destination in successful_destinations:
+            deliveries[destination] = {
+                "sent_at": sent_at,
+                "alert_stage": row.get("_alert_stage", "observed"),
+            }
         state[key] = {
-            "sent_at": datetime.now(timezone.utc).isoformat(),
+            **previous_record,
+            "sent_at": sent_at,
             "alert_type": str(row.get("_alert_lane") or "homepage_observation"),
             "alert_stage": row.get("_alert_stage", "observed"),
+            "deliveries": deliveries,
         }
         sent += 1
         try:
