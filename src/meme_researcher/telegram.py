@@ -115,7 +115,13 @@ def _send_text(token: str, chat_id: str, text: str, parse_mode: str | None = Non
         with urlopen(request, timeout=20) as response:
             result = json.loads(response.read().decode("utf-8"))
         if isinstance(result, dict) and result.get("ok"):
-            return {"status": "sent", "sent": 1}
+            message = result.get("result") if isinstance(result.get("result"), dict) else {}
+            message_id = message.get("message_id")
+            return {
+                "status": "sent",
+                "sent": 1,
+                "message_id": message_id,
+            }
         description = result.get("description", "Telegram API rejected the message") if isinstance(result, dict) else "Invalid Telegram response"
         return {"status": "send_failed", "sent": 0, "message": str(description)[:240]}
     except HTTPError as exc:
@@ -2468,7 +2474,7 @@ def send_cross_source_candidate_alerts(
             f'📈 <a href="{escape(chart, quote=True)}">查看K线</a>｜<a href="{escape(explorer, quote=True)}">链上浏览器</a>',
             disclaimer,
         ])
-        successful_destinations = []
+        successful_destinations: list[tuple[str, dict[str, Any]]] = []
         for destination in row.get("_pending_chat_ids", [chat_id]):
             result = _send_text(token, destination, message, parse_mode="HTML")
             if result.get("status") != "sent" and len(message) > 3900:
@@ -2480,16 +2486,18 @@ def send_cross_source_candidate_alerts(
                 ])
                 result = _send_text(token, destination, fallback, parse_mode="HTML")
             if result.get("status") == "sent":
-                successful_destinations.append(destination)
+                successful_destinations.append((destination, result))
         if not successful_destinations:
             failures += 1
             continue
         previous_record = state.get(key) if isinstance(state.get(key), dict) else {}
         deliveries = dict(previous_record.get("deliveries") or {})
         sent_at = datetime.now(timezone.utc).isoformat()
-        for destination in successful_destinations:
+        for destination, delivery_result in successful_destinations:
             deliveries[destination] = {
+                "status": "sent",
                 "sent_at": sent_at,
+                "message_id": delivery_result.get("message_id"),
                 "alert_stage": row.get("_alert_stage", "observed"),
             }
         state[key] = {
