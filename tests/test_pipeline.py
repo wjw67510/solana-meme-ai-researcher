@@ -1738,3 +1738,47 @@ class SecurityRotationCoverageAndDedupRegressionTests(unittest.TestCase):
         self.assertEqual(solana["unknown_pool_age_eligible_count"], 1)
         self.assertEqual(solana["unknown_pool_age_selected_count"], 1)
         self.assertEqual(solana["unknown_pool_age_deferred_count"], 0)
+
+class SolanaSecurityProviderCoverageTests(unittest.TestCase):
+    def test_unconfigured_provider_is_not_counted_as_a_security_check(self):
+        from meme_researcher.pipeline import _record_security_provider_result
+
+        results = []
+        counters = {"RugCheck": 0, "GoPlusSolanaBeta": 0, "SolanaRPC": 0}
+        _record_security_provider_result(
+            results, counters, "RugCheck",
+            {"provider": "RugCheck", "checked": True, "status": "partial"},
+        )
+        _record_security_provider_result(
+            results, counters, "GoPlusSolanaBeta",
+            {"provider": "GoPlusSolanaBeta", "checked": False, "status": "not_configured"},
+        )
+        _record_security_provider_result(
+            results, counters, "SolanaRPC",
+            {"provider": "SolanaRPC", "checked": True, "status": "partial"},
+        )
+
+        self.assertEqual(counters, {"RugCheck": 1, "GoPlusSolanaBeta": 0, "SolanaRPC": 1})
+        self.assertEqual(len(results), 3)
+
+    def test_solana_status_does_not_claim_unconfigured_goplus_was_checked(self):
+        from meme_researcher.pipeline import _solana_security_coverage_status
+
+        status = _solana_security_coverage_status([
+            ("RugCheck", {"checked": True, "status": "partial"}),
+            ("GoPlusSolanaBeta", {"checked": False, "status": "not_configured"}),
+            ("SolanaRPC", {"checked": True, "status": "partial"}),
+        ])
+
+        self.assertIn("RugCheck 与 Solana RPC", status)
+        self.assertNotIn("GoPlus Solana Beta 均已返回", status)
+
+    def test_no_valid_solana_provider_report_means_unknown_status(self):
+        from meme_researcher.pipeline import _solana_security_coverage_status
+
+        status = _solana_security_coverage_status([
+            ("GoPlusSolanaBeta", {"checked": False, "status": "not_configured"}),
+        ])
+
+        self.assertIn("安全状态未知", status)
+

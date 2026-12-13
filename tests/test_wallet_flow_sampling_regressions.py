@@ -104,3 +104,55 @@ class WalletFlowSamplingIdentityRegressionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class FreshDiscoveryPriorityTests(unittest.TestCase):
+    def test_launchpad_and_binance_web3_candidates_enter_fast_rotation(self):
+        from meme_researcher.wallet_flow import select_wallet_flow_scan_targets
+
+        candidates = {
+            "solana": [
+                {"chain": "solana", "token_address": "ordinary", "liquidity_usd": 1},
+                {"chain": "solana", "token_address": "bags-new", "launchpad_discovered": True,
+                 "token_age_hours": 0.1},
+            ],
+            "bsc": [
+                {"chain": "bsc", "token_address": "binance-new", "binance_web3_boards": ["newest_5m"],
+                 "token_age_hours": 0.2},
+            ],
+            "base": [],
+            "ethereum": [],
+        }
+
+        selected, _ = select_wallet_flow_scan_targets(candidates, request_limit=2, scan_slot=0)
+
+        self.assertEqual(
+            {row["token_address"] for row in selected},
+            {"bags-new", "binance-new"},
+        )
+
+    def test_known_stale_professional_board_candidate_is_not_fast_lane(self):
+        from meme_researcher.wallet_flow import _is_fast_discovery_target
+
+        stale = {
+            "chain": "bsc",
+            "token_address": "old-trending",
+            "binance_web3_trending": True,
+            "pool_age_hours": 18,
+            "token_age_hours": 24,
+        }
+
+        self.assertFalse(_is_fast_discovery_target(stale))
+
+    def test_unknown_age_launchpad_candidate_can_be_sampled_without_age_inference(self):
+        from meme_researcher.wallet_flow import _is_fast_discovery_target
+
+        unknown_age = {
+            "chain": "solana",
+            "token_address": "fresh-launch",
+            "launchpad_discovered": True,
+            "pool_age_hours": None,
+            "token_age_hours": None,
+        }
+
+        self.assertTrue(_is_fast_discovery_target(unknown_age))
+

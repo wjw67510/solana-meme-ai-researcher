@@ -7,11 +7,43 @@ from .identity import normalize_chain_address
 
 
 def _is_fast_discovery_target(row: dict[str, Any]) -> bool:
-    """Prioritize AVE New/Gainer, Gecko new pools, and GMGN trending discoveries."""
-    if row.get("gecko_new_pool") is True or row.get("gmgn_trending") is True:
+    """Prioritize genuinely fresh launch and professional-board discoveries for swap sampling.
+
+    This is a queue priority only, not a recommendation signal. Known stale ages
+    (>2h) are kept in the ordinary rotating backlog; unknown ages are not inferred.
+    """
+    ages = []
+    for key in ("pool_age_hours", "token_age_hours", "ave_listing_age_hours"):
+        value = row.get(key)
+        if value is None or value == "" or isinstance(value, bool):
+            continue
+        try:
+            age = float(value)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if age >= 0 and age < float("inf"):
+            ages.append(age)
+    if ages and min(ages) > 2:
+        return False
+
+    if any(row.get(key) is True for key in (
+        "gecko_new_pool", "gmgn_trending", "launchpad_discovered",
+        "binance_web3_trending", "coinwings_homepage_listed",
+    )):
         return True
     topics = row.get("ave_source_topics")
-    return isinstance(topics, list) and bool({str(topic).strip().lower() for topic in topics} & {"new", "gainer"})
+    if isinstance(topics, list) and {str(topic).strip().lower() for topic in topics} & {"new", "gainer"}:
+        return True
+    boards = row.get("binance_web3_boards")
+    if isinstance(boards, list) and any(
+        str(board).strip().lower() in {
+            "newest_5m", "trending_5m", "smart_money_inflow_5m",
+            "new", "newest", "trending", "smart_money_inflow",
+        }
+        for board in boards
+    ):
+        return True
+    return False
 
 
 def _number(value: Any) -> float | None:
