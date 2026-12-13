@@ -175,6 +175,7 @@ jobs:
           PUMP_API_KEY: ${{ secrets.PUMP_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ github.ref == 'refs/heads/main' && secrets.TELEGRAM_BOT_TOKEN || '' }}
           TELEGRAM_CHAT_ID: ${{ github.ref == 'refs/heads/main' && secrets.TELEGRAM_CHAT_ID || '' }}
+          TELEGRAM_CHAT_IDS: ${{ github.ref == 'refs/heads/main' && secrets.TELEGRAM_CHAT_IDS || '' }}
           TELEGRAM_TEST_MESSAGE: ${{ inputs.telegram_test }}
           FOUR_MEME_SCAN_OUTCOME: ${{ steps.fourmeme_launch_scan.outcome }}
           GENIUS_SCAN_OUTCOME: ${{ steps.genius_launch_scan.outcome }}
