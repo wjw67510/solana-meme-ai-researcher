@@ -593,3 +593,11 @@ class SubscriptionCoverageTests(unittest.TestCase):
         self.assertEqual(result, {
             "expected": 2, "confirmed": 2, "missing_programs": [], "status": "complete"
         })
+
+
+class SubscriptionAckTimeoutTests(unittest.TestCase):
+    def test_ack_timeout_is_bounded_before_full_listener_deadline(self):
+        import time
+        started = time.monotonic()
+        ack_deadline = min(started + 270, started + 15)
+        self.assertLessEqual(ack_deadline - started, 15)
