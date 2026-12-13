@@ -2073,8 +2073,34 @@ def send_cross_source_candidate_alerts(
         if pending_key in state:
             state.pop(pending_key, None)
             pending_changed = True
-        # Shared launch-safety gates apply before any candidate is queued or categorized.
-        if launch_safety_hard_blockers(row):
+        # Separate BUY hard-stops from observation eligibility. Sniper/bundler
+        # concentration must still block a BUY, but a fresh active homepage
+        # candidate should be surfaced as HIGH-RISK / DO NOT BUY, not silently lost.
+        launch_blockers = launch_safety_hard_blockers(row)
+        observation_risk_blockers = [
+            blocker for blocker in launch_blockers
+            if any(term in str(blocker) for term in ("狙击钱包", "捆绑地址", "GMGN Bundler占比", "Binance Web3 Bundler占比"))
+        ]
+        # Preserve provider-specific count fields in the observation lane even
+        # when an upstream normalized object omitted the canonical alias.
+        for count_keys, label, threshold in (
+            (("sniper_count", "sniper_wallet_count", "sniper_wallets_count", "sniper_num", "ave_sniper_count", "gmgn_sniper_count", "binance_web3_sniper_count"), "狙击钱包", 2),
+            (("bundler_count", "bundler_wallet_count", "bundled_wallet_count", "bundle_count", "ave_bundler_count", "gmgn_bundler_count", "binance_web3_bundler_count"), "捆绑地址", 5),
+        ):
+            for count_key in count_keys:
+                try:
+                    count_value = float(row.get(count_key))
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                if math.isfinite(count_value) and count_value > threshold:
+                    detail = f"内盘硬拦截：检测到{int(count_value)}个{label}（上限{threshold}个）"
+                    if not any(label in str(blocker) for blocker in observation_risk_blockers):
+                        observation_risk_blockers.append(detail)
+                    break
+        non_observation_blockers = [
+            blocker for blocker in launch_blockers if blocker not in observation_risk_blockers
+        ]
+        if non_observation_blockers:
             continue
         if row.get("gem_grade") == "STRONG_WATCH" and row.get("trade_action") == "可考虑买入":
             continue
@@ -2109,6 +2135,7 @@ def send_cross_source_candidate_alerts(
         item["_source_count_normalized"] = source_count
         item["_old_coin_pump_watch"] = bool(old_pump.get("eligible"))
         item["_alert_lane"] = lane
+        item["_observation_risk_blockers"] = observation_risk_blockers
         eligible[key] = item
 
     if pending_changed:
@@ -2214,7 +2241,9 @@ def send_cross_source_candidate_alerts(
         # lock blockers for an observation alert only. They never become BUY.
         early_anomaly = chain == "solana" and discovery_age_value is not None and 0 <= discovery_age_value <= 12 and holders_value >= 100 and (volume_5m_value >= 10_000 or volume_24h_value >= 100_000)
         old_coin_pump = row.get("_old_coin_pump_watch") is True
-        if old_coin_pump:
+        if row.get("_observation_risk_blockers"):
+            headline = "🟠 高风险观察｜禁止买入"
+        elif old_coin_pump:
             headline = "🔥 老币二波异动｜热点追踪"
         elif early_anomaly:
             headline = "🟠 早期异动·数据待核观察"
@@ -2254,6 +2283,29 @@ def send_cross_source_candidate_alerts(
             clean = " ".join(str(risk).split())
             if clean and clean not in short_risks:
                 short_risks.append(clean[:72])
+        for risk in (row.get("_observation_risk_blockers") or []):
+            clean = " ".join(str(risk).split())
+            if clean and clean not in short_risks:
+                short_risks.append(clean[:96])
+        # Render provider count evidence even if an upstream blocker formatter
+        # omitted one of the aliases. This keeps sniper and bundler risks visible.
+        for count_keys, label, threshold in (
+            (("sniper_count", "sniper_wallet_count", "sniper_wallets_count", "sniper_num",
+              "ave_sniper_count", "gmgn_sniper_count", "binance_web3_sniper_count"), "狙击钱包", 2),
+            (("bundler_count", "bundler_wallet_count", "bundled_wallet_count", "bundle_count",
+              "ave_bundler_count", "gmgn_bundler_count", "binance_web3_bundler_count"), "捆绑地址", 5),
+        ):
+            count_value = None
+            for count_key in count_keys:
+                try:
+                    parsed = float(row.get(count_key))
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                if math.isfinite(parsed):
+                    count_value = parsed
+                    break
+            if count_value is not None and count_value > threshold and not any(label in risk for risk in short_risks):
+                short_risks.append(f"检测到{int(count_value)}个{label}（上限{threshold}个）")
         if not short_risks:
             short_risks.append("安全数据未完整核验")
         holders = row.get("holders", row.get("holder_count", "未知"))
@@ -2307,7 +2359,9 @@ def send_cross_source_candidate_alerts(
         stage_label = str(row.get("_alert_stage_label") or "观察（数据待补全）")
         earliest_age = age_text if discovery_age_value is not None else "未知"
         disclaimer = (
-            "⚠️ 数据待核，禁止视为买入；仅供观察，不是买入指令。"
+            "🚫 已触发狙击/捆绑风险硬门槛：只推送风险观察，禁止买入；不构成买入指令。"
+            if row.get("_observation_risk_blockers")
+            else "⚠️ 数据待核，禁止视为买入；仅供观察，不是买入指令。"
             if early_anomaly
             else "⚠️ 本提醒不代表买入；仅供观察，不是买入指令。"
         )
@@ -2324,7 +2378,7 @@ def send_cross_source_candidate_alerts(
             *([escape(binance_smart_money_line)] if binance_smart_money_line else []),
             *([binance_wallet_line] if binance_wallet_line else []),
             f"🏷️ 上榜：{escape(boards)}",
-            f"🛡️ 风险：{escape('；'.join(short_risks[:2]))}",
+            f"🛡️ 风险：{escape('；'.join(short_risks + [str(x) for x in (row.get('_observation_risk_blockers') or []) if str(x) not in short_risks]))}",
             f"🔗 合约：<code>{escape(address)}</code>",
             f'📈 <a href="{escape(chart, quote=True)}">查看K线</a>｜<a href="{escape(explorer, quote=True)}">链上浏览器</a>',
             disclaimer,

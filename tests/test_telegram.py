@@ -86,7 +86,7 @@ class TelegramTests(unittest.TestCase):
         self.assertNotIn("TSLAc", sender.call_args.args[2])
 
 
-    def test_cross_source_alert_hard_blocks_low_liquidity_snipers_bundlers_and_unmigrated_launchpads(self):
+    def test_cross_source_alert_keeps_dead_pool_and_unmigrated_hard_blocks(self):
         from meme_researcher.telegram import send_cross_source_candidate_alerts
         base = {
             "chain": "solana", "token_symbol": "TEST", "ave_source_topics": ["new"],
@@ -94,8 +94,6 @@ class TelegramTests(unittest.TestCase):
         }
         cases = [
             {**base, "token_address": "LowLiq", "liquidity_usd": 3400},
-            {**base, "token_address": "Snipers", "liquidity_usd": 20000, "sniper_count": 3},
-            {**base, "token_address": "Bundlers", "liquidity_usd": 20000, "bundler_count": 6},
             {**base, "token_address": "Unmigrated", "liquidity_usd": 20000, "launchpad": "Pump.fun", "is_migrated": False},
         ]
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
@@ -106,19 +104,25 @@ class TelegramTests(unittest.TestCase):
                 self.assertEqual(result["sent"], 0)
         sender.assert_not_called()
 
-    def test_cross_source_alert_parses_sniper_and_bundler_risk_tags_before_sending(self):
+    def test_cross_source_alert_surfaces_sniper_and_bundler_hard_stops_as_high_risk_observation(self):
         from meme_researcher.telegram import send_cross_source_candidate_alerts
         row = {
             "chain": "solana", "token_address": "RiskTagged", "token_symbol": "TAG",
-            "ave_source_topics": ["new"], "pool_age_hours": 0.5,
-            "liquidity_usd": 25000, "ave_risk_flags": ["狙击(6)", "捆绑地址(18)"],
+            "ave_source_topics": ["new"], "pool_age_hours": 0.5, "token_age_hours": 0.5,
+            "liquidity_usd": 25000, "tx_count_24h": 60, "holders": 120,
+            "volume_5m_usd": 15000, "buyers_5m": 25,
+            "sniper_count": 6, "bundler_count": 18,
         }
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
             "TELEGRAM_BOT_TOKEN": "token", "TELEGRAM_CHAT_ID": "chat"
-        }), patch("meme_researcher.telegram._send_text") as sender:
+        }), patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as sender:
             result = send_cross_source_candidate_alerts([row], Path(folder) / "risk-tags.json")
-        self.assertEqual(result["sent"], 0)
-        sender.assert_not_called()
+        self.assertEqual(result["sent"], 1)
+        message = sender.call_args.args[2]
+        self.assertIn("高风险观察", message)
+        self.assertIn("6个狙击钱包", message)
+        self.assertIn("18个捆绑地址", message)
+        self.assertIn("禁止买入", message)
 
     def test_homepage_relisting_older_than_12_hours_is_not_sent_to_telegram(self):
         from meme_researcher.telegram import send_cross_source_candidate_alerts
