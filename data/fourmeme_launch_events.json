@@ -102929,7 +102929,7 @@
       "block_number": 139011765,
       "transaction_hash": "0x84b7df891343f9e82f21559baeb963f62ee9509c569a9ed1b9079c515489ac1d",
       "log_index": 449,
-      "discovered_at": 1797122712,
+      "discovered_at": 1797122912,
       "verification_status": "awaiting_market_and_security_checks",
       "sources": [
         "four.meme TokenCreate event"
@@ -102950,7 +102950,7 @@
       "block_number": 139011945,
       "transaction_hash": "0x0b4d2d28f88eba129dd2abaaf0e00bbcf11682bd886a27201fdbf317250ac7b5",
       "log_index": 256,
-      "discovered_at": 1797122712,
+      "discovered_at": 1797122912,
       "verification_status": "awaiting_market_and_security_checks",
       "sources": [
         "four.meme TokenCreate event"
@@ -102971,7 +102971,7 @@
       "block_number": 139012105,
       "transaction_hash": "0x0cce0782cb9d9d7c00c4e679bf5fc8bb1824078a9897b66cfcc2c735c0b36be5",
       "log_index": 141,
-      "discovered_at": 1797122712,
+      "discovered_at": 1797122912,
       "verification_status": "awaiting_market_and_security_checks",
       "sources": [
         "four.meme TokenCreate event"
@@ -102992,7 +102992,49 @@
       "block_number": 139012207,
       "transaction_hash": "0xdb7765d91debd679996911dfadde37a145121603a4ed6587670e7eeaaae4f7a8",
       "log_index": 144,
-      "discovered_at": 1797122712,
+      "discovered_at": 1797122912,
+      "verification_status": "awaiting_market_and_security_checks",
+      "sources": [
+        "four.meme TokenCreate event"
+      ],
+      "launch_time_source": "bsc_block_timestamp"
+    },
+    "0xf877b1e8797ddd8a0a04acd3cf77fdc3010cffff:0xd11841256751834bdd78a9e99ca2bc9e916eb2e8085ab73f03aff97d17dafbef:268": {
+      "chain": "bsc",
+      "launchpad": "four.meme",
+      "token_address": "0xf877b1e8797ddd8a0a04acd3cf77fdc3010cffff",
+      "token_name": "Spider Cursor",
+      "token_symbol": "SPIDER",
+      "creator_address": "0x47d1149fd25febfc3ff3d400bd6dc939488d9110",
+      "request_id": "103452232",
+      "total_supply_raw": "1000000000000000000000000000",
+      "launch_time": 1797122762,
+      "launch_fee_raw": "0",
+      "block_number": 139012425,
+      "transaction_hash": "0xd11841256751834bdd78a9e99ca2bc9e916eb2e8085ab73f03aff97d17dafbef",
+      "log_index": 268,
+      "discovered_at": 1797122912,
+      "verification_status": "awaiting_market_and_security_checks",
+      "sources": [
+        "four.meme TokenCreate event"
+      ],
+      "launch_time_source": "bsc_block_timestamp"
+    },
+    "0x15b63ead8d4451eac52f990cce9cff80d37cffff:0x67f5026431945cd3ea4e2c1212725f3a259a6be779312720de129fb812d31598:545": {
+      "chain": "bsc",
+      "launchpad": "four.meme",
+      "token_address": "0x15b63ead8d4451eac52f990cce9cff80d37cffff",
+      "token_name": "Coinvault",
+      "token_symbol": "COINVAULT",
+      "creator_address": "0xa6a1f95d4ee394a67fd568ffb0cde32ef1db5486",
+      "request_id": "103452234",
+      "total_supply_raw": "1000000000000000000000000000",
+      "launch_time": 1797122866,
+      "launch_fee_raw": "0",
+      "block_number": 139012657,
+      "transaction_hash": "0x67f5026431945cd3ea4e2c1212725f3a259a6be779312720de129fb812d31598",
+      "log_index": 545,
+      "discovered_at": 1797122912,
       "verification_status": "awaiting_market_and_security_checks",
       "sources": [
         "four.meme TokenCreate event"
@@ -103000,6 +103042,6 @@
       "launch_time_source": "bsc_block_timestamp"
     }
   },
-  "next_block": 139012317,
-  "last_scan_at": 1797122714
+  "next_block": 139012760,
+  "last_scan_at": 1797122915
 }
