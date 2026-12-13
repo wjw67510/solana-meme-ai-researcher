@@ -176,6 +176,7 @@ def discover_market_tokens(limit_per_chain: int = 50) -> tuple[list[dict[str, An
             if item is None:
                 item = {
                     "chain": chain, "token_address": address,
+                    "chain_identity_verified": not (chain == "solana" and address.lower().startswith("0x")),
                     "token_name": row.get("name") or row.get("token_name") or row.get("target_token_name") or "Unknown",
                     "token_symbol": row.get("symbol") or row.get("token_symbol") or row.get("target_token_symbol") or "N/A",
                     "price_usd": _strict_num(row.get("current_price_usd") if row.get("current_price_usd") is not None else row.get("price_usd", row.get("price"))),
@@ -191,7 +192,7 @@ def discover_market_tokens(limit_per_chain: int = 50) -> tuple[list[dict[str, An
                     "pool_age_hours": None, "ave_listing_age_hours": _age_hours(created),
                     "holders": _strict_count(row.get("holders")), "ave_created_at": created,
                     "ave_lp_locked_pct": _normalize_lock_percent(row.get("locked_percent")) if row.get("locked_percent") not in (None, "") else (0.0 if row.get("is_lp_not_locked") is True or row.get("is_lp_not_locked") == 1 else None),
-                    "ave_lp_lock_source": "locked_percent" if row.get("locked_percent") not in (None, "") else ("is_lp_not_locked" if row.get("is_lp_not_locked") is True else None),
+                    "ave_lp_lock_source": "locked_percent" if row.get("locked_percent") not in (None, "") else ("is_lp_not_locked" if row.get("is_lp_not_locked") is True or row.get("is_lp_not_locked") == 1 else None),
                     "ave_lp_not_locked": row.get("is_lp_not_locked") if isinstance(row.get("is_lp_not_locked"), bool) else None,
                     "ave_risk_score": _strict_num(row.get("risk_score")),
                     "ave_risk_score_pct": (
