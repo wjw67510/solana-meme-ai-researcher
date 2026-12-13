@@ -1,7 +1,9 @@
 import unittest
+from http.client import RemoteDisconnected
+from unittest.mock import patch
 from urllib.error import HTTPError, URLError
 
-from meme_researcher.pipeline import _is_http_429, merge_gecko_market_fields
+from meme_researcher.pipeline import _is_http_429, get_json, merge_gecko_market_fields
 
 
 class ProviderRateLimitTests(unittest.TestCase):
@@ -99,6 +101,19 @@ class ProviderRateLimitTests(unittest.TestCase):
         self.assertEqual(result["sources"], ["DexScreener"])
         self.assertEqual(result["gecko_pool_match_status"],
                          "pool_identity_unavailable_or_mismatched")
+
+
+    def test_get_json_normalizes_transport_disconnect_for_source_isolation(self):
+        with patch("meme_researcher.pipeline.urlopen", side_effect=RemoteDisconnected("peer closed")):
+            with self.assertRaisesRegex(RuntimeError, "RemoteDisconnected"):
+                get_json("https://provider.example/api")
+
+    def test_get_json_preserves_http_429_for_provider_rate_limit_handling(self):
+        rate_limited = HTTPError("https://provider.example/api", 429, "Too Many Requests", {}, None)
+        with patch("meme_researcher.pipeline.urlopen", side_effect=rate_limited):
+            with self.assertRaises(HTTPError) as raised:
+                get_json("https://provider.example/api")
+        self.assertEqual(raised.exception.code, 429)
 
     def test_only_explicit_http_429_opens_gecko_circuit(self):
         rate_limited = HTTPError("https://api.geckoterminal.com", 429, "Too Many Requests", {}, None)
