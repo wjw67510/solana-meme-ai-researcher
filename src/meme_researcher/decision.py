@@ -295,7 +295,7 @@ def _liquidity_exit_control_blockers(x: dict[str, Any]) -> list[str]:
         top10_pct = float(top10_pct) if top10_pct not in (None, "") else None
     except (TypeError, ValueError, OverflowError):
         top10_pct = None
-    if top10_pct is not None and math.isfinite(top10_pct) and top10_pct >= 60:
+    if top10_pct is not None and math.isfinite(top10_pct) and top10_pct > 50:
         blockers.append(f"持仓集中度硬拦截：前10持有人合计达到 {top10_pct:.1f}%（门槛60%）")
     return blockers
 
