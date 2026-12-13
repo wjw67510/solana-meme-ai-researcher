@@ -2168,6 +2168,7 @@ def send_cross_source_candidate_alerts(
         elif key in state:
             continue
         item = dict(row)
+        item["_activity_pending_reason"] = activity_pending_reason
         item["_alert_stage"] = stage
         item["_alert_stage_label"] = {"observed": "首页观察（数据未补全）", "market_enriched": "数据补全中（已有行情/流动性）", "security_verified": "安全数据完整（仍非自动买入）"}[stage]
         item["_homepage_listed"] = homepage_listed
@@ -2257,7 +2258,7 @@ def send_cross_source_candidate_alerts(
             [str(x) for x in (row.get("risk_flags") or []) if x]
             + [str(x) for x in (row.get("objections") or []) if x]
             + [str(x) for x in ((row.get("wallet_quality_gate") or {}).get("blockers") or []) if x]
-            + ([activity_pending_reason] if activity_pending_reason else [])
+            + ([str(row.get("_activity_pending_reason"))] if row.get("_activity_pending_reason") else [])
         ))
         score = row.get("research_score")
         try:
