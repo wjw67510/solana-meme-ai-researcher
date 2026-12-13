@@ -47,7 +47,15 @@ def load_recent_pump_fun_events(path: Path, *, now: float, max_age_seconds: int 
         if not isinstance(row, dict) or row.get("event_type") != "trade":
             continue
         timestamp = _epoch(row.get("block_time")) or _epoch(row.get("received_at"))
-        if timestamp is None or timestamp < cutoff or timestamp > now + 60:
+        lamports = row.get("sol_amount_lamports")
+        if (
+            timestamp is None or timestamp < cutoff or timestamp > now + 60
+            or isinstance(lamports, bool) or not isinstance(lamports, int) or lamports <= 0
+            or not str(row.get("mint") or "").strip()
+            or not str(row.get("wallet_address") or "").strip()
+            or not str(row.get("signature") or "").strip()
+            or str(row.get("side") or "").lower() not in {"buy", "sell"}
+        ):
             continue
         valid.append({**row, "_event_timestamp": timestamp})
     return valid, "available" if valid else "empty"
