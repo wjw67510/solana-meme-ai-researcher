@@ -1087,6 +1087,18 @@ def _display_count(value: Any, unknown: str = "获取中") -> str:
     except (InvalidOperation, TypeError, ValueError, OverflowError):
         return unknown
 
+def _display_percent(value: Any, unknown: str = "未知") -> str:
+    """Format provider percentage metrics without inventing missing values."""
+    if value is None or value == "":
+        return unknown
+    try:
+        number = Decimal(str(value).strip())
+        if not number.is_finite() or number < 0:
+            return unknown
+        return f"{number:.1f}%"
+    except (InvalidOperation, TypeError, ValueError, OverflowError):
+        return unknown
+
 
 def _price(value: Any) -> str:
     """A zero/missing token price is unknown, not a valid $0 quote."""
@@ -2259,6 +2271,36 @@ def send_cross_source_candidate_alerts(
                 f"🧠 币安Web3 5m聪明钱净流入：{_money(binance_inflow)}"
                 f"｜参与钱包数：{_display_count(binance_traders, '未知')}"
             )
+        # Binance Meme Rush supplies token-level wallet concentration and a
+        # developer address. These are provider observations, not proof of
+        # beneficial ownership or a complete wallet-history feed.
+        binance_wallet_parts = []
+        smart_money_holders = row.get("binance_web3_smart_money_holders")
+        if smart_money_holders is not None:
+            binance_wallet_parts.append(
+                f"聪明钱持币数：{_display_count(smart_money_holders, '未知')}"
+            )
+        dev_position = row.get("binance_web3_dev_position")
+        if dev_position == 2 or str(dev_position).strip() == "2":
+            binance_wallet_parts.append("开发者仓位：平台标记已清仓")
+        elif dev_position is not None:
+            binance_wallet_parts.append(f"开发者仓位代码：{escape(str(dev_position))}")
+        for field, label in (
+            ("binance_web3_dev_sell_percent", "开发者卖出"),
+            ("binance_web3_sniper_percent", "狙击持仓"),
+            ("binance_web3_insider_percent", "内幕持仓"),
+            ("binance_web3_bundler_percent", "捆绑持仓"),
+        ):
+            value = row.get(field)
+            if value is not None:
+                binance_wallet_parts.append(f"{label}：{_display_percent(value)}")
+        binance_dev_address = str(row.get("binance_web3_dev_address") or "").strip()
+        if binance_dev_address:
+            binance_wallet_parts.append(f"开发者钱包：<code>{escape(binance_dev_address[:160])}</code>")
+        binance_wallet_line = (
+            "👛 币安Web3钱包/筹码观察：" + "｜".join(binance_wallet_parts)
+            if binance_wallet_parts else None
+        )
         age_text = age_label(discovery_age_value)
         if discovery_age_value is not None and discovery_age_value > 12:
             age_text += "（老盘异动，不属于新币）"
@@ -2280,6 +2322,7 @@ def send_cross_source_candidate_alerts(
             f"⏳ 池龄：{escape(age_text)}",
             f"👥 持币人数：{escape(_display_count(holders))}｜GMGN 5m独立买家：{escape(_display_count(row.get('buyers_5m') if row.get('buyers_5m') is not None else row.get('gmgn_buyers_5m')))}",
             *([escape(binance_smart_money_line)] if binance_smart_money_line else []),
+            *([binance_wallet_line] if binance_wallet_line else []),
             f"🏷️ 上榜：{escape(boards)}",
             f"🛡️ 风险：{escape('；'.join(short_risks[:2]))}",
             f"🔗 合约：<code>{escape(address)}</code>",
