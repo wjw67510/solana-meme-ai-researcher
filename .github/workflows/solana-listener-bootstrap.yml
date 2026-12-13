@@ -1,11 +1,6 @@
 name: Bootstrap Solana launch listener
 
 on:
-  push:
-    branches: ["main"]
-    paths-ignore:
-      - "data/**"
-      - "reports/**"
   workflow_dispatch:
 
 permissions:
