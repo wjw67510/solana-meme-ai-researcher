@@ -66,9 +66,13 @@ class MultiChainLpRiskGuardTests(unittest.TestCase):
         })
         self.assertTrue(any("AVE LP锁仓比例仅 0.0%" in item for item in blockers))
 
-    def test_ave_risk_score_50_or_higher_is_a_hard_block(self):
-        blockers = _critical_security_blockers({"ave_risk_score_pct": 55})
-        self.assertTrue(any("硬阈值50" in item for item in blockers))
+    def test_ave_risk_score_65_or_higher_is_a_hard_block(self):
+        blockers = _critical_security_blockers({"ave_risk_score_pct": 65})
+        self.assertTrue(any("硬阈值65" in item for item in blockers))
+
+    def test_ave_risk_score_64_is_not_blocked_by_score_alone(self):
+        blockers = _critical_security_blockers({"ave_risk_score_pct": 64})
+        self.assertFalse(any("AVE风险评分" in item for item in blockers))
 
     def test_top_ten_concentration_above_50_percent_is_a_hard_block(self):
         blockers = _liquidity_exit_control_blockers({
