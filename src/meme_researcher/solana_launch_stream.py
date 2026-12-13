@@ -300,6 +300,19 @@ def backfill_recent_signatures(
     }
 
 
+def subscription_coverage(programs: tuple[str, ...], subscriptions: dict[str, Any]) -> dict[str, Any]:
+    """Report confirmed logsSubscribe coverage; missing acknowledgements are not success."""
+    missing = [program for program in programs if program not in subscriptions]
+    expected = len(programs)
+    confirmed = expected - len(missing)
+    return {
+        "expected": expected,
+        "confirmed": confirmed,
+        "missing_programs": missing,
+        "status": "complete" if not missing else "partial" if confirmed else "unavailable",
+    }
+
+
 def _record_subscription_ack(
     message: dict[str, Any],
     programs: tuple[str, ...],
@@ -764,11 +777,18 @@ async def run_listener(state_path: Path, seconds: int = 210) -> dict[str, Any]:
             ws_endpoint_index = (ws_endpoint_index + 1) % len(ws_endpoints)
             await asyncio.sleep(min(5, max(1, deadline - time.monotonic())))
 
+    coverage = subscription_coverage(programs, subscriptions)
+    if coverage["missing_programs"]:
+        errors.append(
+            "logsSubscribe acknowledgements missing for: "
+            + ", ".join(coverage["missing_programs"])
+        )
     pending_retry = refresh_pending_launch_retry_summary(state)
     _save(state_path, state)
     return {
         "status": "completed_with_warnings" if errors else "completed",
         "subscriptions": len(subscriptions),
+        "subscription_coverage": coverage,
         "log_notifications": received,
         "new_launch_tokens": added,
         "stored_launch_tokens": len(state.get("events") or {}),
