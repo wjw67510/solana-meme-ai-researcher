@@ -296,7 +296,7 @@ def _liquidity_exit_control_blockers(x: dict[str, Any]) -> list[str]:
     except (TypeError, ValueError, OverflowError):
         top10_pct = None
     if top10_pct is not None and math.isfinite(top10_pct) and top10_pct > 50:
-        blockers.append(f"持仓集中度硬拦截：前10持有人合计达到 {top10_pct:.1f}%（门槛60%）")
+        blockers.append(f"持仓集中度硬拦截：前10持有人合计达到 {top10_pct:.1f}%（门槛50%）")
     return blockers
 
 def _blocker_categories(objections: list[str]) -> list[str]:
@@ -476,7 +476,7 @@ def launch_safety_hard_blockers(x: dict[str, Any]) -> list[str]:
     liquidity = number("liquidity_usd", "ave_liquidity_usd", "gmgn_liquidity")
     if liquidity is not None and liquidity < 10000: blockers.append(f"内盘硬拦截：流动性仅${liquidity:,.0f}，低于$10,000")
     sniper_count = number("sniper_count", "sniper_wallet_count", "sniper_wallets_count", "sniper_num")
-    bundler_count = number("bundler_count", "bundler_wallet_count", "bundled_wallet_count", "bundle_count")
+    bundler_count = number("bundler_count", "bundler_wallet_count", "bundled_wallet_count", "bundle_count", "binance_web3_bundler_count")
     evidence_parts: list[str] = []
     for key in ("risk_flags", "ave_risk_flags", "gmgn_risk_flags", "ave_risk_info", "gmgn_risk_info"):
         value = x.get(key)
@@ -493,6 +493,9 @@ def launch_safety_hard_blockers(x: dict[str, Any]) -> list[str]:
     if bundler_count is not None and bundler_count > 5: blockers.append(f"内盘硬拦截：检测到{int(bundler_count)}个捆绑地址（上限5个）")
     bundler_rate = number("gmgn_bundler_rate")
     if bundler_rate is not None and bundler_rate > 0.30: blockers.append(f"内盘硬拦截：GMGN Bundler占比{bundler_rate:.1%}，超过30%")
+    binance_bundler_pct = number("binance_web3_bundler_percent")
+    if binance_bundler_pct is not None and binance_bundler_pct > 30:
+        blockers.append(f"内盘硬拦截：Binance Web3 Bundler占比{binance_bundler_pct:.1f}%，超过30%")
     launchpad_values = [x.get("launchpad"), x.get("launchpad_platform"), x.get("gmgn_launchpad_platform")]
     launchpad_values.extend(x.get("launchpads") if isinstance(x.get("launchpads"), list) else [])
     launchpad = " ".join(str(value).strip().lower() for value in launchpad_values if value)
