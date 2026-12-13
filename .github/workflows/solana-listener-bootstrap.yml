@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: solana-listener-bootstrap
@@ -14,14 +14,14 @@ concurrency:
 jobs:
   bootstrap:
     if: github.ref == 'refs/heads/main'
+    permissions:
+      actions: write
+      contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - name: Dispatch the dedicated Solana launch listener
+      - name: Start the scheduled Solana listener immediately
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api --method POST "repos/${GITHUB_REPOSITORY}/dispatches" \
-            -f event_type=solana_launch_continue \
-            -f client_payload[source]=main_branch_bootstrap \
-            -f client_payload[reason]="Start Solana launch monitoring after a main-branch update"
+          gh workflow run solana-launch-stream.yml --repo "$GITHUB_REPOSITORY" --ref main

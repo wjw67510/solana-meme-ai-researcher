@@ -51,14 +51,15 @@ class LaunchStreamWorkflowQueueTests(unittest.TestCase):
         self.assertIn('SOLANA_LAUNCH_STREAM_SECONDS: "270"', workflow)
         self.assertIn('cron: "17 * * * *"', workflow)
 
-    def test_solana_listener_bootstrap_is_manual_only(self):
+    def test_solana_listener_bootstrap_is_manual_only_and_targets_repo_explicitly(self):
         workflow = (ROOT / ".github/workflows/solana-listener-bootstrap.yml").read_text(encoding="utf-8")
         self.assertIn("workflow_dispatch:", workflow)
         self.assertNotIn("  push:", workflow)
         self.assertNotIn("paths-ignore:", workflow)
-        # Manual bootstrap must still dispatch the listener; only automatic push
-        # activation is disabled to prevent the Actions continuation backlog.
-        self.assertIn("event_type=solana_launch_continue", workflow)
+        self.assertIn('gh workflow run solana-launch-stream.yml --repo "$GITHUB_REPOSITORY" --ref main', workflow)
+        self.assertNotIn("repository_dispatch", workflow)
+        self.assertIn("permissions:\n  contents: read", workflow)
+        self.assertIn("actions: write", workflow)
         ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
         self.assertNotIn("Bootstrap Solana listener after main code push", ci)
 
