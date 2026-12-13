@@ -501,3 +501,72 @@ class SolanaV1TransactionCompatibilityTests(unittest.TestCase):
         )
         self.assertEqual(edges["BUYER"][0]["source"], "FUNDER")
         self.assertEqual(funding_configs[0]["maxSupportedTransactionVersion"], 1)
+
+
+class PumpFunGapTradeReplayTests(unittest.TestCase):
+    def test_gap_replay_decodes_pump_fun_trade_logs_and_keeps_cursor_semantics(self):
+        from meme_researcher.solana_launch_stream import replay_program_gaps
+        from meme_researcher.pump_fun_decoder import TRADE_EVENT_DISCRIMINATOR
+        import base64
+        import struct
+
+        mint = bytes(range(1, 33))
+        wallet = bytes(range(33, 65))
+        raw = (
+            TRADE_EVENT_DISCRIMINATOR + mint
+            + struct.pack("<QQB", 2_000_000_000, 12345, 1)
+            + wallet
+            + struct.pack("<qQQQQ", 1790000000, 5_000_000_000, 10_000_000, 4_000_000_000, 8_000_000)
+        )
+        payload = base64.b64encode(raw).decode("ascii")
+        calls = []
+
+        def fake_rpc(method, params):
+            calls.append((method, params))
+            if method == "getSignaturesForAddress":
+                return [
+                    {"signature": "newest", "err": None},
+                    {"signature": "saved-cursor", "err": None},
+                ]
+            if method == "getTransaction":
+                return {
+                    "slot": 987,
+                    "meta": {"err": None, "logMessages": [f"Program data: {payload}", "Program log: Instruction: Buy"]},
+                    "transaction": {"message": {"instructions": []}},
+                }
+            raise AssertionError(method)
+
+        state = {"program_cursors": {PUMP_PROGRAM: "saved-cursor"}}
+        result = replay_program_gaps(state, (PUMP_PROGRAM,), rpc_call=fake_rpc, limit=10)
+
+        self.assertEqual(result["programs"][PUMP_PROGRAM]["status"], "complete")
+        self.assertEqual(result["pump_fun_events_replayed"], 1)
+        self.assertEqual(result["programs"][PUMP_PROGRAM]["pump_fun_events_replayed"], 1)
+        self.assertEqual(len(state["pump_fun_events"]), 1)
+        event = state["pump_fun_events"][0]
+        self.assertEqual(event["signature"], "newest")
+        self.assertEqual(event["slot"], 987)
+        self.assertEqual(event["event_type"], "trade")
+        self.assertEqual(event["side"], "buy")
+        self.assertEqual(event["sol_amount_lamports"], 2_000_000_000)
+        self.assertEqual(state["program_cursors"][PUMP_PROGRAM], "newest")
+        self.assertEqual(len([x for x in calls if x[0] == "getTransaction"]), 1)
+
+    def test_gap_replay_retries_unavailable_transaction_without_advancing_cursor(self):
+        from meme_researcher.solana_launch_stream import replay_program_gaps
+
+        def fake_rpc(method, params):
+            if method == "getSignaturesForAddress":
+                return [
+                    {"signature": "newest", "err": None},
+                    {"signature": "saved-cursor", "err": None},
+                ]
+            if method == "getTransaction":
+                return None
+            raise AssertionError(method)
+
+        state = {"program_cursors": {PUMP_PROGRAM: "saved-cursor"}}
+        result = replay_program_gaps(state, (PUMP_PROGRAM,), rpc_call=fake_rpc, limit=10)
+        self.assertEqual(result["programs"][PUMP_PROGRAM]["retry_errors"], 1)
+        self.assertEqual(state["program_cursors"][PUMP_PROGRAM], "saved-cursor")
+        self.assertEqual(state["gap_backfill"][PUMP_PROGRAM]["signatures"][0]["signature"], "newest")
