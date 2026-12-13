@@ -1669,3 +1669,72 @@ class ExpandedSecurityWindowRegressionTests(unittest.TestCase):
         ]
         selected = select_security_targets(rows)
         self.assertEqual([row["token_address"] for row in selected], ["FRESH"])
+
+
+class SecurityRotationCoverageAndDedupRegressionTests(unittest.TestCase):
+    def test_unknown_pool_age_lane_uses_more_budget_without_starving_newborn_or_verified_pool(self):
+        from meme_researcher.pipeline import select_security_targets
+
+        rows = [
+            {"chain": "base", "token_address": f"NEW_{i}",
+             "launchpad_discovered": True, "token_age_hours": 0.001 + i / 10000,
+             "pool_age_hours": None}
+            for i in range(2)
+        ]
+        rows += [
+            {"chain": "base", "token_address": f"EARLY_{i}",
+             "pool_age_hours": 0.05 + i / 100}
+            for i in range(3)
+        ]
+        rows += [
+            {"chain": "base", "token_address": f"UNKNOWN_{i}",
+             "pool_age_hours": None, "token_age_hours": 0.1 + i / 100,
+             "source_count": 2, "sources": ["AVE", "Binance Web3"]}
+            for i in range(10)
+        ]
+
+        selected = select_security_targets(
+            rows, per_chain_limit=8, newborn_limit=2, scan_slot=0,
+            max_pool_age_hours=12.0,
+        )
+        lanes = [row["security_precheck_lane"] for row in selected]
+        self.assertEqual(len(selected), 8)
+        self.assertEqual(lanes.count("newborn_launch"), 2)
+        self.assertEqual(lanes.count("unknown_pool_age_professional_source"), 5)
+        self.assertEqual(lanes.count("verified_young_pool"), 1)
+        self.assertTrue(all(
+            row["pool_age_hours"] is None
+            for row in selected
+            if row["security_precheck_lane"] == "unknown_pool_age_professional_source"
+        ))
+
+    def test_sibling_pools_for_one_contract_are_deduplicated_and_source_evidence_merged(self):
+        from meme_researcher.pipeline import (
+            select_security_targets, build_security_rotation_audit,
+        )
+
+        rows = [
+            {"chain": "solana", "token_address": "SAME_MINT",
+             "pair_address": "POOL_A", "pool_age_hours": None,
+             "token_age_hours": 0.1, "source_count": 1,
+             "sources": ["Binance Web3"], "binance_web3_boards": ["meme_rush_new"]},
+            {"chain": "solana", "token_address": "SAME_MINT",
+             "pair_address": "POOL_B", "pool_age_hours": None,
+             "ave_listing_age_hours": 0.2, "source_count": 1,
+             "sources": ["AVE"], "ave_source_topics": ["trending:solana"]},
+        ]
+        selected = select_security_targets(
+            rows, per_chain_limit=8, newborn_limit=2, scan_slot=0,
+            max_pool_age_hours=12.0,
+        )
+        self.assertEqual(len(selected), 1)
+        self.assertEqual(selected[0]["token_address"], "SAME_MINT")
+        self.assertEqual(set(selected[0]["sources"]), {"AVE", "Binance Web3"})
+        self.assertEqual(selected[0]["source_count"], 2)
+        self.assertIsNone(selected[0]["pool_age_hours"])
+
+        audit = build_security_rotation_audit(rows, selected)
+        solana = audit["by_chain"]["solana"]
+        self.assertEqual(solana["unknown_pool_age_eligible_count"], 1)
+        self.assertEqual(solana["unknown_pool_age_selected_count"], 1)
+        self.assertEqual(solana["unknown_pool_age_deferred_count"], 0)
