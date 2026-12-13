@@ -68,6 +68,7 @@ jobs:
       contents: write
       actions: read
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'repository_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/strict-golden-only-alerts'))
     steps:
       - uses: actions/checkout@v4
@@ -157,6 +158,7 @@ jobs:
           BSC_RPC_HTTP: https://bsc-rpc.publicnode.com
         run: python -m meme_researcher.genius_launch_stream
       - name: Collect public multi-chain market snapshot
+        timeout-minutes: 15
         env:
           TOKEN_LIMIT: "30"
           GITHUB_TOKEN: ${{ github.ref == 'refs/heads/main' && github.token || '' }}
