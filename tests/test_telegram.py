@@ -1844,7 +1844,7 @@ class EarlyAnomalyObservationTests(unittest.TestCase):
         message = sender.call_args.args[2]
         self.assertIn("BRIEFED", message)
         self.assertIn("LP锁仓未知", message)
-        self.assertIn("本提醒不代表买入", message)
+        self.assertIn("禁止视为买入", message)
         sender.assert_called_once()
 
 
