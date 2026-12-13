@@ -676,6 +676,18 @@ class PipelineTests(unittest.TestCase):
                             "evidence_grade": "limited",
                         },
                     },
+                    "current-wallet": {
+                        "chain": "solana",
+                        "wallet_address": "WalletAddress",
+                        "horizons": {
+                            "15m": {
+                                "sample_count": 2,
+                                "average_token_return_pct": -4.0,
+                                "positive_rate_pct": 0.0,
+                                "evidence_grade": "PRELIMINARY",
+                            },
+                        },
+                    },
                 },
             },
         })
@@ -683,6 +695,7 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("旧格式1小时摘要", text)
         self.assertIn("样本3", text)
         self.assertIn("均值12.5%", text)
+        self.assertIn("15m:样本2、均值-4.0%", text)
 
     def test_markdown_reports_early_buyer_sell_followup_statuses_by_horizon(self):
         text = render_markdown({
