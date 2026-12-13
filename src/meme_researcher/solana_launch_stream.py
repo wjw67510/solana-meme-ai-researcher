@@ -383,8 +383,13 @@ def _token_mints(tx: dict[str, Any], program: str | None = None) -> list[str]:
     return sorted(mint for mint in found if mint)
 
 
-def extract_launches(signature: str, program: str, rpc_call=_rpc) -> list[dict[str, Any]]:
-    tx = rpc_call("getTransaction", [
+def extract_launches(
+    signature: str,
+    program: str,
+    rpc_call=_rpc,
+    transaction: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    tx = transaction if transaction is not None else rpc_call("getTransaction", [
         signature,
         {"encoding": "json", "commitment": "confirmed", "maxSupportedTransactionVersion": 1},
     ])
@@ -489,6 +494,7 @@ def replay_program_gaps(state: dict[str, Any], programs: tuple[str, ...], rpc_ca
     pending = state.setdefault("gap_backfill", {})
     summaries = {}
     added_total = 0
+    pump_events_total = 0
     for program in programs:
         previous = cursors.get(program) if isinstance(cursors, dict) else None
         progress = pending.get(program) if isinstance(pending, dict) else None
@@ -507,13 +513,27 @@ def replay_program_gaps(state: dict[str, Any], programs: tuple[str, ...], rpc_ca
             combined = page_rows + prior_rows
         added = 0
         replay_errors = []
+        pump_events_added = 0
         if gap.get("status") == "complete":
             for row in combined:
                 signature = row.get("signature") if isinstance(row, dict) else None
                 if not signature:
                     continue
                 try:
-                    launches = extract_launches(signature, program, rpc_call=rpc_call)
+                    tx = rpc_call("getTransaction", [
+                        signature,
+                        {"encoding": "json", "commitment": "confirmed", "maxSupportedTransactionVersion": 1},
+                    ])
+                    if not isinstance(tx, dict) or not isinstance(tx.get("meta"), dict):
+                        raise RuntimeError("Solana transaction is unavailable or malformed; keep the replay cursor for retry")
+                    if tx["meta"].get("err") is None and program == PUMP_PROGRAM:
+                        decoded = record_pump_fun_events(
+                            state, signature, tx.get("slot"), tx["meta"].get("logMessages") or []
+                        )
+                        pump_events_added += decoded
+                    launches = extract_launches(
+                        signature, program, rpc_call=rpc_call, transaction=tx
+                    )
                     added += record_launches(state, launches)
                 except Exception as exc:
                     replay_errors.append(f"{signature}: {type(exc).__name__}: {str(exc)[:100]}")
@@ -550,14 +570,16 @@ def replay_program_gaps(state: dict[str, Any], programs: tuple[str, ...], rpc_ca
             "buffered": len(combined) if gap.get("status") != "complete" or replay_errors else 0,
             "pages": int(active.get("pages") or 0) if isinstance(active, dict) else 0,
             "new_launch_tokens": added,
+            "pump_fun_events_replayed": pump_events_added,
             "cursor_found": gap.get("cursor_found"),
             "retry_errors": len(replay_errors),
             "retry_pending": bool(active.get("ready_to_replay")) if isinstance(active, dict) else False,
         }
         added_total += added
+        pump_events_total += pump_events_added
     state["last_gap_replay_at"] = int(time.time())
     state["gap_replay"] = summaries
-    return {"programs": summaries, "new_launch_tokens": added_total}
+    return {"programs": summaries, "new_launch_tokens": added_total, "pump_fun_events_replayed": pump_events_total}
 
 
 def queue_pending_launch_signature(
@@ -669,6 +691,7 @@ async def run_listener(state_path: Path, seconds: int = 210) -> dict[str, Any]:
     added += int(pending_retry.get("new_launch_tokens") or 0)
     gap_replay = await asyncio.to_thread(replay_program_gaps, state, programs)
     added += int(gap_replay.get("new_launch_tokens") or 0)
+    decoded_pump_events += int(gap_replay.get("pump_fun_events_replayed") or 0)
     _save(state_path, state)
 
     while time.monotonic() < deadline:
@@ -753,6 +776,7 @@ async def run_listener(state_path: Path, seconds: int = 210) -> dict[str, Any]:
         "stored_pump_fun_events": len(state.get("pump_fun_events") or []),
         "gap_replay": gap_replay.get("programs", {}),
         "gap_replay_new_launch_tokens": gap_replay.get("new_launch_tokens", 0),
+        "gap_replay_pump_fun_events": gap_replay.get("pump_fun_events_replayed", 0),
         "pending_launch_retry": pending_retry,
         "errors": errors[:20],
     }
