@@ -56,7 +56,9 @@ class LaunchStreamWorkflowQueueTests(unittest.TestCase):
         self.assertIn("workflow_dispatch:", workflow)
         self.assertNotIn("  push:", workflow)
         self.assertNotIn("paths-ignore:", workflow)
-        self.assertNotIn("event_type=solana_launch_continue", workflow)
+        # Manual bootstrap must still dispatch the listener; only automatic push
+        # activation is disabled to prevent the Actions continuation backlog.
+        self.assertIn("event_type=solana_launch_continue", workflow)
         ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
         self.assertNotIn("Bootstrap Solana listener after main code push", ci)
 
