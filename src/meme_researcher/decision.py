@@ -602,7 +602,8 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         objections.append("创建者历史不可读，历史状态未知，不能进入严格推荐")
     elif x.get("creator_history_status") == "history_conflicted":
         objections.append("创建者历史存在同快照价格冲突，证据不可靠，不能进入严格推荐")
-    points = max(0, 100 - min(20, len(wallet_cluster_observations) * 4))
+    points = 0
+    wallet_cluster_penalty = min(20, len(wallet_cluster_observations) * 4)
     if x.get("is_dex_listed") is False or x.get("dexscreener_listed") is False:
         objections.append("数据来源硬拦截：DexScreener明确未收录该交易池，不能作为可交易推荐")
     if x.get("chain_identity_verified") is False:
@@ -1050,6 +1051,7 @@ def assess_token(x: dict[str, Any]) -> dict[str, Any]:
         "缺少5分钟/15分钟独立买家数据，短线买盘未确认",
     )
     passed = not [item for item in objections if item not in allowed_missing and not item.startswith("当前仅由")]
+    points -= wallet_cluster_penalty
     gem_score = max(0, min(100, points))
     # A high-confidence candidate must have independently observed pool swaps,
     # balanced buy/sell coverage, distributed buyers, and a known creator wallet.
@@ -1276,7 +1278,7 @@ def build_decisions(results: list[dict[str, Any]]) -> dict[str, Any]:
         "trade_action", "trade_action_reason", "buyer_decision", "buyer_action",
         "buyer_action_reason", "entry_momentum_confirmed", "entry_momentum_blockers", "early_entry_signal",
         "liquidity_usd", "volume_24h_usd", "decision", "gem_score", "gem_grade", "short_window_signal",
-        "source_count", "reasons", "objections", "wallet_risk", "risk_observations", "wallet_quality_gate", "security_status", "security_checked", "security_complete",
+        "source_count", "reasons", "objections", "wallet_risk", "risk_observations", "sniper_count", "bundler_count", "binance_web3_bundler_percent", "wallet_quality_gate", "security_status", "security_checked", "security_complete",
         "contract_source_verified", "contract_source_status", "ave_risk_score", "ave_risk_score_pct",
         "ave_risk_score_block_threshold", "ave_risk_level", "ave_risk_flags", "security_provider_results",
         "security_checked_at", "security_fresh", "ave_security_missing_fields", "risk_flags",
