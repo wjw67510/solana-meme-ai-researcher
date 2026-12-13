@@ -129,6 +129,7 @@ class SniperBundlerObservationLaneTests(unittest.TestCase):
         from meme_researcher.telegram import send_candidate_alerts
 
         candidate = strong_candidate()
+        candidate.update(assess_token(candidate))
         candidate["risk_observations"] = ["资金行为观察：检测到8个狙击钱包"]
         report = {
             "generated_at": datetime.now(timezone.utc).isoformat(),
