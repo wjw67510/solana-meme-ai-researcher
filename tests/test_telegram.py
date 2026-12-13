@@ -1150,6 +1150,33 @@ class NoRecommendationDigestTests(unittest.TestCase):
         self.assertEqual(result["eligible"], 0)
         mocked.assert_not_called()
 
+    def test_cross_source_candidate_prioritizes_youngest_pool_before_score(self):
+        from meme_researcher.telegram import send_cross_source_candidate_alerts
+        rows = [
+            {"chain": "solana", "token_address": "OLDER", "token_age_hours": 0.4, "pool_age_hours": 0.4,
+             "source_count": 2, "sources": ["AVE", "DexScreener"], "tx_count_24h": 100,
+             "holders": 20, "liquidity_usd": 12000, "volume_24h_usd": 20000, "volume_5m_usd": 6000,
+             "gem_score": 99},
+            {"chain": "solana", "token_address": "YOUNGEST", "token_age_hours": 0.05, "pool_age_hours": 0.05,
+             "source_count": 2, "sources": ["AVE", "DexScreener"], "tx_count_24h": 100,
+             "holders": 20, "liquidity_usd": 12000, "volume_24h_usd": 20000, "volume_5m_usd": 6000,
+             "gem_score": 1},
+            {"chain": "solana", "token_address": "MIDDLE", "token_age_hours": 0.2, "pool_age_hours": 0.2,
+             "source_count": 2, "sources": ["AVE", "DexScreener"], "tx_count_24h": 100,
+             "holders": 20, "liquidity_usd": 12000, "volume_24h_usd": 20000, "volume_5m_usd": 6000,
+             "gem_score": 50},
+        ]
+        sent = []
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "token", "TELEGRAM_CHAT_ID": "chat"
+        }), patch("meme_researcher.telegram._send_text",
+                  side_effect=lambda token, chat, message, parse_mode=None: sent.append(message) or {"status": "sent"}):
+            result = send_cross_source_candidate_alerts(rows, Path(folder) / "state.json", limit=3)
+        self.assertEqual(result["sent"], 3)
+        self.assertIn("YOUNGEST", sent[0])
+        self.assertIn("MIDDLE", sent[1])
+        self.assertIn("OLDER", sent[2])
+
     def test_cross_source_candidate_prioritizes_exact_ave_match_and_caps_batch(self):
         from meme_researcher.telegram import send_cross_source_candidate_alerts
         rows = [
