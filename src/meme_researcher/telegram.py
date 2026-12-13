@@ -2292,13 +2292,14 @@ def send_cross_source_candidate_alerts(
         _atomic_write_json(state_path, state)
     if not batch:
         return {
-            "status": "no_new_candidates", "sent": 0, "eligible": 0,
+            "status": "no_new_candidates", "sent": 0, "eligible": 0, "sent_events": [],
             "blocked_dead_pool": blocked_dead_pool, "pending": pending_count,
             "stale_unknown": stale_unknown_count,
         }
 
     sent = 0
     failures = 0
+    sent_events: list[dict[str, Any]] = []
     for key, row in batch:
         # Revalidate security freshness immediately before delivery. If the
         # 15-minute evidence window expired while queued, downgrade the stage
@@ -2559,14 +2560,26 @@ def send_cross_source_candidate_alerts(
             "deliveries": deliveries,
         }
         sent += 1
+        for destination, delivery_result in successful_destinations:
+            sent_events.append({
+                "chain": chain,
+                "token_address": address,
+                "token_symbol": str(row.get("token_symbol") or ""),
+                "token_name": str(row.get("token_name") or ""),
+                "sent_at": sent_at,
+                "message_id": delivery_result.get("message_id"),
+                "alert_stage": row.get("_alert_stage", "observed"),
+                "delivery_status": "sent",
+            })
         try:
             _atomic_write_json(state_path, state)
         except OSError:
             return {"status": "sent_checkpoint_failed", "sent": sent, "eligible": len(eligible), "blocked_dead_pool": blocked_dead_pool,
-                    "deferred": max(0, len(ranked) - len(batch))}
+                    "deferred": max(0, len(ranked) - len(batch)), "sent_events": sent_events}
     return {
         "status": "partial_or_failed" if failures else ("sent" if sent else "send_failed"),
         "sent": sent, "eligible": len(eligible),
         "deferred": max(0, len(ranked) - len(batch)), "failed": failures,
         "pending": pending_count, "stale_unknown": stale_unknown_count,
+        "sent_events": sent_events,
     }
