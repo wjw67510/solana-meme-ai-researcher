@@ -2287,6 +2287,25 @@ def send_cross_source_candidate_alerts(
             clean = " ".join(str(risk).split())
             if clean and clean not in short_risks:
                 short_risks.append(clean[:96])
+        # Render provider count evidence even if an upstream blocker formatter
+        # omitted one of the aliases. This keeps sniper and bundler risks visible.
+        for count_keys, label, threshold in (
+            (("sniper_count", "sniper_wallet_count", "sniper_wallets_count", "sniper_num",
+              "ave_sniper_count", "gmgn_sniper_count", "binance_web3_sniper_count"), "狙击钱包", 2),
+            (("bundler_count", "bundler_wallet_count", "bundled_wallet_count", "bundle_count",
+              "ave_bundler_count", "gmgn_bundler_count", "binance_web3_bundler_count"), "捆绑地址", 5),
+        ):
+            count_value = None
+            for count_key in count_keys:
+                try:
+                    parsed = float(row.get(count_key))
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                if math.isfinite(parsed):
+                    count_value = parsed
+                    break
+            if count_value is not None and count_value > threshold and not any(label in risk for risk in short_risks):
+                short_risks.append(f"检测到{int(count_value)}个{label}（上限{threshold}个）")
         if not short_risks:
             short_risks.append("安全数据未完整核验")
         holders = row.get("holders", row.get("holder_count", "未知"))
@@ -2359,7 +2378,7 @@ def send_cross_source_candidate_alerts(
             *([escape(binance_smart_money_line)] if binance_smart_money_line else []),
             *([binance_wallet_line] if binance_wallet_line else []),
             f"🏷️ 上榜：{escape(boards)}",
-            f"🛡️ 风险：{escape('；'.join(short_risks[:2] + [str(x) for x in (row.get('_observation_risk_blockers') or []) if str(x) not in short_risks]))}",
+            f"🛡️ 风险：{escape('；'.join(short_risks + [str(x) for x in (row.get('_observation_risk_blockers') or []) if str(x) not in short_risks]))}",
             f"🔗 合约：<code>{escape(address)}</code>",
             f'📈 <a href="{escape(chart, quote=True)}">查看K线</a>｜<a href="{escape(explorer, quote=True)}">链上浏览器</a>',
             disclaimer,
