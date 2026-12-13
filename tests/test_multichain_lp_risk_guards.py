@@ -1,6 +1,8 @@
+import os
 import unittest
+from unittest.mock import patch
 
-from meme_researcher.ave import _normalize_lock_percent, summarize_contract_risk
+from meme_researcher.ave import _normalize_lock_percent, discover_market_tokens, summarize_contract_risk
 from meme_researcher.decision import (
     _critical_security_blockers,
     _invalid_numeric_observations,
@@ -19,6 +21,25 @@ class MultiChainLpRiskGuardTests(unittest.TestCase):
         self.assertEqual(summary["ave_lp_locked_pct"], 0.0)
         self.assertEqual(summary["ave_lp_lock_source"], "locked_percent")
         self.assertEqual(summary["ave_risk_score_pct"], 55.0)
+
+    def test_ave_discovery_maps_zero_lock_risk_score_and_rejects_evm_address_on_solana(self):
+        row = {
+            "chain": "solana", "token": "0x1234567890123456789012345678901234567890",
+            "name": "Wrong Chain", "symbol": "WRONG", "locked_percent": "0",
+            "risk_score": "55", "created_at": 1_700_000_000,
+        }
+        def fake_request(path, params=None):
+            if path == "/ranks" and params and params.get("topic") == "new":
+                return [row]
+            return []
+        with patch.dict(os.environ, {"AVE_API_KEY": "test-key"}):
+            with patch("meme_researcher.ave._request", side_effect=fake_request):
+                rows, errors = discover_market_tokens()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["ave_lp_locked_pct"], 0.0)
+        self.assertEqual(rows[0]["ave_risk_score_pct"], 55.0)
+        self.assertFalse(rows[0]["chain_identity_verified"])
+        self.assertEqual(errors, [])
 
     def test_ave_lock_fraction_and_percent_are_normalized(self):
         self.assertEqual(_normalize_lock_percent("0.8"), 80.0)
