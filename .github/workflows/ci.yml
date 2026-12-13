@@ -18,6 +18,7 @@ on:
       - "data/recommendation_followup_alerts.json"
       - "data/flap_launch_seen.json"
       - "data/wallets.jsonl"
+      - "data/cross_token_early_buyers.jsonl"
       - "data/public_wallets_history.jsonl"
       - "data/x_post_performance.json"
       - "data/x_public_signal_alert_state.json"
@@ -96,7 +97,7 @@ jobs:
               mkdir -p /tmp/recommendation-state
               gh run download "$previous_run" --name recommendation-state --dir /tmp/recommendation-state
               if git merge-base --is-ancestor "$previous_sha" "$GITHUB_SHA"; then
-                for name in recommendation_tracker.json recommendation_followup_alerts.json telegram_sent.json telegram_cross_source_candidates.json x_public_signal_alert_state.json x_public_launch_leads.json supply_scarcity_alert_state.json; do
+                for name in recommendation_tracker.json recommendation_followup_alerts.json telegram_sent.json telegram_cross_source_candidates.json x_public_signal_alert_state.json x_public_launch_leads.json supply_scarcity_alert_state.json cross_token_early_buyers.jsonl; do
                   checkpoint_file="/tmp/recommendation-state/$name"
                   if [ -f "$checkpoint_file" ]; then
                     if git diff --quiet "$previous_sha" "$GITHUB_SHA" -- "data/$name"; then
@@ -191,6 +192,7 @@ jobs:
             data/x_public_signal_alert_state.json
             data/x_public_launch_leads.json
             data/supply_scarcity_alert_state.json
+            data/cross_token_early_buyers.jsonl
           if-no-files-found: ignore
           retention-days: 90
       - name: Save long-term history
@@ -224,6 +226,7 @@ jobs:
           if [ -f data/fourmeme_launch_events.json ]; then git add data/fourmeme_launch_events.json; fi
           if [ -f data/genius_launch_events.json ]; then git add data/genius_launch_events.json; fi
           if [ -f data/wallets.jsonl ]; then git add data/wallets.jsonl; fi
+          if [ -f data/cross_token_early_buyers.jsonl ]; then git add data/cross_token_early_buyers.jsonl; fi
           if [ -f data/public_wallets_history.jsonl ]; then git add data/public_wallets_history.jsonl; fi
           if [ -f data/x_post_performance.json ]; then git add data/x_post_performance.json; fi
           if [ -f data/x_public_signal_alert_state.json ]; then git add data/x_public_signal_alert_state.json; fi
