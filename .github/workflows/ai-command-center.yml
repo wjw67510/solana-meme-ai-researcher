@@ -1,0 +1,19 @@
+name: AI Command Center - Meme Researcher
+
+on:
+  workflow_dispatch:
+    inputs:
+      task_goal:
+        description: "Describe the outcome you want"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  execute:
+    uses: wjw67510/ai-command-center/.github/workflows/project-executor.yml@main
+    with:
+      mode: tests
+      task_goal: ${{ inputs.task_goal }}
