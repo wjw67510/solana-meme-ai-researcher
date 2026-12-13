@@ -722,10 +722,28 @@ async def run_listener(state_path: Path, seconds: int = 210) -> dict[str, Any]:
                         "params": [{"mentions": [program_id]}, {"commitment": "confirmed"}],
                     }))
                 subscriptions.clear()
+                # A dead or incompatible public WS endpoint must not consume the
+                # entire listening window before fallback endpoints are attempted.
+                subscription_ack_deadline = min(deadline, time.monotonic() + 15)
                 while time.monotonic() < deadline:
                     try:
-                        raw = await asyncio.wait_for(socket.recv(), timeout=max(1, deadline - time.monotonic()))
+                        receive_deadline = (
+                            min(deadline, subscription_ack_deadline)
+                            if len(subscriptions) < len(programs) else deadline
+                        )
+                        raw = await asyncio.wait_for(
+                            socket.recv(),
+                            timeout=max(0.1, receive_deadline - time.monotonic()),
+                        )
                     except asyncio.TimeoutError:
+                        if len(subscriptions) < len(programs):
+                            coverage = subscription_coverage(programs, subscriptions)
+                            raise RuntimeError(
+                                "logsSubscribe acknowledgement timeout; coverage="
+                                + coverage["status"]
+                                + "; missing="
+                                + ",".join(coverage["missing_programs"])
+                            )
                         break
                     try:
                         message = json.loads(raw)
