@@ -1929,7 +1929,7 @@ class CrossSourceActivityLaneRegressionTests(unittest.TestCase):
         }
         self.assertIsNone(_homepage_activity_gate(row, 0.2))
 
-    def test_fresh_cross_source_candidate_with_unknown_activity_is_sent_as_observation(self):
+    def test_fresh_cross_source_candidate_with_unknown_activity_is_deferred_not_sent(self):
         from meme_researcher.telegram import send_cross_source_candidate_alerts
         row = {
             "chain": "solana", "token_address": "MintFreshUnknownActivity",
@@ -1942,15 +1942,15 @@ class CrossSourceActivityLaneRegressionTests(unittest.TestCase):
         }
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
             "TELEGRAM_BOT_TOKEN": "token", "TELEGRAM_CHAT_ID": "chat"
-        }), patch("meme_researcher.telegram._send_text", return_value={"status": "sent", "sent": 1}) as sender:
+        }), patch("meme_researcher.telegram._send_text") as sender:
             state_path = Path(folder) / "state.json"
             result = send_cross_source_candidate_alerts([row], state_path)
-        self.assertEqual(result["sent"], 1)
-        message = sender.call_args.args[2]
-        self.assertIn("EARLY", message)
-        self.assertIn("持币人数未知", message)
-        self.assertIn("本提醒不代表买入", message)
-        self.assertNotIn("可考虑买入", message)
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+        self.assertEqual(result["sent"], 0)
+        self.assertEqual(result["eligible"], 0)
+        self.assertEqual(result["pending"], 1)
+        self.assertEqual(state["pending:solana:MintFreshUnknownActivity"]["status"], "pending")
+        sender.assert_not_called()
 
     def test_unknown_age_waits_three_scans_then_becomes_stale_unknown(self):
         import json
