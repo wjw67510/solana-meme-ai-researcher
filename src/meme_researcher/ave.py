@@ -123,10 +123,16 @@ def discover_market_tokens(limit_per_chain: int = 50) -> tuple[list[dict[str, An
     merged: dict[tuple[str, str], dict[str, Any]] = {}
     boards: list[tuple[str, list[dict[str, Any]], str | None]] = []
     rate_limited = False
-    for topic in ("hot", "meme", "new", "gainer"):
+    rank_boards = (
+        ("hot", None), ("meme", None), ("new", None), ("gainer", None),
+        # AVE documents chain-specific rank topics in addition to global boards.
+        # Force the chain when the row omits it; never infer chain from ticker/name.
+        ("solana", "solana"), ("bsc", "bsc"), ("base", "base"), ("eth", "ethereum"),
+    )
+    for topic, forced_chain in rank_boards:
         try:
             rows = _items(_request("/ranks", {"topic": topic, "limit": min(300, limit_per_chain * 4)}))
-            boards.append((topic, rows, None))
+            boards.append((topic, rows, forced_chain))
         except (AveAPIError, HTTPError, URLError, TimeoutError, ValueError) as exc:
             errors.append(f"AVE {topic} 榜单获取失败：{type(exc).__name__}: {exc}")
             if isinstance(exc, HTTPError) and exc.code == 429:
