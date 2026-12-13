@@ -1196,12 +1196,12 @@ class NoRecommendationDigestTests(unittest.TestCase):
             state_path = Path(folder) / "cross.json"
             result = send_cross_source_candidate_alerts(rows, state_path, limit=10)
             second = send_cross_source_candidate_alerts(rows, state_path, limit=10)
-        self.assertEqual(result["sent"], 3)
+        self.assertEqual(result["sent"], 10)
         self.assertEqual(result["eligible"], 12)
-        self.assertEqual(result["deferred"], 9)
+        self.assertEqual(result["deferred"], 2)
         self.assertIn("MINT11", calls[0])
-        self.assertEqual(second["sent"], 3)
-        self.assertEqual(second["deferred"], 6)
+        self.assertEqual(second["sent"], 2)
+        self.assertEqual(second["deferred"], 0)
 
 
     def test_cross_source_candidate_allows_three_and_eleven_hours_but_rejects_over_twelve(self):
