@@ -2152,7 +2152,6 @@ def send_cross_source_candidate_alerts(
             continue
         activity_block = _homepage_activity_gate(row, age, old_pump=bool(old_pump.get("eligible")))
         pending_key = f"pending:{chain}:{normalize_chain_address(chain, address)}"
-        activity_pending_reason = None
         if activity_block:
             # Unknown activity/security inputs are deferred for enrichment, never
             # promoted to Telegram merely because a token appeared on a homepage.
