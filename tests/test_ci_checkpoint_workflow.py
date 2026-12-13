@@ -3,6 +3,17 @@ import unittest
 
 
 class DurableCheckpointWorkflowTests(unittest.TestCase):
+    def test_main_research_queue_preserves_pending_runs_and_has_scan_deadlines(self):
+        workflow = (Path(__file__).parents[1] / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        concurrency = workflow.split("concurrency:", 1)[1].split("\njobs:", 1)[0]
+        self.assertIn("group: multi-chain-research-${{ github.ref }}", concurrency)
+        self.assertIn("cancel-in-progress: false", concurrency)
+        self.assertIn("queue: max", concurrency)
+        research = workflow.split("  research:", 1)[1]
+        self.assertIn("timeout-minutes: 25", research)
+        collect = research.split("- name: Collect public multi-chain market snapshot", 1)[1]
+        self.assertIn("timeout-minutes: 15", collect.split("env:", 1)[0])
+
     def test_main_snapshot_has_scoped_write_token(self):
         workflow = (Path(__file__).parents[1] / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
         collect = workflow.split("- name: Collect public multi-chain market snapshot", 1)[1]
