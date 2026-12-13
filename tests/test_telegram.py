@@ -2040,3 +2040,43 @@ class VerifiedPoolAgeAlertRegressionTests(unittest.TestCase):
         self.assertIn("真实池龄：未知（尚未核实）", message)
         self.assertIn("代币/上架时间：", message)
         self.assertNotIn("池龄：0.6分钟", message)
+
+class TelegramMultiDestinationDeliveryTests(unittest.TestCase):
+    def test_each_channel_has_independent_delivery_and_retry_state(self):
+        from meme_researcher.telegram import send_cross_source_candidate_alerts
+
+        row = {
+            "chain": "solana",
+            "token_address": "MintMultiChannelRetry",
+            "token_symbol": "MULTI",
+            "sources": ["Binance Web3", "DexScreener"],
+            "source_count": 2,
+            "binance_web3_boards": ["meme_rush_new"],
+            "token_age_hours": 0.1,
+            "pool_age_hours": 0.1,
+            "holders": 25,
+            "liquidity_usd": 30000,
+            "volume_5m_usd": 15000,
+            "buyers_5m": 20,
+            "tx_count_24h": 80,
+        }
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "token",
+            "TELEGRAM_CHAT_ID": "main-chat",
+            "TELEGRAM_CHAT_IDS": "main-chat,observation-chat",
+        }), patch("meme_researcher.telegram._send_text", side_effect=[
+            {"status": "sent", "sent": 1},
+            {"status": "error"},
+            {"status": "sent", "sent": 1},
+        ]) as sender:
+            state_path = Path(folder) / "multi-chat-state.json"
+            first = send_cross_source_candidate_alerts([row], state_path)
+            second = send_cross_source_candidate_alerts([row], state_path)
+
+        self.assertEqual(first["sent"], 1)
+        self.assertEqual(second["sent"], 1)
+        self.assertEqual(
+            [call.args[1] for call in sender.call_args_list],
+            ["main-chat", "observation-chat", "observation-chat"],
+        )
+
