@@ -155,20 +155,26 @@ async def run_listener(state_path: Path, seconds: int = 210) -> dict[str, Any]:
             errors.append(f"{type(exc).__name__}: {str(exc)[:120]}")
             await asyncio.sleep(min(5, max(0.2, deadline - time.monotonic())))
 
-    state.update({
-        "provider": "PumpPortal",
-        "subscription_methods": ["subscribeNewToken", "subscribeMigration"],
-        "trade_stream_enabled": False,
-        "trade_stream_note": "subscribeTokenTrade/subscribeAccountTrade require a funded API key and are not used",
-        "last_message_at": last_message_at,
-        "last_run_at": int(time.time()),
-        "connection_attempts": attempts,
-        "last_run_received_messages": received,
-        "last_run_new_events": added,
-        "last_run_status": "completed_with_warnings" if errors else "completed",
-        "last_run_errors": errors[-10:],
-    })
-    _save(state_path, state)
+    # Persist only durable launch-event changes. Writing a fresh last_run_at
+    # heartbeat on every quiet 5-minute cycle would create a commit on every run,
+    # trigger unrelated workflows, and amplify Actions queue pressure. Per-run
+    # health details remain in the workflow log/result; the event ledger changes
+    # only when a genuinely new launch event is observed.
+    if added:
+        state.update({
+            "provider": "PumpPortal",
+            "subscription_methods": ["subscribeNewToken", "subscribeMigration"],
+            "trade_stream_enabled": False,
+            "trade_stream_note": "subscribeTokenTrade/subscribeAccountTrade require a funded API key and are not used",
+            "last_message_at": last_message_at,
+            "last_run_at": int(time.time()),
+            "connection_attempts": attempts,
+            "last_run_received_messages": received,
+            "last_run_new_events": added,
+            "last_run_status": "completed_with_warnings" if errors else "completed",
+            "last_run_errors": errors[-10:],
+        })
+        _save(state_path, state)
     return {
         "status": state["last_run_status"],
         "provider": "PumpPortal",
