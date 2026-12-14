@@ -56,3 +56,12 @@ jobs:
       task_goal: ${{ format('Command issue #{0}: {1} - {2}', github.event.issue.number, github.event.issue.title, github.event.issue.body) }}
       task_domain: auto-detect
       deliverable_format: best-fit
+
+  command-issue-agent:
+    if: github.event_name == 'issues' && github.event.issue.user.login == 'wjw67510' && startsWith(github.event.issue.title, '[COMMAND]')
+    uses: wjw67510/ai-command-center/.github/workflows/project-executor.yml@f93e66d96e3bb89d7f1d2d5ed0afe1712e27a584
+    with:
+      mode: ai-agent
+      task_goal: ${{ format('Command issue {0} {1} - {2}', github.event.issue.number, github.event.issue.title, github.event.issue.body) }}
+      task_domain: auto-detect
+      deliverable_format: best-fit
