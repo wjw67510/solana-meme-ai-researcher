@@ -34,4 +34,5 @@ jobs:
     uses: wjw67510/ai-command-center/.github/workflows/project-executor.yml@main
     with:
       mode: ai-agent
-      task_goal: ${{ format('Issue {0}: {1}\n\n{2}', github.event.issue.number, github.event.issue.title, github.event.issue.body) }}
+      task_goal: >-
+      ${{ format('Issue {0} - {1}\\n\\n{2}', github.event.issue.number, github.event.issue.title, github.event.issue.body) }}
