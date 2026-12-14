@@ -2,6 +2,9 @@ name: AI Command Center - Meme Researcher
 run-name: AI Command Center task ${{ github.event.client_payload.task_id || github.event.issue.number || github.run_id }}
 
 on:
+  push:
+    branches:
+      - 'command/**'
   workflow_dispatch:
     inputs:
       task_goal:
@@ -56,3 +59,33 @@ jobs:
       task_goal: ${{ format('Command issue {0} {1} - {2}', github.event.issue.number, github.event.issue.title, github.event.issue.body) }}
       task_domain: auto-detect
       deliverable_format: best-fit
+
+  command-push-agent:
+    if: github.event_name == 'push' && github.actor == 'wjw67510' && startsWith(github.event.head_commit.message, '[COMMAND]')
+    uses: wjw67510/ai-command-center/.github/workflows/project-executor.yml@bf747d11154b207511d803a58d9a02f3557c8d4f
+    with:
+      mode: ai-agent
+      task_goal: ${{ github.event.head_commit.message }}
+      task_domain: auto-detect
+      deliverable_format: best-fit
+
+  cleanup-command-branch:
+    if: github.event_name == 'push' && needs.command-push-agent.result == 'success' && startsWith(github.ref, 'refs/heads/command/')
+    needs: command-push-agent
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Delete completed temporary command branch
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ github.token }}
+          script: |
+            const branch = context.ref.replace("refs/heads/", "");
+            await github.rest.git.deleteRef({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              ref: "heads/" + branch
+            });
+            core.summary.addText("Deleted completed temporary command branch: " + branch);
+            await core.summary.write();
