@@ -14,13 +14,24 @@ on:
         options:
           - tests
           - ai-agent
+  issues:
+    types: [labeled]
 
 permissions:
-  contents: read
+  contents: write
+  pull-requests: write
 
 jobs:
   execute:
+    if: github.event_name == 'workflow_dispatch'
     uses: wjw67510/ai-command-center/.github/workflows/project-executor.yml@main
     with:
       mode: ${{ inputs.mode }}
       task_goal: ${{ inputs.task_goal }}
+
+  issue-agent:
+    if: github.event_name == 'issues' && github.event.label.name == 'ai-task' && github.event.issue.user.login == 'wjw67510'
+    uses: wjw67510/ai-command-center/.github/workflows/project-executor.yml@main
+    with:
+      mode: ai-agent
+      task_goal: ${{ format('Issue #{0}: {1}\n\n{2}', github.event.issue.number, github.event.issue.title, github.event.issue.body) }}
