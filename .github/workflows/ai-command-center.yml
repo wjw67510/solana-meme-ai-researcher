@@ -43,6 +43,6 @@ jobs:
     uses: wjw67510/ai-command-center/.github/workflows/project-executor.yml@main
     with:
       mode: ai-agent
-      task_goal: ${{ format('{0}\n\nOriginating command: {1}', github.event.client_payload.task_goal, github.event.client_payload.origin_run_url) }}
+      task_goal: ${{ github.event.client_payload.task_goal }}
       task_domain: ${{ github.event.client_payload.task_domain || 'auto-detect' }}
       deliverable_format: ${{ github.event.client_payload.deliverable_format || 'best-fit' }}
