@@ -1,7 +1,7 @@
 {
   "next_block_by_factory": {
-    "0x78eae9537c0ef90dfe9b7ae964682fe8138afe31": 139164274,
-    "0x37ee8aee29c5efd3c1a7eda6df3f510779928a37": 139164274
+    "0x78eae9537c0ef90dfe9b7ae964682fe8138afe31": 139177502,
+    "0x37ee8aee29c5efd3c1a7eda6df3f510779928a37": 139177502
   },
   "events": {
     "0x78eae9537c0ef90dfe9b7ae964682fe8138afe31:0x3b28a69399a728322e5d364a0fbf5c3bd0bf775e:0x09acbefecbbe1b6f8306f648525c2ccc1d0e2cbde2b9093430ae0ac65e1c3765:646": {
@@ -136,7 +136,26 @@
       "sources": [
         "Genius.fun TokenLaunched factory event"
       ]
+    },
+    "0x78eae9537c0ef90dfe9b7ae964682fe8138afe31:0x1516879ea14cb6660f0345246d2816354dcb6986:0x8a5655f1535e69947807538a36dbe7dd215d6b04a016bfdd893f6698a478ea81:397": {
+      "chain": "bsc",
+      "launchpad": "Genius.fun",
+      "token_address": "0x1516879ea14cb6660f0345246d2816354dcb6986",
+      "curve_address": "0xcd476bd3ad0bee2a9e56ccbf5f9e455a3a93c3ba",
+      "creator_address": "0xb69f2c8c4e3b9141fa4efd614091a616ed9d8526",
+      "pair_token": "0x4902c5ebc598265ed2212b559b042de8a5eeec3f",
+      "launch_config_id": "0",
+      "graduation_threshold_raw": "2036659900000000000000",
+      "factory_address": "0x78eae9537c0ef90dfe9b7ae964682fe8138afe31",
+      "block_number": 139170234,
+      "transaction_hash": "0x8a5655f1535e69947807538a36dbe7dd215d6b04a016bfdd893f6698a478ea81",
+      "log_index": 397,
+      "discovered_at": 1797206113,
+      "verification_status": "awaiting_market_and_security_checks",
+      "sources": [
+        "Genius.fun TokenLaunched factory event"
+      ]
     }
   },
-  "last_scan_at": 1797203108
+  "last_scan_at": 1797206114
 }
