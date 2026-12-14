@@ -4,7 +4,7 @@ run-name: AI Command Center task ${{ github.event.client_payload.task_id || gith
 on:
   push:
     branches:
-      - 'command/**'
+      - "command/**"
   workflow_dispatch:
     inputs:
       task_goal:
