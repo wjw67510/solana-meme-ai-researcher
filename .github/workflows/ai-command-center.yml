@@ -15,7 +15,7 @@ on:
           - tests
           - ai-agent
   issues:
-    types: [labeled]
+    types: [opened, labeled]
 
 permissions:
   contents: write
@@ -30,7 +30,7 @@ jobs:
       task_goal: ${{ inputs.task_goal }}
 
   issue-agent:
-    if: github.event_name == 'issues' && github.event.label.name == 'ai-task' && github.event.issue.user.login == 'wjw67510'
+    if: github.event_name == 'issues' && contains(github.event.issue.labels.*.name, 'enhancement') && github.event.issue.user.login == 'wjw67510'
     uses: wjw67510/ai-command-center/.github/workflows/project-executor.yml@main
     with:
       mode: ai-agent
