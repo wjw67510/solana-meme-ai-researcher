@@ -5,6 +5,8 @@ on:
   push:
     branches:
       - "command/**"
+  schedule:
+    - cron: "23 */6 * * *"
   workflow_dispatch:
     inputs:
       task_goal:
@@ -28,6 +30,16 @@ permissions:
   pull-requests: write
 
 jobs:
+  scheduled-maintenance:
+    if: github.event_name == 'schedule'
+    uses: wjw67510/ai-command-center/.github/workflows/project-executor.yml@f93e66d96e3bb89d7f1d2d5ed0afe1712e27a584
+    with:
+      mode: ai-agent
+      task_domain: finance_crypto
+      deliverable_format: report
+      task_goal: >-
+        Run one bounded scheduled maintenance cycle for the Solana meme research system. Inspect the current code, recent CI failures, scanner and launch-feed freshness, candidate discovery recall, early-launch timing, risk filters, duplicate suppression, and Telegram delivery path. Use available repository data and tests only; do not invent live market observations. Identify the single highest-impact verified defect or missing test, implement a minimal safe fix with regression tests when justified, and create a review-only PR if changes are made. Never weaken rug, honeypot, liquidity, holder concentration, or stale-signal protections to increase alert volume. Do not change GitHub workflows, secrets, credentials, permissions, paid APIs, or external services. Do not send Telegram messages, trade, deploy, or merge. If no safe code change is supported by evidence, create a concise report describing what was checked, concrete evidence, blockers, and the next verification needed.
+
   execute:
     if: github.event_name == 'workflow_dispatch'
     uses: wjw67510/ai-command-center/.github/workflows/project-executor.yml@f93e66d96e3bb89d7f1d2d5ed0afe1712e27a584
