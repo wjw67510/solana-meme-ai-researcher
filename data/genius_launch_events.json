@@ -1,6 +1,6 @@
 {
   "next_block_by_factory": {
-    "0x37ee8aee29c5efd3c1a7eda6df3f510779928a37": 139618617,
+    "0x37ee8aee29c5efd3c1a7eda6df3f510779928a37": 139648617,
     "0x78eae9537c0ef90dfe9b7ae964682fe8138afe31": 139528645
   },
   "events": {
@@ -174,7 +174,26 @@
       "sources": [
         "Genius.fun TokenLaunched factory event"
       ]
+    },
+    "0x78eae9537c0ef90dfe9b7ae964682fe8138afe31:0xc96eec4b49bef7fb52fa1b87ab62ecc97d9b7db4:0xb8e5f370fa16b4f50e81ab6d55a7c627b5983664d0f6881ecc65bcebe483c020:116": {
+      "chain": "bsc",
+      "launchpad": "Genius.fun",
+      "token_address": "0xc96eec4b49bef7fb52fa1b87ab62ecc97d9b7db4",
+      "curve_address": "0x047869132caf7a726e0f5a7d2c393a20a681cc51",
+      "creator_address": "0xe3a10b96a0e9f586baffdb2bcffaf853647ed2bc",
+      "pair_token": "0x55d398326f99059ff775485246999027b3197955",
+      "launch_config_id": "0",
+      "graduation_threshold_raw": "10000000000000000000000",
+      "factory_address": "0x78eae9537c0ef90dfe9b7ae964682fe8138afe31",
+      "block_number": 139756094,
+      "transaction_hash": "0xb8e5f370fa16b4f50e81ab6d55a7c627b5983664d0f6881ecc65bcebe483c020",
+      "log_index": 116,
+      "discovered_at": 1797460284,
+      "verification_status": "awaiting_market_and_security_checks",
+      "sources": [
+        "Genius.fun TokenLaunched factory event"
+      ]
     }
   },
-  "last_scan_at": 1797446011
+  "last_scan_at": 1797460289
 }
