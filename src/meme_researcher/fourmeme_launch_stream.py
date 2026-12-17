@@ -312,7 +312,7 @@ def scan_recent_events(
     backfill_pending = next_cursor is not None and next_cursor < recent_start
 
     return {
-        "status": "completed" if not timestamp_lookup_errors and pending_count == 0 else "completed_with_warnings",
+        "status": "completed" if not timestamp_lookup_errors and pending_count == 0 and not history_gaps else "completed_with_warnings",
         "from_block": primary_range["from_block"] if primary_range else None,
         "to_block": primary_range["to_block"] if primary_range else None,
         "recent_from_block": recent_range["from_block"] if recent_range else None,
