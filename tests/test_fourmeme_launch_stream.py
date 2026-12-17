@@ -393,5 +393,67 @@ class FourMemeLaunchStreamTests(unittest.TestCase):
 
 
 
+
+    def test_pruned_backfill_is_recorded_while_recent_launches_are_scanned(self):
+        calls = []
+        log = _token_create_log()
+        log["blockNumber"] = hex(950)
+
+        def fake_rpc(method, params):
+            if method == "eth_blockNumber":
+                return hex(1000)
+            if method == "eth_getLogs":
+                query = params[0]
+                start = int(query["fromBlock"], 16)
+                end = int(query["toBlock"], 16)
+                calls.append((start, end))
+                if start == 100 and end == 199:
+                    raise RuntimeError("pruned history unavailable")
+                return [log] if start <= 950 <= end else []
+            raise AssertionError(method)
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "fourmeme.json"
+            _save(path, {"events": {}, "next_block": 100})
+            result = scan_recent_events(
+                path, rpc_call=fake_rpc, max_block_span=100,
+                recent_window_blocks=100,
+            )
+            state = _load(path)
+
+        self.assertEqual(calls, [(100, 199), (901, 1000)])
+        self.assertEqual(result["status"], "completed_with_warnings")
+        self.assertEqual(result["history_gaps"], [{
+            "from_block": 100, "to_block": 199,
+            "reason": "public_rpc_pruned_history",
+        }])
+        self.assertEqual(result["errors"], [])
+        self.assertEqual(result["new_tokens"], 1)
+        self.assertEqual(result["next_block"], 200)
+        self.assertEqual(state["next_block"], 200)
+
+    def test_recent_scan_failure_remains_fatal_and_does_not_hide_as_history_gap(self):
+        def fake_rpc(method, params):
+            if method == "eth_blockNumber":
+                return hex(1000)
+            if method == "eth_getLogs":
+                query = params[0]
+                start = int(query["fromBlock"], 16)
+                if start == 901:
+                    raise RuntimeError("temporary recent RPC outage")
+                raise RuntimeError("pruned history unavailable")
+            raise AssertionError(method)
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "fourmeme.json"
+            _save(path, {"events": {}, "next_block": 100})
+            result = scan_recent_events(
+                path, rpc_call=fake_rpc, max_block_span=100,
+                recent_window_blocks=100,
+            )
+
+        self.assertEqual(len(result["history_gaps"]), 1)
+        self.assertTrue(any("recent blocks 901-1000" in item for item in result["errors"]))
+
 if __name__ == "__main__":
     unittest.main()
