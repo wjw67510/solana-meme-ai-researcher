@@ -125,6 +125,29 @@ def _get_logs_adaptive(rpc_call, factory: str, start: int, end: int) -> list[dic
         )
 
 
+
+def _get_logs_with_head_guard(
+    rpc_call, factory: str, start: int, end: int
+) -> tuple[list[dict[str, Any]], int, int | None]:
+    """Clip a stale eth_blockNumber tip to the RPC backend's actual indexed head."""
+    try:
+        return _get_logs_adaptive(rpc_call, factory, start, end), end, None
+    except RuntimeError as exc:
+        message = str(exc).lower()
+        head_race = "block range" in message and (
+            "current head block" in message or "head block" in message
+        )
+        if not head_race:
+            raise
+        refreshed_hex = rpc_call("eth_blockNumber", [])
+        refreshed_head = int(refreshed_hex, 16)
+        clipped_end = min(end, refreshed_head)
+        if clipped_end < start:
+            return [], clipped_end, refreshed_head
+        rows = _get_logs_adaptive(rpc_call, factory, start, clipped_end)
+        return rows, clipped_end, refreshed_head
+
+
 def scan_genius_launches(
     state_path: Path,
     rpc_call=_rpc,
@@ -180,13 +203,21 @@ def scan_genius_launches(
         factory_errors: list[str] = []
         for kind, start, end in ranges:
             try:
-                logs = _get_logs_adaptive(rpc_call, factory, start, end)
+                logs, effective_end, refreshed_head = _get_logs_with_head_guard(
+                    rpc_call, factory, start, end
+                )
             except Exception as exc:
                 error = f"{factory} {kind} blocks {start}-{end}: {type(exc).__name__}: {str(exc)[:140]}"
                 errors.append(error)
                 factory_errors.append(error)
                 continue
 
+            if refreshed_head is not None:
+                # The RPC's blockNumber endpoint can briefly outrun eth_getLogs.
+                # Advance only through the range actually accepted by the log backend.
+                latest = min(latest, refreshed_head)
+                if kind == "recent" or kind == "incremental":
+                    next_cursor = effective_end + 1
             logs_seen += len(logs)
             range_added = 0
             for log in logs:
@@ -205,7 +236,7 @@ def scan_genius_launches(
             range_summaries.append({
                 "kind": kind,
                 "from_block": start,
-                "to_block": end,
+                "to_block": effective_end,
                 "logs_seen": len(logs),
                 "new_tokens": range_added,
             })
