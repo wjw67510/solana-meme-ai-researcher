@@ -149,5 +149,53 @@ class GeniusLaunchStreamTests(unittest.TestCase):
         self.assertEqual(recent[0]["launch_slot"], 0x12345)
 
 
+
+    def test_pruned_backfill_warning_does_not_suppress_recent_factory_discovery(self):
+        latest = 130_000_000
+        lookback = 2_000
+        recent_start = latest - lookback + 1
+        old_cursor = recent_start - 1_000
+        calls = []
+
+        def fake_rpc(method, params):
+            if method == "eth_blockNumber":
+                return hex(latest)
+            query = params[0]
+            factory = query["address"][0].lower()
+            start = int(query["fromBlock"], 16)
+            end = int(query["toBlock"], 16)
+            calls.append((factory, start, end))
+            if start == old_cursor:
+                raise RuntimeError("pruned history unavailable")
+            if start == recent_start and end == latest:
+                row = launch_log(factory=factory)
+                row["blockNumber"] = hex(latest)
+                row["transactionHash"] = f"0x{factory[-4:]}"
+                return [row]
+            return []
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "genius.json"
+            path.write_text(json.dumps({
+                "events": {},
+                "next_block_by_factory": {
+                    factory: old_cursor for factory in GENIUS_FACTORIES
+                },
+            }), encoding="utf-8")
+            result = scan_genius_launches(
+                path, rpc_call=fake_rpc, max_block_span=1_000,
+                initial_lookback_blocks=lookback,
+            )
+            state = json.loads(path.read_text(encoding="utf-8"))
+
+        self.assertEqual(result["new_tokens"], 2)
+        self.assertEqual(len(result["errors"]), 2)
+        self.assertEqual(len(state["events"]), 2)
+        for factory in GENIUS_FACTORIES:
+            self.assertIn((factory, old_cursor, old_cursor + 999), calls)
+            self.assertIn((factory, recent_start, latest), calls)
+            self.assertEqual(state["next_block_by_factory"][factory], old_cursor)
+            self.assertTrue(result["scanned"][factory]["backfill_pending"])
+
 if __name__ == "__main__":
     unittest.main()
