@@ -197,5 +197,44 @@ class GeniusLaunchStreamTests(unittest.TestCase):
             self.assertEqual(state["next_block_by_factory"][factory], old_cursor)
             self.assertTrue(result["scanned"][factory]["backfill_pending"])
 
+
+    def test_retries_recent_scan_when_rpc_block_number_outpaces_log_backend(self):
+        calls = {"heads": 0, "logs": 0}
+
+        def fake_rpc(method, params):
+            if method == "eth_blockNumber":
+                calls["heads"] += 1
+                return hex(100 if calls["heads"] == 1 else 90)
+            if method == "eth_getLogs":
+                calls["logs"] += 1
+                query = params[0]
+                start = int(query["fromBlock"], 16)
+                end = int(query["toBlock"], 16)
+                if end > 90:
+                    raise RuntimeError(
+                        "{'code': -32602, 'message': 'block range extends beyond current head block: requested 100, head 90'}"
+                    )
+                row = launch_log(factory=query["address"][0])
+                row["blockNumber"] = hex(end)
+                row["transactionHash"] = f"0x{query['address'][0][-4:]}"
+                return [row]
+            raise AssertionError(method)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "genius.json"
+            result = scan_genius_launches(
+                path, rpc_call=fake_rpc, initial_lookback_blocks=20
+            )
+            state = json.loads(path.read_text(encoding="utf-8"))
+
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(result["new_tokens"], 2)
+        self.assertEqual(len(state["events"]), 2)
+        self.assertEqual(calls["heads"], 3)
+        for factory in GENIUS_FACTORIES:
+            self.assertEqual(state["next_block_by_factory"][factory], 91)
+            self.assertEqual(result["scanned"][factory]["recent_to_block"], 90)
+
+
 if __name__ == "__main__":
     unittest.main()
