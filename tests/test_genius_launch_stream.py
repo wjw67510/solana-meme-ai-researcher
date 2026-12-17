@@ -1,7 +1,10 @@
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
+
+import meme_researcher.genius_launch_stream as genius_module
 
 from meme_researcher.genius_launch_stream import (
     GENIUS_ECOSYSTEM_TOKEN, GENIUS_FACTORIES, TOKEN_LAUNCHED_TOPIC,
@@ -33,6 +36,36 @@ def launch_log(factory=None, pair_token="0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 
 
 class GeniusLaunchStreamTests(unittest.TestCase):
+    def test_rpc_fails_over_when_primary_node_has_pruned_history(self):
+        requested = []
+
+        class Response:
+            def __init__(self, payload):
+                self.payload = payload
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return json.dumps(self.payload).encode()
+
+        def fake_urlopen(request, timeout):
+            requested.append(request.full_url)
+            if len(requested) == 1:
+                return Response({"error": {"code": 4444, "message": "pruned history unavailable"}})
+            return Response({"result": "0x123"})
+
+        with patch.object(genius_module, "BSC_RPC_HTTP", "https://primary.example"), patch.object(
+            genius_module, "BSC_RPC_FALLBACKS", ("https://fallback.example",)
+        ), patch.object(genius_module, "urlopen", side_effect=fake_urlopen):
+            result = genius_module._rpc("eth_getLogs", [{"fromBlock": "0x1"}])
+
+        self.assertEqual(result, "0x123")
+        self.assertEqual(requested, ["https://primary.example", "https://fallback.example"])
+
     def test_decodes_launch_event_with_factory_provenance(self):
         row = decode_token_launched_log(launch_log())
         self.assertEqual(row["chain"], "bsc")
