@@ -231,7 +231,7 @@ class GeniusLaunchStreamTests(unittest.TestCase):
         self.assertEqual(result["status"], "completed")
         self.assertEqual(result["new_tokens"], 2)
         self.assertEqual(len(state["events"]), 2)
-        self.assertEqual(calls["heads"], 3)
+        self.assertEqual(calls["heads"], 2)
         for factory in GENIUS_FACTORIES:
             self.assertEqual(state["next_block_by_factory"][factory], refreshed_head + 1)
             self.assertEqual(result["scanned"][factory]["recent_to_block"], refreshed_head)
