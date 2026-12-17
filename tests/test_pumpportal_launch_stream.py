@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from meme_researcher.pumpportal_launch_stream import normalize_event, record_events, _load, _save
+from meme_researcher.pumpportal_launch_stream import normalize_event, record_events, summarize_events, _load, _save
 
 
 class PumpPortalLaunchStreamTests(unittest.TestCase):
@@ -40,6 +40,24 @@ class PumpPortalLaunchStreamTests(unittest.TestCase):
         }, now=1790000000)
         self.assertIsNone(future["timestamp"])
         self.assertIsNone(millis["timestamp"])
+
+    def test_summarizes_new_token_and_migration_feed_coverage(self):
+        events = [
+            normalize_event({
+                "mint": "MintA", "signature": "SigA", "name": "New",
+                "symbol": "NEW", "traderPublicKey": "Creator",
+                "timestamp": 1790000000,
+            }, now=1790000010),
+            normalize_event({
+                "mint": "MintB", "signature": "SigB", "pool": "PoolB",
+            }, now=1790000010),
+        ]
+        self.assertEqual(summarize_events(events), {
+            "new_token_events": 1,
+            "migration_events": 1,
+            "events_with_provider_timestamp": 1,
+            "events_without_creator": 1,
+        })
 
     def test_event_ledger_deduplicates_and_round_trips(self):
         event = normalize_event({
