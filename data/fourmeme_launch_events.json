@@ -14,7 +14,7 @@
       "block_number": 139954040,
       "transaction_hash": "0xb0fbdf7abebc2814ee4bacd632228b73fb304bf2898f172ec3e4b2ccdc41c801",
       "log_index": 368,
-      "discovered_at": 1797546952,
+      "discovered_at": 1797547343,
       "verification_status": "awaiting_market_and_security_checks",
       "sources": [
         "four.meme TokenCreate event"
@@ -35,7 +35,7 @@
       "block_number": 139954202,
       "transaction_hash": "0x6dc174c7c6172727e55cd960155252843277a97db18b9be572b4422e675ca808",
       "log_index": 108,
-      "discovered_at": 1797546952,
+      "discovered_at": 1797547343,
       "verification_status": "awaiting_market_and_security_checks",
       "sources": [
         "four.meme TokenCreate event"
@@ -100884,8 +100884,71 @@
       "sources": [
         "four.meme TokenCreate event"
       ]
+    },
+    "0x6b3a4b9d31c871c9c247673bfc29e725b29effff:0x1f63c0f2e38a31d3bc42c92e827837b93ece379e7f75d5bb7b098b9f6923a236:394": {
+      "chain": "bsc",
+      "launchpad": "four.meme",
+      "token_address": "0x6b3a4b9d31c871c9c247673bfc29e725b29effff",
+      "token_name": "Mitosis",
+      "token_symbol": "Mitosis",
+      "creator_address": "0xad5adf850f36ff24a8e704696b6288e23366f43a",
+      "request_id": "103469489",
+      "total_supply_raw": "1000000000000000000000000000",
+      "launch_time": 1797547107,
+      "launch_fee_raw": "0",
+      "block_number": 139954561,
+      "transaction_hash": "0x1f63c0f2e38a31d3bc42c92e827837b93ece379e7f75d5bb7b098b9f6923a236",
+      "log_index": 394,
+      "discovered_at": 1797547343,
+      "verification_status": "awaiting_market_and_security_checks",
+      "sources": [
+        "four.meme TokenCreate event"
+      ],
+      "launch_time_source": "bsc_block_timestamp"
+    },
+    "0xea34f29db13f925186ae77a90ec0ff743a46ffff:0xd1ba5e487c7cc0c1a62464615a4e7bff7bd8a2beb4d4548331e6f23ea65ddc32:465": {
+      "chain": "bsc",
+      "launchpad": "four.meme",
+      "token_address": "0xea34f29db13f925186ae77a90ec0ff743a46ffff",
+      "token_name": "ɴᴏꜱᴛᴀʟɢɪᴀ Thesis",
+      "token_symbol": "NsGAT",
+      "creator_address": "0xa5cb47d0815c40d1ed1aaa42cde052c8bc44f061",
+      "request_id": "103469490",
+      "total_supply_raw": "1000000000000000000000000000",
+      "launch_time": 1797547226,
+      "launch_fee_raw": "0",
+      "block_number": 139954825,
+      "transaction_hash": "0xd1ba5e487c7cc0c1a62464615a4e7bff7bd8a2beb4d4548331e6f23ea65ddc32",
+      "log_index": 465,
+      "discovered_at": 1797547343,
+      "verification_status": "awaiting_market_and_security_checks",
+      "sources": [
+        "four.meme TokenCreate event"
+      ],
+      "launch_time_source": "bsc_block_timestamp"
+    },
+    "0x15b6a1c1349a25693fa438872edab13830ddffff:0xae0e2cfa66922c730b6ff26e51f88d737ffadbc6d2aec7e47780a16ef04f1af4:171": {
+      "chain": "bsc",
+      "launchpad": "four.meme",
+      "token_address": "0x15b6a1c1349a25693fa438872edab13830ddffff",
+      "token_name": "Open Sea",
+      "token_symbol": "OPENSEA",
+      "creator_address": "0x84031a421bd268ce69713e1db610d6cebc562ad3",
+      "request_id": "103469491",
+      "total_supply_raw": "1000000000000000000000000000",
+      "launch_time": 1797547341,
+      "launch_fee_raw": "0",
+      "block_number": 139955080,
+      "transaction_hash": "0xae0e2cfa66922c730b6ff26e51f88d737ffadbc6d2aec7e47780a16ef04f1af4",
+      "log_index": 171,
+      "discovered_at": 1797547343,
+      "verification_status": "awaiting_market_and_security_checks",
+      "sources": [
+        "four.meme TokenCreate event"
+      ],
+      "launch_time_source": "bsc_block_timestamp"
     }
   },
-  "next_block": 139954215,
-  "last_scan_at": 1797546956
+  "next_block": 139955084,
+  "last_scan_at": 1797547345
 }
