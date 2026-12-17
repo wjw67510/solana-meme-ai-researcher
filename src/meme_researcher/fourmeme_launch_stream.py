@@ -200,8 +200,26 @@ def scan_recent_events(
 
     logs: list[dict[str, Any]] = []
     range_summaries: list[dict[str, Any]] = []
+    history_gaps: list[dict[str, Any]] = []
+    scan_errors: list[str] = []
     for kind, start, end in ranges:
-        range_logs, effective_end, refreshed_head = _get_logs_with_head_guard(rpc_call, start, end)
+        try:
+            range_logs, effective_end, refreshed_head = _get_logs_with_head_guard(rpc_call, start, end)
+        except Exception as exc:
+            message = str(exc)[:180]
+            if kind == "backfill" and "pruned history unavailable" in message.lower():
+                # This public RPC cannot serve this old range. Record the gap,
+                # advance only the historical cursor, and still scan the live tip.
+                history_gaps.append({
+                    "from_block": start,
+                    "to_block": end,
+                    "reason": "public_rpc_pruned_history",
+                })
+                continue
+            scan_errors.append(
+                f"{kind} blocks {start}-{end}: {type(exc).__name__}: {message}"
+            )
+            continue
         if refreshed_head is not None:
             # The RPC's blockNumber response raced ahead of its eth_getLogs backend.
             # Keep the cursor at the actually scanned head so no launch block is skipped.
@@ -308,7 +326,8 @@ def scan_recent_events(
         "timestamp_lookup_errors": timestamp_lookup_errors[:10],
         "stored_tokens": len(events),
         "next_block": state.get("next_block", next_cursor),
-        "errors": [],
+        "history_gaps": history_gaps,
+        "errors": scan_errors,
     }
 
 def main() -> int:
@@ -334,7 +353,9 @@ def main() -> int:
         }, ensure_ascii=False))
         return 1
     print(json.dumps(result, ensure_ascii=False))
-    return 0
+    # A pruned historical backfill is recorded as a gap, not treated as a
+    # live-tip outage. Recent/incremental scan errors still fail the job.
+    return 1 if result.get("errors") else 0
 
 
 if __name__ == "__main__":
