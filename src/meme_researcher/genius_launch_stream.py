@@ -298,7 +298,13 @@ def main() -> int:
         initial_lookback_blocks=recent_window,
     )
     print(json.dumps(result, ensure_ascii=False))
-    return 1 if result.get("errors") else 0
+    # Pruned historical ranges are a known public-RPC limitation. The scanner
+    # already keeps those cursors pending and continues the recent-tip scan.
+    # Do not fail the whole scheduled job for backfill-only warnings; recent
+    # scan failures remain fatal and visible.
+    errors = result.get("errors") or []
+    fatal_errors = [item for item in errors if " backfill blocks " not in item]
+    return 1 if fatal_errors else 0
 
 
 if __name__ == "__main__":
