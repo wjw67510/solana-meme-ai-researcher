@@ -199,20 +199,21 @@ class GeniusLaunchStreamTests(unittest.TestCase):
 
 
     def test_retries_recent_scan_when_rpc_block_number_outpaces_log_backend(self):
-        calls = {"heads": 0, "logs": 0}
+        latest = 130_000_000
+        refreshed_head = latest - 10
+        calls = {"heads": 0}
 
         def fake_rpc(method, params):
             if method == "eth_blockNumber":
                 calls["heads"] += 1
-                return hex(100 if calls["heads"] == 1 else 90)
+                return hex(latest if calls["heads"] == 1 else refreshed_head)
             if method == "eth_getLogs":
-                calls["logs"] += 1
                 query = params[0]
                 start = int(query["fromBlock"], 16)
                 end = int(query["toBlock"], 16)
-                if end > 90:
+                if end > refreshed_head:
                     raise RuntimeError(
-                        "{'code': -32602, 'message': 'block range extends beyond current head block: requested 100, head 90'}"
+                        "{'code': -32602, 'message': 'block range extends beyond current head block: requested 130000000, head 129999990'}"
                     )
                 row = launch_log(factory=query["address"][0])
                 row["blockNumber"] = hex(end)
@@ -232,9 +233,8 @@ class GeniusLaunchStreamTests(unittest.TestCase):
         self.assertEqual(len(state["events"]), 2)
         self.assertEqual(calls["heads"], 3)
         for factory in GENIUS_FACTORIES:
-            self.assertEqual(state["next_block_by_factory"][factory], 91)
-            self.assertEqual(result["scanned"][factory]["recent_to_block"], 90)
-
+            self.assertEqual(state["next_block_by_factory"][factory], refreshed_head + 1)
+            self.assertEqual(result["scanned"][factory]["recent_to_block"], refreshed_head)
 
 if __name__ == "__main__":
     unittest.main()
