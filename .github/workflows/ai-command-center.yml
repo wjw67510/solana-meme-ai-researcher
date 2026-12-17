@@ -56,13 +56,16 @@ jobs:
 
   execute-routed-task:
     if: github.event_name == 'repository_dispatch' && github.event.client_payload.source_repository == 'wjw67510/ai-command-center' && github.event.client_payload.task_goal != '' && github.event.client_payload.task_id != ''
-    uses: wjw67510/ai-command-center/.github/workflows/project-executor.yml@02eb7c1b78a5292b4b26644cec46840652600a34
+    uses: wjw67510/ai-command-center/.github/workflows/project-executor.yml@96204168af3a4c2a5cb95c1c89af557a3dca5004
     with:
       mode: ai-agent
       task_goal: ${{ github.event.client_payload.task_goal }}
       task_domain: ${{ github.event.client_payload.task_domain || 'auto-detect' }}
       deliverable_format: ${{ github.event.client_payload.deliverable_format || 'best-fit' }}
       task_id: ${{ github.event.client_payload.task_id }}
+      parent_task_id: ${{ github.event.client_payload.parent_task_id }}
+      department_id: ${{ github.event.client_payload.department_id }}
+      idempotency_key: ${{ github.event.client_payload.idempotency_key }}
 
   command-issue-agent:
     if: github.event_name == 'issues' && github.event.issue.user.login == 'wjw67510' && startsWith(github.event.issue.title, '[COMMAND]')
