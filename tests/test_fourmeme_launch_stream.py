@@ -4,6 +4,8 @@ import unittest
 from unittest.mock import patch
 from pathlib import Path
 
+import meme_researcher.fourmeme_launch_stream as fourmeme_module
+
 from meme_researcher.fourmeme_launch_stream import (
     FOUR_MEME_TOKEN_MANAGER_V2,
     decode_token_create_log,
@@ -52,6 +54,36 @@ def _token_create_log():
 
 
 class FourMemeLaunchStreamTests(unittest.TestCase):
+    def test_rpc_fails_over_when_primary_node_has_pruned_history(self):
+        requested = []
+
+        class Response:
+            def __init__(self, payload):
+                self.payload = payload
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return json.dumps(self.payload).encode()
+
+        def fake_urlopen(request, timeout):
+            requested.append(request.full_url)
+            if len(requested) == 1:
+                return Response({"error": {"code": 4444, "message": "pruned history unavailable"}})
+            return Response({"result": "0x123"})
+
+        with patch.object(fourmeme_module, "BSC_RPC_HTTP", "https://primary.example"), patch.object(
+            fourmeme_module, "BSC_RPC_FALLBACKS", ("https://fallback.example",)
+        ), patch.object(fourmeme_module, "urlopen", side_effect=fake_urlopen):
+            result = fourmeme_module._rpc("eth_getLogs", [{"fromBlock": "0x1"}])
+
+        self.assertEqual(result, "0x123")
+        self.assertEqual(requested, ["https://primary.example", "https://fallback.example"])
+
     def test_decodes_official_token_create_event(self):
         row = decode_token_create_log(_token_create_log())
         self.assertEqual(row["chain"], "bsc")

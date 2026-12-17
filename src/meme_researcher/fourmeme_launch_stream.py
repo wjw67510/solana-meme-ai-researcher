@@ -9,17 +9,33 @@ from urllib.request import Request, urlopen
 
 
 BSC_RPC_HTTP = os.getenv("BSC_RPC_HTTP", "https://bsc-dataseed.binance.org")
+BSC_RPC_FALLBACKS = tuple(
+    endpoint.strip()
+    for endpoint in os.getenv(
+        "BSC_RPC_FALLBACKS",
+        "https://bsc-dataseed1.binance.org",
+    ).split(",")
+    if endpoint.strip().startswith("https://")
+)
 FOUR_MEME_TOKEN_MANAGER_V2 = "0x5c952063c7fc8610ffdb798152d69f0b9550762b"
 
 
 def _rpc(method: str, params: list[Any], timeout: int = 20) -> Any:
+    """Try independent free BSC RPC endpoints so one pruned node cannot stop live discovery."""
     body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode()
-    request = Request(BSC_RPC_HTTP, data=body, headers={"Content-Type": "application/json", "User-Agent": "meme-researcher/1.0"})
-    with urlopen(request, timeout=timeout) as response:
-        payload = json.loads(response.read().decode("utf-8"))
-    if payload.get("error"):
-        raise RuntimeError(str(payload["error"])[:180])
-    return payload.get("result")
+    endpoints = tuple(dict.fromkeys((BSC_RPC_HTTP, *BSC_RPC_FALLBACKS)))
+    failures: list[str] = []
+    for endpoint in endpoints:
+        request = Request(endpoint, data=body, headers={"Content-Type": "application/json", "User-Agent": "meme-researcher/1.0"})
+        try:
+            with urlopen(request, timeout=timeout) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+            if payload.get("error"):
+                raise RuntimeError(str(payload["error"])[:180])
+            return payload.get("result")
+        except Exception as exc:
+            failures.append(f"{endpoint}: {type(exc).__name__}: {str(exc)[:120]}")
+    raise RuntimeError("all configured BSC RPC endpoints failed: " + " | ".join(failures))
 
 
 def _word(data: str, index: int) -> bytes:
