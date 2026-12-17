@@ -97,6 +97,27 @@ def record_events(state: dict[str, Any], events: list[dict[str, Any]], *, max_ro
     return added
 
 
+
+def summarize_events(events: list[dict[str, Any]]) -> dict[str, int]:
+    """Expose whether the free feed is discovering creations or only migrations."""
+    return {
+        "new_token_events": sum(
+            event.get("launchpad") == "Pump.fun (PumpPortal free launch feed)"
+            for event in events
+        ),
+        "migration_events": sum(
+            event.get("launchpad") == "Pump.fun migration"
+            for event in events
+        ),
+        "events_with_provider_timestamp": sum(
+            event.get("timestamp") is not None for event in events
+        ),
+        "events_without_creator": sum(
+            not event.get("creator_address") for event in events
+        ),
+    }
+
+
 def _load(path: Path) -> dict[str, Any]:
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
@@ -119,6 +140,7 @@ async def run_listener(state_path: Path, seconds: int = 210) -> dict[str, Any]:
     received = 0
     added = 0
     attempts = 0
+    run_events: list[dict[str, Any]] = []
     errors: list[str] = []
     last_message_at = state.get("last_message_at")
     while time.monotonic() < deadline:
@@ -147,8 +169,11 @@ async def run_listener(state_path: Path, seconds: int = 210) -> dict[str, Any]:
                     last_message_at = int(time.time())
                     event = normalize_event(payload)
                     if event is not None:
-                        added += record_events(state, [event])
-                        _save(state_path, state)
+                        newly_added = record_events(state, [event])
+                        if newly_added:
+                            added += newly_added
+                            run_events.append(event)
+                            _save(state_path, state)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -160,6 +185,8 @@ async def run_listener(state_path: Path, seconds: int = 210) -> dict[str, Any]:
     # trigger unrelated workflows, and amplify Actions queue pressure. Per-run
     # health details remain in the workflow log/result; the event ledger changes
     # only when a genuinely new launch event is observed.
+    run_status = "completed_with_warnings" if errors else "completed"
+    diagnostics = summarize_events(run_events)
     if added:
         state.update({
             "provider": "PumpPortal",
@@ -171,18 +198,19 @@ async def run_listener(state_path: Path, seconds: int = 210) -> dict[str, Any]:
             "connection_attempts": attempts,
             "last_run_received_messages": received,
             "last_run_new_events": added,
-            "last_run_status": "completed_with_warnings" if errors else "completed",
+            "last_run_status": run_status,
             "last_run_errors": errors[-10:],
         })
         _save(state_path, state)
     return {
-        "status": state["last_run_status"],
+        "status": run_status,
         "provider": "PumpPortal",
         "free_subscriptions": ["subscribeNewToken", "subscribeMigration"],
         "trade_stream_enabled": False,
         "connection_attempts": attempts,
         "received_messages": received,
         "new_launch_events": added,
+        **diagnostics,
         "stored_launch_events": len(state.get("events") or {}),
         "last_message_at": last_message_at,
         "errors": errors[-10:],
