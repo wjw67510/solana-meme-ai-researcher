@@ -14,7 +14,7 @@
       "block_number": 139979649,
       "transaction_hash": "0xa9bcae6206d31364b762f8d7f771dddfa544ebee6c15b7db399c74bbbcfebfdd",
       "log_index": 239,
-      "discovered_at": 1797558406,
+      "discovered_at": 1797558787,
       "verification_status": "awaiting_market_and_security_checks",
       "sources": [
         "four.meme TokenCreate event"
@@ -100980,8 +100980,113 @@
       "sources": [
         "four.meme TokenCreate event"
       ]
+    },
+    "0x43cddebef102aac759303354fed5e88bec94ffff:0xdd029292212258b8dfacedcc2acef3029aee6c966a0de8b972fe08733c720e2e:526": {
+      "chain": "bsc",
+      "launchpad": "four.meme",
+      "token_address": "0x43cddebef102aac759303354fed5e88bec94ffff",
+      "token_name": "Tinfoil Dog",
+      "token_symbol": "GARY",
+      "creator_address": "0xad5adf850f36ff24a8e704696b6288e23366f43a",
+      "request_id": "103469736",
+      "total_supply_raw": "1000000000000000000000000000",
+      "launch_time": 1797558555,
+      "launch_fee_raw": "0",
+      "block_number": 139979990,
+      "transaction_hash": "0xdd029292212258b8dfacedcc2acef3029aee6c966a0de8b972fe08733c720e2e",
+      "log_index": 526,
+      "discovered_at": 1797558787,
+      "verification_status": "awaiting_market_and_security_checks",
+      "sources": [
+        "four.meme TokenCreate event"
+      ],
+      "launch_time_source": "bsc_block_timestamp"
+    },
+    "0xef74d23ff97eee3719f532d9db5957544d47ffff:0x6cd825a5e8dc57fea89d5877fde0f6fb06673855025533a9c57a2937037dff4f:431": {
+      "chain": "bsc",
+      "launchpad": "four.meme",
+      "token_address": "0xef74d23ff97eee3719f532d9db5957544d47ffff",
+      "token_name": "This shit will run",
+      "token_symbol": "DIARRHEA",
+      "creator_address": "0xa5cb47d0815c40d1ed1aaa42cde052c8bc44f061",
+      "request_id": "103469737",
+      "total_supply_raw": "1000000000000000000000000000",
+      "launch_time": 1797558657,
+      "launch_fee_raw": "0",
+      "block_number": 139980218,
+      "transaction_hash": "0x6cd825a5e8dc57fea89d5877fde0f6fb06673855025533a9c57a2937037dff4f",
+      "log_index": 431,
+      "discovered_at": 1797558787,
+      "verification_status": "awaiting_market_and_security_checks",
+      "sources": [
+        "four.meme TokenCreate event"
+      ],
+      "launch_time_source": "bsc_block_timestamp"
+    },
+    "0xebfff8120818e08b58fb36832239b6846d40ffff:0xeb719fb38d0c41b45ff5db5a4e84fd46c1533a472a176f67e4b838785551c6f1:481": {
+      "chain": "bsc",
+      "launchpad": "four.meme",
+      "token_address": "0xebfff8120818e08b58fb36832239b6846d40ffff",
+      "token_name": "DEFCON 1",
+      "token_symbol": "DEFCON 1",
+      "creator_address": "0x1606ab0e1deb2c2221ae794045ef03dd5e2ff45d",
+      "request_id": "103469738",
+      "total_supply_raw": "1000000000000000000000000000",
+      "launch_time": 1797558725,
+      "launch_fee_raw": "0",
+      "block_number": 139980368,
+      "transaction_hash": "0xeb719fb38d0c41b45ff5db5a4e84fd46c1533a472a176f67e4b838785551c6f1",
+      "log_index": 481,
+      "discovered_at": 1797558787,
+      "verification_status": "awaiting_market_and_security_checks",
+      "sources": [
+        "four.meme TokenCreate event"
+      ],
+      "launch_time_source": "bsc_block_timestamp"
+    },
+    "0xc37ffe685ab87f9581ceef9d9f4f97812c34ffff:0x2d72713c245a2e044c24a1c56db43106bd513ed241b52ead5f81867ff28c83f5:640": {
+      "chain": "bsc",
+      "launchpad": "four.meme",
+      "token_address": "0xc37ffe685ab87f9581ceef9d9f4f97812c34ffff",
+      "token_name": "DEFCON 1",
+      "token_symbol": "DEFCON 1",
+      "creator_address": "0x13ab81a772e4eb77577f5572aa088754dacd5028",
+      "request_id": "103469739",
+      "total_supply_raw": "1000000000000000000000000000",
+      "launch_time": 1797558725,
+      "launch_fee_raw": "0",
+      "block_number": 139980368,
+      "transaction_hash": "0x2d72713c245a2e044c24a1c56db43106bd513ed241b52ead5f81867ff28c83f5",
+      "log_index": 640,
+      "discovered_at": 1797558787,
+      "verification_status": "awaiting_market_and_security_checks",
+      "sources": [
+        "four.meme TokenCreate event"
+      ],
+      "launch_time_source": "bsc_block_timestamp"
+    },
+    "0x252646f2e26714efa6b4cdb183e9b5a80160ffff:0x928ed028d69d258657cd8c111180c6c93de34fdc47761510805c512616473b09:385": {
+      "chain": "bsc",
+      "launchpad": "four.meme",
+      "token_address": "0x252646f2e26714efa6b4cdb183e9b5a80160ffff",
+      "token_name": "The AI Fraud",
+      "token_symbol": "Elena",
+      "creator_address": "0x84031a421bd268ce69713e1db610d6cebc562ad3",
+      "request_id": "103469740",
+      "total_supply_raw": "1000000000000000000000000000",
+      "launch_time": 1797558762,
+      "launch_fee_raw": "0",
+      "block_number": 139980451,
+      "transaction_hash": "0x928ed028d69d258657cd8c111180c6c93de34fdc47761510805c512616473b09",
+      "log_index": 385,
+      "discovered_at": 1797558787,
+      "verification_status": "awaiting_market_and_security_checks",
+      "sources": [
+        "four.meme TokenCreate event"
+      ],
+      "launch_time_source": "bsc_block_timestamp"
     }
   },
-  "next_block": 139979658,
-  "last_scan_at": 1797558407
+  "next_block": 139980507,
+  "last_scan_at": 1797558790
 }
