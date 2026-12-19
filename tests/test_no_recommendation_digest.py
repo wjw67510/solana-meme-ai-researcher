@@ -59,7 +59,7 @@ class ResearchStatePersistenceAfterFailureTests(unittest.TestCase):
 
             expected_tracker = '{"baseline":"new-unconfirmed"}' if status == "success" else '{"baseline":"old"}'
             self.assertEqual(remote_file("data/recommendation_tracker.json"), expected_tracker)
-            self.assertEqual(remote_file("data/snapshots.jsonl"), "new snapshot\\n")
+            self.assertEqual(remote_file("data/snapshots.jsonl"), "old snapshot\\n")
             self.assertEqual(remote_file("data/no_recommendation_digest_state.json"), '{"last_sent_at":"new"}')
 
     def test_failed_scan_keeps_last_successful_recommendation_baseline(self):
@@ -67,6 +67,18 @@ class ResearchStatePersistenceAfterFailureTests(unittest.TestCase):
 
     def test_successful_scan_publishes_new_recommendation_baseline(self):
         self._run_save_step("success")
+
+
+    def test_snapshots_are_checkpointed_and_restored_without_git_commit(self):
+        workflow = yaml.load(CI_WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+        steps = workflow["jobs"]["research"]["steps"]
+        checkpoint = next(step for step in steps if step.get("name") == "Upload durable recommendation state checkpoint")
+        restore = next(step for step in steps if step.get("name") == "Restore latest recommendation state checkpoint")
+        save = next(step for step in steps if step.get("name") == "Save long-term history")
+        self.assertIn("data/snapshots.jsonl", checkpoint["with"]["path"])
+        self.assertIn("snapshots.jsonl", restore["run"])
+        self.assertIn("git restore --source=HEAD --worktree -- data/snapshots.jsonl", save["run"])
+        self.assertNotIn("git add data/snapshots.jsonl", save["run"])
 
 
 class NoRecommendationDiagnosticTests(unittest.TestCase):
