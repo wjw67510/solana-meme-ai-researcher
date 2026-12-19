@@ -7,6 +7,7 @@ on:
       # Ignore generated state to avoid a self-triggering research loop.
       # Operator inputs such as data/public_wallets.json still trigger scans.
       - "data/snapshots.jsonl"
+      - "data/snapshots/**"
       - "data/golden_tracker.json"
       - "data/telegram_sent.json"
       - "data/telegram_cross_source_candidates.json"
@@ -209,7 +210,12 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/snapshots.jsonl
+          if [ -f data/snapshots.jsonl ]; then
+            python scripts/migrate_snapshot_history.py
+            git add -A -- data/snapshots.jsonl data/snapshots/
+          elif [ -d data/snapshots ]; then
+            git add -A -- data/snapshots/
+          fi
           if [ -f data/golden_tracker.json ]; then git add data/golden_tracker.json; fi
           if [ -f data/telegram_sent.json ]; then git add data/telegram_sent.json; fi
           if [ -f data/growth_alert_state.json ]; then git add data/growth_alert_state.json; fi
