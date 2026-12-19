@@ -7,6 +7,9 @@ from pathlib import Path
 from meme_researcher.history import (
     _aware_timestamp,
     _finite_number,
+    append_snapshot,
+    migrate_snapshot_history,
+    snapshot_history_files,
     compare_candidate_rechecks,
     load_liquidity_observations,
     load_price_observations,
@@ -293,6 +296,53 @@ class HistoryEvidenceValidationTests(unittest.TestCase):
                 )
                 self.assertEqual(recheck["first_observation_count"], 1)
                 self.assertEqual(review_history(path, now=now)["sample_count"], 0)
+
+
+class SnapshotHistoryShardingTests(unittest.TestCase):
+    def test_migration_preserves_rows_and_splits_below_limit(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "snapshots.jsonl"
+            rows = [
+                {"generated_at": f"2026-12-07T10:0{index}:00+00:00", "results": [
+                    {"chain": "solana", "token_address": f"Mint{index}", "price_usd": index + 1}
+                ]}
+                for index in range(6)
+            ]
+            expected = [json.dumps(row, ensure_ascii=False) for row in rows]
+            path.write_text("\n".join(expected), encoding="utf-8")
+            shards = migrate_snapshot_history(path, max_shard_bytes=150)
+            self.assertFalse(path.exists())
+            self.assertGreater(len(shards), 1)
+            self.assertTrue(all(shard.stat().st_size <= 150 for shard in shards))
+            actual = [line.rstrip("\n") for shard in shards for line in shard.read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(actual, expected)
+            self.assertEqual(snapshot_history_files(path), shards)
+
+    def test_append_rotates_shards_and_history_readers_consume_them(self):
+        import meme_researcher.history as history_module
+        now = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
+        first = {"generated_at": "2026-12-07T10:00:00+00:00", "results": [
+            {"chain": "solana", "token_address": "Mint", "price_usd": 1}
+        ]}
+        second = {"generated_at": "2026-12-07T11:00:00+00:00", "results": [
+            {"chain": "solana", "token_address": "Mint", "price_usd": 2}
+        ]}
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "snapshots.jsonl"
+            shard_dir = path.with_suffix("")
+            shard_dir.mkdir()
+            first_shard = shard_dir / "000001.jsonl"
+            first_shard.write_text(json.dumps(first) + "\n", encoding="utf-8")
+            previous_limit = history_module.MAX_SNAPSHOT_SHARD_BYTES
+            history_module.MAX_SNAPSHOT_SHARD_BYTES = first_shard.stat().st_size + 1
+            try:
+                append_snapshot(path, second)
+            finally:
+                history_module.MAX_SNAPSHOT_SHARD_BYTES = previous_limit
+            shards = snapshot_history_files(path)
+            self.assertEqual(len(shards), 2)
+            observations = load_price_observations(path, "solana", "Mint", now=now)
+            self.assertEqual([item["price_usd"] for item in observations], [1, 2])
 
 
 if __name__ == "__main__":
