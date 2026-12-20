@@ -39,8 +39,8 @@ class ResearchStatePersistenceAfterFailureTests(unittest.TestCase):
             data = work / "data"
             data.mkdir()
             (data / "recommendation_tracker.json").write_text('{"baseline":"old"}', encoding="utf-8")
-            old_snapshot = '{"generated_at":"2026-12-07T10:00:00+00:00","results":[]}\\n'
-            new_snapshot = '{"generated_at":"2026-12-07T11:00:00+00:00","results":[]}\\n'
+            old_snapshot = '{"generated_at":"2026-12-07T10:00:00+00:00","results":[]}\n'
+            new_snapshot = '{"generated_at":"2026-12-07T11:00:00+00:00","results":[]}\n'
             (data / "snapshots.jsonl").write_text(old_snapshot, encoding="utf-8")
             (data / "no_recommendation_digest_state.json").write_text('{"last_sent_at":"old"}', encoding="utf-8")
             subprocess.run(["git", "add", "data"], cwd=work, check=True)
