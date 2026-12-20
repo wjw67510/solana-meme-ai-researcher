@@ -12,10 +12,11 @@ BSC_RPC_FALLBACKS = tuple(
     endpoint.strip()
     for endpoint in os.getenv(
         "BSC_RPC_FALLBACKS",
-        "https://bsc-dataseed1.binance.org",
+        "https://bnb.api.onfinality.io/public,https://bsc.drpc.org,https://binance.llamarpc.com,https://bnb-mainnet.g.alchemy.com/public,https://rpc.ankr.com/bsc,https://bsc-rpc.publicnode.com,https://bsc-dataseed1.binance.org",
     ).split(",")
     if endpoint.strip().startswith("https://")
 )
+_RPC_LAST_GOOD_ENDPOINT: str | None = None
 GENIUS_FACTORIES = {
     "0x78eae9537c0ef90dfe9b7ae964682fe8138afe31": 122266383,  # Genius.fun factory 4.1
     "0x37ee8aee29c5efd3c1a7eda6df3f510779928a37": 122874828,  # Genius.fun factory 4.2
@@ -31,7 +32,10 @@ TOKEN_LAUNCHED_TOPIC = "0x8d4aad4953d0ca700d468f3753aa14432d1b35b43ec6409f051fb6
 def _rpc(method: str, params: list[Any], timeout: int = 20) -> Any:
     """Fail over across independent free BSC RPC endpoints on provider errors."""
     body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode()
+    global _RPC_LAST_GOOD_ENDPOINT
     endpoints = tuple(dict.fromkeys((BSC_RPC_HTTP, *BSC_RPC_FALLBACKS)))
+    if _RPC_LAST_GOOD_ENDPOINT in endpoints:
+        endpoints = (_RPC_LAST_GOOD_ENDPOINT, *(item for item in endpoints if item != _RPC_LAST_GOOD_ENDPOINT))
     failures: list[str] = []
     for endpoint in endpoints:
         request = Request(endpoint, data=body, headers={"Content-Type": "application/json", "User-Agent": "meme-researcher/1.0"})
@@ -40,6 +44,7 @@ def _rpc(method: str, params: list[Any], timeout: int = 20) -> Any:
                 payload = json.loads(response.read().decode("utf-8"))
             if payload.get("error"):
                 raise RuntimeError(str(payload["error"])[:180])
+            _RPC_LAST_GOOD_ENDPOINT = endpoint
             return payload.get("result")
         except Exception as exc:
             failures.append(f"{endpoint}: {type(exc).__name__}: {str(exc)[:120]}")
