@@ -1,12 +1,85 @@
 from __future__ import annotations
 
 import json
+import math
+import os
+import shutil
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-import math
 
 from meme_researcher.identity import token_identity
+
+MAX_SNAPSHOT_SHARD_BYTES = 32 * 1024 * 1024
+
+
+def snapshot_history_files(path: Path) -> list[Path]:
+    """Return legacy and sharded snapshot files in their persisted order."""
+    files: list[Path] = []
+    if path.is_file():
+        files.append(path)
+    shard_dir = path.with_suffix("")
+    if shard_dir.is_dir():
+        files.extend(sorted(item for item in shard_dir.glob("*.jsonl") if item.is_file()))
+    return files
+
+
+def iter_snapshot_lines(path: Path):
+    """Stream snapshot rows from the legacy file and any numbered shards."""
+    for source in snapshot_history_files(path):
+        with source.open("r", encoding="utf-8") as stream:
+            yield from stream
+
+
+def migrate_snapshot_history(
+    path: Path, max_shard_bytes: int = MAX_SNAPSHOT_SHARD_BYTES
+) -> list[Path]:
+    """Atomically split a legacy JSONL history file into bounded, lossless shards."""
+    if isinstance(max_shard_bytes, bool) or not isinstance(max_shard_bytes, int) or max_shard_bytes <= 0:
+        raise ValueError("max_shard_bytes must be a positive integer")
+    if not path.is_file():
+        return snapshot_history_files(path)
+
+    shard_dir = path.with_suffix("")
+    if shard_dir.exists() and (not shard_dir.is_dir() or any(shard_dir.iterdir())):
+        raise RuntimeError(f"Refusing to mix legacy history with existing shard directory: {shard_dir}")
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary_dir = Path(tempfile.mkdtemp(prefix=f".{shard_dir.name}-migration-", dir=path.parent))
+    try:
+        shard_index = 1
+        current_size = 0
+        output = None
+        try:
+            with path.open("rb") as source:
+                for raw_line in source:
+                    line = raw_line if raw_line.endswith(b"\n") else raw_line + b"\n"
+                    if len(line) > max_shard_bytes:
+                        raise ValueError(
+                            f"A snapshot row ({len(line)} bytes) exceeds the shard limit ({max_shard_bytes})"
+                        )
+                    if output is None or (current_size and current_size + len(line) > max_shard_bytes):
+                        if output is not None:
+                            output.close()
+                        output_path = temporary_dir / f"{shard_index:06d}.jsonl"
+                        output = output_path.open("wb")
+                        shard_index += 1
+                        current_size = 0
+                    output.write(line)
+                    current_size += len(line)
+        finally:
+            if output is not None:
+                output.close()
+
+        if shard_dir.exists():
+            shard_dir.rmdir()
+        os.replace(temporary_dir, shard_dir)
+        path.unlink()
+        return snapshot_history_files(path)
+    finally:
+        if temporary_dir.exists():
+            shutil.rmtree(temporary_dir)
 
 
 def _aware_timestamp(value: Any, now: datetime | None = None) -> float | None:
@@ -65,8 +138,23 @@ def append_snapshot(path: Path, report: dict[str, Any]) -> None:
             if item.get("token_address") and (_positive(item.get("price_usd")) or _positive(item.get("liquidity_usd")))
         ],
     }
-    with path.open("a", encoding="utf-8") as stream:
-        stream.write(json.dumps(row, ensure_ascii=False) + "\n")
+    serialized = json.dumps(row, ensure_ascii=False) + "\n"
+    serialized_size = len(serialized.encode("utf-8"))
+    if serialized_size > MAX_SNAPSHOT_SHARD_BYTES:
+        raise ValueError("A snapshot row exceeds the configured shard size limit")
+    shard_dir = path.with_suffix("")
+    if shard_dir.is_dir():
+        shards = sorted(item for item in shard_dir.glob("*.jsonl") if item.is_file())
+        if shards and shards[-1].stat().st_size + serialized_size <= MAX_SNAPSHOT_SHARD_BYTES:
+            target = shards[-1]
+        else:
+            highest = max((int(item.stem) for item in shards if item.stem.isdigit()), default=0)
+            target = shard_dir / f"{highest + 1:06d}.jsonl"
+        with target.open("a", encoding="utf-8") as stream:
+            stream.write(serialized)
+    else:
+        with path.open("a", encoding="utf-8") as stream:
+            stream.write(serialized)
 
 
 def load_liquidity_observations(
@@ -78,7 +166,7 @@ def load_liquidity_observations(
 ) -> list[dict[str, Any]]:
     """Read only persisted, timestamped liquidity snapshots for this chain/token."""
 
-    if not path.exists() or not chain or not token_address or limit <= 0:
+    if not snapshot_history_files(path) or not chain or not token_address or limit <= 0:
         return []
     observations: list[dict[str, Any]] = []
     reference = now or datetime.now(timezone.utc)
@@ -87,7 +175,7 @@ def load_liquidity_observations(
     reference_timestamp = reference.timestamp()
     target = token_identity(chain, token_address)
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
+        lines = list(iter_snapshot_lines(path))
     except OSError:
         return []
     for line in lines:
@@ -141,7 +229,7 @@ def load_price_observations(
 ) -> list[dict[str, Any]]:
     """Read only persisted, timestamped positive-price snapshots for this token."""
 
-    if not path.exists() or not chain or not token_address or limit <= 0:
+    if not snapshot_history_files(path) or not chain or not token_address or limit <= 0:
         return []
     observations: list[dict[str, Any]] = []
     reference = now or datetime.now(timezone.utc)
@@ -150,7 +238,7 @@ def load_price_observations(
     reference_timestamp = reference.timestamp()
     target = token_identity(chain, token_address)
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
+        lines = list(iter_snapshot_lines(path))
     except OSError:
         return []
     for line in lines:
@@ -215,9 +303,9 @@ def compare_candidate_rechecks(
                 "risk_escalations": [], "observations": [],
                 "note": "参考时间无效，拒绝使用历史基线"}
     reference_timestamp = reference.timestamp()
-    if path.exists():
+    if snapshot_history_files(path):
         try:
-            lines = path.read_text(encoding="utf-8").splitlines()
+            lines = list(iter_snapshot_lines(path))
         except OSError:
             lines = []
         for line in lines:
@@ -381,7 +469,7 @@ def _finite_number(value: Any) -> float | None:
 
 def review_history(path: Path, now: datetime | None = None) -> dict[str, Any]:
     """Compare adjacent distinct-time snapshot groups without losing token rows to ties."""
-    if not path.exists():
+    if not snapshot_history_files(path):
         return {"sample_count": 0, "average_forward_return_pct": None, "positive_rate_pct": None, "note": "尚无历史快照"}
     reference = now or datetime.now(timezone.utc)
     if reference.tzinfo is None or reference.utcoffset() is None:
@@ -393,7 +481,7 @@ def review_history(path: Path, now: datetime | None = None) -> dict[str, Any]:
     # persisted row wins only for the same token at the same timestamp.
     grouped: dict[float, dict[tuple[str, str], float]] = {}
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
+        lines = list(iter_snapshot_lines(path))
     except OSError:
         lines = []
     for line in lines:

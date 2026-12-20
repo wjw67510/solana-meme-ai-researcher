@@ -3,6 +3,7 @@ import os
 import tempfile
 import unittest
 import subprocess
+import shutil
 
 import yaml
 from pathlib import Path
@@ -28,6 +29,9 @@ class ResearchStatePersistenceAfterFailureTests(unittest.TestCase):
             remote = root / "origin.git"
             work = root / "work"
             work.mkdir()
+            scripts = work / "scripts"
+            scripts.mkdir()
+            shutil.copy2(ROOT / "scripts/migrate_snapshot_history.py", scripts / "migrate_snapshot_history.py")
             subprocess.run(["git", "init", "--bare", "-q", str(remote)], check=True)
             subprocess.run(["git", "init", "-b", "main", "-q"], cwd=work, check=True)
             subprocess.run(["git", "config", "user.email", "test@example.invalid"], cwd=work, check=True)
@@ -35,7 +39,9 @@ class ResearchStatePersistenceAfterFailureTests(unittest.TestCase):
             data = work / "data"
             data.mkdir()
             (data / "recommendation_tracker.json").write_text('{"baseline":"old"}', encoding="utf-8")
-            (data / "snapshots.jsonl").write_text("old snapshot\\n", encoding="utf-8")
+            old_snapshot = '{"generated_at":"2026-12-07T10:00:00+00:00","results":[]}\n'
+            new_snapshot = '{"generated_at":"2026-12-07T11:00:00+00:00","results":[]}\n'
+            (data / "snapshots.jsonl").write_text(old_snapshot, encoding="utf-8")
             (data / "no_recommendation_digest_state.json").write_text('{"last_sent_at":"old"}', encoding="utf-8")
             subprocess.run(["git", "add", "data"], cwd=work, check=True)
             subprocess.run(["git", "commit", "-qm", "baseline"], cwd=work, check=True)
@@ -43,10 +49,11 @@ class ResearchStatePersistenceAfterFailureTests(unittest.TestCase):
             subprocess.run(["git", "push", "-qu", "origin", "main"], cwd=work, check=True)
 
             (data / "recommendation_tracker.json").write_text('{"baseline":"new-unconfirmed"}', encoding="utf-8")
-            (data / "snapshots.jsonl").write_text("new snapshot\\n", encoding="utf-8")
+            (data / "snapshots.jsonl").write_text(new_snapshot, encoding="utf-8")
             (data / "no_recommendation_digest_state.json").write_text('{"last_sent_at":"new"}', encoding="utf-8")
             env = os.environ.copy()
             env["GITHUB_REF"] = "refs/heads/main"
+            env["PYTHONPATH"] = str(ROOT / "src") + os.pathsep + env.get("PYTHONPATH", "")
             result = subprocess.run(["bash", "-e", "-c", script], cwd=work, env=env,
                                     capture_output=True, text=True, check=False)
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -59,7 +66,7 @@ class ResearchStatePersistenceAfterFailureTests(unittest.TestCase):
 
             expected_tracker = '{"baseline":"new-unconfirmed"}' if status == "success" else '{"baseline":"old"}'
             self.assertEqual(remote_file("data/recommendation_tracker.json"), expected_tracker)
-            self.assertEqual(remote_file("data/snapshots.jsonl"), "new snapshot\\n")
+            self.assertEqual(remote_file("data/snapshots/000001.jsonl"), new_snapshot)
             self.assertEqual(remote_file("data/no_recommendation_digest_state.json"), '{"last_sent_at":"new"}')
 
     def test_failed_scan_keeps_last_successful_recommendation_baseline(self):

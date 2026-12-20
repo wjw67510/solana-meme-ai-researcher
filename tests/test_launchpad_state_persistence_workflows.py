@@ -173,7 +173,7 @@ class LaunchpadStatePersistenceWorkflowTests(unittest.TestCase):
             step = steps[index]
             self.assertTrue(step.get("continue-on-error"))
             self.assertEqual(step["timeout-minutes"], "2")
-            self.assertEqual(step["env"]["BSC_RPC_HTTP"], "https://bsc-rpc.publicnode.com")
+            self.assertEqual(step["env"]["BSC_RPC_HTTP"], "https://bnb.api.onfinality.io/public")
             self.assertEqual(step["env"]["FOUR_MEME_STATE_PATH"] if index == four_index else step["env"]["GENIUS_STATE_PATH"], state_path)
             self.assertEqual(step["run"], f"python -m {module}")
         save_step = next(step for step in steps if step.get("name") == "Save long-term history")

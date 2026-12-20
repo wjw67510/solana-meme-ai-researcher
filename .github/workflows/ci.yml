@@ -7,6 +7,7 @@ on:
       # Ignore generated state to avoid a self-triggering research loop.
       # Operator inputs such as data/public_wallets.json still trigger scans.
       - "data/snapshots.jsonl"
+      - "data/snapshots/**"
       - "data/golden_tracker.json"
       - "data/telegram_sent.json"
       - "data/telegram_cross_source_candidates.json"
@@ -122,7 +123,8 @@ jobs:
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'
         env:
           GENIUS_STATE_PATH: data/genius_launch_events.json
-          BSC_RPC_HTTP: https://bsc-rpc.publicnode.com
+          BSC_RPC_HTTP: https://bnb.api.onfinality.io/public
+          BSC_RPC_FALLBACKS: https://bnb.api.onfinality.io/public,https://bsc.drpc.org,https://binance.llamarpc.com,https://bnb-mainnet.g.alchemy.com/public,https://rpc.ankr.com/bsc,https://bsc-rpc.publicnode.com,https://bsc-dataseed1.binance.org
         run: python -m meme_researcher.genius_launch_stream
       - name: Live smoke-test Zora Base factory scanner
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'
@@ -137,7 +139,8 @@ jobs:
         continue-on-error: true
         env:
           FOUR_MEME_STATE_PATH: data/fourmeme_launch_events.json
-          BSC_RPC_HTTP: https://bsc-rpc.publicnode.com
+          BSC_RPC_HTTP: https://bnb.api.onfinality.io/public
+          BSC_RPC_FALLBACKS: https://bnb.api.onfinality.io/public,https://bsc.drpc.org,https://binance.llamarpc.com,https://bnb-mainnet.g.alchemy.com/public,https://rpc.ankr.com/bsc,https://bsc-rpc.publicnode.com,https://bsc-dataseed1.binance.org
         run: python -m meme_researcher.fourmeme_launch_stream
       # The dedicated 270-second Solana workflow is the sole writer of
       # data/solana_launch_events.json. Do not run a competing short listener here.
@@ -148,7 +151,8 @@ jobs:
         timeout-minutes: 2
         env:
           FOUR_MEME_STATE_PATH: data/fourmeme_launch_events.json
-          BSC_RPC_HTTP: https://bsc-rpc.publicnode.com
+          BSC_RPC_HTTP: https://bnb.api.onfinality.io/public
+          BSC_RPC_FALLBACKS: https://bnb.api.onfinality.io/public,https://bsc.drpc.org,https://binance.llamarpc.com,https://bnb-mainnet.g.alchemy.com/public,https://rpc.ankr.com/bsc,https://bsc-rpc.publicnode.com,https://bsc-dataseed1.binance.org
           FOUR_MEME_MAX_BLOCK_SPAN: "30000"
           FOUR_MEME_RECENT_WINDOW_BLOCKS: "50000"
         run: python -m meme_researcher.fourmeme_launch_stream
@@ -159,7 +163,8 @@ jobs:
         timeout-minutes: 2
         env:
           GENIUS_STATE_PATH: data/genius_launch_events.json
-          BSC_RPC_HTTP: https://bsc-rpc.publicnode.com
+          BSC_RPC_HTTP: https://bnb.api.onfinality.io/public
+          BSC_RPC_FALLBACKS: https://bnb.api.onfinality.io/public,https://bsc.drpc.org,https://binance.llamarpc.com,https://bnb-mainnet.g.alchemy.com/public,https://rpc.ankr.com/bsc,https://bsc-rpc.publicnode.com,https://bsc-dataseed1.binance.org
         run: python -m meme_researcher.genius_launch_stream
       - name: Collect public multi-chain market snapshot
         timeout-minutes: 15
@@ -209,7 +214,12 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/snapshots.jsonl
+          if [ -f data/snapshots.jsonl ]; then
+            python scripts/migrate_snapshot_history.py
+            git add -A -- data/snapshots.jsonl data/snapshots/
+          elif [ -d data/snapshots ]; then
+            git add -A -- data/snapshots/
+          fi
           if [ -f data/golden_tracker.json ]; then git add data/golden_tracker.json; fi
           if [ -f data/telegram_sent.json ]; then git add data/telegram_sent.json; fi
           if [ -f data/growth_alert_state.json ]; then git add data/growth_alert_state.json; fi

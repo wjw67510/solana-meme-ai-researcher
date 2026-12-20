@@ -8,22 +8,26 @@ from typing import Any
 from urllib.request import Request, urlopen
 
 
-BSC_RPC_HTTP = os.getenv("BSC_RPC_HTTP", "https://bsc-dataseed.binance.org")
+BSC_RPC_HTTP = os.getenv("BSC_RPC_HTTP", "https://bnb.api.onfinality.io/public")
 BSC_RPC_FALLBACKS = tuple(
     endpoint.strip()
     for endpoint in os.getenv(
         "BSC_RPC_FALLBACKS",
-        "https://bsc-dataseed1.binance.org",
+        "https://bnb.api.onfinality.io/public,https://bsc.drpc.org,https://binance.llamarpc.com,https://bnb-mainnet.g.alchemy.com/public,https://rpc.ankr.com/bsc,https://bsc-rpc.publicnode.com,https://bsc-dataseed1.binance.org",
     ).split(",")
     if endpoint.strip().startswith("https://")
 )
+_RPC_LAST_GOOD_ENDPOINT: str | None = None
 FOUR_MEME_TOKEN_MANAGER_V2 = "0x5c952063c7fc8610ffdb798152d69f0b9550762b"
 
 
 def _rpc(method: str, params: list[Any], timeout: int = 20) -> Any:
     """Try independent free BSC RPC endpoints so one pruned node cannot stop live discovery."""
     body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode()
+    global _RPC_LAST_GOOD_ENDPOINT
     endpoints = tuple(dict.fromkeys((BSC_RPC_HTTP, *BSC_RPC_FALLBACKS)))
+    if _RPC_LAST_GOOD_ENDPOINT in endpoints:
+        endpoints = (_RPC_LAST_GOOD_ENDPOINT, *(item for item in endpoints if item != _RPC_LAST_GOOD_ENDPOINT))
     failures: list[str] = []
     for endpoint in endpoints:
         request = Request(endpoint, data=body, headers={"Content-Type": "application/json", "User-Agent": "meme-researcher/1.0"})
@@ -32,6 +36,7 @@ def _rpc(method: str, params: list[Any], timeout: int = 20) -> Any:
                 payload = json.loads(response.read().decode("utf-8"))
             if payload.get("error"):
                 raise RuntimeError(str(payload["error"])[:180])
+            _RPC_LAST_GOOD_ENDPOINT = endpoint
             return payload.get("result")
         except Exception as exc:
             failures.append(f"{endpoint}: {type(exc).__name__}: {str(exc)[:120]}")

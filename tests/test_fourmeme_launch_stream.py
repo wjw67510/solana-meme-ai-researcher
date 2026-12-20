@@ -78,11 +78,47 @@ class FourMemeLaunchStreamTests(unittest.TestCase):
 
         with patch.object(fourmeme_module, "BSC_RPC_HTTP", "https://primary.example"), patch.object(
             fourmeme_module, "BSC_RPC_FALLBACKS", ("https://fallback.example",)
-        ), patch.object(fourmeme_module, "urlopen", side_effect=fake_urlopen):
+        ), patch.object(fourmeme_module, "urlopen", side_effect=fake_urlopen), patch.object(
+            fourmeme_module, "_RPC_LAST_GOOD_ENDPOINT", None
+        ):
             result = fourmeme_module._rpc("eth_getLogs", [{"fromBlock": "0x1"}])
 
         self.assertEqual(result, "0x123")
         self.assertEqual(requested, ["https://primary.example", "https://fallback.example"])
+
+    def test_rpc_reuses_the_last_successful_endpoint(self):
+        requested = []
+
+        class Response:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return json.dumps({"result": "0x123"}).encode()
+
+        def fake_urlopen(request, timeout):
+            requested.append(request.full_url)
+            if request.full_url.endswith("primary.example"):
+                return type("ErrorResponse", (), {
+                    "__enter__": lambda self: self,
+                    "__exit__": lambda self, *args: False,
+                    "read": lambda self: json.dumps({"error": {"code": 4444, "message": "pruned"}}).encode(),
+                })()
+            return Response()
+
+        with patch.object(fourmeme_module, "BSC_RPC_HTTP", "https://primary.example"), patch.object(
+            fourmeme_module, "BSC_RPC_FALLBACKS", ("https://fallback.example",)
+        ), patch.object(fourmeme_module, "urlopen", side_effect=fake_urlopen), patch.object(
+            fourmeme_module, "_RPC_LAST_GOOD_ENDPOINT", None
+        ):
+            fourmeme_module._rpc("eth_getLogs", [{"fromBlock": "0x1"}])
+            requested.clear()
+            fourmeme_module._rpc("eth_blockNumber", [])
+
+        self.assertEqual(requested, ["https://fallback.example"])
 
     def test_decodes_official_token_create_event(self):
         row = decode_token_create_log(_token_create_log())

@@ -60,11 +60,47 @@ class GeniusLaunchStreamTests(unittest.TestCase):
 
         with patch.object(genius_module, "BSC_RPC_HTTP", "https://primary.example"), patch.object(
             genius_module, "BSC_RPC_FALLBACKS", ("https://fallback.example",)
-        ), patch.object(genius_module, "urlopen", side_effect=fake_urlopen):
+        ), patch.object(genius_module, "urlopen", side_effect=fake_urlopen), patch.object(
+            genius_module, "_RPC_LAST_GOOD_ENDPOINT", None
+        ):
             result = genius_module._rpc("eth_getLogs", [{"fromBlock": "0x1"}])
 
         self.assertEqual(result, "0x123")
         self.assertEqual(requested, ["https://primary.example", "https://fallback.example"])
+
+    def test_rpc_reuses_the_last_successful_endpoint(self):
+        requested = []
+
+        class Response:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return json.dumps({"result": "0x123"}).encode()
+
+        def fake_urlopen(request, timeout):
+            requested.append(request.full_url)
+            if request.full_url.endswith("primary.example"):
+                return type("ErrorResponse", (), {
+                    "__enter__": lambda self: self,
+                    "__exit__": lambda self, *args: False,
+                    "read": lambda self: json.dumps({"error": {"code": 4444, "message": "pruned"}}).encode(),
+                })()
+            return Response()
+
+        with patch.object(genius_module, "BSC_RPC_HTTP", "https://primary.example"), patch.object(
+            genius_module, "BSC_RPC_FALLBACKS", ("https://fallback.example",)
+        ), patch.object(genius_module, "urlopen", side_effect=fake_urlopen), patch.object(
+            genius_module, "_RPC_LAST_GOOD_ENDPOINT", None
+        ):
+            genius_module._rpc("eth_getLogs", [{"fromBlock": "0x1"}])
+            requested.clear()
+            genius_module._rpc("eth_blockNumber", [])
+
+        self.assertEqual(requested, ["https://fallback.example"])
 
     def test_decodes_launch_event_with_factory_provenance(self):
         row = decode_token_launched_log(launch_log())

@@ -5,6 +5,7 @@ import math
 from pathlib import Path
 from typing import Any
 
+from meme_researcher.history import iter_snapshot_lines, snapshot_history_files
 from meme_researcher.identity import normalize_chain_address
 
 
@@ -26,9 +27,12 @@ def analyze_creator_history(results: list[dict[str, Any]], snapshot_path: Path) 
     conflicting_observations_by_creator: dict[tuple[str, str], int] = {}
     seen_snapshot_observations: set[tuple[str, str, str, str]] = set()
     history_source_status = "missing"
-    if snapshot_path.exists():
+    snapshot_files = snapshot_history_files(snapshot_path)
+    if snapshot_files or (snapshot_path.exists() and not snapshot_path.is_file()):
         try:
-            snapshot_lines = snapshot_path.read_text(encoding="utf-8").splitlines()
+            if not snapshot_files:
+                raise OSError("Snapshot history path exists but is not a readable JSONL file.")
+            snapshot_lines = list(iter_snapshot_lines(snapshot_path))
             history_source_status = "observed"
         except (OSError, UnicodeError):
             snapshot_lines = []
