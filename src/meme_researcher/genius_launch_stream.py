@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 from urllib.request import Request, urlopen
 
-BSC_RPC_HTTP = os.getenv("BSC_RPC_HTTP", "https://bsc-rpc.publicnode.com")
+BSC_RPC_HTTP = os.getenv("BSC_RPC_HTTP", "https://bnb.api.onfinality.io/public")
 BSC_RPC_FALLBACKS = tuple(
     endpoint.strip()
     for endpoint in os.getenv(
