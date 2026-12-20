@@ -334,7 +334,7 @@ class SnapshotHistoryShardingTests(unittest.TestCase):
             first_shard = shard_dir / "000001.jsonl"
             first_shard.write_text(json.dumps(first) + "\n", encoding="utf-8")
             previous_limit = history_module.MAX_SNAPSHOT_SHARD_BYTES
-            history_module.MAX_SNAPSHOT_SHARD_BYTES = first_shard.stat().st_size + 1
+            history_module.MAX_SNAPSHOT_SHARD_BYTES = 450
             try:
                 append_snapshot(path, second)
             finally:
