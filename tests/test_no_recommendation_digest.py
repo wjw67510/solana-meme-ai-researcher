@@ -161,5 +161,19 @@ class NoRecommendationDiagnosticTests(unittest.TestCase):
         send.assert_not_called()
 
 
+
+class LaunchSmokeTestIsolationTests(unittest.TestCase):
+    def test_optional_factory_smoke_tests_do_not_block_market_snapshot(self):
+        workflow = yaml.load(CI_WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+        steps = workflow["jobs"]["research"]["steps"]
+        by_name = {step.get("name"): step for step in steps}
+        for name in (
+            "Live smoke-test Genius.fun BNB factory scanner",
+            "Live smoke-test Zora Base factory scanner",
+            "Live smoke-test Four.Meme BNB event scanner",
+        ):
+            self.assertEqual(by_name[name].get("continue-on-error"), "true", name)
+
+
 if __name__ == "__main__":
     unittest.main()
