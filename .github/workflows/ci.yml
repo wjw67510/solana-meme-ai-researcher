@@ -121,6 +121,8 @@ jobs:
           echo "checkpoint_ready=true" >> "$GITHUB_OUTPUT"
       - name: Live smoke-test Genius.fun BNB factory scanner
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        # Public RPC instability must not suppress the independent market snapshot.
+        continue-on-error: true
         env:
           GENIUS_STATE_PATH: data/genius_launch_events.json
           BSC_RPC_HTTP: https://bnb.api.onfinality.io/public
@@ -128,6 +130,8 @@ jobs:
         run: python -m meme_researcher.genius_launch_stream
       - name: Live smoke-test Zora Base factory scanner
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        # Public RPC instability must not suppress the independent market snapshot.
+        continue-on-error: true
         env:
           ZORA_STATE_PATH: data/zora_launch_events.json
           BASE_RPC_HTTP: https://base-rpc.publicnode.com
