@@ -14,7 +14,7 @@
       "block_number": 140884643,
       "transaction_hash": "0x873d3cf944938763d29762cd52895ae9979e1f6d4c0c1da7d39c2c106b67d0d2",
       "log_index": 189,
-      "discovered_at": 1797965845,
+      "discovered_at": 1797966393,
       "verification_status": "awaiting_market_and_security_checks",
       "sources": [
         "four.meme TokenCreate event"
@@ -102685,8 +102685,134 @@
       "sources": [
         "four.meme TokenCreate event"
       ]
+    },
+    "0x54ef234f4188b1e4e5059333bd50049941cfffff:0x2989da42f04b467bdfcbd5320bd665f4fc316ecb4f31f7c60c8e4489fe02774a:269": {
+      "chain": "bsc",
+      "launchpad": "four.meme",
+      "token_address": "0x54ef234f4188b1e4e5059333bd50049941cfffff",
+      "token_name": "lost gold at  ocean",
+      "token_symbol": "BTCGOLD",
+      "creator_address": "0xe01a07b1e04a8dc8f57241c3c20202ae01ba497e",
+      "request_id": "103483252",
+      "total_supply_raw": "1000000000000000000000000000",
+      "launch_time": 1797965892,
+      "launch_fee_raw": "0",
+      "block_number": 140884781,
+      "transaction_hash": "0x2989da42f04b467bdfcbd5320bd665f4fc316ecb4f31f7c60c8e4489fe02774a",
+      "log_index": 269,
+      "discovered_at": 1797966393,
+      "verification_status": "awaiting_market_and_security_checks",
+      "sources": [
+        "four.meme TokenCreate event"
+      ],
+      "launch_time_source": "bsc_block_timestamp"
+    },
+    "0xd02a3cd533e26e29e677b8f30d6e6a9e78d2ffff:0x343c31139001b604be39a936b5d6b2c6a2771c607cf0a4308c74c7aeee053871:1297": {
+      "chain": "bsc",
+      "launchpad": "four.meme",
+      "token_address": "0xd02a3cd533e26e29e677b8f30d6e6a9e78d2ffff",
+      "token_name": "ONETACO. Taquería",
+      "token_symbol": "ONETACO",
+      "creator_address": "0x4ac468bde9894ca689002f4621c5568f34816cbc",
+      "request_id": "103483253",
+      "total_supply_raw": "1000000000000000000000000000",
+      "launch_time": 1797966021,
+      "launch_fee_raw": "0",
+      "block_number": 140885068,
+      "transaction_hash": "0x343c31139001b604be39a936b5d6b2c6a2771c607cf0a4308c74c7aeee053871",
+      "log_index": 1297,
+      "discovered_at": 1797966393,
+      "verification_status": "awaiting_market_and_security_checks",
+      "sources": [
+        "four.meme TokenCreate event"
+      ],
+      "launch_time_source": "bsc_block_timestamp"
+    },
+    "0xd3bb7a0d8815765b42212302fbcab6a59b8fffff:0xca1a841e9599868c205cfd5e7f9c7e1f9ff216fa5b7ea2fdd53fa30eb68bc1c4:871": {
+      "chain": "bsc",
+      "launchpad": "four.meme",
+      "token_address": "0xd3bb7a0d8815765b42212302fbcab6a59b8fffff",
+      "token_name": "金羊人生",
+      "token_symbol": "金羊人生",
+      "creator_address": "0x0aa284c25e0835e2b252fcbbcc61e1c799642b93",
+      "request_id": "103483254",
+      "total_supply_raw": "1000000000000000000000000000",
+      "launch_time": 1797966024,
+      "launch_fee_raw": "0",
+      "block_number": 140885075,
+      "transaction_hash": "0xca1a841e9599868c205cfd5e7f9c7e1f9ff216fa5b7ea2fdd53fa30eb68bc1c4",
+      "log_index": 871,
+      "discovered_at": 1797966393,
+      "verification_status": "awaiting_market_and_security_checks",
+      "sources": [
+        "four.meme TokenCreate event"
+      ],
+      "launch_time_source": "bsc_block_timestamp"
+    },
+    "0x8b1be0b56ed3bd80198b16852c3114282f50ffff:0x3664771c10dd4820dd2a25dcab9c7b3682307c9227f9bcddaf4a0b44a8f0c355:266": {
+      "chain": "bsc",
+      "launchpad": "four.meme",
+      "token_address": "0x8b1be0b56ed3bd80198b16852c3114282f50ffff",
+      "token_name": "ecks",
+      "token_symbol": "ecks",
+      "creator_address": "0x5aa12fb70fc0b79090e1183827e7aec6e95c5bc4",
+      "request_id": "103483256",
+      "total_supply_raw": "1000000000000000000000000000",
+      "launch_time": 1797966138,
+      "launch_fee_raw": "0",
+      "block_number": 140885329,
+      "transaction_hash": "0x3664771c10dd4820dd2a25dcab9c7b3682307c9227f9bcddaf4a0b44a8f0c355",
+      "log_index": 266,
+      "discovered_at": 1797966393,
+      "verification_status": "awaiting_market_and_security_checks",
+      "sources": [
+        "four.meme TokenCreate event"
+      ],
+      "launch_time_source": "bsc_block_timestamp"
+    },
+    "0x0a9508ffda38b8c2147ff59f36366d722462ffff:0x6fc856832178574f7a4a4965a4f97ac26f0c45b8694dc6c7c5cc447e91d5b376:40": {
+      "chain": "bsc",
+      "launchpad": "four.meme",
+      "token_address": "0x0a9508ffda38b8c2147ff59f36366d722462ffff",
+      "token_name": "Opus 5.6",
+      "token_symbol": "OPUS56",
+      "creator_address": "0xe01a07b1e04a8dc8f57241c3c20202ae01ba497e",
+      "request_id": "103483257",
+      "total_supply_raw": "1000000000000000000000000000",
+      "launch_time": 1797966256,
+      "launch_fee_raw": "0",
+      "block_number": 140885592,
+      "transaction_hash": "0x6fc856832178574f7a4a4965a4f97ac26f0c45b8694dc6c7c5cc447e91d5b376",
+      "log_index": 40,
+      "discovered_at": 1797966393,
+      "verification_status": "awaiting_market_and_security_checks",
+      "sources": [
+        "four.meme TokenCreate event"
+      ],
+      "launch_time_source": "bsc_block_timestamp"
+    },
+    "0xc91c459bbb90063b796c111edaabd12aae6effff:0x1d8e14f64087fdd42b54cb42961cc48a25b41ada2af80607304eda665c2ca91f:267": {
+      "chain": "bsc",
+      "launchpad": "four.meme",
+      "token_address": "0xc91c459bbb90063b796c111edaabd12aae6effff",
+      "token_name": "Baby Pilly",
+      "token_symbol": "BPilly",
+      "creator_address": "0x4ac468bde9894ca689002f4621c5568f34816cbc",
+      "request_id": "103483258",
+      "total_supply_raw": "1000000000000000000000000000",
+      "launch_time": 1797966378,
+      "launch_fee_raw": "0",
+      "block_number": 140885862,
+      "transaction_hash": "0x1d8e14f64087fdd42b54cb42961cc48a25b41ada2af80607304eda665c2ca91f",
+      "log_index": 267,
+      "discovered_at": 1797966393,
+      "verification_status": "awaiting_market_and_security_checks",
+      "sources": [
+        "four.meme TokenCreate event"
+      ],
+      "launch_time_source": "bsc_block_timestamp"
     }
   },
-  "next_block": 140884676,
-  "last_scan_at": 1797965848
+  "next_block": 140885892,
+  "last_scan_at": 1797966397
 }
