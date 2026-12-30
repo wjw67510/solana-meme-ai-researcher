@@ -136,6 +136,19 @@
           "return_pct": 0.0
         }
       }
+    },
+    "ethereum|0x77e06c9eccf2e797fd462a92b6d7642ef85b0a44|lookonchain|https://x.com/lookonchain/status/2138271199641866288": {
+      "chain": "ethereum",
+      "token_address": "0x77e06c9eccf2e797fd462a92b6d7642ef85b0a44",
+      "handle": "lookonchain",
+      "post_url": "https://x.com/lookonchain/status/2138271199641866288",
+      "post_published_at": "2026-12-30T13:49:15+00:00",
+      "first_observed_at": "2026-12-30T14:05:24.749154+00:00",
+      "first_observed_price_usd": null,
+      "observation_delay_minutes": 16.16,
+      "baseline_semantics": "first scanner observation after post; not the price at post time",
+      "observations": [],
+      "forward_returns": {}
     }
   }
 }
