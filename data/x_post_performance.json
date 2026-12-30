@@ -116,9 +116,26 @@
         {
           "observed_at": "2026-12-30T10:41:51.665689+00:00",
           "price_usd": 135.211580818428
+        },
+        {
+          "observed_at": "2026-12-30T11:04:01.338461+00:00",
+          "price_usd": 135.211580818428
         }
       ],
-      "forward_returns": {}
+      "forward_returns": {
+        "5m": {
+          "observed_at": "2026-12-30T11:04:01.338461+00:00",
+          "observed_after_baseline_minutes": 22.16,
+          "price_usd": 135.211580818428,
+          "return_pct": 0.0
+        },
+        "15m": {
+          "observed_at": "2026-12-30T11:04:01.338461+00:00",
+          "observed_after_baseline_minutes": 22.16,
+          "price_usd": 135.211580818428,
+          "return_pct": 0.0
+        }
+      }
     }
   }
 }
