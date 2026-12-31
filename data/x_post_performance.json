@@ -154,6 +154,19 @@
         }
       ],
       "forward_returns": {}
+    },
+    "solana|5C2PmN3aHgiXLysmsWafgQGiy3znLHt1MtAKvgjzpump|toly|https://x.com/toly/status/2138692686710509986": {
+      "chain": "solana",
+      "token_address": "5C2PmN3aHgiXLysmsWafgQGiy3znLHt1MtAKvgjzpump",
+      "handle": "toly",
+      "post_url": "https://x.com/toly/status/2138692686710509986",
+      "post_published_at": "2026-12-31T17:44:06+00:00",
+      "first_observed_at": "2026-12-31T19:50:26.469759+00:00",
+      "first_observed_price_usd": null,
+      "observation_delay_minutes": 126.34,
+      "baseline_semantics": "first scanner observation after post; not the price at post time",
+      "observations": [],
+      "forward_returns": {}
     }
   }
 }
