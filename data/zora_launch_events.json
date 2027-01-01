@@ -2369,8 +2369,23 @@
       "sources": [
         "ZoraFactory CoinCreated event"
       ]
+    },
+    "0x7d39192633db508f51f8606092b9695de904bedb:0x38d8bbf0bceffd52778243caae5c9d33a4708423f1f1f5c7e0448b3a150ede8b:79": {
+      "chain": "base",
+      "launchpad": "Zora",
+      "token_address": "0x7d39192633db508f51f8606092b9695de904bedb",
+      "creator_address": "0xf8b050c4fd9a0a6a7f6625dec5fc0aa18f32a33d",
+      "payout_recipient": "0xf8b050c4fd9a0a6a7f6625dec5fc0aa18f32a33d",
+      "launch_signature": "0x38d8bbf0bceffd52778243caae5c9d33a4708423f1f1f5c7e0448b3a150ede8b",
+      "launch_block": 67231806,
+      "launch_log_index": 79,
+      "discovered_at": 1798827603,
+      "verification_status": "awaiting_market_and_security_checks",
+      "sources": [
+        "ZoraFactory CoinCreated event"
+      ]
     }
   },
-  "next_block": 67231161,
-  "last_scan_at": 1798798560
+  "next_block": 67232661,
+  "last_scan_at": 1798827603
 }
